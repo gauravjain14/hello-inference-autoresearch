@@ -25,6 +25,26 @@ _FLAGS = {
     "prefill_router_gemm": ("RESIN_STACK_PREFILL_ROUTER_GEMM", "0"),
     # Batch-invariant FP32 router (router.route) for every row: decode, prefill and mixed steps.
     "fused_gate": ("RESIN_M_FUSED_GATE", "1"),
+    # The router's chunk logits as register-blocked FP32 dots (router._router_dot_logits): still batch invariant, a
+    # different summation order inside each 512-wide chunk than _router_chunk_logits (so not bit-identical to it).
+    "router_dot": ("RESIN_M_ROUTER_DOT", "0"),
+    # The router's logits from one BF16 x BF16 -> FP32 tensor-core GEMM (cuBLAS, as vLLM's GateLinear above 16 rows),
+    # then the same select kernel: deterministic (replay equals eager), not batch invariant.
+    "router_tc": ("RESIN_M_ROUTER_TC", "0"),
+    # The FP8 indexer's candidate mask (vllm_indexer.apply_candidate_mask) and its flags stop at each row's causal end
+    # instead of covering the decode graph's full logits width; the top-k after it reads only columns below the end.
+    "mask_to_length": ("RESIN_M_MASK_TO_LENGTH", "0"),
+    # vllm_moe.moe_align_block_size in one launch for up to 2,048 routes (vllm_moe._align_small: the fills, local
+    # counts, padded plan, block ids, route scatter and scatter index in one program), instead of three kernels and
+    # three fills per MoE layer.
+    "fused_align": ("RESIN_M_FUSED_ALIGN", "0"),
+    # The FP8 indexer's CED candidate source (vllm_indexer.select_candidate_blocks) scores only each row's visible blocks
+    # and takes their top 2,048 with DeepSelect bounded by the row's block count, instead of the decode graph's full
+    # width and torch.topk; the same set except where block maxima tie at the 2,048th place.
+    "source_to_length": ("RESIN_M_SOURCE_TO_LENGTH", "0"),
+    # The FP8 indexer's decode logits from shared_k_logits (each sequence's index K read once for its next_n verify
+    # rows) instead of DeepGEMM's paged MQA logits over rows flattened to next_n = 1. Not bit-identical to DeepGEMM.
+    "shared_k_logits": ("RESIN_M_SHARED_K_LOGITS", "0"),
     # Shared expert on a side stream (captured fork/join) during decode graphs.
     "shared_overlap": ("RESIN_M_SHARED_OVERLAP", "1"),
     # Programmatic dependent launch on lane M's own kernels.

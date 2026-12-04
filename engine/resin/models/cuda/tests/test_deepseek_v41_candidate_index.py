@@ -485,6 +485,28 @@ def test_candidate_mask_skip_empty_rows_leaves_only_empty_rows_unwritten():
     assert bool(torch.isinf(plain[empty]).all())
 
 
+@pytest.mark.parametrize("width", [3072, 3000, 1024])
+def test_candidate_mask_to_length_matches_below_each_rows_end(width):
+    """RESIN_M_MASK_TO_LENGTH: apply_candidate_mask_to_length gives every column below a row's end (the columns the
+    top-k reads) exactly the full-width mask's value, and writes nothing at or past the end. Rows: long, empty,
+    short, exactly a block, past the width (the edge slot), and candidates clamped past the width."""
+    from resin_models_cuda.deepseek_v41 import vllm_indexer as V
+
+    gen = torch.Generator().manual_seed(11)
+    lengths = torch.tensor([min(3000, width), 0, 17, 8, width, width - 1, 1], dtype=torch.int32)
+    candidates = _candidates(lengths, gen)
+    candidates[4, :3] = width // BLOCK + 5  # clamped onto the edge slot
+    logits = torch.randn(len(lengths), width, generator=gen)
+    full, bounded = logits.clone(), logits.clone()
+    V.apply_candidate_mask(full, None, lengths, candidates, BLOCK)
+    V.apply_candidate_mask_to_length(bounded, None, lengths, candidates, BLOCK)
+    cols = torch.arange(width)
+    below = cols[None, :] < lengths[:, None].long()
+    assert torch.equal(bounded[below], full[below])
+    assert torch.equal(bounded[~below], logits[~below])
+    assert bool(torch.isinf(full[below]).any())  # the mask did mask something
+
+
 def test_candidate_probe_records_overlap_per_layer_and_context(fake, monkeypatch):
     """With ARC_DISCRETE_PROBE=1 (eager) a consumer call also runs the full path and adds, under
     candidate_L<layer>_<decode|prefill>_le<context>k, the rows whose set is identical and the full path's keys the

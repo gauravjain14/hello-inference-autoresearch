@@ -77,17 +77,38 @@ def pytest_gpu(paths: list[str], selector: str = "", file_s: int = 0, budget_s: 
                 *(["-k", selector] if selector else [])]
     name = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
                           text=True).stdout.strip()
+    # the tests' own records (ARC_OPTEST_REPORT, one JSON line per case): returned whole, so no record is lost to the
+    # output's tail
+    report = os.environ.setdefault("ARC_OPTEST_REPORT", f"/tmp/optest-{tag}.jsonl")
     t = time.time()
     if file_s:
         res = run_files(argv, paths, TESTS, file_s, budget_s or resin_app.TIMEOUT - 180)
         resin_app.kernel_volume.commit()
-        return {**res, "gpu": name, "seconds": round(time.time() - t, 1), "file_s": file_s}
+        return {**res, "gpu": name, "seconds": round(time.time() - t, 1), "file_s": file_s,
+                "report": _report(report)}
     proc = subprocess.run([*argv(), *[f"{TESTS}/{p}" for p in paths]], capture_output=True, text=True, cwd=TESTS)
     resin_app.kernel_volume.commit()
     lines = proc.stdout.strip().splitlines()
     return {"rc": proc.returncode, "gpu": name, "seconds": round(time.time() - t, 1),
             "results": [ln for ln in lines if ln.startswith(RESULT)],
-            "last": lines[-1:], "tail": (proc.stdout + "\n--- stderr ---\n" + proc.stderr)[-30000:]}
+            "last": lines[-1:], "tail": (proc.stdout + "\n--- stderr ---\n" + proc.stderr)[-30000:],
+            "report": _report(report)}
+
+
+def _report(path: str, limit: int = 20000) -> list:
+    """The ARC_OPTEST_REPORT records the tests wrote (at most `limit`); [] when there are none."""
+    import json
+    try:
+        rows = [ln for ln in open(path).read().splitlines() if ln.strip()]
+    except OSError:
+        return []
+    out = []
+    for ln in rows[:limit]:
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            out.append({"unparsed": ln[:500]})
+    return out
 
 
 # without resin/: the tests import the image's built package, not the uncompiled source

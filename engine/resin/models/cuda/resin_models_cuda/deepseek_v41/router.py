@@ -49,6 +49,9 @@ CHUNK = 512  # hidden dimensions per logit program; logits add DIM / CHUNK chunk
 SELECT_WARPS = 4
 # Scheduling only (rows per logit program): every row runs the same loop body, so this never changes a result.
 SMALL_ROWS, LARGE_ROWS, LARGE_FROM = 16, 64, 1024
+# RESIN_M_ROUTER_DOT: the chunk sums from register-blocked FP32 dots. Fixed for every row count: DOT_K, the products a
+# step's dot adds in order before it is added to the chunk's running sum (changing it changes the bits).
+DOT_K = 32
 
 
 @triton.jit(do_not_specialize=["rows", "rows_per_program"])
@@ -90,6 +93,57 @@ def _router_chunk_logits(
         tl.store(chunk_ptr + (pid_c * rows + r) * experts + e, logit, mask=emask)
     if PDL:
         gdc_launch_dependents()
+
+
+@triton.jit(do_not_specialize=["rows"])
+def _router_dot_logits(
+    x_ptr,
+    w_ptr,
+    chunk_ptr,
+    rows,
+    experts,
+    DIM: tl.constexpr,
+    CHUNK: tl.constexpr,
+    BLOCK_R: tl.constexpr,
+    BLOCK_E: tl.constexpr,
+    DOT_K: tl.constexpr,
+    PDL: tl.constexpr,
+):
+    """RESIN_M_ROUTER_DOT: chunk_ptr[c, r, e], the same chunk sums as _router_chunk_logits, for a [BLOCK_R rows x
+    BLOCK_E experts] tile per program: each DOT_K-wide step is an FP32 dot on the CUDA cores (input_precision "ieee":
+    FMA, no tensor cores or TF32), whose products are added in k order into a fresh sum, and the chunk's sum adds
+    the steps in order. A logit's arithmetic is the same whatever BLOCK_R, BLOCK_E, the row count or the row's
+    position (the dot accumulates each output element on its own, in k order), so the router stays batch invariant;
+    the block sizes are scheduling only. The weight tile is reused by BLOCK_R rows instead of one row at a time."""
+    pid_e = tl.program_id(0)
+    pid_c = tl.program_id(1)
+    pid_r = tl.program_id(2)
+    r = (pid_r * BLOCK_R + tl.arange(0, BLOCK_R)).to(tl.int64)
+    e = pid_e * BLOCK_E + tl.arange(0, BLOCK_E)
+    rmask = r < rows
+    emask = e < experts
+    if PDL:
+        gdc_wait()
+    acc = tl.zeros((BLOCK_R, BLOCK_E), dtype=tl.float32)
+    for k0 in tl.static_range(0, CHUNK, DOT_K):
+        k = pid_c * CHUNK + k0 + tl.arange(0, DOT_K)
+        x = tl.load(x_ptr + r[:, None] * DIM + k[None, :], mask=rmask[:, None], other=0.0).to(tl.float32)
+        w = tl.load(w_ptr + e.to(tl.int64)[None, :] * DIM + k[:, None], mask=emask[None, :], other=0.0).to(
+            tl.float32
+        )
+        acc += tl.dot(x, w, input_precision="ieee")
+    if PDL:
+        gdc_launch_dependents()
+    tl.store(
+        chunk_ptr + (pid_c * rows + r[:, None]) * experts + e[None, :],
+        acc,
+        mask=rmask[:, None] & emask[None, :],
+    )
+
+
+def dot_blocks(rows: int) -> tuple[int, int]:
+    """(BLOCK_R, BLOCK_E) of _router_dot_logits for a row count: scheduling only, never a result."""
+    return (16, 32) if rows <= 32 else (32, 64)
 
 
 @triton.jit(do_not_specialize=["rows", "image_token_id"])
@@ -182,6 +236,8 @@ def route(
     selection_out: torch.Tensor | None = None,
     block_rows: int | None = None,
     gemm: bool = False,
+    dot: bool | None = None,
+    tc: bool | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Route ``hidden`` [rows, dim] with ``weight`` [experts, dim] and FP32 ``bias`` [experts].
 
@@ -189,7 +245,10 @@ def route(
     Returns (weights [rows, topk] FP32, indices [rows, topk] int32). ``selection_out`` (FP32 [rows, experts]), if
     given, receives the biased scores the top-k was taken from. ``block_rows`` overrides the rows per logit program
     (tests; it never changes a result). ``gemm`` (stack-1203, prompt rows) takes the logits from one BF16 GEMM
-    accumulated in FP32 on the tensor cores instead: faster for many rows, not batch invariant.
+    accumulated in FP32 on the tensor cores instead: faster for many rows, not batch invariant. ``dot`` (default:
+    RESIN_M_ROUTER_DOT) takes the chunk sums from _router_dot_logits: batch invariant, a different order inside each
+    chunk than the default kernel. ``tc`` (default: RESIN_M_ROUTER_TC) takes the logits from one cuBLAS BF16 GEMM with
+    FP32 output on the tensor cores, as vLLM does: deterministic, not batch invariant.
     """
     dim = hidden.shape[-1]
     x = hidden.reshape(-1, dim).contiguous()
@@ -215,16 +274,46 @@ def route(
     image = input_ids is not None and image_bias is not None
     if image and input_ids.numel() != rows:
         raise ValueError(f"router: {input_ids.numel()} token ids for {rows} rows")
-    chunks = 1 if gemm else dim // CHUNK
+    if dot is None or tc is None:
+        from resin_models_cuda.deepseek_v41.lane_m import flag
+
+        dot = flag("router_dot") if dot is None else dot
+        tc = flag("router_tc") if tc is None else tc
+    tc = tc and not gemm
+    chunks = 1 if gemm or tc else dim // CHUNK
     per_program = block_rows or rows_per_program(rows)
-    chunk_logits = torch.empty(
-        (chunks, rows, experts), dtype=torch.float32, device=device
-    )
     pdl = pdl_enabled()
-    if gemm:
+    if tc:
+        # cuBLAS picks its kernel by shape: the same call gives the same bits (replay equals eager), not across M
+        chunk_logits = torch.mm(x, weight.t(), out_dtype=torch.float32).unsqueeze(0)
+    else:
+        chunk_logits = torch.empty(
+            (chunks, rows, experts), dtype=torch.float32, device=device
+        )
+    if tc:
+        pass  # the logits are chunk_logits[0]
+    elif gemm:
         import deep_gemm
 
         deep_gemm.bf16_gemm_nt(x, weight.contiguous(), chunk_logits[0])
+    elif dot:
+        block_r, block_e = dot_blocks(rows)
+        _launch(
+            _router_dot_logits,
+            (triton.cdiv(experts, block_e), chunks, triton.cdiv(rows, block_r)),
+            x,
+            weight.contiguous(),
+            chunk_logits,
+            rows,
+            experts,
+            DIM=dim,
+            CHUNK=CHUNK,
+            BLOCK_R=block_r,
+            BLOCK_E=block_e,
+            DOT_K=DOT_K,
+            PDL=pdl,
+            num_warps=4,
+        )
     else:
         _launch(
             _router_chunk_logits,

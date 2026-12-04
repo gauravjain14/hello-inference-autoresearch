@@ -224,15 +224,74 @@ def _scatter_local_routes(route_expert_ptr, cursor_ptr, sorted_ids_ptr, numel, C
     tl.store(sorted_ids_ptr + slot, routes, mask=valid)
 
 
-def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_local, *, return_scatter_idx=False):
+@triton.jit
+def _align_small(Ids, Map, Counts, Cursor, Sorted, Blocks, Total, Scatter, numel, num_experts, max_padded, max_blocks,
+                 NUM_LOCAL: tl.constexpr, LOCAL_PAD: tl.constexpr, BLOCK_SIZE: tl.constexpr, ROUTE_PAD: tl.constexpr,
+                 SORT_PAD: tl.constexpr, HAS_SCATTER: tl.constexpr):
+    """RESIN_M_FUSED_ALIGN: the three kernels above and the buffer fills in one program whose threads meet at
+    barriers (humming_moe._align_small, Inkling's, plus the scatter index): one launch instead of six. Same outputs;
+    the order of routes inside an expert's segment follows atomic arrival, as in the three-kernel path."""
+    expert = tl.arange(0, LOCAL_PAD)
+    owned = expert < NUM_LOCAL
+    tl.store(Counts + expert, tl.zeros((LOCAL_PAD,), tl.int32), mask=owned)
+    tl.debug_barrier()
+    routes = tl.arange(0, ROUTE_PAD)
+    in_range = routes < numel
+    ids = tl.load(Ids + routes, mask=in_range, other=-1)
+    local = tl.load(Map + ids, mask=in_range & (ids >= 0) & (ids < num_experts), other=-1)
+    valid = local >= 0
+    tl.atomic_add(Counts + local, 1, mask=valid)
+    if HAS_SCATTER:
+        tl.store(Scatter + routes, tl.where(valid, routes, -1), mask=in_range)
+    index = tl.arange(0, SORT_PAD)
+    tl.store(Sorted + index, numel, mask=index < max_padded)
+    tl.store(Blocks + index, -1, mask=index < max_blocks)
+    tl.debug_barrier()
+    counts = tl.load(Counts + expert, mask=owned, other=0)
+    padded = (counts + BLOCK_SIZE - 1) // BLOCK_SIZE * BLOCK_SIZE
+    starts = tl.cumsum(padded, 0) - padded
+    tl.store(Cursor + expert, starts, mask=owned)
+    tl.store(Total, tl.sum(padded, 0))
+    first, blocks = starts // BLOCK_SIZE, padded // BLOCK_SIZE
+    for j in range(0, tl.max(blocks, 0)):
+        tl.store(Blocks + first + j, expert, mask=owned & (j < blocks))
+    tl.debug_barrier()
+    slot = tl.atomic_add(Cursor + local, 1, mask=valid)
+    tl.store(Sorted + slot, routes, mask=valid)
+
+
+FUSED_ALIGN_ROUTES = 2048  # RESIN_M_FUSED_ALIGN: the most routes the one-program alignment takes
+
+
+def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_local, *, return_scatter_idx=False,
+                         fused=None):
     """vLLM's moe_align_block_size(topk_ids, block_size, num_experts, expert_map, ignore_invalid_experts=True,
     return_scatter_idx) with the same buffer sizes. topk_ids [rows, top_k] int32 global ids; expert_map [num_experts]
-    int32 global -> local id, -1 for other ranks' experts."""
+    int32 global -> local id, -1 for other ranks' experts. ``fused`` (default RESIN_M_FUSED_ALIGN) runs it as one
+    program (_align_small) up to FUSED_ALIGN_ROUTES routes."""
     device = topk_ids.device
     numel = topk_ids.numel()
     max_padded = numel + num_experts * (block_size - 1)
     if numel < num_experts:
         max_padded = min(numel * block_size, max_padded)
+    if fused is None:
+        from resin_models_cuda.deepseek_v41.lane_m import flag
+
+        fused = flag("fused_align")
+    if fused and 0 < numel <= FUSED_ALIGN_ROUTES:
+        max_blocks = triton.cdiv(max_padded, block_size)
+        small = torch.empty(max_padded + max_blocks + 1 + 2 * num_local, dtype=torch.int32, device=device)
+        sorted_ids, expert_ids, num_padded, counts, cursor = small.split(
+            (max_padded, max_blocks, 1, num_local, num_local))
+        scatter_idx = torch.empty(numel, 1, dtype=torch.int32, device=device) if return_scatter_idx else None
+        _align_small[(1,)](topk_ids, expert_map, counts, cursor, sorted_ids, expert_ids, num_padded, scatter_idx,
+                           numel, num_experts, max_padded, max_blocks, NUM_LOCAL=num_local,
+                           LOCAL_PAD=triton.next_power_of_2(num_local), BLOCK_SIZE=block_size,
+                           ROUTE_PAD=triton.next_power_of_2(numel), SORT_PAD=triton.next_power_of_2(max_padded),
+                           HAS_SCATTER=return_scatter_idx, num_warps=8)
+        if return_scatter_idx:
+            return sorted_ids, expert_ids, num_padded, scatter_idx
+        return sorted_ids, expert_ids, num_padded
     sorted_ids = torch.full((max_padded,), numel, dtype=torch.int32, device=device)
     expert_ids = torch.full((triton.cdiv(max_padded, block_size),), -1, dtype=torch.int32, device=device)
     num_padded = torch.empty(1, dtype=torch.int32, device=device)

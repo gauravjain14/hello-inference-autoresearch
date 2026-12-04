@@ -9,6 +9,9 @@ $ARC_OPTEST_REPORT.
 (c) top-k agreement with those paths on the checkpoint's own router weights (realistic random hidden states:
     RMS-normalized Gaussian rows times the layer's FFN norm weight);
 (d) time per call (CUDA graph replay) at decode and prefill row counts.
+
+Every test runs for both logit kernels (the `impl` parameter): "chunk" (_router_chunk_logits, the default) and "dot"
+(_router_dot_logits, RESIN_M_ROUTER_DOT), each held to the same invariance, accuracy and agreement bars.
 """
 
 import json
@@ -83,8 +86,24 @@ ROW_COUNTS = (
 LAYERS_PER_CHUNK = 40  # MoE layers a prefill chunk passes through
 
 
+IMPL = {"name": "chunk"}  # the logit kernel route() asks for (set by the autouse `impl` fixture)
+
+
+@pytest.fixture(autouse=True, params=["chunk", "dot", "tc"])
+def impl(request):
+    IMPL["name"] = request.param
+    yield request.param
+    IMPL["name"] = "chunk"
+
+
+def invariant_only():
+    """The batch-invariance tests apply to the invariant kernels only: tc (cuBLAS) is deterministic, not invariant."""
+    if IMPL["name"] == "tc":
+        pytest.skip("RESIN_M_ROUTER_TC is not batch invariant (by design)")
+
+
 def record(name, **metrics):
-    row = {"test": name, "gpu": torch.cuda.get_device_name(0), **metrics}
+    row = {"test": name, "impl": IMPL["name"], "gpu": torch.cuda.get_device_name(0), **metrics}
     path = os.environ.get("ARC_OPTEST_REPORT")
     if path:
         with open(path, "a") as handle:
@@ -173,7 +192,7 @@ def route(layer, hidden, **kwargs):
         temperature=1.0,
         route_scale=SCALE,
         normalize=True,
-        **kwargs,
+        **({"dot": IMPL["name"] == "dot", "tc": IMPL["name"] == "tc"} | kwargs),
     )
 
 
@@ -257,6 +276,7 @@ def _cold_time(fn, n=50):
 
 @pytest.mark.parametrize("label", ["L20", f"dspark{DSPARK}"])
 def test_probe_rows_bit_invariant_across_row_counts(routers, label):
+    invariant_only()
     layer = routers[label]
     probes = hidden_rows(layer, PROBES, seed=1)
     others = hidden_rows(layer, max(ROW_COUNTS), seed=2)
@@ -312,6 +332,7 @@ def test_padding_positions_and_rows_per_program(routers):
     """Padding to graph and region buckets (zeros, large finite values, NaN/Inf rows; with and without token ids
     and an image bias) and every rows-per-program value change no row; non-finite rows pick distinct experts
     below the expert count."""
+    invariant_only()
     layer = routers["L20"]
     experts = layer.weight.shape[0]
     real = hidden_rows(layer, 100, seed=3)
@@ -506,8 +527,9 @@ def test_accuracy_and_topk_agreement(routers, label, rows):
     record("router_accuracy", layer=label, **entry)
     clear = margin > 1e-6
     assert torch.equal(sets(new[1])[clear], sets(i64)[clear])
-    assert entry["new_w_max"] < 2e-6
-    assert entry["new_score_mean"] <= 1.5 * entry["torch_score_mean"] + 1e-9
+    if IMPL["name"] != "tc":  # tensor-core sums are held to the FP64 sets only (their error is recorded)
+        assert entry["new_w_max"] < 2e-6
+        assert entry["new_score_mean"] <= 1.5 * entry["torch_score_mean"] + 1e-9
 
 
 # ------------------------------------------------------------------------------------------------- (d) timing
@@ -516,13 +538,13 @@ def test_accuracy_and_topk_agreement(routers, label, rows):
 @pytest.mark.parametrize("label", ["L20", f"dspark{DSPARK}"])
 def test_timing(routers, label):
     layer = routers[label]
-    for rows in (1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 48, 64, 96, 128):
+    for rows in (1, 2, 4, 6, 8, 12, 16, 20, 24, 28, 32, 48, 64, 96, 128, 192):
         hidden = hidden_rows(layer, rows, seed=rows)
         entry = {
             "new_us": _time(_graph(lambda: route(layer, hidden))[0]),
             "torch_us": _time(_graph(lambda: torch_route(layer, hidden))[0]),
         }
-        if rows in (4, 16, 28):
+        if rows in (4, 16, 28, 96, 192):
             entry["new_cold_us"] = _cold_time(lambda: route(layer, hidden))
         record("router_timing", layer=label, phase="decode", rows=rows, **entry)
     for rows in (512, 2048, 4096, 8192):

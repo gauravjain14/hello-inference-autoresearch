@@ -25,6 +25,7 @@ CHECKS = (
     "check_row_blocks_and_padding_do_not_change_a_row",
     "check_empty_and_invalid_shapes",
     "check_nan_and_inf_rows_pick_distinct_valid_experts",
+    "check_dot_kernel_matches_fp64_and_its_row_blocks",
 )
 
 
@@ -252,3 +253,26 @@ def check_nan_and_inf_rows_pick_distinct_valid_experts(router):
         for row in (0, 3):
             assert torch.equal(indices[row], clean[1][row])
             assert torch.equal(weights[row], clean[0][row])
+
+
+def check_dot_kernel_matches_fp64_and_its_row_blocks(router):
+    """RESIN_M_ROUTER_DOT's kernel: routing within FP32 tolerance of FP64, and a row's chunk sums the same whether it
+    is routed alone, at another position, or among rows that take the larger block sizes (rows > 32)."""
+    for experts, topk, rows in ((384, 6, 5), (128, 3, 37), (384, 6, 40)):
+        hidden, weight, bias = inputs(rows, experts, seed=50 + rows)
+        selection = torch.empty(rows, experts)
+        weights, indices = router.route(
+            hidden, weight, bias, topk=topk, temperature=1.0, route_scale=1.5, normalize=True,
+            selection_out=selection, dot=True,
+        )
+        w64, i64, biased64, margin = reference(
+            hidden, weight, bias, topk=topk, temperature=1.0, route_scale=1.5, normalize=True
+        )
+        clear = margin > 1e-5
+        assert torch.equal(indices.long()[clear], i64[clear])
+        assert (weights.double() - w64)[clear].abs().max() < 1e-6
+        assert (selection.double() - biased64).abs().max() < 1e-6
+        alone = router.route(
+            hidden[rows - 1 :], weight, bias, topk=topk, temperature=1.0, route_scale=1.5, normalize=True, dot=True
+        )
+        assert torch.equal(alone[0][0], weights[rows - 1]) and torch.equal(alone[1][0], indices[rows - 1])

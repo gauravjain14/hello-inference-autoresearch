@@ -367,6 +367,76 @@ def _mask_candidates_kernel(
     tl.store(logits + row * stride_row + cols * stride_col, -float("inf"), write & ~(valid & keep))
 
 
+# RESIN_M_MASK_TO_LENGTH (engine addition): the same flags and mask, computed only below each row's causal end. The
+# top-k after the mask (hopper.topk_indices) reads columns < end only, and those keep exactly the values the
+# full-width kernels give them, so the selections are bit-identical; the columns past the end, which nothing reads,
+# are left as the logits kernel left them instead of being written -inf. A decode graph's logits width is its causal
+# capacity, so the full-width kernels cost rows x width whatever the context (B-1: 446 us per call at 192 rows).
+MASK_PROGRAMS = 16  # programs per row of the bounded mask (scheduling only)
+
+
+@triton.jit(do_not_specialize=["width", "nblocks"])
+def _candidate_flags_to_length_kernel(
+    candidates, starts, ends, flags, stride_row, stride_col, stride_start, stride_end, width, nblocks,
+    BLOCK_SIZE: tl.constexpr, K: tl.constexpr, HAS_STARTS: tl.constexpr, ROW_REPEAT: tl.constexpr,
+):
+    """_candidate_flags_kernel, zeroing only the flags of the blocks below the row's end (and the edge slot)."""
+    row = tl.program_id(0).to(tl.int64)
+    start = tl.load(starts + row // ROW_REPEAT * stride_start) if HAS_STARTS else 0
+    end = tl.minimum(tl.load(ends + row // ROW_REPEAT * stride_end), width)
+    used = tl.minimum(tl.cdiv(tl.maximum(end - start, 0), BLOCK_SIZE), nblocks)
+    offsets = tl.arange(0, 1024)
+    for tile in range(tl.cdiv(used, 1024)):
+        slots = tile * 1024 + offsets
+        tl.store(flags + row * (nblocks + 1) + slots, 0, slots < used)
+    tl.store(flags + row * (nblocks + 1) + nblocks, 0)
+    cols = tl.arange(0, triton.next_power_of_2(K))
+    live = cols < K
+    block = tl.load(candidates + row * stride_row + cols * stride_col, live, other=-1).to(tl.int64)
+    block = tl.where(start + block * BLOCK_SIZE >= width, nblocks, block)
+    tl.debug_barrier()
+    # a candidate block at or past `used` is never read by the bounded mask (only the edge slot is)
+    tl.store(flags + row * (nblocks + 1) + block, 1, live & (block >= 0) & ((block < used) | (block == nblocks)))
+
+
+@triton.jit(do_not_specialize=["width", "nblocks"])
+def _mask_candidates_to_length_kernel(
+    logits, starts, ends, flags, stride_row, stride_col, stride_start, stride_end, width, nblocks,
+    BLOCK_SIZE: tl.constexpr, HAS_STARTS: tl.constexpr, ROW_REPEAT: tl.constexpr, TILE: tl.constexpr,
+):
+    """_mask_candidates_kernel over the columns [start, min(end, width)) only: each of the row's programs takes every
+    MASK_PROGRAMS-th tile."""
+    row = tl.program_id(0).to(tl.int64)
+    start = tl.load(starts + row // ROW_REPEAT * stride_start) if HAS_STARTS else 0
+    end = tl.minimum(tl.load(ends + row // ROW_REPEAT * stride_end), width)
+    first = start // TILE
+    edge = tl.load(flags + row * (nblocks + 1) + nblocks)
+    for tile in range(first + tl.program_id(1), tl.cdiv(end, TILE), tl.num_programs(1)):
+        cols = tile * TILE + tl.arange(0, TILE)
+        valid = (cols >= start) & (cols < end)
+        block = (cols - start) // BLOCK_SIZE
+        keep = tl.load(flags + row * (nblocks + 1) + block, valid, other=0)
+        keep = (keep != 0) | ((cols == width - 1) & (edge != 0))
+        tl.store(logits + row * stride_row + cols * stride_col, -float("inf"), valid & ~keep)
+
+
+def apply_candidate_mask_to_length(logits, row_ks, row_ke, candidate_blocks, block_size, row_repeat=1):
+    """apply_candidate_mask below each row's end only (RESIN_M_MASK_TO_LENGTH): every column the top-k reads gets the
+    same value; columns at or past the row's end are not written."""
+    rows, width = logits.shape
+    if not rows or not width:
+        return
+    nblocks = triton.cdiv(width, block_size)
+    flags = torch.empty((rows, nblocks + 1), device=logits.device, dtype=torch.uint8)
+    start_stride = row_ks.stride(0) if row_ks is not None else 0
+    _candidate_flags_to_length_kernel[(rows,)](
+        candidate_blocks, row_ks, row_ke, flags, *candidate_blocks.stride(), start_stride, row_ke.stride(0), width,
+        nblocks, block_size, candidate_blocks.shape[1], row_ks is not None, row_repeat)
+    _mask_candidates_to_length_kernel[(rows, min(MASK_PROGRAMS, triton.cdiv(width, 1024)))](
+        logits, row_ks, row_ke, flags, *logits.stride(), start_stride, row_ke.stride(0), width, nblocks, block_size,
+        row_ks is not None, row_repeat, 1024)
+
+
 def store_fp8_index_kv(k_pre, positions, cos_sin, norm_weight, norm_eps, blocks, per_page, slots, ratio):
     """Write index keys: k_pre [tokens, 128] BF16 (wk(latent)), positions [tokens] (raw token positions), slots
     [tokens] engine slots page * (128 // ratio) + entry, -1 = no key."""
@@ -415,12 +485,18 @@ def gather_fp8_index(blocks, per_page, table, rows_per_request, lengths, ratio, 
 
 
 def select_candidate_blocks(logits, row_ks, row_ke, topk_blocks, block_size, out, row_repeat=1):
-    """vLLM's select_candidate_blocks on sm_90 (no DeepSelect: full-width block scores, torch.topk)."""
+    """vLLM's select_candidate_blocks on sm_90 (no DeepSelect: full-width block scores, torch.topk). With
+    RESIN_M_SOURCE_TO_LENGTH, select_candidate_blocks_to_length."""
     rows, width = logits.shape
     if not rows:
         return
     if not width:
         out.fill_(-1)
+        return
+    from resin_models_cuda.deepseek_v41.lane_m import flag
+
+    if flag("source_to_length") and row_ks is None and row_repeat == 1:
+        select_candidate_blocks_to_length(logits, row_ke, topk_blocks, block_size, out)
         return
     nblocks = triton.cdiv(width, block_size)
     scores = logits.new_empty((rows, nblocks))
@@ -433,6 +509,28 @@ def select_candidate_blocks(logits, row_ks, row_ke, topk_blocks, block_size, out
     top = scores.topk(min(topk_blocks, nblocks), dim=-1)
     _store_candidates_kernel[(rows, triton.cdiv(topk_blocks, 256))](
         top.values, top.indices, out, *out.stride(), top.values.shape[1], topk_blocks, 256)
+
+
+def select_candidate_blocks_to_length(logits, row_ke, topk_blocks, block_size, out):
+    """RESIN_M_SOURCE_TO_LENGTH (engine addition): select_candidate_blocks over each row's visible blocks only. The block
+    scores are written for the blocks below the row's end (_block_scores_kernel without FULL_WIDTH: the newest block and
+    NaN blocks pinned to +inf, as before), and DeepSelect (hopper.topk_indices) takes the top min(topk_blocks, blocks)
+    with end = the row's valid block count: ascending block ids, -1 after them. The same set as the full-width path's
+    except where block maxima tie at the k-th place (torch.topk and DeepSelect break such ties differently); the order
+    within a row differs, which no consumer reads (they take the set: _candidate_flags_kernel)."""
+    from resin_models_cuda.deepseek_v41.hopper import topk_indices
+
+    rows, width = logits.shape
+    nblocks = triton.cdiv(width, block_size)
+    scores = logits.new_empty((rows, nblocks))
+    valid_blocks = torch.empty(rows, dtype=torch.int32, device=logits.device)
+    _block_scores_kernel[(rows, 32)](
+        logits, None, row_ke, scores, valid_blocks, *logits.stride(), 0, row_ke.stride(0), scores.stride(0), width,
+        nblocks, block_size, False, 1, TILE=128, FULL_WIDTH=False)
+    k = min(topk_blocks, nblocks)
+    out[:, :k] = topk_indices(scores, k, valid_blocks)
+    if k < out.shape[1]:
+        out[:, k:] = -1
 
 
 def apply_candidate_mask(logits, row_ks, row_ke, candidate_blocks, block_size, row_repeat=1, *,
@@ -463,7 +561,12 @@ def _select_rows(logits, lengths, topk, candidates, candidate_out, block_size):
     from resin_models_cuda.deepseek_v41.hopper import topk_indices
 
     if candidates is not None:
-        apply_candidate_mask(logits, None, lengths, candidates, block_size)
+        from resin_models_cuda.deepseek_v41.lane_m import flag
+
+        if flag("mask_to_length"):
+            apply_candidate_mask_to_length(logits, None, lengths, candidates, block_size)
+        else:
+            apply_candidate_mask(logits, None, lengths, candidates, block_size)
     if candidate_out is not None:
         select_candidate_blocks(logits, None, lengths, candidate_out.shape[1], block_size, candidate_out)
     return topk_indices(logits, topk, lengths)
@@ -479,8 +582,17 @@ def decode_scores(q_fp8, weights, blocks, table, lengths, schedule, width):
 
 
 def decode_select(q_fp8, weights, blocks, table, lengths, schedule, width, topk, *, candidates=None,
-                  candidate_out=None, block_size=8):
-    logits = decode_scores(q_fp8, weights, blocks, table, lengths, schedule, width)
+                  candidate_out=None, block_size=8, next_n=1):
+    """next_n: verify rows a sequence (consecutive rows sharing a block table). With RESIN_M_SHARED_K_LOGITS and
+    next_n > 1 the logits come from shared_k_logits (each sequence's index K read once)."""
+    from resin_models_cuda.deepseek_v41.lane_m import flag
+
+    if next_n > 1 and flag("shared_k_logits"):
+        from resin_models_cuda.deepseek_v41.shared_k_logits import shared_k_scores
+
+        logits = shared_k_scores(q_fp8, weights, blocks, table, lengths, width, next_n)
+    else:
+        logits = decode_scores(q_fp8, weights, blocks, table, lengths, schedule, width)
     return _select_rows(logits, lengths, topk, candidates, candidate_out, block_size)
 
 
@@ -594,7 +706,7 @@ def vllm_paged_index(indexer, hidden, query, latent, positions, capacity, cache,
         else:
             selected = decode_select(q_fp8, weights, blocks, table, lengths, schedule, width, indexer.topk,
                                      candidates=candidates, candidate_out=candidate_out,
-                                     block_size=indexer.block_size)
+                                     block_size=indexer.block_size, next_n=shape[-1] if len(shape) == 2 else 1)
     if source:
         runtime["candidate_blocks"] = candidate_out
     return selected.reshape(*shape, indexer.topk)
