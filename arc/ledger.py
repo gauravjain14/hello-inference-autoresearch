@@ -14,8 +14,10 @@ import time
 from pathlib import Path
 
 import os
-# One canonical home for every worktree, so all lanes share one ledger and one GPU lease log.
-ROOT = Path(os.environ.get("ARC_HOME", str(Path(__file__).resolve().parents[1])))
+_HERE = Path(__file__).resolve().parents[1]
+_CANON_HOME = _HERE.parents[2] if _HERE.parent.name == "snapshots" and _HERE.parents[1].name == "state" else _HERE
+# One canonical home for every worktree and snapshot, so all lanes share one ledger and one GPU lease log.
+ROOT = Path(os.environ.get("ARC_HOME", str(_CANON_HOME)))
 GENESIS = "0" * 64
 
 

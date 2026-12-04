@@ -130,7 +130,7 @@ def paged_layout(shapes: list) -> tuple[int, list[int], int] | None:
     if len(ints) != 1:
         return None
     n = int(shapes[ints[0]][0][0]) * int(shapes[ints[0]][0][1])
-    pools = [i for i, (sh, d) in enumerate(shapes) if len(sh) == 4 and not _int_dtype(d) and sh[0] > n]
+    pools = [i for i, (sh, d) in enumerate(shapes) if len(sh) == 4 and (not _int_dtype(d) or d == "uint8") and sh[0] > n]
     return (ints[0], pools, n) if pools and n > 0 else None
 
 

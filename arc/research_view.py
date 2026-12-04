@@ -31,7 +31,7 @@ MODELS = {
                        "roofline": "runs/inkling-2-mini-h200x1/analysis/roofline.json", "roofline_doc": "docs/roofline_inkling.md",
                        "gpus": 1},
     "deepseek-v4.1-flash": {"model": "deepseek-ai/DeepSeek-V4.1-Flash", "short": "DeepSeek-V4.1-Flash",
-                            "kb": ("dsv41", "deepseek_v41", "deepseek"), "lease_words": ("dsv41", "deepseek"),
+                            "kb": ("dsv41", "deepseek_v41", "deepseek"), "lease_words": ("dsv41", "deepseek", "neon-ds", "neon-tp4", "neon-kernels"),
                             "profile": "profile-dsv41-h200x4-*", "runs": "deepseek-v4-1-flash",
                             "roofline": "runs/dsv41-h200/analysis/roofline.json", "roofline_doc": "docs/roofline.md",
                             "gpus": 4},
@@ -696,7 +696,7 @@ def _ds_ops(m: dict, hw: dict, out: dict) -> dict:
                              "flops": RO.total(got, "flops"), "bytes": RO.total(got, "bytes"), "ops": got,
                              "sites_not_mapped": other, "source": _src(f, label=f"B-1 per-site split, {label}")})
     # Also surface measured DeepSeek prompt chunks from roofline.json so the roofline chart and Prompt reading card show them.
-    rf_file = _root() / "runs" / m["roofline"] / "analysis" / "roofline.json"
+    rf_file = _root() / m["roofline"]
     if rf_file.exists():
         try:
             rf_doc = json.loads(rf_file.read_text())

@@ -34,8 +34,10 @@ from pathlib import Path
 
 from arc import canonical
 
-# One canonical home for every worktree, so all lanes share one ledger and one GPU lease log.
-ROOT = Path(os.environ.get("ARC_HOME", str(Path(__file__).resolve().parents[1])))
+_HERE = Path(__file__).resolve().parents[1]
+_CANON_HOME = _HERE.parents[2] if _HERE.parent.name == "snapshots" and _HERE.parents[1].name == "state" else _HERE
+# One canonical home for every worktree and snapshot, so all lanes share one ledger and one GPU lease log.
+ROOT = Path(os.environ.get("ARC_HOME", str(_CANON_HOME)))
 # shared by every checkout: the canonical home's state (arc/canonical.py), whatever ARC_HOME this checkout runs with
 LOG = canonical.state("gpu_leases.jsonl", ROOT)
 OPERATOR = canonical.state("operator.json", ROOT)

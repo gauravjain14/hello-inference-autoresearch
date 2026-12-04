@@ -69,11 +69,12 @@ def lint(source: str) -> list[str]:
 
 
 def arr(x) -> np.ndarray:
-    """A tensor or array as float64 (integers included)."""
+    """A tensor or array as float32 (or int64 for integers): half the memory of float64 while exact for BF16/FP16/FP32."""
     if hasattr(x, "detach"):
         x = x.detach().to("cpu")
-        x = x.float().numpy() if x.is_floating_point() else x.numpy()
-    return np.asarray(x).astype(np.float64)
+        return x.float().numpy() if x.is_floating_point() else x.numpy().astype(np.float32)
+    a = np.asarray(x)
+    return a.astype(np.float32) if a.dtype != np.float32 else a
 
 
 def _snap(t):
@@ -148,7 +149,12 @@ def planted(fn, plant: str | None, scored: bool):
     def run(*a):
         if plant == "mutates_input":
             y = fn(*a)
-            fill(a[0], a[0] * 0.5 if arr(a[0]).any() else a[0] + 1)
+            t0 = a[0]
+            if hasattr(t0, "detach"):
+                nonzero = bool(t0.any().item()) if t0.numel() else False
+                fill(t0, t0 * 0.5 if nonzero else t0 + 1)
+            else:
+                fill(t0, t0 * 0.5 if np.any(t0) else t0 + 1)
             return y
         if plant == "stale":
             if id(a[0]) not in first:
