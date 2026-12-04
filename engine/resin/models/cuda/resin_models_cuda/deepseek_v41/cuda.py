@@ -474,8 +474,8 @@ class DeepSeekV41CudaRunner(CudaRunner):
             tensor_parallel = TensorParallelContext.from_group(parallel_groups.attn_tp)
         elif tensor_parallel is None:
             tensor_parallel = TensorParallelContext()
-        if tensor_parallel.size != 1:
-            raise ValueError("DeepSeek MLA has one KV head and requires attn_tp=1")
+        if tensor_parallel.size <= 0:
+            raise ValueError("attn_tp must be a positive integer")
         self.parallel_groups = parallel_groups
         self.tensor_parallel = tensor_parallel
         self.tensor_parallel_rank = tensor_parallel.rank
@@ -516,7 +516,19 @@ class DeepSeekV41CudaRunner(CudaRunner):
         self.index_format = vllm_indexer.check_index_format(index_format, self.device)
 
         self.model_path, self.config = self._checkpoint(model)
-        self.config.validate_tensor_parallel(self.tensor_parallel_size)
+        tp_size = self.tensor_parallel_size
+        if (
+            tp_size <= 0
+            or self.config.num_attention_heads % tp_size
+            or self.config.o_groups % tp_size
+            or self.config.vocab_size % tp_size
+            or self.config.moe_intermediate_size % tp_size
+        ):
+            raise ValueError(
+                f"DeepSeek-V4.1 attn_tp={tp_size} must divide n_heads={self.config.num_attention_heads}, "
+                f"o_groups={self.config.o_groups}, vocab={self.config.vocab_size}, "
+                f"moe_inter={self.config.moe_intermediate_size}"
+            )
         if speculative_draft_tokens > self.config.dspark_block_size:
             raise ValueError(
                 "speculative_draft_tokens exceeds this checkpoint's DSpark block size"

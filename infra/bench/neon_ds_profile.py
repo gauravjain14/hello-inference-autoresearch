@@ -42,6 +42,10 @@ def main() -> int:
     ap.add_argument("--decode", default="1:100000,2:100000,4:100000,8:100000,16:100000",
                     help="comma-separated users:context pairs for profile mode")
     ap.add_argument("--prefill-depths", default="0,100000", help="comma-separated depths for prefill chunk profiling")
+    ap.add_argument("--comm-windows", action="store_true", help="record per-GPU comm accounting in profile mode")
+    ap.add_argument("--gsm-n", type=int, default=1319, help="number of GSM8K questions in gsm8k mode (default: full 1319)")
+    ap.add_argument("--oracle", action="store_true", help="also run vLLM logprob oracle fidelity in gsm8k mode")
+    ap.add_argument("--chunk", type=int, default=0, help="override preset prefill chunk size (0 = default 4096)")
     ap.add_argument("--timeout", type=int, default=7200)
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
@@ -72,14 +76,19 @@ def main() -> int:
     from arc.gpu_lease import gpu_lease
     from infra.launcher import detached, resin_app
 
-    preset = {"max_batch": 32, "chunk": 4096, "gmu": 0.85}
+    preset = {"max_batch": 32, "chunk": args.chunk or 4096, "gmu": 0.85}
     overrides = {**spec["engine"], "env": spec["env"]}
+    if args.chunk:
+        overrides["chunk"] = args.chunk
     ctx = int(overrides.get("context", 1_048_576))
 
     conc: list[int] = []
     step_decode = None
     step_prefill_depths = None
     do_profile = False
+    gsm: dict = {}
+    oracle_files: dict = {}
+    ref_accuracy = None
     if args.mode == "profile":
         do_profile = True
         step_decode = [[int(p.split(":")[0]), int(p.split(":")[1])] for p in args.decode.split(",") if p.strip()]
@@ -87,6 +96,25 @@ def main() -> int:
     elif args.mode == "agentx":
         conc = [int(x) for x in args.conc.split(",") if x.strip()]
         overrides["synthetic_al"] = FORCED_AL
+    elif args.mode == "gsm8k":
+        # Quality gate uses REAL draft verification — NEVER forced AL!
+        overrides.pop("synthetic_al", None)
+        ref_dir = ledger.ROOT / "runs" / "fixedbench-deepseek-v4-1-flash-h200x4-1203" / "artifacts" / "reference"
+        raw_gsm = json.loads((ref_dir / "gsm8k.json").read_text())
+        n = min(args.gsm_n, len(raw_gsm["prompt_ids"]))
+        gsm = {
+            "n": n,
+            "max_tokens": int(raw_gsm.get("max_tokens", 16384)),
+            "prompt_ids": raw_gsm["prompt_ids"][:n],
+            "golds": raw_gsm["golds"][:n],
+            "ref_correct": raw_gsm["ref_correct"][:n],
+        }
+        ref_json = json.loads((ref_dir / "reference.json").read_text())
+        ref_accuracy = ref_json.get("accuracy")
+        if args.oracle:
+            oracle_files["oracle.json"] = (ref_dir / "oracle.json").read_bytes()
+            for fp in sorted((ref_dir / "oracle").glob("row*.npz")):
+                oracle_files[f"oracle/{fp.name}"] = fp.read_bytes()
 
     out_dir = ledger.ROOT / "runs" / "neon-dsv41"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -110,8 +138,8 @@ def main() -> int:
 
     fn_args = (
         MODEL_KEY, REPO, REV, ctx,
-        {},  # oracle_files
-        {},  # gsm
+        oracle_files,
+        gsm,
         conc,
         args.duration,
         "official" if args.duration >= 3600 else "fast",
@@ -122,7 +150,7 @@ def main() -> int:
     )
     fn_kwargs = {
         "profile": do_profile,
-        "ref_accuracy": None,
+        "ref_accuracy": ref_accuracy,
         "diagnostic": False,
         "run_id": tag,
         "topology": topology,
@@ -130,6 +158,7 @@ def main() -> int:
         "fresh_per_load": args.fresh,
         "step_decode": step_decode,
         "step_prefill_depths": step_prefill_depths,
+        "comm_windows": bool(args.comm_windows and args.mode == "profile"),
         "route_counts": args.mode == "profile",
     }
 
@@ -161,6 +190,8 @@ def main() -> int:
         "error": rec.get("error") or res.get("error"),
         "minutes": res.get("minutes"),
         "ready_s": res.get("ready_s"),
+        "accuracy": res.get("accuracy"),
+        "fidelity": res.get("fidelity"),
         "points": res.get("points"),
         "step": {
             "decode": [
