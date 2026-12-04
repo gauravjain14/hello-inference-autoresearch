@@ -45,7 +45,9 @@ def test_k1_16head_tp4_accuracy_and_speed():
     device = torch.device("cuda:0")
     pages, tok_per_page = 64, 128
     g = torch.Generator(device=device).manual_seed(42)
-    win_cache = torch.randint(0, 256, (pages, tok_per_page, 1, 528), dtype=torch.uint8, device=device, generator=g)
+    win_cache = torch.empty((pages, tok_per_page, 1, 528), dtype=torch.uint8, device=device)
+    win_fp8 = (torch.randn((pages, tok_per_page, 1, 512), device=device, generator=g) * 0.5).clamp(-4.0, 4.0)
+    win_cache[..., :512] = win_fp8.to(torch.float8_e4m3fn).view(torch.uint8)
     # Valid UE8M0 scales around 124..128 so values stay well-scaled
     win_cache[..., 512:] = torch.randint(123, 128, (pages, tok_per_page, 1, 16), dtype=torch.uint8, device=device, generator=g)
     ext_cache = torch.randint(0, 256, (pages, tok_per_page // 2, 1, 288), dtype=torch.uint8, device=device, generator=g)
@@ -74,8 +76,11 @@ def test_k1_16head_tp4_accuracy_and_speed():
             diff = (out16.float() - out64[:, :16].float()).abs()
             max_diff = float(diff.max())
             mean_diff = float(diff.mean())
+            rms_rel = float(diff.pow(2).mean().sqrt() / out64[:, :16].float().pow(2).mean().sqrt().clamp_min(1e-6))
             assert torch.isfinite(out16).all()
-            assert max_diff < 0.05, f"max_diff={max_diff} at rows={rows}"
+            assert rms_rel < 0.01 and max_diff < 0.05, (
+                f"rows={rows} rms_rel={rms_rel:.5f} max_diff={max_diff:.5f} mean_diff={mean_diff:.6f}"
+            )
 
             # Bit-exact CUDA graph replay check
             graph = torch.cuda.CUDAGraph()
@@ -98,10 +103,19 @@ def test_k1_16head_tp4_accuracy_and_speed():
 
             us64 = _bench_us(lambda: k1.kernel_fn(q64, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink64, scale))
             us16 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
+            k1.TILE_OVERRIDE = 64
+            try:
+                out16_bk64 = k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale)
+                bk64_diff = float((out16_bk64.float() - out64[:, :16].float()).abs().max())
+                us16_bk64 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
+            finally:
+                k1.TILE_OVERRIDE = None
             results.append({
-                "rows": rows, "h64_us": us64, "h16_us": us16,
-                "speedup": round(us64 / max(us16, 1e-3), 2),
-                "max_diff": round(max_diff, 5), "mean_diff": round(mean_diff, 6), "graph_eq": graph_eq,
+                "rows": rows, "h64_us": us64, "h16_bk32_us": us16, "h16_bk64_us": us16_bk64,
+                "speedup_bk32": round(us64 / max(us16, 1e-3), 2),
+                "speedup_bk64": round(us64 / max(us16_bk64, 1e-3), 2),
+                "max_diff": round(max_diff, 5), "rms_rel": round(rms_rel, 6),
+                "bk64_max_diff": round(bk64_diff, 5), "graph_eq": graph_eq,
             })
     finally:
         k1.PLAN_MODE = old_mode
@@ -269,29 +283,34 @@ def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> No
 
     cache = _build_cache(args, device, batch=1, ctx=256)
     prompt = torch.arange(10, 10 + 32, dtype=torch.int64, device=device)[None]
-    prefill_logits, prefill_main = model.forward_prefill(prompt, 0, cache=cache)
-    model.commit_dspark_main_block(prefill_main, torch.zeros(1, dtype=torch.int64, device=device), cache=cache, prefill=True)
+    with torch.inference_mode():
+        prefill_logits, prefill_main = model.forward_prefill(prompt, 0, cache=cache)
+        model.commit_dspark_main_block(prefill_main, torch.zeros(1, dtype=torch.int64, device=device), cache=cache, prefill=True)
 
-    verify_ids = torch.tensor([[50, 51, 52, 53, 54, 55]], dtype=torch.int64, device=device)
-    verify_pos = torch.tensor([32], dtype=torch.int64, device=device)
-    verify_logits, verify_main = model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
+        verify_ids = torch.tensor([[50, 51, 52, 53, 54, 55]], dtype=torch.int64, device=device)
+        verify_pos = torch.tensor([32], dtype=torch.int64, device=device)
+        verify_logits, verify_main = model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
 
-    # CUDA graph replay check on forward_verify
-    graph = torch.cuda.CUDAGraph()
-    side = torch.cuda.Stream()
-    side.wait_stream(torch.cuda.current_stream())
-    with torch.cuda.stream(side):
-        model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
-    torch.cuda.current_stream().wait_stream(side)
-    dist.barrier()
-    with torch.cuda.graph(graph):
-        cap_logits, _ = model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
-    cap_logits.fill_(float("nan"))
-    graph.replay()
-    torch.cuda.synchronize()
-    graph_eq = bool(torch.equal(cap_logits, verify_logits))
+        # CUDA graph replay check on forward_verify
+        graph = torch.cuda.CUDAGraph()
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):
+            model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
+        torch.cuda.current_stream().wait_stream(side)
+        dist.barrier()
+        with torch.cuda.graph(graph):
+            cap_logits, _ = model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
+        graph_eq = True
+        for _ in range(3):
+            cap_logits.fill_(float("nan"))
+            graph.replay()
+            torch.cuda.synchronize()
+            if not torch.equal(cap_logits, verify_logits):
+                graph_eq = False
+                break
 
-    drafts = model.draft(torch.tensor([50], dtype=torch.int64, device=device), torch.tensor([33], dtype=torch.int64, device=device), cache=cache)
+        drafts = model.draft(torch.tensor([50], dtype=torch.int64, device=device), torch.tensor([33], dtype=torch.int64, device=device), cache=cache)
 
     if rank == 0:
         torch.save({
