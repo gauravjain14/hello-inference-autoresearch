@@ -352,8 +352,16 @@ def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> No
             "drafts": drafts.cpu(),
             "graph_eq": graph_eq,
         }, Path(out_dir, "tp4_out.pt"))
+    # Tear down FlashInfer MNNVL workspace and owned groups BEFORE process exit (avoids __del__ barrier hang).
+    from resin_models_cuda.deepseek_v41 import nvlink_allreduce
+    del model, graph, cap_logits
+    nvlink_allreduce._CACHE.clear()
+    torch.cuda.synchronize()
     dist.barrier()
+    groups.close()
     dist.destroy_process_group()
+    _log("worker_exit")
+    os._exit(0)
 
 
 @pytest.mark.skipif(not dist.is_nccl_available() or torch.cuda.device_count() < 4, reason="needs 4 CUDA devices")

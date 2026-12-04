@@ -450,8 +450,8 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
         part_acc = part_ml = qr
     out32 = out.view(torch.int32)
     extra = {"maxnreg": MAXNREG} if MAXNREG else {}
-    num_warps = int(os.environ.get("RESIN_M_K1_WARPS", str(NUM_WARPS if heads >= 64 else 4)))
-    num_stages = int(os.environ.get("RESIN_M_K1_STAGES", "1" if heads >= 64 else "2"))
+    num_warps = int(os.environ.get("RESIN_M_K1_WARPS", str(NUM_WARPS)))
+    num_stages = int(os.environ.get("RESIN_M_K1_STAGES", "1"))
     unchain = UNCHAIN if heads >= 64 else False
     _k1_main[(rows, n_split)](
         q, q.stride(0), q.stride(1), positions, cos_sin, cos_sin.stride(0), qr,
