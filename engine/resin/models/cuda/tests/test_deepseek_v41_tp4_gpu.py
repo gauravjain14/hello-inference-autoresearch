@@ -219,6 +219,12 @@ def _build_cache(args, device: torch.device, batch: int = 1, ctx: int = 256):
 
 
 def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> None:
+    import faulthandler, sys
+    faulthandler.dump_traceback_later(120, repeat=False)
+    def _log(msg: str) -> None:
+        if rank == 0:
+            sys.stderr.write(f"[tp4 rank0] {msg}\n")
+            sys.stderr.flush()
     os.environ.update(
         ARC_HOPPER_MOE="vllm",
         ARC_HOPPER_MOE_DETERMINISTIC="1",
@@ -271,16 +277,22 @@ def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> No
     # Verify fused single all-reduce is active on every MoE layer
     assert all(layer.ffn.fuse_shared_reduce for layer in (*model.layers, *model.mtp))
     assert all(layer.attn.n_local_heads == 16 for layer in (*model.layers, *model.mtp))
+    _log(f"prepared: embed_ar={getattr(model.embed.allreduce, 'backend', 'nccl')} ffn_ar={getattr(model.layers[0].ffn.routed.replicated_reducer, 'backend', 'nccl')}")
 
     cache = _build_cache(args, device, batch=1, ctx=256)
     prompt = torch.arange(10, 10 + 32, dtype=torch.int64, device=device)[None]
     with torch.inference_mode():
+        _log("prefill start")
         prefill_logits, prefill_main = model.forward_prefill(prompt, 0, cache=cache)
         model.commit_dspark_main_block(prefill_main, torch.zeros(1, dtype=torch.int64, device=device), cache=cache, prefill=True)
+        torch.cuda.synchronize()
+        _log("prefill done -> verify eager")
 
         verify_ids = torch.tensor([[50, 51, 52, 53, 54, 55]], dtype=torch.int64, device=device)
         verify_pos = torch.tensor([32], dtype=torch.int64, device=device)
         verify_logits, verify_main = model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
+        torch.cuda.synchronize()
+        _log("verify eager done -> warmup side stream")
 
         # CUDA graph replay check on forward_verify
         graph = torch.cuda.CUDAGraph()
@@ -289,19 +301,30 @@ def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> No
         with torch.cuda.stream(side):
             model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
         torch.cuda.current_stream().wait_stream(side)
+        torch.cuda.synchronize()
         dist.barrier()
+        _log("capturing graph")
         with torch.cuda.graph(graph):
             cap_logits, _ = model.forward_verify(verify_ids, verify_pos, 64, cache=cache)
+        torch.cuda.synchronize()
+        dist.barrier()
+        _log("graph captured -> replaying 3x")
         graph_eq = True
-        for _ in range(3):
+        for i in range(3):
             cap_logits.fill_(float("nan"))
+            torch.cuda.synchronize()
+            dist.barrier()
             graph.replay()
             torch.cuda.synchronize()
+            _log(f"replay {i} done, eq={bool(torch.equal(cap_logits, verify_logits))}")
             if not torch.equal(cap_logits, verify_logits):
                 graph_eq = False
                 break
 
+        _log("draft start")
         drafts = model.draft(torch.tensor([50], dtype=torch.int64, device=device), torch.tensor([33], dtype=torch.int64, device=device), cache=cache)
+        torch.cuda.synchronize()
+        _log("draft done")
 
     if rank == 0:
         torch.save({
