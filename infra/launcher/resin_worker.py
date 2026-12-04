@@ -890,6 +890,9 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             from io_taps.resin_tap import ResinTap
             tap = ResinTap(metrics_url=f"http://127.0.0.1:{cfg['port']}/metrics")
             tap.attach(runner, moe=bool(cfg.get("moe", True)))  # before graph capture, before the Engine binds
+        if cfg.get("route_counts") and lead:  # stage v2: routed-expert counts per regime, before graph capture
+            import route_counts
+            route_counts.attach(runner)
         status(st, state="capturing", load_s=round(load_s, 1))
         t1 = time.time()
         watch.stage("capturing graphs")
@@ -1139,6 +1142,16 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             os.makedirs(cfg["comm_windows"]["folder"], exist_ok=True)
             profile_recorder.start(cfg["comm_windows"]["folder"], rank, None, runner, 0)
             COMM = {"folder": cfg["comm_windows"]["folder"], "world": topo["world_size"], "k": 0, "windows": []}
+        routes = {} if cfg.get("route_counts") and lead else None
+        if routes is not None:
+            import route_counts
+            route_counts.snapshot("before the regimes")  # capture, warm-up and the accuracy pass: not counted
+
+        def count(name: str) -> None:
+            if routes is not None:
+                snap = route_counts.snapshot(name)
+                if snap is not None and not name.startswith("("):
+                    routes[name] = snap
         prompt = (g.get("prompt_ids") or [tok.encode("Write a long story about a lighthouse keeper.").ids])[0]
         want = int(cfg.get("step_prompt_tokens") or 0)  # stage v2: the v1 scenario's prompt length (D1: 512 tokens)
         step_prompt = (prompt * (want // max(1, len(prompt)) + 1))[:want] if want else prompt
@@ -1152,8 +1165,10 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             try:
                 hist = histories(tpool, u, c)
                 read_histories(engine, SamplingParams, hist, lead=lead)
+                count("(history reads)")
                 regimes.append(decode_regime(engine, SamplingParams, hist[0], u, profile=cfg.get("profile", True),
                                              lead=lead, prompts=hist, context_tokens=c))
+                count(f"decode b{u}" + (f" @{c // 1000}k" if c >= 1000 else ""))
                 print(f"[worker] decode b{u} @{c // 1000}k: {json.dumps({kk: regimes[-1].get(kk) for kk in ('wall_ms', 'gpu_busy_ms', 'host_gap_ms', 'tokens_per_step', 'distinct_kernels')})}", flush=True)
             except Exception as ex:  # noqa: BLE001
                 regimes.append({"batch": u, "context_tokens": c, "error": f"{type(ex).__name__}: {ex}"[:400]})
@@ -1180,8 +1195,10 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
         for d in depths:
             try:
                 read_history(engine, SamplingParams, pool, d, lead=lead)
+                count("(history reads)")
                 deep.append(prefill_at_depth(engine, SamplingParams, pool, d, int(e["chunk"]),
                                              profile=cfg.get("profile", True), lead=lead))
+                count(deep[-1].get("name") or f"prefill @{d // 1000}k")
                 print(f"[worker] {deep[-1]['name']}: {deep[-1].get('wall_ms')} ms, computed "
                       f"{deep[-1].get('computed_tokens')} tokens{'; ' + deep[-1]['error'] if deep[-1].get('error') else ''}",
                       flush=True)
@@ -1194,6 +1211,9 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             comm = {"error": f"{type(ex).__name__}: {ex}"[:400]}
         result["step"] = {
             **({"comm": comm} if comm else {}),
+            **({"route_counts": {"by_regime": routes, "attached": route_counts.INFO,
+                                 "rows": "rank 0: every decode row; its own share of each prompt chunk"}}
+               if routes is not None else {}),
             "regimes": regimes, "prefill": pre, "prefills": [x for x in deep if x.get("wall_ms") and not x.get("error")],
             "prefill_errors": [x for x in deep if x.get("error")],
             "c1_itl_p50_ms": b1["wall_ms"] if b1 else None,

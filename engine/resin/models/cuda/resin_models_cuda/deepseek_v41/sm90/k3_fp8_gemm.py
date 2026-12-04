@@ -29,6 +29,7 @@ BF16 kernel (FP32 accumulation).
 """
 
 import functools
+from pathlib import Path
 from typing import NamedTuple
 
 import torch
@@ -357,6 +358,27 @@ def _fake_quant_kernel(x_ptr, xs_ptr, y_ptr, M, K, stride_xm, stride_xg, stride_
 
 
 @triton.jit
+def _act_quant_kernel(x_ptr, q_ptr, e_ptr, M, K, stride_xm, stride_xg, BLOCK_R: tl.constexpr):
+    """The checkpoint's act_quant once per call: q [M, G, K] e4m3 and e [M, G, K/32] UE8M0 exponent bytes, the same
+    codes and scales _quant_rows makes inside every CTA of the swap-AB kernel (so the GEMM gives the same bits)."""
+    rows = tl.program_id(0) * BLOCK_R + tl.arange(0, BLOCK_R)
+    k = tl.program_id(1) * 32
+    g = tl.program_id(2)
+    G = tl.num_programs(2)
+    mask = rows < M
+    kb = tl.arange(0, 32)
+    xt = tl.load(x_ptr + rows.to(tl.int64)[:, None] * stride_xm + g * stride_xg + (k + kb)[None, :],
+                 mask=mask[:, None], other=0.0).to(tl.float32)
+    amax = tl.maximum(tl.max(tl.abs(xt), axis=1), 1e-4)
+    bits = (amax * (1.0 / 448.0)).to(tl.int32, bitcast=True)
+    e = ((bits >> 23) & 0xFF) + ((bits & 0x7FFFFF) != 0).to(tl.int32)
+    q = tl.clamp(xt * _pow2_from_biased(254 - e)[:, None], -448.0, 448.0).to(tl.float8e4nv)
+    base = (rows.to(tl.int64) * G + g)
+    tl.store(q_ptr + base[:, None] * K + (k + kb)[None, :], q, mask=mask[:, None])
+    tl.store(e_ptr + base * (K // 32) + k // 32, e.to(tl.uint8), mask=mask)
+
+
+@triton.jit
 def _dequant_weight_kernel(w_ptr, ws_ptr, y_ptr, N, K, BLOCK_K: tl.constexpr):
     """y [G, N, K] BF16 = e4m3 weights x their UE8M0 32 x 32 block scales (exact in BF16); one program per (group,
     32-row block) and BLOCK_K columns (BLOCK_K divides K)."""
@@ -390,6 +412,11 @@ def _launch_options() -> dict:
     return {"launch_pdl": True} if pdl_enabled() else {}
 
 
+def _pow2_from_biased_t(e: torch.Tensor) -> torch.Tensor:
+    """2^(e - 127) for UE8M0 bytes, in FP32 (torch)."""
+    return torch.exp2(e.to(torch.float32) - 127.0)
+
+
 class Block32Config(NamedTuple):
     block_n: int    # weight rows per CTA
     block_m: int    # activation rows per CTA (>= 16; the CUDA-core form takes 1-8)
@@ -402,11 +429,40 @@ class Block32Config(NamedTuple):
     streamk: int = 0  # > 0: stream-K over (tile, K iteration) with streamk programs per SM (one M tile), splits unused
     bf16: bool = False  # swap-AB / stream-K with BF16 MMA on dequantized operands, 32 * ksub K per dot
     fma: bool = False  # swap-AB / stream-K on the CUDA cores (block_m <= 8 rows), 32 * ksub K per step
+    quant_once: bool = False  # many rows, FP8: the activations are cast once (_act_quant_kernel), then the FP8 MMA
 
 
 # Above this many rows the swap-AB kernels (every CTA casts its own copy of the activation tile, the weight tile is
 # re-read per 64-row M tile) lose to GEMMs that cast once.
 SWAP_AB_MAX_ROWS = 64
+# RESIN_M_FP8_MANY_ROWS: up to this many rows (RESIN_M_FP8_MANY_ROWS_MAX) a call above SWAP_AB_MAX_ROWS casts the
+# activations once and keeps the FP8 MMA on 128-row tiles (many_rows_plan) instead of the BF16-copy path.
+MANY_ROWS_MAX = 256
+MANY_ROWS_BLOCK_M = 128
+
+
+def many_rows_max() -> int:
+    """The row limit of the cast-once FP8 path, 0 when its switch is off."""
+    import os
+
+    from resin_models_cuda.deepseek_v41.lane_m import flag
+
+    if not flag("fp8_many_rows"):
+        return 0
+    return int(os.environ.get("RESIN_M_FP8_MANY_ROWS_MAX", MANY_ROWS_MAX))
+
+
+def many_rows_plan(m: int, n: int, k: int, groups: int, num_sms: int) -> Block32Config:
+    """Above SWAP_AB_MAX_ROWS: FP8 MMA with per-32 promotion on MANY_ROWS_BLOCK_M-row tiles over activations cast once,
+    so each weight tile is read once per M tile as e4m3 (no BF16 copy of the weights or of the activations); K splits
+    as plan() picks them for the (M tile, weight tile) pairs, within the projection's arrival counters."""
+    block_n = 64 if n * groups <= 2048 else 128
+    m_tiles = triton.cdiv(m, MANY_ROWS_BLOCK_M)
+    tiles = triton.cdiv(n, block_n) * groups * m_tiles
+    splits = _k_splits(tiles, k, 1, num_sms)
+    if m_tiles * triton.cdiv(n, block_n) * groups > groups * triton.cdiv(n, 64):
+        splits = 1  # the cross-CTA reduction needs one arrival counter per (M tile, weight tile)
+    return Block32Config(block_n, MANY_ROWS_BLOCK_M, splits, 1, 8, 3, quant_once=True)
 
 
 def plan(m: int, n: int, k: int, groups: int, num_sms: int) -> Block32Config:
@@ -420,6 +476,8 @@ def plan(m: int, n: int, k: int, groups: int, num_sms: int) -> Block32Config:
         the last wave is less than 60 % full; otherwise K splits while the CTAs stay within three per SM and each
         split keeps >= 256 K."""
     if m > SWAP_AB_MAX_ROWS:
+        if m <= many_rows_max():
+            return many_rows_plan(m, n, k, groups, num_sms)
         return Block32Config(128, 128, 1, 1, 8, 3, dequant=True)
     block_m = max(16, triton.next_power_of_2(m))
     few_rows = block_m == 16
@@ -469,6 +527,134 @@ def invariant_plan(n: int, k: int, groups: int, num_sms: int, order: str = "spli
     return Block32Config(block_n, INVARIANT_BLOCK_M, splits, 1, 4, 4)
 
 
+# RESIN_M_FP8_HUMMING: one-group projections at least this large (N x K) run Humming's W8A16 GEMM (runs/k3-many-rows-
+# 1204b: faster from 16 rows up at 4608 x 5120, 5120 x 8192, 32768 x 1280, 25600 x 6144, 5120 x 15360; the smaller ones
+# and the grouped O-A stay on the block-32 kernels)
+HUMMING_MIN_NK = 20_000_000
+# RESIN_M_FP8_HUMMING_MAX_ROWS: projections with K below HUMMING_CAP_K (32768 x 1280 and 36864 x 1280: Humming 700 and
+# 741 us against 474 and 519 at 4,096 rows) keep their checkpoint layout too and run Humming only up to that many rows,
+# the block-32 kernels above (prompt chunks); about 1.8-2 GB more per GPU on DeepSeek-V4.1-Flash
+HUMMING_CAP_K = 2048
+HUMMING_NO_CAP = "0"
+
+
+def humming_max_rows() -> int:
+    import os
+
+    return int(os.environ.get("RESIN_M_FP8_HUMMING_MAX_ROWS", HUMMING_NO_CAP) or 0)
+
+
+# RESIN_M_FP8_HUMMING_ORDERED=1: Humming's stream-K (RESIN_M_FP8_HUMMING_INVARIANT=0) with each tile's slices added in
+# slice order, so the output is the same bits on every run and in a CUDA graph replay (the engine's capture check
+# refused the unordered form, 2026-12-04 11:24). Humming already orders the slices of a tile through its stream-K lock
+# when the output is stored without TMA and a tile has at most 3 slices; with TMA stores or more slices it lets every
+# slice after the first add in arrival order (epilogue/pipeline.cuh acquire_gmem_barrier / release_gmem_barrier). The
+# ordered form runs Humming's headers with both of those branches taken the ordered way: slice k waits until slices
+# 0..k-1 have written. Slice 0 is the one whose CTA reaches the tile first (Humming numbers a tile's slices from its
+# end of K), so the waits follow the order the slices finish in.
+HUMMING_ORDERED_FROM = "if (Ctx::kUseTmaC || (GmemWriter::kHasNativeAtomicAdd && slice_count > 3)) {"
+HUMMING_ORDERED_TO = "if (false) {  // resin RESIN_M_FP8_HUMMING_ORDERED: slices add in slice order"
+
+
+def humming_ordered() -> bool:
+    import os
+
+    return os.environ.get("RESIN_M_FP8_HUMMING_ORDERED", "0") == "1"
+
+
+def humming_ordered_include() -> str:
+    """Humming's include tree with the ordered stream-K epilogue (once per process, shared by the ranks of a host:
+    built under a temporary name and renamed into place). Raises if this Humming's epilogue is not the one patched."""
+    import hashlib
+    import shutil
+    import tempfile
+
+    from humming.jit.compiler import Compiler
+
+    src = Path(_HUMMING_INCLUDE.get("orig") or Compiler.humming_include_dir())
+    _HUMMING_INCLUDE["orig"] = str(src)
+    pipe = (src / "humming" / "epilogue" / "pipeline.cuh").read_text()
+    if pipe.count(HUMMING_ORDERED_FROM) != 2:
+        raise RuntimeError("RESIN_M_FP8_HUMMING_ORDERED: this Humming's stream-K epilogue is not the one the ordered "
+                           f"form patches (expected 2 copies of {HUMMING_ORDERED_FROM!r} in {src}/humming/epilogue)")
+    tag = hashlib.sha256(pipe.encode()).hexdigest()[:12]
+    dst = Path(tempfile.gettempdir()) / f"resin-humming-ordered-{tag}"
+    if not (dst / "humming" / "epilogue" / "pipeline.cuh").exists():
+        tmp = Path(tempfile.mkdtemp(prefix=dst.name + "-", dir=dst.parent))
+        shutil.copytree(src, tmp / "inc")
+        p = tmp / "inc" / "humming" / "epilogue" / "pipeline.cuh"
+        p.write_text(pipe.replace(HUMMING_ORDERED_FROM, HUMMING_ORDERED_TO))
+        try:
+            (tmp / "inc").rename(dst)
+        except OSError:  # another rank renamed its copy first: the same bytes
+            pass
+    return str(dst)
+
+
+_HUMMING_INCLUDE: dict = {}
+
+
+class _HummingDense:
+    """vLLM v0.33's dense FP8 linear for DeepSeek-V4.1 on Hopper (model_executor/kernels/linear/mxfp8/humming.py with
+    layers/quantization/utils/humming/linear.py; on SM90 its MXFP8 inputs fall back to BF16): the e4m3 weight [N, K]
+    with one UE8M0 scale per row and 32 K (the checkpoint's 32 x 32 block scales repeated over their rows, no loss),
+    Humming's dense GEMM on BF16 inputs. The prepared weight replaces the checkpoint bytes in their buffer when the
+    sizes match (no second copy); the block-32 kernels can no longer run that projection then."""
+
+    def __init__(self, weight: torch.Tensor, scale: torch.Tensor, keep_source: bool = False):
+        import json
+
+        from humming.forward import humming_forward  # noqa: F401 - fail at load, not at the first call
+        from humming.schema import BaseWeightSchema, HummingInputSchema
+        from humming.transform import prepare_and_transform_humming_tensors
+
+        from resin_models_cuda.humming_moe import reuse_storage
+
+        n, k = weight.shape
+        rows_scale = scale.view(torch.uint8).repeat_interleave(32, 0)[:n].contiguous().view(torch.float8_e8m0fnu)
+        tensors = {"weight": weight.contiguous().view(torch.uint8).view(torch.int32).clone(), "weight_scale": rows_scale}
+        qc = {"quant_method": "humming", "dtype": "float8e4m3", "scale_dtype": "float8e8m0", "group_size": 32,
+              "weight_scale_type": "group"}
+        with torch.no_grad():
+            ws, tensors = BaseWeightSchema.from_config(qc).convert_humming(
+                tensors=tensors, shape_n_stacks=[n], shape_k_stacks=[k], param_dtype=torch.bfloat16)
+            self.config, prep = prepare_and_transform_humming_tensors(
+                tensors=tensors, shape_n=n, shape_k=k, weight_schema=ws, input_schema=HummingInputSchema(),
+                pad_n_to_multiple=256, pad_k_to_multiple=128, has_bias=False, torch_dtype=torch.bfloat16,
+                device=weight.device)
+        self.weight = prep["weight"] if keep_source else reuse_storage(weight, prep["weight"])
+        self.weight_scale, self.weight_scale_2 = prep.get("weight_scale"), prep.get("weight_scale_2")
+        # batch-invariant tiles by default (no stream-K: one FP32 sum per output in a fixed order, the same output for a
+        # row whatever shares the call, as the engine's experts run under ARC_HOPPER_MOE_DETERMINISTIC);
+        # RESIN_M_FP8_HUMMING_INVARIANT=0 is vLLM's default (stream-K partials added in BF16, atomically past 3 slices)
+        import os
+
+        self.invariant = os.environ.get("RESIN_M_FP8_HUMMING_INVARIANT", "1") != "0"
+        self.compute = json.dumps({"use_batch_invariant": self.invariant, "use_f16_accum": False, "gemm_type": "dense"})
+        self.include = humming_ordered_include() if humming_ordered() and not self.invariant else None
+        sms = torch.cuda.get_device_properties(weight.device).multi_processor_count
+        self.locks = torch.zeros(sms * 8, dtype=torch.int32, device=weight.device)
+        self.n, self.k = n, k
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        from humming.forward import humming_forward
+
+        if self.include is None:
+            return humming_forward(self.config, inputs=x, weight=self.weight, weight_scale=self.weight_scale,
+                                   weight_scale_2=self.weight_scale_2, locks=self.locks, compute_config=self.compute)
+        # the ordered epilogue: a kernel this call compiles (its first call at a row count) reads the patched headers;
+        # Humming's kernel cache keys on the headers' paths, so these never share a cubin with the unpatched form
+        from humming.jit.compiler import Compiler
+
+        own = Compiler.__dict__["humming_include_dir"]
+        Compiler.humming_include_dir = staticmethod(lambda: self.include)
+        try:
+            return humming_forward(self.config, inputs=x, weight=self.weight, weight_scale=self.weight_scale,
+                                   weight_scale_2=self.weight_scale_2, locks=self.locks, compute_config=self.compute)
+        finally:
+            Compiler.humming_include_dir = own
+
+
 class Fp8Block32Gemm:
     """One block-32 FP8 projection: e4m3 weights [G, N, K] (or [N, K]) with UE8M0 block scales [G, ceil(N/32), K/32]
     (float8_e8m0fnu or uint8 bytes), kept in the checkpoint layout. Owns the split-K arrival counters.
@@ -492,6 +678,14 @@ class Fp8Block32Gemm:
         self.num_sms = num_sms or torch.cuda.get_device_properties(weight.device).multi_processor_count
         self.invariant = invariant
         self.invariant_config = invariant_plan(n, k, groups, self.num_sms, invariant) if invariant else None
+        self.humming = None
+        self.humming_max_rows = None
+        from resin_models_cuda.deepseek_v41.lane_m import flag
+
+        if flag("fp8_humming") and groups == 1 and not invariant and n * k >= HUMMING_MIN_NK:
+            cap = humming_max_rows()
+            self.humming_max_rows = cap if cap and k < HUMMING_CAP_K else None
+            self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=self.humming_max_rows is not None)
         slots = groups * triton.cdiv(n, 64)
         if invariant:  # cross-CTA split-K over several M tiles (CROSS_CTA_SPLIT_MAX_TILES_PER_SM)
             slots = max(slots, CROSS_CTA_SPLIT_MAX_TILES_PER_SM * self.num_sms)
@@ -513,6 +707,13 @@ class Fp8Block32Gemm:
         out = torch.empty(m, groups, n, dtype=torch.bfloat16, device=x.device)
         if m == 0:
             return out.view(out_shape)
+        if self.humming is not None and config is None and (self.humming_max_rows is None
+                                                             or m <= self.humming_max_rows):  # BF16 inputs, exact
+            if x_scale is not None:
+                xs_ = x_scale.reshape(m, 1, k // 32)
+                sx = (_pow2_from_biased_t(xs_.view(torch.uint8)) if xs_.dtype in _UE8M0_DTYPES else xs_.float())
+                rows = (rows.float().view(m, 1, k // 32, 32) * sx[..., None]).view(m, 1, k).to(torch.bfloat16)
+            return self.humming(rows.view(m, k)).view(out_shape)
         prequant = x_scale is not None
         if prequant:
             if rows.dtype != torch.float8_e4m3fn:
@@ -538,7 +739,13 @@ class Fp8Block32Gemm:
                 return self._dequant_path(rows, xs, xs_ue8m0, prequant, out, cfg).view(out_shape)
             if cfg.streamk and m_tiles == 1:
                 return self._streamk_path(rows, xs, xs_ue8m0, prequant, out, cfg).view(out_shape)
-            splits, serial = (cfg.splits if m_tiles == 1 else 1), False
+            if cfg.quant_once and not prequant:  # one cast for every CTA (the same codes and scales as in-kernel)
+                q = torch.empty(m, groups, k, dtype=torch.float8_e4m3fn, device=x.device)
+                e = torch.empty(m, groups, k // 32, dtype=torch.uint8, device=x.device)
+                _act_quant_kernel[(triton.cdiv(m, 64), k // 32, groups)](
+                    rows, q, e, m, k, rows.stride(0), rows.stride(1), BLOCK_R=64, num_warps=4)
+                rows, xs, xs_ue8m0, prequant = q, e, True, True
+            splits, serial = (cfg.splits if (m_tiles == 1 or cfg.quant_once) else 1), False
         if k % (splits * 32 * cfg.ksub):
             raise ValueError(f"K = {k} does not split into {splits} x {cfg.ksub} scale blocks")
         cross = splits > 1 and not serial

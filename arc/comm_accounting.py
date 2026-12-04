@@ -19,6 +19,12 @@ Per collective kernel name, per step:
 Per step, summed: skew_ms, exposed_transfer_ms (transfer not hidden under compute, mean over ranks) and
 under_bandwidth_ms (exposed transfer above its floor; needs bytes). With a regime's weight and step wall time, each as
 seconds per hour of traffic (the kernel loop's unit: weight x 3600 x ms / wall_ms).
+
+Collectives that overlap on a rank (the profiling lane, 2026-12-04: DeepSeek's PDL-launched a2a sanitize starts inside
+its dispatch and absorbs the same wait) are counted once in the step totals and by_kind: per kind, each rank's time in
+that kind is the union of its collectives' intervals; the kind's transfer is the shortest such union over the ranks and
+each rank's wait its union above it, the exposed transfer each rank's union not covered by compute, less its wait. Per
+name rows stay as measured, with `overlapped_ms`: each rank's time of that name inside an earlier collective of its kind.
 """
 from __future__ import annotations
 
@@ -105,13 +111,22 @@ def account(recs: dict[int, dict], steps: float, trim_before_ns: int | None = No
     probe, bytes_per_call = probe or {}, bytes_per_call or {}
     base = cs.split(recs, steps, trim_before_ns)  # transfer and wait per name and rank (no common clock)
     per = {r: _intervals(recs[r], trim_before_ns) for r in ranks}
-    seq = {r: {} for r in ranks}  # rank -> name -> [(start, end, compute before, exposed)]
+    seq = {r: {} for r in ranks}  # rank -> name -> [(start, end, compute before, exposed, overlapped)]
+    kind_union = {r: {} for r in ranks}  # rank -> kind -> (union ns, union not covered by compute ns)
     for r in ranks:
         coll, comp = per[r]
         u = _Union(comp)
         prev_end = comp[0][0] if comp else (coll[0][0] if coll else 0)
+        kind_end: dict[str, int] = {}
         for s, e, n in coll:
-            seq[r].setdefault(n, []).append((s, e, u.covered(prev_end, s), (e - s) - u.covered(s, e)))
+            k = kind_of(n)
+            inside = max(0, min(e, kind_end.get(k, s)) - s)  # this kernel's time inside an earlier one of its kind
+            seq[r].setdefault(n, []).append((s, e, u.covered(prev_end, s), (e - s) - u.covered(s, e), inside))
+            if e > s + inside:  # the part past the kind's union so far
+                a = s + inside
+                tot_ns, exp_ns = kind_union[r].get(k, (0, 0))
+                kind_union[r][k] = (tot_ns + e - a, exp_ns + (e - a) - u.covered(a, e))
+            kind_end[k] = max(kind_end.get(k, e), e)
             prev_end = max(prev_end, e)
     ms = lambda ns: ns / 1e6 / steps  # noqa: E731
     out, tot = {}, {"skew_ms": 0.0, "exposed_transfer_ms": 0.0, "transfer_ms": 0.0, "wait_ms": 0.0,
@@ -136,6 +151,7 @@ def account(recs: dict[int, dict], steps: float, trim_before_ns: int | None = No
                "exposed_ms": {r: round(v, 4) for r, v in exposed.items()},
                "hidden_ms": {r: round(max(0.0, dur[r] - exposed[r]), 4) for r in ranks},
                "compute_before_ms": {r: round(ms(sum(x[2] for x in seq[r][name][:n_inst])), 4) for r in ranks},
+               "overlapped_ms": {r: round(ms(sum(x[4] for x in seq[r][name][:n_inst])), 4) for r in ranks},
                "skew_ms": round(ms(skew), 4), "exposed_transfer_ms": round(exp_xfer, 4)}
         nbytes = bytes_per_call.get(name, bytes_per_call.get(k))
         peak = probe.get(PROBE_GBS.get(k, ""))
@@ -153,18 +169,38 @@ def account(recs: dict[int, dict], steps: float, trim_before_ns: int | None = No
         else:
             known_floor = False
         tot["skew_ms"] += row["skew_ms"]
+        row["_exp_xfer"], row["_wait"], row["_dur"] = exp_xfer, statistics.mean(wait.values()), statistics.mean(dur.values())
+        out[name] = row
+    # transfer, wait, exposure and time in comm per kind from each rank's union of that kind's intervals (module doc)
+    by_kind = {}
+    for k in sorted({r["kind"] for r in out.values()}):
+        both = {r: kind_union[r].get(k, (0, 0)) for r in ranks}
+        union = {r: ms(v[0]) for r, v in both.items()}
+        transfer = min(union.values())
+        wait = {r: union[r] - transfer for r in ranks}
+        exp_xfer = statistics.mean(max(0.0, min(transfer, ms(both[r][1]) - wait[r])) for r in ranks)
+        rows = [r for r in out.values() if r["kind"] == k]
+        overlapped = {r: round(sum(x["overlapped_ms"][r] for x in rows), 4) for r in ranks}
+        if not any(overlapped.values()):  # nothing counted twice: the instance-matched split is the finer one
+            transfer = sum(x["transfer_ms"] for x in rows)
+            wait = {r: sum(x["wait_ms"][r] for x in rows) for r in ranks}
+            exp_xfer = sum(x["_exp_xfer"] for x in rows)
+        by_kind[k] = {"skew_ms": round(sum(r["skew_ms"] for r in rows), 4), "exposed_transfer_ms": round(exp_xfer, 4),
+                      "transfer_ms": round(transfer, 4), "wait_ms": {r: round(v, 4) for r, v in wait.items()},
+                      "comm_ms": {r: round(v, 4) for r, v in union.items()}, "overlapped_ms": overlapped,
+                      "counted": "rank union (overlapping collectives counted once)" if any(overlapped.values())
+                      else "per instance"}
         tot["exposed_transfer_ms"] += exp_xfer
         tot["transfer_ms"] += transfer
         tot["wait_ms"] += statistics.mean(wait.values())
-        tot["comm_ms"] += statistics.mean(dur.values())
-        out[name] = row
+        tot["comm_ms"] += statistics.mean(union.values())
+    for row in out.values():
+        for key in ("_exp_xfer", "_wait", "_dur"):
+            row.pop(key, None)
     tot = {key: round(v, 4) for key, v in tot.items()}
     res = {"world": world, "steps": steps, "collectives": out, "per_step": tot,
            "under_bandwidth": "measured" if known_floor else "not measured for every collective: message bytes or the probed peak missing",
-           "clock_bound_us": base.get("clock_bound_us"),
-           "by_kind": {k: {key: round(sum(r[key] for r in out.values() if r["kind"] == k), 4)
-                           for key in ("skew_ms", "exposed_transfer_ms", "transfer_ms")}
-                       for k in sorted({r["kind"] for r in out.values()})}}
+           "clock_bound_us": base.get("clock_bound_us"), "by_kind": by_kind}
     if weight is not None and wall_ms:
         res["lost_s_per_h"] = {"skew": round(weight * HOUR * tot["skew_ms"] / wall_ms, 2),
                                "exposed_transfer": round(weight * HOUR * tot["exposed_transfer_ms"] / wall_ms, 2),

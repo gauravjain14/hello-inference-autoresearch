@@ -954,9 +954,16 @@ class Orchestrator:
         for req in [r for r in ctl if r.get("kind") == "job_requested_operator"]:
             if req["tag"] in done or req["tag"] in withdrawn:
                 continue
-            integ, _ = self.integration()
-            params = {"resin_src": str(integ), **({"setting": self.spec.setting} if self.spec.setting else {}),
-                      "tag": req["tag"], "job_suffix": req["tag"], **(req.get("params") or {})}
+            asked = dict(req.get("params") or {})
+            if asked.pop("engine", "run") == "main":  # an engine change on main, measured in this run's context
+                src = CODE
+                commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(CODE), capture_output=True,
+                                        text=True).stdout.strip()
+            else:
+                src, _ = self.integration()
+                commit = None
+            params = {"resin_src": str(src), **({"setting": self.spec.setting} if self.spec.setting else {}),
+                      "tag": req["tag"], "job_suffix": req["tag"], **asked}
             self.log(f"operator job {req['tag']} ({req['job']}), asked by {req.get('by')}: {req.get('why')}"[:300])
             res = self.job(req["job"], params, req["tag"])
             pred = req.get("prediction") or {}
@@ -966,7 +973,7 @@ class Orchestrator:
                 lo, hi = pred["band"][:2]
                 verdict = "held" if lo <= measured <= hi else "killed"
             sha = self.rec("jobs", "operator_job_done", tag=req["tag"], job=req["job"], by=req.get("by"),
-                           error=res.get("error"), measured=measured, prediction=pred or None, verdict=verdict,
+                           engine_tree=str(src), engine_commit=commit, error=res.get("error"), measured=measured, prediction=pred or None, verdict=verdict,
                            summary=(f"operator job {req['tag']}: " + (f"error {str(res.get('error'))[:200]}" if res.get("error")
                                     else f"{pred.get('scenario')} step p50 {measured} ms against the predicted "
                                          f"{pred.get('predicted')} ({pred['band'][0]}..{pred['band'][1]}): {verdict}" if pred
@@ -2226,7 +2233,9 @@ class Orchestrator:
                                       **({"step_decode": [list(x) for x in self.spec.kernel_loop.step_decode]}
                                          if self.spec.kernel_loop.step_decode else {}),
                                       # every GPU recorded in each regime's comm window (arc/comm_accounting.py)
-                                      **({"comm_windows": True} if self.spec.hardware.count > 1 else {})} if v2 else {}),
+                                      **({"comm_windows": True} if self.spec.hardware.count > 1 else {}),
+                                      # routed-expert counts per regime (infra/launcher/route_counts.py): MoE models
+                                      "route_counts": True} if v2 else {}),
                                   **({"setting": self.spec.setting} if self.spec.setting else {})}, tag)
 
     def record_points(self, res: dict, role: str, round_no: int, tag: str) -> None:

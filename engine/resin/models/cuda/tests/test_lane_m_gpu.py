@@ -457,3 +457,29 @@ def test_markov_step(rows):
     record("markov_step", rows=rows, equal=bool(torch.equal(ours, ref)), torch_us=t_ref, fused_us=t_ours,
            accumulation="FP32 FMA over the 256-wide rank, fixed order")
     assert torch.equal(ours, ref)
+
+
+@pytest.mark.parametrize("rows", [1, 6, 24, 37, 96, 192])
+@pytest.mark.parametrize("fresh", [False, True])
+def test_hc_transition_tf32(rows, fresh, monkeypatch):
+    """RESIN_M_HC_TF32 (lane v2, 2026-12-04): kernel A tiled at every row count with the prenorm mixes product on TF32
+    tensor cores, as vLLM's tf32_hc_prenorm_gemm computes it. The value and residual keep the FP32 path's bounds. pre,
+    post and comb carry TF32's error through Sinkhorn: a 10-bit mantissa on a 20,480-term product (measured 2e-4 to
+    1.5e-3 absolute on post, which lies in (0, 2)); the bound is 4e-3 absolute, the quality gate decides the rest."""
+    from resin_models_cuda.deepseek_v41 import lane_m as M
+
+    monkeypatch.setenv("RESIN_M_HC_TF32", "1")
+    output, residual, post, comb, pre, fn, scale, base, weight = hc_inputs(rows, seed=rows + 1)
+    if fresh:
+        output = None
+    ours = M.hc_transition(output, residual, post, comb, pre, fn, scale, base, weight, norm_eps=NORM_EPS,
+                           hc_eps=HC_EPS, iters=ITERS)
+    ref = reference64(output, residual, post, comb, pre, fn, scale, base, weight)
+    cur = current_chain(output, residual, post, comb, pre, fn, scale, base, weight)
+    names = ("value", "residual", "pre", "post", "comb")
+    err = {f"ours_{k}": (rel_l2 if i < 2 else max_abs)(ours[i], ref[i]) for i, k in enumerate(names)}
+    err.update({f"chain_{k}": (rel_l2 if i < 2 else max_abs)(cur[i], ref[i]) for i, k in enumerate(names)})
+    record("hc_transition_tf32", rows=rows, fresh=fresh, **err)
+    assert err["ours_value"] < 4e-3 and err["ours_residual"] < 2e-3
+    for k in ("pre", "post", "comb"):
+        assert err[f"ours_{k}"] < 4e-3, k

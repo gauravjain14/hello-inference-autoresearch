@@ -196,6 +196,7 @@ def _build_image() -> modal.Image:
         .add_local_file(ROOT / "arc" / "step_structure.py", f"{LIB}/step_structure.py")
         .add_local_file(ROOT / "arc" / "comm_skew.py", f"{LIB}/comm_skew.py")
         .add_local_file(ROOT / "arc" / "comm_accounting.py", f"{LIB}/comm_accounting.py")
+        .add_local_file(ROOT / "infra" / "launcher" / "route_counts.py", f"{LIB}/route_counts.py")
         .add_local_file(ROOT / "arc" / "profile_groups.json", f"{LIB}/profile_groups.json")
         .add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
         .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
@@ -700,7 +701,7 @@ def resin(model_key: str, repo: str, revision: str | None, ctx: int, oracle_file
           profile_phase: dict | None = None, step_prompt_tokens: int | None = None, step_batches: list[int] | None = None,
           step_prefill_depths: list[int] | None = None, step_decode: list[list[int]] | None = None,
           overhead_ab: dict | None = None,
-          capture: str = "off", comm_windows: bool = False) -> dict:
+          capture: str = "off", comm_windows: bool = False, route_counts: bool = False) -> dict:
     """capture (a load's records, infra/launcher/step_recorder.py): "full" (the engine's request log and step telemetry,
     and the runner's step recorder), "engine" (the engine's own records only), "off" (the default until their overhead
     is measured within noise). overhead_ab (resin_worker.overhead_ab): no load and no gate checks; the step recorder is
@@ -740,6 +741,8 @@ def resin(model_key: str, repo: str, revision: str | None, ctx: int, oracle_file
            "step_decode": step_decode,
            # each measured regime once more with every GPU recorded, for its comm accounting (arc/comm_accounting.py)
            **({"comm_windows": {"folder": f"{work}/comm"}} if comm_windows and NGPU > 1 else {}),
+           # routed-expert counts per measured regime (infra/launcher/route_counts.py; the expert placement planner)
+           **({"route_counts": True} if route_counts else {}),
            # every engine start that serves a load records its requests and steps (infra/launcher/step_recorder.py)
            "capture": capture if conc and capture in ("full", "engine") else None}
     if overhead_ab:  # the step recorder's cost: the same step shapes with it off and on, in one engine; no load

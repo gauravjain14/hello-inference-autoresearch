@@ -300,7 +300,10 @@ OPERATOR_KINDS = ("priority_set", "stop_requested", "resume_requested", "hold_re
 # orchestrator fills in the run's own spec, engine tree and setting, so a request names only what differs
 OPERATOR_JOBS = {"profile": frozenset({"job", "only", "batch", "layout", "steps", "limit_s", "engine_config", "setting",
                                        "roofline", "windows", "long_tokens", "prompts", "context", "max_batch", "about",
-                                       "loads", "host_sampling"})}
+                                       "loads", "host_sampling", "engine_env", "engine"})}
+# "engine": "run" (default, the run's own integration tree) or "main" (the checkout the orchestrator runs from, at its
+# head: to measure an engine change that is on main and not in the run's tree); "engine_env": switches the settings
+# file allows (named_settings.forbidden holds them, as every engine job's)
 
 
 def request_job(rid: str, job: str, params: dict, by: str, why: str, prediction: dict | None = None) -> str:
@@ -311,6 +314,8 @@ def request_job(rid: str, job: str, params: dict, by: str, why: str, prediction:
     value and whether the band held. Returns the job's tag."""
     if job not in OPERATOR_JOBS:
         raise ValueError(f"an operator job is one of {sorted(OPERATOR_JOBS)}")
+    if params.get("engine", "run") not in ("run", "main") if isinstance(params, dict) else False:
+        raise ValueError('"engine" is "run" (the run\'s own tree) or "main"')
     if not isinstance(params, dict) or set(params) - OPERATOR_JOBS[job]:
         raise ValueError(f"{job} takes only {sorted(OPERATOR_JOBS[job])}; not {sorted(set(params or {}) - OPERATOR_JOBS[job])}")
     if not str(by).strip() or not str(why).strip():

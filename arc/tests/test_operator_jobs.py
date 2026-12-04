@@ -118,6 +118,24 @@ def test_a_withdrawn_job_is_never_run(run):
     assert [tag for _, _, tag in jobs] == [t2]
 
 
+def test_an_operator_job_can_measure_mains_engine_with_switches(run, monkeypatch):
+    """An engine change on main that the run's tree lacks (RESIN_M_FP8_HUMMING, RESIN_M_HC_TF32 on 2026-12-04) is
+    measured in the run's context with "engine": "main" and its switches in engine_env; the job records the tree and
+    commit it ran."""
+    with pytest.raises(ValueError, match='"engine"'):
+        runs.request_job("r", "profile", {"engine": "lane-x"}, "lead", "why")
+    runs.request_job("r", "profile", {"engine": "main", "engine_env": {"RESIN_M_HC_TF32": "1"}, "only": ["D4"]},
+                     "lead", "the switches on main", PRED)
+    jobs = []
+    o = _orch(run, jobs)
+    o.serve_operator_jobs()
+    (_, params, _), = jobs
+    assert params["resin_src"] == str(om.CODE) and params["engine_env"] == {"RESIN_M_HC_TF32": "1"}
+    assert "engine" not in params
+    done, = [r for r in ledger.read("r", "jobs") if r["kind"] == "operator_job_done"]
+    assert done["engine_tree"] == str(om.CODE) and len(done["engine_commit"]) == 40
+
+
 def test_layout_jobs_write_the_agreed_kb_findings_and_the_pair_ratio(run):
     """The DeepSeek lane's A/B (agreed ids): each measured step goes to the KB under its prediction's id with its
     setting; once the current layout is measured too, the candidate's finding is written again with the ratio, so the

@@ -88,10 +88,13 @@ def main() -> None:
         time.sleep(30)
 
     t0 = time.time()
-    with gpu_lease(1, a.label, wait_s=6 * 3600, poll_s=15, priority=a.priority):
+    from arc.remote_end import guarded
+
+    # guarded: the lease is held (by a keeper) until Modal lists the app as stopped
+    with modal.enable_output(), guarded(gpu_lease(1, a.label, wait_s=6 * 3600, poll_s=15, priority=a.priority), app,
+                                        label=a.label, run="kernel-bench-1204", gpus=1):
         print(f"[job] lease after {time.time() - t0:.0f} s; starting", flush=True)
-        with modal.enable_output(), app.run():
-            res = bench.remote(a.validate)
+        res = bench.remote(a.validate)
     res["_lease_wait_s"] = round(time.time() - t0, 1)
     a.out.write_text(json.dumps(res, indent=1, default=str))
     print(f"[job] wrote {a.out} rc={res.get('_rc')}", flush=True)

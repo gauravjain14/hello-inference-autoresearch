@@ -45,6 +45,15 @@ _FLAGS = {
     # Lane KF: a decode MoE block returns its routed and shared-expert rows unsummed (hc.FfnParts); the next fused HC
     # transition's kernel A adds them, in place of MoE.forward's `y += shared` launch.
     "moe_epilogue": ("RESIN_KF_MOE_EPILOGUE", "0"),
+    # Lane v2: block-32 FP8 projections above 64 rows (and up to RESIN_M_FP8_MANY_ROWS_MAX) cast the activations once
+    # and run the FP8 MMA with per-32 promotion on 128-row tiles, reading the e4m3 weights as they are, instead of
+    # widening weights and activations to BF16 copies on every call (sm90/k3_fp8_gemm.py plan()).
+    "fp8_many_rows": ("RESIN_M_FP8_MANY_ROWS", "0"),
+    # Lane v2: the wide block-32 FP8 projections (one group, N x K >= sm90/k3_fp8_gemm.HUMMING_MIN_NK) run vLLM v0.33's
+    # dense path for this model on Hopper (HummingMxfp8LinearKernel, with its SM90 fallback to BF16 inputs): Humming's
+    # W8A16 GEMM on the e4m3 weights with per-row per-32 UE8M0 scales, at every row count, the weights converted once
+    # at load into the checkpoint buffer. Not the checkpoint's activation cast: a quality gate, not bits.
+    "fp8_humming": ("RESIN_M_FP8_HUMMING", "0"),
 }
 
 
@@ -110,7 +119,7 @@ def _launch(kernel, grid, *args, **kwargs):
 
 @triton.jit
 def _hc_stream(j: tl.constexpr, x0, x1, x2, x3, o, fnj, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
-               acc, sq, val, D: tl.constexpr, HAS_POST: tl.constexpr):
+               acc, sq, val, D: tl.constexpr, HAS_POST: tl.constexpr, PREC: tl.constexpr = "ieee"):
     if HAS_POST:
         cb = comb_ptr + rows64 * 16 + j
         c0 = tl.load(cb + 0, mask=rmask, other=0.0)
@@ -132,7 +141,7 @@ def _hc_stream(j: tl.constexpr, x0, x1, x2, x3, o, fnj, comb_ptr, post_ptr, pre_
         else:
             v = x3
     sq += tl.sum(v * v, axis=1)
-    acc += tl.dot(v, fnj, input_precision="ieee")
+    acc += tl.dot(v, fnj, input_precision=PREC)
     pj = tl.load(pre_ptr + rows64 * 4 + j, mask=rmask, other=0.0)
     val += pj[:, None] * v
     return acc, sq, val
@@ -218,7 +227,7 @@ def _hc_transition_a(
     out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr,
     newres_ptr, val_ptr, pmix_ptr, psq_ptr, pcsq_ptr,
     R, D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr,
-    BLOCK_R: tl.constexpr, BLOCK_D: tl.constexpr, HAS_SHARED: tl.constexpr,
+    BLOCK_R: tl.constexpr, BLOCK_D: tl.constexpr, HAS_SHARED: tl.constexpr, PREC: tl.constexpr = "ieee",
 ):
     pid_d = tl.program_id(0)
     pid_r = tl.program_id(1)
@@ -251,13 +260,13 @@ def _hc_transition_a(
     sq = tl.zeros((BLOCK_R,), dtype=tl.float32)
     val = tl.zeros((BLOCK_R, BLOCK_D), dtype=tl.float32)
     acc, sq, val = _hc_stream(0, x0, x1, x2, x3, o, fn0, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
-                              acc, sq, val, D, HAS_POST)
+                              acc, sq, val, D, HAS_POST, PREC)
     acc, sq, val = _hc_stream(1, x0, x1, x2, x3, o, fn1, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
-                              acc, sq, val, D, HAS_POST)
+                              acc, sq, val, D, HAS_POST, PREC)
     acc, sq, val = _hc_stream(2, x0, x1, x2, x3, o, fn2, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
-                              acc, sq, val, D, HAS_POST)
+                              acc, sq, val, D, HAS_POST, PREC)
     acc, sq, val = _hc_stream(3, x0, x1, x2, x3, o, fn3, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
-                              acc, sq, val, D, HAS_POST)
+                              acc, sq, val, D, HAS_POST, PREC)
     vb = val.to(tl.bfloat16)
     tl.store(val_ptr + rows64[:, None] * D + cols[None, :], vb, mask=rmask[:, None])
     vf = vb.to(tl.float32)
@@ -356,6 +365,15 @@ HC_BLOCK_R = 16
 HC_BLOCK_B = 512
 HC_ROWS = 16  # rows up to this use the per-row kernel A
 HC_ROWS_BLOCK_D = 64
+# The prenorm mixes product of kernel A above HC_ROWS rows: "ieee" FP32 on the CUDA cores (default), or "tf32" on the
+# tensor cores (RESIN_M_HC_TF32=1), as vLLM's tf32_hc_prenorm_gemm computes it (models/deepseek_v41/nvidia/ops/mhc.py)
+HC_PRECISION = "ieee"
+
+
+def hc_precision() -> str:
+    import os
+
+    return "tf32" if os.environ.get("RESIN_M_HC_TF32") == "1" else HC_PRECISION
 
 
 def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm_weight, *, norm_eps, hc_eps,
@@ -389,7 +407,9 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
     pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
     post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
     comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
-    small = 0 < rows <= HC_ROWS
+    # RESIN_M_HC_TF32: the tiled kernel A with the mixes product on TF32 tensor cores at every row count (faster than
+    # the per-row kernel from 6 rows up: 13.0 against 13.4 us at 6, 23.5 against 52.9 at 96; runs/k3-many-rows-1204b)
+    small = 0 < rows <= HC_ROWS and hc_precision() != "tf32"
     shared = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
     if small:
         out = output.reshape(rows, dim).contiguous() if has_post else value
@@ -411,7 +431,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
             rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=HC_BLOCK_R, BLOCK_D=HC_BLOCK_D,
-            HAS_SHARED=parts is not None, num_warps=4,
+            HAS_SHARED=parts is not None, PREC=hc_precision(), num_warps=4,
         )
     quant = quant and rows > 0
     codes = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant else value

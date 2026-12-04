@@ -361,6 +361,14 @@ def comm_sites(by_regime: dict, regs: dict, traced: dict, probe: dict) -> list[d
         if not g or not g.get("wall_us") or acc.get("error"):
             continue
         world = int(acc.get("world") or 0)
+        # a kind whose collectives overlap on a rank (a PDL-launched kernel inside the one before it) has its exposed
+        # transfer counted once over the rank's union (comm_accounting): its names' shares scale to that total
+        scale = {}
+        for kind, bk in (acc.get("by_kind") or {}).items():
+            named = sum(float(c.get("exposed_transfer_ms") or 0.0) for c in (acc.get("collectives") or {}).values()
+                        if c.get("kind") == kind)
+            if str(bk.get("counted") or "").startswith("rank union") and named > 0:
+                scale[kind] = float(bk.get("exposed_transfer_ms") or 0.0) / named
         for name, c in (acc.get("collectives") or {}).items():
             kind = c.get("kind") or "other"
             for part, key in COMM_PART:
@@ -368,7 +376,7 @@ def comm_sites(by_regime: dict, regs: dict, traced: dict, probe: dict) -> list[d
                 s = out.setdefault(site, {"site": site, "family": "comm", "phase": "collectives", "traced": False,
                                           "golden": None, "inside": [], "kind": kind, "part": part, "regimes": {},
                                           "floors": {}, "floor_basis": {}, "kernels": []})
-                ms = float(c.get(key) or 0.0)
+                ms = float(c.get(key) or 0.0) * (scale.get(kind, 1.0) if part == "exposed transfer" else 1.0)
                 r = s["regimes"].setdefault(reg, {"us": 0.0, "calls": 0.0, "shapes": []})
                 r["us"] += ms * 1e3
                 r["calls"] += float(c.get("calls_per_step") or 0)

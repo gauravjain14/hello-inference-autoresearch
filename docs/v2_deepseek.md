@@ -561,3 +561,94 @@ comm accounting, at launch class. The cause for decode was answered from profile
 94-98% of the all-reduce skew is the Humming expert GEMMs, and the slowest rank changes from layer to layer (KB
 dsv41/h200x4/decode/allreduce-skew-is-expert-imbalance). The prompt-step answer comes from that run's first profile.
 
+
+## 14. Dense projections above 64 rows: cast once, FP8 MMA (prediction written 2026-12-04 ~10:10, before any GPU run)
+
+**The cliff.** Profile B-1 (frozen-1203, 100k context, rank 0, 40 steps per window):
+- At 1 user (6 rows), the dense projections take 5.85 ms per decode step: the swap-AB block-32 FP8 kernel, 4.98 ms over 254 calls.
+- At 32 users (192 rows) they take 16.58 ms over 1,156 calls: `_dequant_weight_kernel` 6.10 ms (256 calls), then BF16 nvjet GEMMs (about 9.7 ms) and `_fake_quant` 0.71 ms.
+- The cause is `SWAP_AB_MAX_ROWS = 64` in `sm90/k3_fp8_gemm.py`. Above 64 rows every call widens its e4m3 weights to a BF16 copy, which reads FP8, writes BF16 and reads BF16 again.
+- A 16-user decode step verifies 96 rows (16 × 6), so it is on that path.
+- The floor: CP4 reads every GPU's dense FP8 weights once per step, about 6.2 GB at the traced shapes and calls, which is about 1.5 ms.
+
+**The lever (switch `RESIN_M_FP8_MANY_ROWS`, rows up to `RESIN_M_FP8_MANY_ROWS_MAX`, default 256):**
+- Above 64 rows, one `_act_quant_kernel` per call casts the activations with the checkpoint's rule, giving e4m3 codes and UE8M0 bytes.
+- The existing FP8 MMA with per-32 promotion then runs on 128-row tiles, with K splits as `plan()` picks them.
+- The weights are read once per M tile, as e4m3. No BF16 copy is made.
+
+**Predictions:**
+- **Bits:** the cast-once path gives the same output as the swap-AB kernel casting inside every CTA on the same tiles, with one K split each. The codes, scales and summation order are the same.
+- **Error:** against the fp64 checkpoint recipe, within `BLOCK32_RATIO` (1.05 × BF16 rounding), the bound the ≤ 64-row path already meets.
+- **Time, 96 rows (16 users):** the traced dense projections go from 12–15 ms per step on the BF16-copy path to 2.5–4 ms.
+- **Time, 192 rows (32 users):** from 14–17 ms to 3.5–5.5 ms.
+- **16-user decode step on CP4:** −8 to −12 ms (42.4 → 30–34 ms).
+- **4,096-row prompt chunks:** within ±30% of the BF16-copy path. FP8 MMA has twice BF16's rate but pays per-32 promotion on the CUDA cores. The bench decides `RESIN_M_FP8_MANY_ROWS_MAX`.
+- **Wrong if:** the 96-row sum is not below 6 ms, or the bits differ.
+
+**Measured by:** `kar/bench/k3_many_rows_job.py`, one H200. It runs the engine's GPU tests (`test_native_block32_many_rows`, the planner's tests) and `kar/bench/k3_many_rows_bench.py`: per-call times under CUDA graphs, at the 11 traced shapes and 16–4,096 rows.
+
+**Measured 2026-12-04 10:05 (runs/k3-many-rows-1204/bench.json; one H200, CUDA-graph replays, the 11 traced shapes): the prediction is killed.**
+
+| | BF16-copy path (current above 64 rows) | cast-once FP8 MMA | verdict |
+|---|---|---|---|
+| dense projections per step, 96 rows (16 users) | 12.69 ms | 17.45 ms | slower, not < 6 ms |
+| dense projections per step, 192 rows (32 users) | 13.90 ms | 30.38 ms | slower |
+| 4,096-row chunk, (4608 × 5120) per call | 274.8 µs | 1,264.8 µs | 4.6× slower |
+
+- **Bits and error.** The engine's GPU tests pass (34 passed). At one K split each, cast-once equals the in-CTA cast bit for bit. Every path's error against the fp64 recipe is 0.2–0.35% relative max, the same for all paths.
+- **Why it lost.** The swap-AB FP8 kernel is far from bandwidth even where it is in production. At 16 rows the (4608 × 5120) projection takes 20.7 µs, about 1.1 TB/s. On 128-row tiles, the per-32 promotion of a [128 × 128] FP32 accumulator on the CUDA cores dominates.
+- **Where the BF16-copy path's time goes.** On (4608 × 5120) at 96 rows, the dequant kernel reads FP8 and writes BF16, about 70 MB. That is about half of its 44 µs.
+- **What follows.** A path without the per-call copy has to keep the weights' bytes, not the BF16 arithmetic. The candidates:
+  - a mixed-input GEMM (FP8 weights converted in registers, BF16 MMA), e.g. Humming's W8A16 with per-32 UE8M0 scales, which Inkling's MXFP8 path already runs;
+  - BF16 copies made once at load, which is the same bits as today, but about 9 GB more per GPU.
+- **Switch.** It stays off. The code is kept behind it, with its tests, as the measured negative result.
+
+Lever 2 in the same job (hyper-connection kernel A, 84 calls per step): the current kernels take 53 µs per call at 96 rows (4.46 ms per step) and 96 µs at 192 rows (8.1 ms). None of the variants beats them:
+- 8 rows per program ties;
+- 32 or 64 rows per program, or BLOCK_D 128, are 3–4× slower;
+- the per-row kernel at every row count is 2× slower.
+
+The kernel's floor, about 20 MB per call at 192 rows (~7 µs), needs a redesign of the FP32 mixes product, not retiling.
+
+## 15. vLLM's own paths, ported behind switches (prediction written 2026-12-04 ~10:40, before the engine run)
+
+**Measured first** (runs/k3-many-rows-1204b/bench.json; one H200; the 11 traced shapes):
+
+- **Dense projections.** vLLM v0.33.0's dense FP8 linear for this model on Hopper is `HummingMxfp8LinearKernel`.
+  - Its MXFP8-input form has no SM90 schedule in Humming 0.1.19 ("no legal grouped-scale SM90 schedule"). vLLM falls back to BF16 inputs (`check_and_fallback_input_schema`).
+  - The resulting W8A16 kernel beats ours on the wide projections:
+
+    | projection | rows | W8A16 | ours (BF16-copy path) |
+    |---|---|---|---|
+    | 5120 × 8192 | 96 | 32 µs | 70 µs |
+    | 32768 × 1280 | 96 | 32 µs | 69 µs |
+    | 25600 × 6144 | 96 | 78 µs | 227 µs |
+    | 4608 × 5120 | 96 | 26 µs | 45 µs |
+    | 4608 × 5120 | 16 | 20.0 µs | 22.1 µs |
+
+  - It loses on the small ones and on the grouped O-A: 136 µs per group-loop against 109 µs for ours.
+  - Error against the fp64 checkpoint recipe is 2.2–3.1% relative max for W8A16, against 0.2–0.35% for ours. W8A16 skips the checkpoint's FP8 activation cast, so the difference is the recipe, not a fault.
+- **Hyper-connections.** vLLM computes the mixes product as a TF32 GEMM (`tf32_hc_prenorm_gemm`), as our stage-1 chain did. Ours uses an "ieee" FP32 dot on the CUDA cores. The same tiled kernel with TF32 is faster at every row count:
+
+  | rows | TF32 tiled | ours now |
+  |---|---|---|
+  | 6 | 13.0 µs | 13.4 µs |
+  | 16 | 13.2 µs | 23.6 µs |
+  | 96 | 23.5 µs | 52.9 µs |
+  | 192 | 39.8 µs | 96.5 µs |
+
+  The value's error against fp64 is unchanged: 2.74e-05 against 2.75e-05.
+
+**The switches** (both default off):
+- `RESIN_M_FP8_HUMMING`: one-group projections with N × K ≥ 20M run Humming W8A16 at every row count. The prepared weights replace the checkpoint bytes in place, so there is no second copy. Prequantized inputs are widened to their exact BF16 values first.
+- `RESIN_M_HC_TF32`: kernel A runs tiled with TF32 mixes at every row count.
+
+**Predictions** (per decode step):
+- **Dense, 96 rows (16 users):** 12.8 → 9.0 ms (−3.8). At 192 rows (32 users): −2.8 ms. At 16 rows: −0.3 ms.
+- **Hyper-connections:** 96 rows 4.45 → 1.97 ms (−2.5); 192 rows −4.8 ms; 16 rows −0.9 ms; 6 rows about equal.
+- **16-user CP4 decode step:** −6.3 ms together (42.4 → about 36 ms).
+- **Tests:**
+  - W8A16 within 2× one BF16 rounding of the fp64 W8A16 product.
+  - Prequantized input equal to its BF16 values.
+  - HC TF32: value and residual within the FP32 path's bounds; pre, post and comb within 2× the TF32 stage-1 chain's error.
+- **Quality:** neither is bits. Both go through the benchmark-score gate before any setting uses them.

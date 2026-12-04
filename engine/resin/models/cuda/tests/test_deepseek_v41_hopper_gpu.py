@@ -2478,3 +2478,165 @@ def test_candidate_scoring_gpu_fallback(monkeypatch):
     assert 0 < tie_rows < rows and prefill_tie_rows > 0, "the tie-heavy request must send rows to the fallback"
     assert bitwise, "DeepGEMM prefill logits depend on row or key position: the setting must stay off"
     assert all(decode.values()) and prefill["same_budget"] and prefill["page_table"]
+
+
+@pytest.mark.parametrize("m,n,k,groups", [(96, 4608, 5120, 1), (96, 1024, 4096, 8), (192, 5120, 8192, 1),
+                                          (192, 32768, 1280, 1), (96, 300, 544, 1), (256, 5120, 2304, 1),
+                                          (4096, 1792, 5120, 1)])
+def test_native_block32_many_rows(m, n, k, groups, monkeypatch):
+    """RESIN_M_FP8_MANY_ROWS (lane v2, 2026-12-04): above 64 rows the activations are cast once and the FP8 MMA with
+    per-32 promotion runs on 128-row tiles, in place of the BF16 copies of weights and activations. Against the fp64
+    checkpoint recipe within the kernel's own bound (BLOCK32_RATIO, as the swap-AB path at <= 64 rows), and the same
+    bits as the swap-AB kernel casting inside every CTA on the same tiles (one K split each, the same order)."""
+    from resin_models_cuda.deepseek_v41 import lane_m
+    from resin_models_cuda.deepseek_v41.sm90 import k3_fp8_gemm as k3
+
+    monkeypatch.setenv("RESIN_M_FP8_MANY_ROWS", "1")
+    monkeypatch.setenv("RESIN_M_FP8_MANY_ROWS_MAX", "4096")
+    lane_m.flag.cache_clear()
+    try:
+        x, w, s = _block32_problem(m, n, k, groups=groups, seed=m + n + k)
+        gemm = k3.Fp8Block32Gemm(w, s)
+        cfg = k3.plan(m, n, k, groups, gemm.num_sms)
+        assert cfg.quant_once and not cfg.dequant and cfg.block_m == k3.MANY_ROWS_BLOCK_M
+        out = gemm(x)
+        errors = _block32_errors(out, _block32_exact(x, w, s))
+        one = cfg._replace(splits=1)
+        same = bool(torch.equal(gemm(x, config=one), gemm(x, config=one._replace(quant_once=False))))
+        record("K3_native_many_rows", m=m, n=n, k=k, groups=groups, config=list(cfg), **errors,
+               tol_ratio=BLOCK32_RATIO, same_bits_as_cast_in_cta=same)
+        assert errors["finite"] and errors["ratio"] < BLOCK32_RATIO and same
+    finally:
+        lane_m.flag.cache_clear()
+
+
+def test_native_block32_many_rows_switch(monkeypatch):
+    """The switch off (the default) keeps the BF16-copy path above 64 rows; on, it changes only 65..MAX rows."""
+    from resin_models_cuda.deepseek_v41 import lane_m
+    from resin_models_cuda.deepseek_v41.sm90 import k3_fp8_gemm as k3
+
+    try:
+        monkeypatch.delenv("RESIN_M_FP8_MANY_ROWS", raising=False)
+        lane_m.flag.cache_clear()
+        assert k3.plan(96, 4608, 5120, 1, 132).dequant
+        monkeypatch.setenv("RESIN_M_FP8_MANY_ROWS", "1")
+        lane_m.flag.cache_clear()
+        assert k3.plan(16, 4608, 5120, 1, 132) == k3.plan(16, 4608, 5120, 1, 132)._replace(quant_once=False)
+        assert k3.plan(96, 4608, 5120, 1, 132).quant_once and k3.plan(4096, 4608, 5120, 1, 132).dequant
+    finally:
+        lane_m.flag.cache_clear()
+
+
+@pytest.mark.parametrize("m,n,k", [(16, 4608, 5120), (96, 5120, 8192), (192, 32768, 1280), (96, 25600, 6144),
+                                   (4096, 4608, 5120), (96, 1792, 5120)])
+def test_native_block32_humming(m, n, k, monkeypatch):
+    """RESIN_M_FP8_HUMMING (lane v2, 2026-12-04): one-group projections with N x K >= HUMMING_MIN_NK run vLLM v0.33's
+    Hopper path (Humming W8A16 on e4m3 weights with per-row per-32 UE8M0 scales). Against the fp64 product of the BF16
+    inputs and the exact weights within the BF16 rounding bound (W8A16 does not apply the checkpoint's activation
+    cast: its distance from the checkpoint recipe is recorded, its quality is the benchmark gate's); smaller
+    projections keep the block-32 kernels; a prequantized input (e4m3 codes with UE8M0 scales) gives the same output
+    as its BF16 values."""
+    from resin_models_cuda.deepseek_v41 import lane_m
+    from resin_models_cuda.deepseek_v41.sm90 import k3_fp8_gemm as k3
+
+    monkeypatch.setenv("RESIN_M_FP8_HUMMING", "1")
+    lane_m.flag.cache_clear()
+    try:
+        x, w, s = _block32_problem(m, n, k, seed=m + n)
+        exact_w = w.double() * torch.exp2(s.double() - 127).repeat_interleave(32, 1)[:, :n].repeat_interleave(32, 2)
+        w16 = torch.einsum("mgk,gnk->mgn", x.double(), exact_w)
+        gemm = k3.Fp8Block32Gemm(w.clone(), s)
+        wide = n * k >= k3.HUMMING_MIN_NK
+        assert (gemm.humming is not None) == wide
+        out = gemm(x[:, 0])
+        errors = _block32_errors(out, w16)
+        recipe = _block32_errors(out, _block32_exact(x, w, s))
+        record("K3_native_humming", m=m, n=n, k=k, wide=wide, **errors,
+               rel_l2_vs_checkpoint_recipe=recipe["rel_l2_vs_exact"], tol_ratio=BLOCK32_RATIO)
+        if wide:
+            assert errors["finite"] and errors["ratio"] < 2.0  # one BF16 rounding of the output, FP32 accumulation
+            blocks = x[:, 0].float().unflatten(-1, (-1, 32))
+            e = torch.ceil(torch.log2(blocks.abs().amax(-1).clamp_min(1e-4) / 448.0))
+            q = (blocks / torch.exp2(e)[..., None]).clamp(-448, 448).to(torch.float8_e4m3fn)
+            pre = gemm(q.flatten(-2), (e + 127).to(torch.uint8))
+            vals = (q.float() * torch.exp2(e)[..., None]).flatten(-2).bfloat16()
+            assert torch.equal(pre, gemm(vals))
+        else:
+            assert errors["finite"] and recipe["ratio"] < BLOCK32_RATIO
+    finally:
+        lane_m.flag.cache_clear()
+
+
+def test_native_block32_humming_row_cap(monkeypatch):
+    """RESIN_M_FP8_HUMMING_MAX_ROWS: a K < HUMMING_CAP_K projection keeps its checkpoint layout, runs Humming W8A16 up
+    to the cap and the block-32 kernels above it (the checkpoint recipe's error there); a wide-K projection is not
+    capped."""
+    from resin_models_cuda.deepseek_v41 import lane_m
+    from resin_models_cuda.deepseek_v41.sm90 import k3_fp8_gemm as k3
+
+    monkeypatch.setenv("RESIN_M_FP8_HUMMING", "1")
+    monkeypatch.setenv("RESIN_M_FP8_HUMMING_MAX_ROWS", "512")
+    lane_m.flag.cache_clear()
+    try:
+        x, w, s = _block32_problem(4096, 32768, 1280, seed=5)
+        gemm = k3.Fp8Block32Gemm(w.clone(), s)
+        assert gemm.humming is not None and gemm.humming_max_rows == 512
+        exact_w = w.double() * torch.exp2(s.double() - 127).repeat_interleave(32, 1)[:, :32768].repeat_interleave(32, 2)
+        small = gemm(x[:96, 0])
+        w16 = torch.einsum("mgk,gnk->mgn", x[:96].double(), exact_w)
+        assert _block32_errors(small, w16)["ratio"] < 2.0  # Humming W8A16 at 96 rows
+        big = gemm(x[:, 0])
+        recipe = _block32_errors(big, _block32_exact(x, w, s))
+        record("K3_native_humming_cap", **recipe, tol_ratio=BLOCK32_RATIO)
+        assert recipe["ratio"] < BLOCK32_RATIO  # the block-32 path at 4,096 rows, on the kept checkpoint weights
+        wide = k3.Fp8Block32Gemm(*_block32_problem(16, 4608, 5120, seed=6)[1:])
+        assert wide.humming_max_rows is None
+    finally:
+        lane_m.flag.cache_clear()
+
+
+@pytest.mark.parametrize("m,n,k", [(16, 4608, 5120), (96, 5120, 8192), (96, 32768, 1280), (192, 25600, 6144),
+                                   (192, 5120, 15360)])
+def test_native_block32_humming_ordered_stream_k(m, n, k, monkeypatch):
+    """RESIN_M_FP8_HUMMING_ORDERED (lane v2, 2026-12-04 11:40): Humming's stream-K with every tile's slices added in
+    slice order gives the same bits on every call and in a CUDA graph replay (the engine's capture check refused the
+    unordered stream-K: 281 of 352 draft tokens differed between replay and eager), within the W8A16 bound of the
+    exact product."""
+    from resin_models_cuda.deepseek_v41 import lane_m
+    from resin_models_cuda.deepseek_v41.sm90 import k3_fp8_gemm as k3
+
+    monkeypatch.setenv("RESIN_M_FP8_HUMMING", "1")
+    monkeypatch.setenv("RESIN_M_FP8_HUMMING_INVARIANT", "0")
+    monkeypatch.setenv("RESIN_M_FP8_HUMMING_ORDERED", "1")
+    lane_m.flag.cache_clear()
+    try:
+        x, w, s = _block32_problem(m, n, k, seed=m + n + 1)
+        gemm = k3.Fp8Block32Gemm(w.clone(), s)
+        assert gemm.humming is not None and gemm.humming.include is not None
+        exact_w = w.double() * torch.exp2(s.double() - 127).repeat_interleave(32, 1)[:, :n].repeat_interleave(32, 2)
+        w16 = torch.einsum("mgk,gnk->mgn", x.double(), exact_w)
+        inp = x[:, 0].contiguous()
+        first = gemm(inp)
+        errors = _block32_errors(first, w16)
+        runs = [gemm(inp) for _ in range(20)]
+        eager_equal = all(torch.equal(r, first) for r in runs)
+        graph = torch.cuda.CUDAGraph()
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):
+            gemm(inp)
+        torch.cuda.current_stream().wait_stream(side)
+        with torch.cuda.graph(graph):
+            captured = gemm(inp)
+        replays = []
+        for _ in range(10):
+            captured.fill_(float("nan"))
+            graph.replay()
+            torch.cuda.synchronize()
+            replays.append(bool(torch.equal(captured, first)))
+        record("K3_native_humming_ordered", m=m, n=n, k=k, **errors, eager_equal=eager_equal,
+               graph_equal=all(replays), tol_ratio=2.0)
+        assert errors["finite"] and errors["ratio"] < 2.0
+        assert eager_equal and all(replays)
+    finally:
+        lane_m.flag.cache_clear()

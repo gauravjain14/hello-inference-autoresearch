@@ -543,6 +543,7 @@ def job_resin(rid: str, spec: RunSpec, p: dict) -> dict:
                    if p.get("step_prefill_depths") else {}),
                 **({"step_decode": [[int(u), int(c)] for u, c in p["step_decode"]]} if p.get("step_decode") else {}),
                 **({"comm_windows": True} if p.get("comm_windows") else {}),
+                **({"route_counts": True} if p.get("route_counts") else {}),
                 **({"overhead_ab": dict(p["overhead_ab"])} if p.get("overhead_ab") else {}))
     if not res.get("error") and (why := _ran_other(topo, res.get("deployment"))):
         res["error"] = why  # never report another layout's numbers as the saved one's

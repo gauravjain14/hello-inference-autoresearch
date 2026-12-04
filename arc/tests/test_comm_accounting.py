@@ -211,3 +211,37 @@ def test_a_local_combine_kernel_is_compute_and_the_a2a_kernels_are_collectives()
               "cross_device_reduce_1stage"):
         assert cs.COLLECTIVE.search(n), n
     assert ca.kind_of("moeA2ACombineKernel<bf16>") == "all_to_all" and ca.kind_of("ncclDevKernel_AllReduce_Sum_f32") == "all_reduce"
+
+
+def test_a_pdl_launched_collective_inside_its_dispatch_is_counted_once():
+    """The profiling lane (2026-12-04, DeepSeek's prompt all-to-all): the sanitize kernel is PDL-launched inside the
+    dispatch and absorbs the same wait, so per-name waits summed count rank 0's 500 us twice; the kind's totals take
+    each rank's union of its all-to-all intervals."""
+    us = 1000
+    names = ["gemm_kernel", "a2a_dispatch_kernel", "a2a_sanitize_kernel"]
+    recs = {0: {"names": names, "kernels": [[0, 1000 * us, 0, 7], [1000 * us, 600 * us, 1, 7], [1050 * us, 570 * us, 2, 8]]},
+            1: {"names": names, "kernels": [[0, 1500 * us, 0, 7], [1500 * us, 100 * us, 1, 7], [1550 * us, 70 * us, 2, 8]]}}
+    res = ca.account(recs, steps=1)
+    per_name = sum(res["collectives"][n]["wait_ms"][0] for n in names[1:])
+    assert per_name == pytest.approx(1.0)  # the double count the totals must not carry
+    a2a = res["by_kind"]["all_to_all"]
+    assert a2a["counted"].startswith("rank union")
+    assert a2a["wait_ms"][0] == pytest.approx(0.5) and a2a["wait_ms"][1] == 0
+    assert a2a["transfer_ms"] == pytest.approx(0.12) and a2a["comm_ms"] == {0: 0.62, 1: 0.12}
+    assert a2a["overlapped_ms"][0] == pytest.approx(0.55) and a2a["overlapped_ms"][1] == pytest.approx(0.05)
+    assert res["per_step"]["wait_ms"] == pytest.approx(0.25) and res["per_step"]["comm_ms"] == pytest.approx(0.37)
+
+
+def test_the_kernel_loops_exposed_transfer_site_counts_overlapping_collectives_once():
+    from arc import kernel_loop
+    us = 1000
+    names = ["gemm_kernel", "a2a_dispatch_kernel", "a2a_sanitize_kernel"]
+    recs = {0: {"names": names, "kernels": [[0, 1000 * us, 0, 7], [1000 * us, 600 * us, 1, 7], [1050 * us, 570 * us, 2, 8]]},
+            1: {"names": names, "kernels": [[0, 1500 * us, 0, 7], [1500 * us, 100 * us, 1, 7], [1550 * us, 70 * us, 2, 8]]}}
+    acc = ca.account(recs, steps=1)
+    named = sum(c["exposed_transfer_ms"] for c in acc["collectives"].values())
+    assert named == pytest.approx(0.17)  # 0.1 + 0.07: the 0.05 ms both kernels spent together, twice
+    sites = kernel_loop.comm_sites({"prefill": acc}, {"prefill": {"wall_us": 2000.0, "weight": 1.0}}, {}, {})
+    exposed, = [s for s in sites if s["site"] == "comm all_to_all exposed transfer"]
+    assert exposed["regimes"]["prefill"]["us"] == pytest.approx(acc["by_kind"]["all_to_all"]["exposed_transfer_ms"] * 1e3)
+    assert exposed["regimes"]["prefill"]["us"] == pytest.approx(120.0)
