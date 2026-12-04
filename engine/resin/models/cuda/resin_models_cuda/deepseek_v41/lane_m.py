@@ -300,97 +300,44 @@ def _hc_transition_a(
 
 
 @triton.jit
-def _hc_transition_a_large(
-    out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr,
-    newres_ptr, val_ptr, pmix_ptr, psq_ptr, pcsq_ptr,
-    R, D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr,
-    BLOCK_R: tl.constexpr, BLOCK_D: tl.constexpr, HAS_SHARED: tl.constexpr, PREC: tl.constexpr = "ieee",
+def _hc_expand_collapse_large(
+    out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr,
+    newres_ptr, val_ptr, pcsq_ptr,
+    R, D: tl.constexpr, HAS_POST: tl.constexpr, BLOCK: tl.constexpr, HAS_SHARED: tl.constexpr,
 ):
-    """Large-M fused HC transition A (rows >= 512): one CTA per BLOCK_R rows loops over D in BLOCK_D steps,
-    eliminating 80x pmix/psq/pcsq scratch HBM traffic and keeping fn [NMIX, 4*D] L2-resident across CTAs."""
-    pid_r = tl.program_id(0)
-    rows = pid_r * BLOCK_R + tl.arange(0, BLOCK_R)
-    rmask = rows < R
-    rows64 = rows.to(tl.int64)
-    mix = tl.arange(0, NMIX_P2)
-    mmask = mix < NMIX
+    """Large-M expand + collapse + collapsed-sum-of-squares (no fn dot; DeepGEMM tf32_hc_prenorm_gemm computes
+    the mixes and full residual squares at Hopper WGMMA speed)."""
+    row = tl.program_id(0).to(tl.int64)
+    pid = tl.program_id(1)
+    cols = pid * BLOCK + tl.arange(0, BLOCK)
     gdc_wait()
-
-    p_pre0 = tl.load(pre_ptr + rows64 * 4 + 0, mask=rmask, other=0.0)
-    p_pre1 = tl.load(pre_ptr + rows64 * 4 + 1, mask=rmask, other=0.0)
-    p_pre2 = tl.load(pre_ptr + rows64 * 4 + 2, mask=rmask, other=0.0)
-    p_pre3 = tl.load(pre_ptr + rows64 * 4 + 3, mask=rmask, other=0.0)
-
+    rb = res_ptr + row * (4 * D) + cols
+    x0 = tl.load(rb + 0 * D).to(tl.float32)
+    x1 = tl.load(rb + 1 * D).to(tl.float32)
+    x2 = tl.load(rb + 2 * D).to(tl.float32)
+    x3 = tl.load(rb + 3 * D).to(tl.float32)
     if HAS_POST:
-        p0 = tl.load(post_ptr + rows64 * 4 + 0, mask=rmask, other=0.0)
-        p1 = tl.load(post_ptr + rows64 * 4 + 1, mask=rmask, other=0.0)
-        p2 = tl.load(post_ptr + rows64 * 4 + 2, mask=rmask, other=0.0)
-        p3 = tl.load(post_ptr + rows64 * 4 + 3, mask=rmask, other=0.0)
-        cb = comb_ptr + rows64 * 16
-        c00 = tl.load(cb + 0, mask=rmask, other=0.0)
-        c10 = tl.load(cb + 4, mask=rmask, other=0.0)
-        c20 = tl.load(cb + 8, mask=rmask, other=0.0)
-        c30 = tl.load(cb + 12, mask=rmask, other=0.0)
-        c01 = tl.load(cb + 1, mask=rmask, other=0.0)
-        c11 = tl.load(cb + 5, mask=rmask, other=0.0)
-        c21 = tl.load(cb + 9, mask=rmask, other=0.0)
-        c31 = tl.load(cb + 13, mask=rmask, other=0.0)
-        c02 = tl.load(cb + 2, mask=rmask, other=0.0)
-        c12 = tl.load(cb + 6, mask=rmask, other=0.0)
-        c22 = tl.load(cb + 10, mask=rmask, other=0.0)
-        c32 = tl.load(cb + 14, mask=rmask, other=0.0)
-        c03 = tl.load(cb + 3, mask=rmask, other=0.0)
-        c13 = tl.load(cb + 7, mask=rmask, other=0.0)
-        c23 = tl.load(cb + 11, mask=rmask, other=0.0)
-        c33 = tl.load(cb + 15, mask=rmask, other=0.0)
-
-    acc = tl.zeros((BLOCK_R, NMIX_P2), dtype=tl.float32)
-    sq = tl.zeros((BLOCK_R,), dtype=tl.float32)
-    csq = tl.zeros((BLOCK_R,), dtype=tl.float32)
-
-    for d0 in range(0, D, BLOCK_D):
-        cols = d0 + tl.arange(0, BLOCK_D)
-        rbase = res_ptr + rows64[:, None] * (4 * D) + cols[None, :]
-        x0 = tl.load(rbase + 0 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
-        x1 = tl.load(rbase + 1 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
-        x2 = tl.load(rbase + 2 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
-        x3 = tl.load(rbase + 3 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
-        fbase = fn_ptr + mix[None, :] * (4 * D) + cols[:, None]
-        if HAS_POST:
-            o = tl.load(out_ptr + rows64[:, None] * D + cols[None, :], mask=rmask[:, None], other=0.0).to(tl.float32)
-            if HAS_SHARED:
-                o = _moe_sum(o, tl.load(shared_ptr + rows64[:, None] * D + cols[None, :], mask=rmask[:, None], other=0.0))
-            nbase = newres_ptr + rows64[:, None] * (4 * D) + cols[None, :]
-            v0b = (p0[:, None] * o + (c00[:, None] * x0 + c10[:, None] * x1 + c20[:, None] * x2 + c30[:, None] * x3)).to(tl.bfloat16)
-            v1b = (p1[:, None] * o + (c01[:, None] * x0 + c11[:, None] * x1 + c21[:, None] * x2 + c31[:, None] * x3)).to(tl.bfloat16)
-            v2b = (p2[:, None] * o + (c02[:, None] * x0 + c12[:, None] * x1 + c22[:, None] * x2 + c32[:, None] * x3)).to(tl.bfloat16)
-            v3b = (p3[:, None] * o + (c03[:, None] * x0 + c13[:, None] * x1 + c23[:, None] * x2 + c33[:, None] * x3)).to(tl.bfloat16)
-            tl.store(nbase + 0 * D, v0b, mask=rmask[:, None])
-            tl.store(nbase + 1 * D, v1b, mask=rmask[:, None])
-            tl.store(nbase + 2 * D, v2b, mask=rmask[:, None])
-            tl.store(nbase + 3 * D, v3b, mask=rmask[:, None])
-            x0, x1, x2, x3 = v0b.to(tl.float32), v1b.to(tl.float32), v2b.to(tl.float32), v3b.to(tl.float32)
-        fn0 = tl.load(fbase + 0 * D, mask=mmask[None, :], other=0.0)
-        sq += tl.sum(x0 * x0, axis=1)
-        acc += tl.dot(x0, fn0, input_precision=PREC)
-        fn1 = tl.load(fbase + 1 * D, mask=mmask[None, :], other=0.0)
-        sq += tl.sum(x1 * x1, axis=1)
-        acc += tl.dot(x1, fn1, input_precision=PREC)
-        fn2 = tl.load(fbase + 2 * D, mask=mmask[None, :], other=0.0)
-        sq += tl.sum(x2 * x2, axis=1)
-        acc += tl.dot(x2, fn2, input_precision=PREC)
-        fn3 = tl.load(fbase + 3 * D, mask=mmask[None, :], other=0.0)
-        sq += tl.sum(x3 * x3, axis=1)
-        acc += tl.dot(x3, fn3, input_precision=PREC)
-        vb = (p_pre0[:, None] * x0 + p_pre1[:, None] * x1 + p_pre2[:, None] * x2 + p_pre3[:, None] * x3).to(tl.bfloat16)
-        tl.store(val_ptr + rows64[:, None] * D + cols[None, :], vb, mask=rmask[:, None])
-        vf = vb.to(tl.float32)
-        csq += tl.sum(vf * vf, axis=1)
-
+        o = tl.load(out_ptr + row * D + cols).to(tl.float32)
+        if HAS_SHARED:
+            o = _moe_sum(o, tl.load(shared_ptr + row * D + cols))
+        pb = post_ptr + row * 4
+        cb = comb_ptr + row * 16
+        nb = newres_ptr + row * (4 * D) + cols
+        v0 = (tl.load(pb + 0) * o + (tl.load(cb + 0) * x0 + tl.load(cb + 4) * x1 + tl.load(cb + 8) * x2 + tl.load(cb + 12) * x3)).to(tl.bfloat16)
+        v1 = (tl.load(pb + 1) * o + (tl.load(cb + 1) * x0 + tl.load(cb + 5) * x1 + tl.load(cb + 9) * x2 + tl.load(cb + 13) * x3)).to(tl.bfloat16)
+        v2 = (tl.load(pb + 2) * o + (tl.load(cb + 2) * x0 + tl.load(cb + 6) * x1 + tl.load(cb + 10) * x2 + tl.load(cb + 14) * x3)).to(tl.bfloat16)
+        v3 = (tl.load(pb + 3) * o + (tl.load(cb + 3) * x0 + tl.load(cb + 7) * x1 + tl.load(cb + 11) * x2 + tl.load(cb + 15) * x3)).to(tl.bfloat16)
+        tl.store(nb + 0 * D, v0)
+        tl.store(nb + 1 * D, v1)
+        tl.store(nb + 2 * D, v2)
+        tl.store(nb + 3 * D, v3)
+        x0, x1, x2, x3 = v0.to(tl.float32), v1.to(tl.float32), v2.to(tl.float32), v3.to(tl.float32)
+    prb = pre_ptr + row * 4
+    vb = (tl.load(prb + 0) * x0 + tl.load(prb + 1) * x1 + tl.load(prb + 2) * x2 + tl.load(prb + 3) * x3).to(tl.bfloat16)
+    tl.store(val_ptr + row * D + cols, vb)
+    vf = vb.to(tl.float32)
+    tl.store(pcsq_ptr + pid.to(tl.int64) * R + row, tl.sum(vf * vf, axis=0))
     gdc_launch_dependents()
-    tl.store(pmix_ptr + rows64[:, None] * NMIX_P2 + mix[None, :], acc, mask=rmask[:, None])
-    tl.store(psq_ptr + rows64, sq, mask=rmask)
-    tl.store(pcsq_ptr + rows64, csq, mask=rmask)
 
 
 @triton.jit
@@ -429,18 +376,18 @@ def _block32_cast(y, fp8_max_inv):
 def _hc_transition_b(
     val_ptr, w_ptr, pmix_ptr, psq_ptr, pcsq_ptr, scale_ptr, base_ptr,
     pre_out, post_out, comb_out, q_ptr, qs_ptr,
-    R, NCH, eps_norm, hc_eps, fp8_max_inv,
-    D: tl.constexpr, NMIX_P2: tl.constexpr, NCH_P2: tl.constexpr, ITERS: tl.constexpr, BLOCK: tl.constexpr,
-    QUANT: tl.constexpr,
+    R, NCH, NCH_CSQ, eps_norm, hc_eps, fp8_max_inv,
+    D: tl.constexpr, PMIX_STRIDE: tl.constexpr, NCH_P2: tl.constexpr, NCH_CSQ_P2: tl.constexpr,
+    ITERS: tl.constexpr, BLOCK: tl.constexpr, QUANT: tl.constexpr,
 ):
     row = tl.program_id(0).to(tl.int64)
     pid = tl.program_id(1)
     cols = pid * BLOCK + tl.arange(0, BLOCK)
     w = tl.load(w_ptr + cols).to(tl.float32)
-    ch = tl.arange(0, NCH_P2)
-    chm = ch < NCH
+    ch_c = tl.arange(0, NCH_CSQ_P2)
+    chm_c = ch_c < NCH_CSQ
     gdc_wait()
-    csq = tl.sum(tl.load(pcsq_ptr + ch.to(tl.int64) * R + row, mask=chm, other=0.0), axis=0)
+    csq = tl.sum(tl.load(pcsq_ptr + ch_c.to(tl.int64) * R + row, mask=chm_c, other=0.0), axis=0)
     rstd_c = 1.0 / tl.sqrt_rn(csq / D + eps_norm)
     x = tl.load(val_ptr + row * D + cols).to(tl.float32)
     y = ((x * rstd_c) * w).to(tl.bfloat16)
@@ -450,10 +397,12 @@ def _hc_transition_b(
         tl.store(q_ptr + row * D + cols, tl.reshape(codes, (BLOCK,)))
         tl.store(qs_ptr + row * (D // 32) + pid * (BLOCK // 32) + tl.arange(0, BLOCK // 32), exps)
     if pid == 0:
+        ch = tl.arange(0, NCH_P2)
+        chm = ch < NCH
         sq = tl.sum(tl.load(psq_ptr + ch.to(tl.int64) * R + row, mask=chm, other=0.0), axis=0)
         rstd = 1.0 / tl.sqrt_rn(sq / (4 * D) + eps_norm)
         j = tl.arange(0, 4)
-        pb = pmix_ptr + (ch.to(tl.int64)[:, None] * R + row) * NMIX_P2
+        pb = pmix_ptr + (ch.to(tl.int64)[:, None] * R + row) * PMIX_STRIDE
         m_pre = tl.sum(tl.load(pb + j[None, :], mask=chm[:, None], other=0.0), axis=0) * rstd
         m_post = tl.sum(tl.load(pb + 4 + j[None, :], mask=chm[:, None], other=0.0), axis=0) * rstd
         k = tl.arange(0, 16)
@@ -516,11 +465,23 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         res = res.contiguous()
     new_res = torch.empty_like(res) if has_post else res
     value = torch.empty((rows, dim), dtype=torch.bfloat16, device=device)
-    large = rows >= 512 and os.environ.get("RESIN_M_HC_LARGE", "1") != "0"
-    chunks = 1 if large else dim // HC_BLOCK_D
-    pmix = torch.empty((chunks, rows, 32), dtype=torch.float32, device=device)
-    psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
-    pcsq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
+    large = rows >= 512 and hc_precision() == "tf32" and os.environ.get("RESIN_M_HC_LARGE", "1") != "0"
+    if large:
+        import deep_gemm
+
+        chunks = 16
+        chunks_csq = dim // HC_BLOCK_B
+        pmix_stride = nmix
+        pmix = torch.empty((chunks, rows, nmix), dtype=torch.float32, device=device)
+        psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
+        pcsq = torch.empty((chunks_csq, rows), dtype=torch.float32, device=device)
+    else:
+        chunks = dim // HC_BLOCK_D
+        chunks_csq = chunks
+        pmix_stride = 32
+        pmix = torch.empty((chunks, rows, 32), dtype=torch.float32, device=device)
+        psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
+        pcsq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
     pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
     post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
     comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
@@ -542,15 +503,14 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         out = output.reshape(rows, dim) if has_post else value
         if parts is not None:
             out = out.contiguous()
-        block_r = 32
         _launch(
-            _hc_transition_a_large, (triton.cdiv(rows, block_r),),
+            _hc_expand_collapse_large, (rows, chunks_csq),
             out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
-            pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
-            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=block_r, BLOCK_D=HC_BLOCK_D,
-            HAS_SHARED=parts is not None, PREC=hc_precision(), num_warps=4,
+            pre_shift.reshape(rows, 4).contiguous(), new_res, value, pcsq,
+            rows, D=dim, HAS_POST=has_post, BLOCK=HC_BLOCK_B, HAS_SHARED=parts is not None, num_warps=4,
         )
+        deep_gemm.tf32_hc_prenorm_gemm(new_res.view(rows, hc * dim), fn, pmix, psq, chunks)
     elif rows:
         out = output.reshape(rows, dim) if has_post else value
         if parts is not None:
@@ -571,8 +531,9 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         _launch(
             _hc_transition_b, (rows, dim // HC_BLOCK_B),
             value, norm_weight, pmix, psq, pcsq, scale, base, pre_new, post_new, comb_new, codes, scales,
-            rows, chunks, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
-            D=dim, NMIX_P2=32, NCH_P2=max(2, triton.next_power_of_2(chunks)), ITERS=iters, BLOCK=HC_BLOCK_B,
+            rows, chunks, chunks_csq, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
+            D=dim, PMIX_STRIDE=pmix_stride, NCH_P2=max(2, triton.next_power_of_2(chunks)),
+            NCH_CSQ_P2=max(2, triton.next_power_of_2(chunks_csq)), ITERS=iters, BLOCK=HC_BLOCK_B,
             QUANT=quant, num_warps=2,
         )
     value = value.view(*lead, dim)
