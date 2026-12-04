@@ -522,7 +522,10 @@ def select_candidate_blocks_to_length(logits, row_ke, topk_blocks, block_size, o
 
     rows, width = logits.shape
     nblocks = triton.cdiv(width, block_size)
-    scores = logits.new_empty((rows, nblocks))
+    # DeepSelect requires score row stride to be a multiple of 1024 B (256 fp32 elements);
+    # valid_blocks <= nblocks bounds DeepSelect so padded tail columns are never read.
+    padded_blocks = triton.cdiv(max(1, nblocks), 256) * 256
+    scores = logits.new_empty((rows, padded_blocks))
     valid_blocks = torch.empty(rows, dtype=torch.int32, device=logits.device)
     _block_scores_kernel[(rows, 32)](
         logits, None, row_ke, scores, valid_blocks, *logits.stride(), 0, row_ke.stride(0), scores.stride(0), width,

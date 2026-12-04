@@ -744,7 +744,7 @@ def _deep_select():
 def topk_indices(scores: torch.Tensor, k: int, end: torch.Tensor) -> torch.Tensor:
     """Top-k column indices per row among columns < end[row]; ascending, -1 for the unfilled tail (int32)."""
     select = _deep_select()
-    if select is not None:
+    if select is not None and scores.is_contiguous() and scores.stride(0) % 256 == 0 and k >= 256 and k % 256 == 0:
         return select(scores, k, sorted=False, end=end, indices_type=torch.int32, sorted_index=True,
                       idx_oob_fill_value=-1, return_value=False)[1]
     return topk_indices_torch(scores, k, end)
@@ -754,11 +754,15 @@ def topk_indices_torch(scores, k, end):
     columns = torch.arange(scores.shape[-1], device=scores.device)
     end = end.reshape(-1, 1).long()
     masked = scores.float().masked_fill(columns >= end, float("-inf"))
+    out_k = k
     k = min(k, scores.shape[-1])
     _, picked = masked.topk(k, dim=-1, sorted=False)
     picked = torch.where(picked < end, picked, torch.iinfo(torch.int32).max)
     picked = picked.sort(-1).values
-    return torch.where(picked == torch.iinfo(torch.int32).max, -1, picked).int()
+    res = torch.where(picked == torch.iinfo(torch.int32).max, -1, picked).int()
+    if k < out_k:
+        res = torch.nn.functional.pad(res, (0, out_k - k), value=-1)
+    return res
 
 
 def candidate_mask(scores: torch.Tensor, candidates: torch.Tensor, block_size: int) -> torch.Tensor:
