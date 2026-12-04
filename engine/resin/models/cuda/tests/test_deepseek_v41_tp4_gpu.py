@@ -111,6 +111,9 @@ def test_k1_16head_tp4_accuracy_and_speed():
     finally:
         k1.PLAN_MODE = old_mode
     print("K1_TP4_16HEAD_BENCH", json.dumps(results), flush=True)
+    if rep := os.environ.get("ARC_OPTEST_REPORT"):
+        with open(rep, "a") as fh:
+            fh.write(json.dumps({"event": "k1_bench", "results": results}) + "\n")
 
 
 def _tiny_v41_args():
@@ -219,12 +222,18 @@ def _build_cache(args, device: torch.device, batch: int = 1, ctx: int = 256):
 
 
 def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> None:
-    import faulthandler, sys
+    import faulthandler, sys, time
     faulthandler.dump_traceback_later(120, repeat=False)
+    t0 = time.monotonic()
     def _log(msg: str) -> None:
+        dt = round(time.monotonic() - t0, 2)
+        if rep := os.environ.get("ARC_OPTEST_REPORT"):
+            with open(rep, "a") as fh:
+                fh.write(json.dumps({"event": "tp4_step", "rank": rank, "t": dt, "msg": msg}) + "\n")
         if rank == 0:
-            sys.stderr.write(f"[tp4 rank0] {msg}\n")
+            sys.stderr.write(f"[tp4 rank0 +{dt}s] {msg}\n")
             sys.stderr.flush()
+    _log("worker_start")
     os.environ.update(
         ARC_HOPPER_MOE="vllm",
         ARC_HOPPER_MOE_DETERMINISTIC="1",
@@ -412,5 +421,8 @@ def test_tp4_ep4_matches_single_gpu_reference(tmp_path, monkeypatch):
         "graph_eq": bool(tp4["graph_eq"]),
     }
     print("TP4_EP4_EQUIV", json.dumps(summary), flush=True)
+    if rep := os.environ.get("ARC_OPTEST_REPORT"):
+        with open(rep, "a") as fh:
+            fh.write(json.dumps({"event": "tp4_equiv", "summary": summary}) + "\n")
     assert tp4["graph_eq"] is True
     assert p_rel < 0.05 and v_rel < 0.05, f"TP4+EP4 diverged from TP1 reference: {summary}"
