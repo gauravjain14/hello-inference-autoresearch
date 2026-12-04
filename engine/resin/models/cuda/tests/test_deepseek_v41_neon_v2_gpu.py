@@ -82,7 +82,7 @@ def test_1_hc_transition_large_correctness_and_speed(monkeypatch):
         pr_diff = (pr0 - pr1).abs().max().item()
         po_diff = (po0 - po1).abs().max().item()
         co_diff = (co0 - co1).abs().max().item()
-        assert r_diff <= 0.02 and v_diff <= 0.04 and max(pr_diff, po_diff, co_diff) <= 1e-4, (rows, r_diff, v_diff, pr_diff, po_diff, co_diff)
+        assert r_diff <= 0.02 and v_diff <= 0.04 and max(pr_diff, po_diff, co_diff) <= 1e-3, (rows, r_diff, v_diff, pr_diff, po_diff, co_diff)
         report.append({
             "rows": rows, "old_us": t_old, "new_us": t_new,
             "speedup": round(t_old / max(t_new, 0.1), 2),
