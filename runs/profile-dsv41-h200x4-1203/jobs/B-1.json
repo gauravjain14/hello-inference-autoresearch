@@ -1,0 +1,22 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "A",
+ "tag": "B-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/analysis/roofline.json",
+ "about": "job B: the plan's job A scenarios (D1-D4) on setting frozen-1203 (gate passed on main 1d44e0b), to compare D1 with the fixture; saved before the run"
+}

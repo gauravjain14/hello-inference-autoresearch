@@ -1,0 +1,200 @@
+[
+ {
+  "lever": "Hopper engine bring-up: stand-ins for Blackwell-only ops + host Engram",
+  "status": "done (stage 1); stand-ins now measured in AgentX",
+  "owner": "lane A",
+  "evidence": "docs/stage1_status.md; AgentX c16 1,530 / 0.93 / 30 s and c1 3,852 / 76.8 / 3.14 s (ledger points)"
+ },
+ {
+  "lever": "Attention DP4 + EP4 instead of TP4 (no replicated KV) to remove the c128 collapse",
+  "status": "in use (stage 1 mesh); lockstep stalls measured",
+  "owner": "lane A (mesh)",
+  "evidence": "docs/time_accounting.md s1: one rank's 2,048-token prefill chunk stalls decode on all 4 ranks (ITL 0.5-7 s)"
+ },
+ {
+  "lever": "K1 sm90 sparse MLA decode on native V4.1 FP8/FP4 cache rows",
+  "status": "interim native-row decode kernel merged (batch 1). Prefill: vLLM sm90 sparse-attention prefill port in gate batch 3 as default (442-525 us vs 1,281-1,566 us per layer-chunk). Own kernel to beat the port: after the ports land",
+  "owner": "lane K",
+  "evidence": "lane K 2026-12-02: re-gather <=0.35 ms/owner/chunk (small); prefill attention compute 1.2-1.4 ms per layer-chunk vs 0.22 ms floor (~55 ms/chunk, 43 layers); interim native-row kernel verify 2.7-3.4x faster than stand-in (lane-k 3889bf3, op tests pending)"
+ },
+ {
+  "lever": "K2 FP4 indexer logits + sparse candidate scoring on sm90",
+  "status": "vLLM sm90 indexer ported: 1,295 us vs 19,954 us per layer at 114k prefill; in gate batch 3 as a measured FP8-index variant (format lever, ARC_HOPPER_INDEXER=vllm). Own kernel to beat it: after the ports land",
+  "owner": "lane K",
+  "evidence": "DeepGEMM sm90 has FP8-only paged indexer | stand-in: ~45 ms per b64 decode step and ~140 ms per 64k prefill chunk across 8 index layers -> promoted next to K1"
+ },
+ {
+  "lever": "K3 block-32 FP8 GEMM on sm90",
+  "status": "K3: our native block-32 kernel (lane-k3-b4 8b612a1, default off; fork-free, with a process guard) on lane M's 1x truncated decode bench1 (DSpark K=3, 96 tokens, at 17f07d0): replay 5.234 -> 3.500 ms per step, 184.0 -> 270.6 tok/s, 469 -> 417 kernels vs the TileLang default. Dense projections beat TileLang 1.5-5x at M>=48; O-A at 65-384 rows is ~2x the BF16 bmm (gap). sgl DeepGEMM fork held: it shares GNU_UNIQUE deep_gemm::jit with upstream in one process; rebuild with -fno-gnu-unique -Bsymbolic plus a version script. Next: cast-once FP8 path for 65-1024 rows; cross-projection fusion; PDL",
+  "owner": "lane K3 (new helper, 2026-12-02 10:00)",
+  "evidence": "stand-in 37-294 us decode, 1.13 ms prefill vs floor ~10-22 us; ~20% of prefill, 44-51% of decode busy (lane M census)"
+ },
+ {
+  "lever": "K4 FP4-weight MoE on sm90 (FP8 activations) + fused routing/combine",
+  "status": "vLLM H200 MoE path ported (lane-k c0a189b+76c898a, fix 0b235e6; ARC_HOPPER_MOE=vllm, default off): per EP4 rank c1 83 us (vLLM 79, stand-in 142), b64 698 (660 / 1,794), prefill 2,048 721 (710 / 2,295), prefill 8,192 1,731 (1,782 / 7,974); bit-identical to vLLM where vLLM is deterministic. In independent review, then gate batch 4 (KL + GSM8K + c16). Next: our own K4 kernel to beat it, plus a deterministic stream-K reduction",
+  "owner": "lane K",
+  "evidence": "stand-in 142-1,793 us vs floor c1 ~35 us / b32 ~426 us; ~35% of prefill"
+ },
+ {
+  "lever": "Decode megakernel / fused step at low concurrency (bound ~2.5-3 ms/step vs vLLM ~11 ms)",
+  "status": "sequenced: K3 GEMM port (51% of c1 decode busy) -> re-time the c1 step -> persistent/megakernel decode if launch gaps dominate. c1 is 12x its floor (43 ms vs 3.6 ms per DSpark step)",
+  "owner": "lane M after L2; K3 first",
+  "evidence": "PLAN.md bound"
+ },
+ {
+  "lever": "Host-DRAM KV tier for AgentX prefix reuse (allowed up to 3 TB)",
+  "status": "OFF by default. Unmeasured on equal engines: replay+tier (5,085) ran on the batch-1 engine and replay alone (7,582) on the batch-3 engine, so the two do not compare (corrected 2026-12-02); the reuse bugs (restored prefixes never published to the device cache; HTTP usage read at submit) are fixed in fix/storage-reuse @ 53b1501 (batch 4). Next: tier+replay c16 on the batch-4 engine, with the host-cached metric",
+  "owner": "lane A",
+  "evidence": "InferenceX H200 vLLM runs without KV offload"
+ },
+ {
+  "lever": "Session-affinity routing across DP ranks (AgentX subagent fan-out)",
+  "status": "merged into lever 'Session-affine routing across DP ranks + cheap KV migration'",
+  "owner": "lane A",
+  "evidence": "B300 leader uses consistent-hash router"
+ },
+ {
+  "lever": "Prefill scheduling for 142k-token median contexts (chunk size, long-prefill threshold, interference)",
+  "status": "covered by the L2 mixed step and regime-dependent scheduling levers",
+  "owner": "lane M",
+  "evidence": "AgentX median input 142k, output 444"
+ },
+ {
+  "lever": "DSpark draft length per concurrency (golden AL curve 1-5)",
+  "status": "parked",
+  "owner": "-",
+  "evidence": "user 2026-12-01: pick one spec-dec config (DSpark5), no ablation"
+ },
+ {
+  "lever": "No-thrash KV design: attention DP (no replicated KV), host-DRAM tier (<=3 TB), no 8 GiB indexer buffer, admission control",
+  "status": "proposed",
+  "owner": "lane A (tier, admission), lane K (indexer buffer)",
+  "evidence": "winner pass: c128 collapse = cache hit 0.95 -> 0.30"
+ },
+ {
+  "lever": "Expert TP instead of EP for MoE at low concurrency (balanced HBM streaming), layout chosen per concurrency",
+  "status": "proposed",
+  "owner": "lane K (ETP kernel), lane A (mesh per point)",
+  "evidence": "winner pass #2/#7"
+ },
+ {
+  "lever": "Fused low-latency NVLink all-reduce (symmetric memory / multimem) + residual + norm",
+  "status": "proposed",
+  "owner": "lane M",
+  "evidence": "winner pass #5"
+ },
+ {
+  "lever": "Host path: incremental tokenization of 142k-token multi-turn prompts, overlapped scheduling, full graphs",
+  "status": "proposed",
+  "owner": "lane M",
+  "evidence": "winner pass #8"
+ },
+ {
+  "lever": "Session-affine routing across DP ranks + cheap KV migration between GPUs",
+  "status": "routing in use (stage 1 proxy); KV migration proposed",
+  "owner": "lane A",
+  "evidence": "docs/time_accounting.md s5 row 6: 13 of 65 c16 requests cold; prefix hit 85.3% of prompt tokens"
+ },
+ {
+  "lever": "MoE communication/compute overlap at high concurrency (two-batch overlap)",
+  "status": "proposed",
+  "owner": "lane M",
+  "evidence": "winner pass #10"
+ },
+ {
+  "lever": "Regime-dependent prefill/decode scheduling (interference control, chunking for 142k contexts)",
+  "status": "L2 mixed step: DP2 parity bit-exact on decode rows (run 122844), worst decode gap under 24k peer prefill 88.5 -> 78.8 ms (1.1-1.3x). Next: conditional per-rank prefill bound (sweep 128-2048) + c16 point; global max_batch_tokens cap 8192 remains rejected (1,222 vs 1,855)",
+  "owner": "lane M (scheduler: decode priority, prefill budget, mixed batches, chunk sizing), lane A (admission control, measurement)",
+  "evidence": "lane M agentx1 A/B (eab1a10): c16 100 tok/s/user @ 1.5 s TTFT upstream vs 64@4.4 s interleave, 46@7.1 s burst8, 108@18 s burst32"
+ },
+ {
+  "lever": "Arithmetic optimizations within the KL gate (scale folding, exp2/approx transcendentals, dequant-quant pair elimination, precomputed rotary)",
+  "status": "proposed",
+  "owner": "lane K (in kernels), lane M (glue)",
+  "evidence": "user definition 2026-12-01"
+ },
+ {
+  "lever": "Spec-dec ablations under real acceptance on real traffic (DSpark vs MTP vs EAGLE-3 vs DFlash2, draft length, chain/tree/long verify, fused verify)",
+  "status": "parked",
+  "owner": "-",
+  "evidence": "user 2026-12-01: no spec-dec ablation for now; use DSpark5 (best existing implementation: InferenceX vLLM H200 recipe)"
+ },
+ {
+  "lever": "Runtime rewrite when host/language overhead shows: C++/Rust step driver, device-side scheduler, megakernel",
+  "status": "proposed",
+  "owner": "lane M",
+  "evidence": "user definition 2026-12-01; Baseten built a Rust engine"
+ },
+ {
+  "lever": "Orchestrator contains the lead's logic (time accounting -> winner pass -> lever ranking -> lanes -> gates -> stop when no scope remains)",
+  "status": "in progress",
+  "owner": "lane P",
+  "evidence": "user: 'without any handholding'"
+ },
+ {
+  "lever": "Bounded SWA replay in prefill (layers 21-39 on the final ~134 tokens; the served reference does 128)",
+  "status": "c16 fast on post-batch-3 main (cd1953e engine, replay compact 140, tier off; ap-iUTWkXeb3hQgpzj859ofvK, 14:15): 7,581.5 tok/s/GPU, p90 intvty 9.36, p90 TTFT 7.50 s, 278 requests (batch 3 replay off: 1,955 / 1.08 / 18.7 s / 76). Like for like: replay vs no replay on the batch-3 engine (7,582 vs 1,955); replay+tier (5,085) was on the batch-1 engine and does not compare (corrected 2026-12-02). Fidelity on fid2: GSM8K 0.9651 +/- 0.0051 (batch 3 0.9674); per-gate/anchor comparisons and the row-class split pending (stage 1 and batch 3 on fid2). Default decision pending",
+  "owner": "lane A",
+  "evidence": "docs/fidelity_gate.md (vLLM v0.33 logs: bounded replay 128 in both calibration servers); docs/time_accounting.md s5 row 3 (~45% of prefill FLOPs); AgentX ap-etIp6Hh8bNaexjkATQ3Nib (ledger points 2026-12-02 10:23)"
+ },
+ {
+  "lever": "KL gate reference: vLLM's own floor is ~650x the 1e-5 target (two-bin lower bound); choose the reference",
+  "status": "measuring (fid1-k64 A/B floor, prompt + decode path)",
+  "owner": "lane A (decision: lead)",
+  "evidence": "docs/fidelity_gate.md: ours vs vLLM 6.39e-3 = vLLM vs vLLM 6.48e-3 on duplicate prompts"
+ },
+ {
+  "lever": "Index-Q RoPE in the checkpoint's fmaf form (stand-in rope_tail flips FP4 codes and top-k members: 109-181x reference error on prefill)",
+  "status": "merged (gate-batch1, main 22dad08)",
+  "owner": "lane K",
+  "evidence": "lane K fidelity finding 2026-12-02"
+ },
+ {
+  "lever": "Mixed prefill+decode step under attention-DP/EP (L2): each rank runs one main forward over its prefill chunk + its decoders verify rows (weights stream once, decode advances every step), agreed per-layer EP capacities",
+  "status": "in progress (multi-day)",
+  "owner": "lane M",
+  "evidence": "lane M ab16537: per-rank phases alone do not help (EP all-to-all must match per layer; capacity baked into graphs); L2 is the vLLM/SGLang approach; L3 (two EP pipelines) after"
+ },
+ {
+  "lever": "Cap max_batch_tokens at 4,096-8,192 under attention DP (stand-in for vLLM's long-prefill-token-threshold)",
+  "status": "rejected (measured)",
+  "owner": "-",
+  "evidence": "c16 fast, merged main f07146d: max_batch_tokens 8192 -> 1,222 tok/s/GPU, p90 0.84, TTFT 30.5 s vs uncapped 1,855 / 0.98 / 25.1 s; engine is prefill-bound, capping cannot help before the L2 mixed step; 4096 run stopped by lead (predictable, cost)"
+ },
+ {
+  "lever": "Bounded SWA replay ON (the model's own design; vLLM uses it): layers 21-39 only on the final replay suffix",
+  "status": "same lever as bounded SWA replay above; see its status",
+  "owner": "lane A",
+  "evidence": "lane A gate-replay140 07:15, logs/main_full_replay140.log"
+ },
+ {
+  "lever": "Lane M decode glue fusions (HC transition, router, shared-expert overlap, merged shared W1|W3, MoE prep, attention glue, merged DSpark KV)",
+  "status": "merged (gate-batch1, main 22dad08)",
+  "owner": "lane M",
+  "evidence": "docs/lane_m_notes.md: truncated-model replay 7.25 -> 5.28 ms, nodes 1,125 -> 489; gate-batch1 GSM8K 0.9689, fidelity no regression"
+ },
+ {
+  "lever": "CP4 prefill (context-parallel chunk rows over the 4 ranks, KV replicated) to decouple decode from single-rank prefill chunks",
+  "status": "CORRECTED 2026-12-02 (lane C recount): CP2 rows prefill matches its OWN single-rank rows mode byte for byte on a 24-layer model (66 prompts, 48,907 positions; 30,533-token row; 7 generations of 32 tokens; ap-uQmjJsSUOILNk5dMIIOHog, ap-VnxWsCVhAyn1O6O1MBCV6g). Pools were compared between ranks only, not with single-rank prefill; the layer trace is partial; NOT compared with normal ADP prefill. 1.40-1.43x per chunk on that model. CP4 has not run on GPU. Not for the Dec 2 launch; next: CP4 on the full model with a strict checker and an ADP4 pass (lane C)",
+  "owner": "lane C",
+  "evidence": "lane M note 2b0ace4; measured mixed-step cadence 88.5->78.8 ms worst gap"
+ },
+ {
+  "lever": "L3: two EP pipelines (decode loop and prefill loop on separate streams/groups) per GPU",
+  "status": "NO-GO (lead, 2026-12-02T15:12): 1x H200 SM-sharing bench ap-MtxYy4SZEFFj9WHbpdxSXy found no configuration with decode <= 1.5x solo and prefill >= 65% (closest: 512-token chunks 1.52-1.77x / 59-83%; green partition for prefill 1.15-1.49x but prefill 31-57%). Graph replay ignores stream priority (uses captured node priority 0); green contexts confine eager kernels but not graph replays. Untested variant: decode graph captured in its own green context. Parked; CP4 remains the direction",
+  "owner": "lane M (bench only)",
+  "evidence": "lane M note 2b0ace4"
+ },
+ {
+  "lever": "Vocab / DSpark heads at decode (cuBLAS BF16 nvjet_sm90_tss_128x8)",
+  "status": "CORRECTED: the 20% share was a truncated-bench artefact; on the full 40-layer model the two vocab heads are ~0.63 ms/step (~2%). Vocab head runs at 87% of its 276 us BF16 bandwidth floor (314-321 us). Markov heads 29.5 vs 13.9 us floor (latency-bound; lane M's fused_markov was off in the bench). Remaining lever: FP8 block-32 DRAFT head (proposal-only, moves acceptance not outputs), best case ~140 us/step if our kernel reaches the FP8 floor; p6 tuning; acceptance measured in the full model through the gate. Low priority",
+  "owner": "lane K3",
+  "evidence": "lane-k3-r4 d3 timeline"
+ },
+ {
+  "lever": "Decode launch overhead: FP8 projections ~850 us measured vs ~250 us floor per step (fixed per-launch cost dominates small projections, e.g. qakv 13.8 vs 1.9 us floor)",
+  "status": "measuring: PDL on/off (d5), then L2-prefetch-before-wait under PDL; persistent/megakernel decode remains the structural lever; PDL measured no effect (d5: 3.505 vs 3.501 ms replay)",
+  "owner": "lane K3 (PDL), lane M (decode step structure)",
+  "evidence": "d3 per-kernel timeline"
+ }
+]

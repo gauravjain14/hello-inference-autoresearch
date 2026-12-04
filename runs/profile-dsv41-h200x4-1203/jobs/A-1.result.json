@@ -1,0 +1,58 @@
+{
+ "tag": "A-1",
+ "job": "A",
+ "scenarios": [
+  "D1",
+  "D2",
+  "D3",
+  "D4"
+ ],
+ "tools_planned": [
+  "nsys"
+ ],
+ "app_id": "ap-yjMRLkbs4BMBmISJKzyzjc",
+ "error": "rank 2 exited with code -11",
+ "deployment": null,
+ "engine_config": {
+  "context": 1048576,
+  "prefix_cache": true,
+  "enable_overlap": true,
+  "draft_tokens": 5,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null,
+  "max_batch": 64,
+  "chunk": 2048,
+  "gmu": 0.85,
+  "runner_options": {
+   "swa_replay_mode": "off",
+   "mixed_steps": false
+  },
+  "topology": {
+   "world_size": 4,
+   "attn_dp": 4,
+   "attn_tp": 1,
+   "ep": 4,
+   "cp": 1,
+   "copies": 1,
+   "source": "preset",
+   "chosen": null,
+   "label": null
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  },
+  "env": {
+   "ARC_HOPPER_MOE": "vllm",
+   "ARC_HOPPER_MOE_DETERMINISTIC": "1",
+   "ARC_HOPPER_INDEXER": "vllm"
+  }
+ },
+ "read_back": null,
+ "records": [
+  "job_result.json"
+ ],
+ "analysis_error": null,
+ "wall_minutes": 11.36
+}

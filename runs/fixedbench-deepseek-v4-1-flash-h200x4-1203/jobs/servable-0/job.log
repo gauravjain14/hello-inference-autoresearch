@@ -1,0 +1,27 @@
+[job 10:52:35] servable for run fixedbench-deepseek-v4-1-flash-h200x4-1203: deepseek-ai/DeepSeek-V4.1-Flash on 4x H200
+✓ Initialized. View run at 
+https://modal.com/apps/gauravjain14/main/ap-z8nuSbiB55JCLIspprQi1z
+✓ Created objects.
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/1ebfc8e60848
+│   72c343b1cdfb79519bb25f4e1a1c/infra/launcher/../../arc/agentx_metrics.py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/1ebfc8e60848
+│   72c343b1cdfb79519bb25f4e1a1c/infra/launcher
+├── 🔨 Created mount PythonPackage:infra
+├── 🔨 Created function check.
+├── 🔨 Created function reference_hf.
+├── 🔨 Created function servable.
+├── 🔨 Created function capture_support.
+├── 🔨 Created function agentx.
+├── 🔨 Created function reference.
+└── 🔨 Created function servable_hf.
+[detached 10:52:38] call fc-01M916DEFB3TBMTVXRE6ZYBS5W of app ap-z8nuSbiB55JCLIspprQi1z (arc-run-fixedbench-deepseek-v4-1-flash-h200x4-1203-servable-0) is running detached: a driver that dies loses nothing; another collects it with --attach
+W1204 18:53:15.815000 2 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1204 18:53:15.816000 2 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1204 18:53:15.817000 2 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+Stopping app - user stopped from CLI.
+Runner terminated.
+✓ App completed. View run at 
+https://modal.com/apps/gauravjain14/main/ap-z8nuSbiB55JCLIspprQi1z
+[job 10:54:39] servable done

@@ -1,0 +1,1072 @@
+{
+ "schema": "arc.roofline/1",
+ "generated": "2026-12-03T10:53:25-08:00",
+ "commit": "90b0323",
+ "model": {
+  "name": "thinkingmachines/Inkling-2-Mini",
+  "revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7",
+  "config": "loop layers 6-17 run 3 times; K = 7 drafts",
+  "weights": {
+   "file": "model-00001-of-00001.safetensors header (read from the HF cache volume by a CPU job on 2026-12-03)",
+   "sha256_of_the_header_copy": "6e704a6962c1a59cebd6cbf4adf75baa7ffb300e375bd26ef3237519f68dbfe8"
+  }
+ },
+ "hardware": {
+  "gpu": "H200",
+  "count": 1,
+  "quantities": {
+   "hbm_tbs": {
+    "value": 4.8,
+    "unit": "TB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "bf16_tflops": {
+    "value": 989,
+    "unit": "TFLOP/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "fp8_tflops": {
+    "value": 1979,
+    "unit": "TFLOP/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "fp4_tflops": {
+    "value": null,
+    "unit": "TFLOP/s",
+    "label": "unknown",
+    "finding_id": null,
+    "source": "not known"
+   },
+   "allreduce_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "alltoall_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   }
+  },
+  "note": "no H200 hardware measurement is stored; every value below is the datasheet's, which is an upper limit, so the bounds are lower limits"
+ },
+ "assumptions": [
+  "experts are picked uniformly at random; real picks may be uneven",
+  "each weight is read once per layer run, and layers 6-17 run 3 times per step",
+  "the vocabulary head is counted once per step",
+  "FP4 experts are multiplied at the FP8 peak rate, which is faster than H200 can do it",
+  "one prompt runs alone; no drafts are used in the prompt part"
+ ],
+ "rows": [
+  {
+   "id": "1 GPU/decode/1",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3259,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer_expected": 50.5,
+      "memory_GB": 15.96
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0593,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer_expected": 50.5,
+      "memory_GB": 15.96
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer_expected": 50.5,
+      "memory_GB": 15.96
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3259,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 8.1268,
+    "label": "measured",
+    "mode": "1 request, steady decode, median step time (worker log, speed run)",
+    "commit": "c95eb88",
+    "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.regimes"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 1,
+     "ms": 8.1268,
+     "mode": "1 request, steady decode, median step time (worker log, speed run)",
+     "commit": "c95eb88",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.regimes"
+    },
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 1,
+     "ms": 8.1466,
+     "mode": "1 request, steady decode, median step time (worker log, speed run)",
+     "commit": "7ffb099",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+    }
+   ],
+   "gap_x": 2.44
+  },
+  {
+   "id": "1 GPU/decode/16",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 7.0353,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 128,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.77
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.9481,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 128,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.77
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 128,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.77
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 7.0353,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 17.6451,
+    "label": "measured",
+    "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+    "commit": "7ffb099",
+    "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 16,
+     "ms": 17.6703,
+     "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+     "commit": "c95eb88",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.regimes"
+    },
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 16,
+     "ms": 17.6451,
+     "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+     "commit": "7ffb099",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+    }
+   ],
+   "gap_x": 2.51
+  },
+  {
+   "id": "1 GPU/decode/64",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 7.0373,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 512,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.78
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 3.7926,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 512,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.78
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 512,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.78
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 7.0373,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 2,048/prefill/8192",
+   "layout": "1 GPU, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 27.0406,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "steps": 4,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 129.79
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 48.4017,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "steps": 4,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 129.79
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "steps": 4,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 129.79
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 48.4017,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 2,048/prefill/100000",
+   "layout": "1 GPU, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 329.0759,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "steps": 49,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 1579.56
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 590.8304,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "steps": 49,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 1579.56
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "steps": 49,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 1579.56
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 590.8304,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 2,048/prefill/1000000",
+   "layout": "1 GPU, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 3282.3105,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "steps": 489,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 15755.09
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 5908.2958,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "steps": 489,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 15755.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "steps": 489,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 15755.09
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 5908.2958,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 4,096/prefill/8192",
+   "layout": "1 GPU, chunk 4,096",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.6168,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "steps": 2,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 65.36
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 48.4017,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "steps": 2,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 65.36
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "steps": 2,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 65.36
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 48.4017,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 4,096/prefill/100000",
+   "layout": "1 GPU, chunk 4,096",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 167.9904,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "steps": 25,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 806.35
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 590.8304,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "steps": 25,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 806.35
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "steps": 25,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 806.35
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 590.8304,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 4,096/prefill/1000000",
+   "layout": "1 GPU, chunk 4,096",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 1644.6077,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "steps": 245,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 7894.12
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 5908.2958,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "steps": 245,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 7894.12
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "steps": 245,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 7894.12
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 5908.2958,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 8,192/prefill/8192",
+   "layout": "1 GPU, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 6.9049,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "steps": 1,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.14
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 48.4017,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "steps": 1,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.14
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "steps": 1,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 33.14
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 48.4017,
+   "binds": "compute",
+   "measured_ms": {
+    "value": 408.028,
+    "label": "measured",
+    "mode": "one 8,192-token chunk",
+    "commit": "7ffb099",
+    "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.prefill"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU, chunk 8,192",
+     "phase": "prefill",
+     "size": 8192,
+     "ms": 666.229,
+     "mode": "one 8,192-token chunk, first (cold) run",
+     "commit": "c95eb88",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.prefill"
+    },
+    {
+     "layout": "1 GPU, chunk 8,192",
+     "phase": "prefill",
+     "size": 8192,
+     "ms": 408.028,
+     "mode": "one 8,192-token chunk",
+     "commit": "7ffb099",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.prefill"
+    }
+   ],
+   "gap_x": 8.43
+  },
+  {
+   "id": "1 GPU, chunk 8,192/prefill/100000",
+   "layout": "1 GPU, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 87.4476,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "steps": 13,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 419.75
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 590.8304,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "steps": 13,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 419.75
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "steps": 13,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 419.75
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 590.8304,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 8,192/prefill/1000000",
+   "layout": "1 GPU, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the product refuses this model on H200 (failed its fidelity requalification on 2026-12-02); it runs in hand runs",
+    "where": "engine/resin/deploy/models.py:608"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 825.7563,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 8192,
+      "steps": 123,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 3963.63
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 5908.2958,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 8192,
+      "steps": 123,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 3963.63
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 8192,
+      "steps": 123,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer_expected": 128.0,
+      "memory_GB": 3963.63
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 5908.2958,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  }
+ ],
+ "rankings": [
+  {
+   "phase": "decode",
+   "size": 1,
+   "by_bound": [
+    "1 GPU/decode/1"
+   ],
+   "by_measured": [
+    "1 GPU/decode/1"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 16,
+   "by_bound": [
+    "1 GPU/decode/16"
+   ],
+   "by_measured": [
+    "1 GPU/decode/16"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 64,
+   "by_bound": [
+    "1 GPU/decode/64"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 8192,
+   "by_bound": [
+    "1 GPU, chunk 2,048/prefill/8192",
+    "1 GPU, chunk 4,096/prefill/8192",
+    "1 GPU, chunk 8,192/prefill/8192"
+   ],
+   "by_measured": [
+    "1 GPU, chunk 8,192/prefill/8192"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 100000,
+   "by_bound": [
+    "1 GPU, chunk 2,048/prefill/100000",
+    "1 GPU, chunk 4,096/prefill/100000",
+    "1 GPU, chunk 8,192/prefill/100000"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 1000000,
+   "by_bound": [
+    "1 GPU, chunk 2,048/prefill/1000000",
+    "1 GPU, chunk 4,096/prefill/1000000",
+    "1 GPU, chunk 8,192/prefill/1000000"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  }
+ ],
+ "target": {
+  "question_ms": 6.0,
+  "rows_that_can_be_below_by_bound": [
+   "1 GPU/decode/1"
+  ]
+ },
+ "sources": {
+  "bounds": "arc/planner/roofline_inkling.py (calculated)",
+  "measured": "arc/planner/fixtures/inkling_measured.json (each row names its file)",
+  "weights": "arc/planner/fixtures/inkling_weights.json"
+ }
+}

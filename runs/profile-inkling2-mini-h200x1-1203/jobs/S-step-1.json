@@ -1,0 +1,18 @@
+{
+ "spec": {"model": "thinkingmachines/Inkling-2-Mini", "hardware": {"gpu": "H200", "count": 1}},
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-1",
+ "job_suffix": "S-step-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release-launch",
+ "only": ["P2"],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {"P2": 1},
+ "shapes": {"P2": [{"batch": 1, "prompt_tokens": 32768}, {"batch": 1, "prompt_tokens": 163840}]},
+ "variants": [{"suffix": "farfa", "env": {"RESIN_INKLING_FAR_FA": "1"}}],
+ "about": "One 8,192-token prompt-reading step of Inkling-2-Mini at 16,384 and 81,920 tokens of history (the window of a 32,768- and a 163,840-token read, step index total//2), setting release-launch, as is and with RESIN_INKLING_FAR_FA=1 (engine lane-inkling-far-fa), torch profiler kernel by kernel, host sampled: the lead 2026-12-04 01:3x, side by side with vLLM's same step (infra/bench/step_profile_vllm.py), to rank the levers outside full-layer attention."
+}

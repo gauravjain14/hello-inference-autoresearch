@@ -1,0 +1,5 @@
+{"event": "starting", "t": 1796410355.4392}
+{"event": "started", "t": 1796410358.188609, "app_id": "ap-z8nuSbiB55JCLIspprQi1z"}
+{"event": "called", "t": 1796410358.3384368, "app_id": "ap-z8nuSbiB55JCLIspprQi1z", "app": "arc-run-fixedbench-deepseek-v4-1-flash-h200x4-1203-servable-0", "call_id": "fc-01M916DEFB3TBMTVXRE6ZYBS5W", "pid": 1020796, "born": "163850453", "limit_s": 1200}
+{"event": "closed", "t": 1796410479.613226}
+{"event": "collected", "t": 1796410479.6157086, "call_id": "fc-01M916DEFB3TBMTVXRE6ZYBS5W", "out": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/jobs/servable-0/result.json"}

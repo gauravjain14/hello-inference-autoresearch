@@ -1,0 +1,7 @@
+{"event": "spawning", "t": 1796363633.467666}
+{"event": "spawned", "t": 1796363633.4806914, "pid": 3069782, "born": "159178360"}
+{"event": "starting", "t": 1796363634.2165608}
+{"event": "started", "t": 1796363644.1448696, "app_id": "ap-SnUxVpPVilvOmULjhbDLAv"}
+{"event": "called", "t": 1796363644.2905095, "app_id": "ap-SnUxVpPVilvOmULjhbDLAv", "app": "arc-run-profile-inkling2-mini-h200x1-1203-resin-M1-cover-1", "call_id": "fc-01M8ZSVV9NB0MSMJ3V97GVJMCG", "pid": 3069782, "born": "159178360", "limit_s": 3600}
+{"event": "closed", "t": 1796364824.396147}
+{"event": "collected", "t": 1796364829.0202513, "call_id": "fc-01M8ZSVV9NB0MSMJ3V97GVJMCG", "out": "/home/gaurav/Work/Compilers/autoresearch-claude-m1cover/runs/profile-inkling2-mini-h200x1-1203/jobs/M1-cover-1.result.json"}

@@ -1,0 +1,124 @@
+{
+ "ours": {
+  "file": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+  "requests": 2071.0,
+  "prompt_tokens": 262611882.0,
+  "cached_tokens_device": 246176640.0,
+  "uncached_tokens_computed": 16447593.0,
+  "prefill_gpu_s": 680.2511,
+  "decode_gpu_s": 2514.4313,
+  "decode_tokens": 1933878.0,
+  "generation_tokens": 1930284.0,
+  "verify_rows": 550934.0,
+  "accepted_drafts": 1383564.0,
+  "decode_passes": 99226.0,
+  "prefill_passes": 4963.0,
+  "scheduler_idle_s": 61.8883,
+  "evictions": 1707.0,
+  "queue_s": {
+   "count": 2072.0,
+   "sum": 186.9169
+  },
+  "http_queue_s": {
+   "count": 2072.0,
+   "sum": 65.4882
+  },
+  "ttft_s": {
+   "count": 2072.0,
+   "sum": 2172.8785
+  },
+  "latency_s": {
+   "count": 2071.0,
+   "sum": 26626.985
+  },
+  "itl_s": {
+   "count": 1931806.0,
+   "sum": 24457.0268
+  },
+  "window_s": 3614.7,
+  "hit_rate": 0.9374162285619658,
+  "acceptance_length": 3.5113062544696825,
+  "prefill_tok_per_s": 24178.708421052168,
+  "prefill_tok_per_gpu_s": 6044.677105263042,
+  "prefill_ms_per_pass": 137.06449727987103,
+  "decode_ms_per_pass": 25.340448068046683,
+  "rows_per_decode_pass": 5.55231491746115,
+  "host_between_forwards_s": 358.12929999999966,
+  "records": {
+   "file": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts/profile_export.jsonl",
+   "no_request_in_flight_s": 61.0,
+   "only_prompts_in_flight_s": 9.6,
+   "window_s": 3614.5,
+   "continuing": 1961,
+   "at_prev_prompt_end": 28,
+   "at_last_chunk_boundary": 1073,
+   "near_boundary": 751,
+   "below_boundary": 109,
+   "first_turns": 109,
+   "first_turn_tokens": 3199832,
+   "first_turn_steps": 845,
+   "tokens_now": 13245970,
+   "steps_now": 4228,
+   "tokens_at_prompt_end": 6443282,
+   "steps_at_prompt_end": 2872,
+   "below_tokens_now": 3690986,
+   "below_steps_now": 955,
+   "below_steps_at_boundary": 273,
+   "below_steps_at_prompt_end": 236,
+   "boundary_tokens_short_of_prompt_end": 2181120
+  }
+ },
+ "vllm": {
+  "file": "/home/gaurav/Work/Compilers/autoresearch-claude/data/calib/20261201-214625-agentx-c16/server_metrics_export.csv",
+  "requests": 2516.0,
+  "prompt_tokens": 382268739.0,
+  "cached_tokens": 372292992.0,
+  "uncached_tokens_computed": 9975747.0,
+  "generation_tokens": 2455256.0,
+  "drafts": 699699.0,
+  "accepted_drafts": 1756359.0,
+  "preemptions": 0.0,
+  "steps": 209431.0,
+  "queue_s": {
+   "count": 2516.0,
+   "sum": 179.0388
+  },
+  "prefill_s": {
+   "count": 2516.0,
+   "sum": 804.1469
+  },
+  "decode_s": {
+   "count": 2516.0,
+   "sum": 13156.3231
+  },
+  "ttft_s": {
+   "count": 2516.0,
+   "sum": 1139.9634
+  },
+  "latency_s": {
+   "count": 2516.0,
+   "sum": 14298.6048
+  },
+  "window_s": 3603.0,
+  "hit_rate": 0.9739038378442972,
+  "acceptance_length": 3.510163656086403,
+  "prefill_tok_per_s_lower_bound": 12405.378917707698,
+  "ms_per_step_wall": 17.20375684593016,
+  "rows_per_step": 3.3409523900473186,
+  "records": {
+   "file": "/home/gaurav/Work/Compilers/autoresearch-claude/data/calib/20261201-214625-agentx-c16/profile_export.jsonl",
+   "no_request_in_flight_s": 199.0,
+   "only_prompts_in_flight_s": 34.0,
+   "window_s": 3602.8
+  }
+ },
+ "dense_bytes": {
+  "regime": "decode b6 @170k",
+  "measured_us": 7129.02,
+  "profile": "P1",
+  "commit": "ff7ab766db1983daceca54d6d5c43ff6a3557b80",
+  "bytes_whole_gb": 7.541,
+  "bytes_tp4_gb": 2.783,
+  "floor_us": 2762.1548
+ }
+}

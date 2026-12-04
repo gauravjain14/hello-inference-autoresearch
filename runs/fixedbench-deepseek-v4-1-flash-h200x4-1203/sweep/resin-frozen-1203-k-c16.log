@@ -1,0 +1,46 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 692, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 679, in main
+    spec = json.loads((CODE / "runs" / a.rid / "spec.json").read_text())
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gaurav/anaconda3/lib/python3.11/pathlib.py", line 1058, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gaurav/anaconda3/lib/python3.11/pathlib.py", line 1044, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/home/gaurav/Work/Compilers/autoresearch-claude-fbk/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/spec.json'
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 692, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 686, in main
+    recs = run(a.rid, spec, a.engine, a.benchmark, loads, setting=a.setting, fresh=a.fresh, capture=a.capture,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 415, in run
+    res = (job_fn or _subprocess_job)(rid, j)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 311, in _subprocess_job
+    with _lease(j, attach) as (lease_id, adopted):
+  File "/home/gaurav/anaconda3/lib/python3.11/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 287, in _lease
+    with gpu_lease(j["gpus"], j["label"], wait_s=24 * 3600, poll_s=15, priority=priority,
+  File "/home/gaurav/anaconda3/lib/python3.11/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/gpu_lease.py", line 482, in gpu_lease
+    wait_for_change(poll_s)
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/gpu_lease.py", line 530, in wait_for_change
+    time.sleep(min(step_s, left))
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 497, in stop
+    raise KeyboardInterrupt(f"signal {signum}")
+KeyboardInterrupt: signal 15
+[fixed] fixed resin c16: {"error": "PostAcceptCudaError: graph capture failed; persistent state may have changed and cannot be retried: CUDA graph replay differs from eager warmup (mismatched=281/352, max_abs=122017.0; expected: shape=(32, 11), dtype=torch.int64, elements=352, sample=[14805, 510, 528, 982, 47867, 5, 12246, 87428]; actual: shape=(32, 11), dtype=torch.int64, elements=352, sample=[4874, 6603, 8180, 122366, 35770, 5, 38584, 14836])"}

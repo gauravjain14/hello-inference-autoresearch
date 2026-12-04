@@ -1,0 +1,198 @@
+{
+ "a_us": 3.3058834854203116,
+ "bw_eff_TBps": 2.536821990932281,
+ "by_context": {
+  "8192": {
+   "N": 1364.0,
+   "N_a_ms": 4.5092250741133055,
+   "bytes_GB": 11.939318656,
+   "kernel_ms": 9.052999999999997,
+   "sites": {
+    "experts (Humming)": {
+     "launches": 96.0,
+     "GB": 6.501,
+     "ms": 2.9964,
+     "N_a_ms": 0.317,
+     "bytes_ms": 2.563,
+     "residual_ms": 0.116
+    },
+    "dense GEMMs (target)": {
+     "launches": 238.0,
+     "GB": 2.79,
+     "ms": 1.6814,
+     "N_a_ms": 0.787,
+     "bytes_ms": 1.1,
+     "residual_ms": -0.205
+    },
+    "loop, residual, conv and norms (target)": {
+     "launches": 460.0,
+     "GB": 0.15,
+     "ms": 1.6283,
+     "N_a_ms": 1.521,
+     "bytes_ms": 0.059,
+     "residual_ms": 0.048
+    },
+    "expert routing and activation": {
+     "launches": 192.0,
+     "GB": 0.05,
+     "ms": 0.7666,
+     "N_a_ms": 0.635,
+     "bytes_ms": 0.02,
+     "residual_ms": 0.112
+    },
+    "attention prologue (bias projection, norms)": {
+     "launches": 120.0,
+     "GB": 0.06,
+     "ms": 0.6267,
+     "N_a_ms": 0.397,
+     "bytes_ms": 0.024,
+     "residual_ms": 0.206
+    },
+    "vocabulary heads (2 full-vocab GEMMs)": {
+     "launches": 2.0,
+     "GB": 1.84,
+     "ms": 0.4325,
+     "N_a_ms": 0.007,
+     "bytes_ms": 0.725,
+     "residual_ms": -0.299
+    },
+    "attention, local (target)": {
+     "launches": 80.0,
+     "GB": 0.168,
+     "ms": 0.4005,
+     "N_a_ms": 0.264,
+     "bytes_ms": 0.066,
+     "residual_ms": 0.07
+    },
+    "attention, global (target)": {
+     "launches": 16.0,
+     "GB": 0.268,
+     "ms": 0.2155,
+     "N_a_ms": 0.053,
+     "bytes_ms": 0.106,
+     "residual_ms": 0.057
+    },
+    "verification, sampling and bookkeeping": {
+     "launches": 109.0,
+     "GB": 0.02,
+     "ms": 0.1549,
+     "N_a_ms": 0.36,
+     "bytes_ms": 0.008,
+     "residual_ms": -0.213
+    },
+    "drafter": {
+     "launches": 45.0,
+     "GB": 0.05,
+     "ms": 0.1113,
+     "N_a_ms": 0.149,
+     "bytes_ms": 0.02,
+     "residual_ms": -0.057
+    },
+    "attention, drafter": {
+     "launches": 6.0,
+     "GB": 0.042,
+     "ms": 0.0389,
+     "N_a_ms": 0.02,
+     "bytes_ms": 0.017,
+     "residual_ms": 0.003
+    }
+   }
+  },
+  "227000": {
+   "N": 1369.0,
+   "N_a_ms": 4.5257544915404075,
+   "bytes_GB": 20.241472768,
+   "kernel_ms": 12.261899999999997,
+   "sites": {
+    "attention, global (target)": {
+     "launches": 16.0,
+     "GB": 7.438,
+     "ms": 3.1769,
+     "N_a_ms": 0.053,
+     "bytes_ms": 2.932,
+     "residual_ms": 0.192
+    },
+    "experts (Humming)": {
+     "launches": 96.0,
+     "GB": 6.737,
+     "ms": 2.9865,
+     "N_a_ms": 0.317,
+     "bytes_ms": 2.656,
+     "residual_ms": 0.013
+    },
+    "dense GEMMs (target)": {
+     "launches": 238.0,
+     "GB": 2.79,
+     "ms": 1.6664,
+     "N_a_ms": 0.787,
+     "bytes_ms": 1.1,
+     "residual_ms": -0.22
+    },
+    "loop, residual, conv and norms (target)": {
+     "launches": 460.0,
+     "GB": 0.15,
+     "ms": 1.6149,
+     "N_a_ms": 1.521,
+     "bytes_ms": 0.059,
+     "residual_ms": 0.035
+    },
+    "expert routing and activation": {
+     "launches": 192.0,
+     "GB": 0.05,
+     "ms": 0.7603,
+     "N_a_ms": 0.635,
+     "bytes_ms": 0.02,
+     "residual_ms": 0.106
+    },
+    "attention prologue (bias projection, norms)": {
+     "launches": 120.0,
+     "GB": 0.06,
+     "ms": 0.6222,
+     "N_a_ms": 0.397,
+     "bytes_ms": 0.024,
+     "residual_ms": 0.202
+    },
+    "vocabulary heads (2 full-vocab GEMMs)": {
+     "launches": 2.0,
+     "GB": 1.84,
+     "ms": 0.4291,
+     "N_a_ms": 0.007,
+     "bytes_ms": 0.725,
+     "residual_ms": -0.303
+    },
+    "attention, local (target)": {
+     "launches": 80.0,
+     "GB": 0.168,
+     "ms": 0.3959,
+     "N_a_ms": 0.264,
+     "bytes_ms": 0.066,
+     "residual_ms": 0.065
+    },
+    "attention, drafter": {
+     "launches": 6.0,
+     "GB": 0.938,
+     "ms": 0.3365,
+     "N_a_ms": 0.02,
+     "bytes_ms": 0.37,
+     "residual_ms": -0.053
+    },
+    "verification, sampling and bookkeeping": {
+     "launches": 114.0,
+     "GB": 0.02,
+     "ms": 0.1626,
+     "N_a_ms": 0.377,
+     "bytes_ms": 0.008,
+     "residual_ms": -0.222
+    },
+    "drafter": {
+     "launches": 45.0,
+     "GB": 0.05,
+     "ms": 0.1106,
+     "N_a_ms": 0.149,
+     "bytes_ms": 0.02,
+     "residual_ms": -0.058
+    }
+   }
+  }
+ }
+}

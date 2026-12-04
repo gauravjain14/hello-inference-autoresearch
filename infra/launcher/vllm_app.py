@@ -47,7 +47,7 @@ AGENTX_DIR = "/tmp/agentx"  # the agentx job's working folder in its container
 
 app = modal.App(os.environ.get("ARC_JOB_APP", "arc-run-dev-vllm"))
 hf = modal.Volume.from_name("arc-hf-cache", version=2)
-results = modal.Volume.from_name("arc-results", create_if_missing=True, version=2)
+results = modal.Volume.from_name("neon-arc-results", create_if_missing=True, version=2)
 image = (
     modal.Image.from_registry(
         VLLM_IMAGE,

@@ -1,0 +1,348 @@
+{
+ "ours": {
+  "label": "ours",
+  "requests": 2070,
+  "output_tokens_after_first": 1931980,
+  "output_tokens": 1934050,
+  "input_tokens": 261296490,
+  "window_s": 3614.5,
+  "ms_per_output_token": 12.668,
+  "steady_ms_per_token": 10.594,
+  "stalled_ms_per_token": 2.075,
+  "stalled_behind_a_prompt_ms_per_token": 2.068,
+  "stalled_otherwise_ms_per_token": 0.007,
+  "chunk_gap_p50_ms": 29.76,
+  "tokens_per_chunk": 3.507,
+  "step_ms_at_batch": {
+   "1": {
+    "chunks": 9028,
+    "p50_ms": 13.85,
+    "p90_ms": 18.3
+   },
+   "2": {
+    "chunks": 20157,
+    "p50_ms": 16.14,
+    "p90_ms": 22.49
+   },
+   "4": {
+    "chunks": 82544,
+    "p50_ms": 20.66,
+    "p90_ms": 31.14
+   },
+   "8": {
+    "chunks": 245532,
+    "p50_ms": 26.6,
+    "p90_ms": 45.49
+   },
+   "16": {
+    "chunks": 192833,
+    "p50_ms": 45.74,
+    "p90_ms": 76.84
+   },
+   "32": {
+    "chunks": 744,
+    "p50_ms": 72.99,
+    "p90_ms": 174.76
+   }
+  },
+  "ttft_ms": {
+   "mean": 1051.4,
+   "p50": 548.7,
+   "p90": 1924.5
+  },
+  "ttft_ms_per_output_token": 1.125,
+  "ttft_parts_ms_mean": {
+   "ttft": 1051.4,
+   "http_ack": 1.9,
+   "server_queue": 90.2,
+   "server_prompt": "not measured",
+   "unattributed": 959.3
+  },
+  "in_flight_decoding": {
+   "mean": 6.78,
+   "p10": 2,
+   "p50": 6,
+   "p90": 12
+  },
+  "in_flight_reading_prompt": {
+   "mean": 0.6,
+   "p50": 0,
+   "p90": 2
+  },
+  "decoding_per_10_min": [
+   6.07,
+   6.85,
+   4.77,
+   6.4,
+   9.25,
+   7.41,
+   2.73
+  ],
+  "output_tok_s_per_gpu": 133.8,
+  "total_tok_s_per_gpu": 18206.4,
+  "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts",
+  "server": {
+   "read": true,
+   "file": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+   "cache_hit_rate": 0.9374,
+   "acceptance_length": 3.511,
+   "server_metrics": "resin",
+   "cache_hit_source": "resin:cached_tokens / resin:prompt_tokens",
+   "acceptance_source": "1 + resin:spec_accepted_tokens / resin:spec_verify_rows",
+   "queue_s_mean": 0.0902,
+   "server_engine": "resin",
+   "forward_s_total": {
+    "{\"attn_dp_rank\": \"0\", \"category\": \"decode\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 2514.4313,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"decode\", \"engine_type\": \"resin\", \"rank\": \"1\"}": 2511.3512,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"decode\", \"engine_type\": \"resin\", \"rank\": \"2\"}": 2511.6036,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"decode\", \"engine_type\": \"resin\", \"rank\": \"3\"}": 2509.3533,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"draft\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"draft\", \"engine_type\": \"resin\", \"rank\": \"1\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"draft\", \"engine_type\": \"resin\", \"rank\": \"2\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"draft\", \"engine_type\": \"resin\", \"rank\": \"3\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"idle\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"idle\", \"engine_type\": \"resin\", \"rank\": \"1\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"idle\", \"engine_type\": \"resin\", \"rank\": \"2\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"idle\", \"engine_type\": \"resin\", \"rank\": \"3\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"prefill\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 677.521,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"prefill\", \"engine_type\": \"resin\", \"rank\": \"1\"}": 677.2873,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"prefill\", \"engine_type\": \"resin\", \"rank\": \"2\"}": 677.5374,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"prefill\", \"engine_type\": \"resin\", \"rank\": \"3\"}": 680.2511,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"target_verify\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"target_verify\", \"engine_type\": \"resin\", \"rank\": \"1\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"target_verify\", \"engine_type\": \"resin\", \"rank\": \"2\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"target_verify\", \"engine_type\": \"resin\", \"rank\": \"3\"}": 0.0
+   },
+   "idle_s_total": 61.8883,
+   "dp_sync_wait_s_mean": null
+  },
+  "measured": {
+   "cached_tokens_per_request": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts/profile_export.jsonl",
+    "requests": 2070,
+    "of": 2070,
+    "hit_rate": {
+     "p10": 0.777,
+     "p50": 0.959,
+     "p90": 0.99,
+     "below_0.5": 0.06
+    },
+    "token_weighted": 0.9371,
+    "cause_allowed": true
+   },
+   "gpu_time_by_phase": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "metric": "resin:forward_execution_seconds (non-overlapping GPU execution intervals)",
+    "seconds": {
+     "decode": 2509.35,
+     "draft": 0,
+     "idle": 0,
+     "prefill": 680.25,
+     "target_verify": 0
+    },
+    "busy_s": 3189.6,
+    "share": {
+     "decode": 0.7867,
+     "draft": 0.0,
+     "idle": 0.0,
+     "prefill": 0.2133,
+     "target_verify": 0.0
+    },
+    "caveat": "mixed steps (prompts read and replies decoded in one step) count as prefill: their decode rows sit inside the prefill seconds",
+    "cause_allowed": true
+   },
+   "tokens_by_kind": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/resin-fixed-resin-frozen-1203-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "prefill_compute": 16447593.0,
+    "prefill_cache": 246259712.0,
+    "decode": 1933878.0,
+    "uncached_prompt_completed": 16435242.0,
+    "prompt_completed": 262611882.0,
+    "generation_completed": 1930284.0,
+    "what": "realtime_tokens: live committed tokens by mode (prefill_compute includes replay after retraction); *_completed: tokens of completed requests",
+    "cause_allowed": true
+   },
+   "server_queue_ms": {
+    "not_measured": "no request log, no spans, no queue histogram",
+    "cause_allowed": false
+   },
+   "server_prompt_ms": {
+    "not_measured": "no spans and no prefill histogram (ours: see server_ttft_after_queue_ms)",
+    "cause_allowed": false
+   },
+   "decode_step_ms_by_shape": {
+    "not_measured": "no step records",
+    "cause_allowed": false
+   },
+   "gpu_busy_share": {
+    "not_measured": "no step records with GPU events",
+    "cause_allowed": false
+   },
+   "cache_hit_rate": {
+    "source": "resin:cached_tokens / resin:prompt_tokens",
+    "value": 0.9374,
+    "cause_allowed": true
+   },
+   "acceptance_length": {
+    "source": "1 + resin:spec_accepted_tokens / resin:spec_verify_rows",
+    "value": 3.511,
+    "cause_allowed": true
+   }
+  }
+ },
+ "ref": {
+  "label": "vllm",
+  "requests": 2516,
+  "output_tokens_after_first": 2452740,
+  "output_tokens": 2455256,
+  "input_tokens": 382268739,
+  "window_s": 3602.8,
+  "ms_per_output_token": 5.365,
+  "steady_ms_per_token": 4.463,
+  "stalled_ms_per_token": 0.902,
+  "stalled_behind_a_prompt_ms_per_token": 0.901,
+  "stalled_otherwise_ms_per_token": 0.0,
+  "chunk_gap_p50_ms": 14.8,
+  "tokens_per_chunk": 3.504,
+  "step_ms_at_batch": {
+   "1": {
+    "chunks": 42195,
+    "p50_ms": 9.34,
+    "p90_ms": 9.64
+   },
+   "2": {
+    "chunks": 93144,
+    "p50_ms": 11.06,
+    "p90_ms": 11.92
+   },
+   "4": {
+    "chunks": 243774,
+    "p50_ms": 13.64,
+    "p90_ms": 14.95
+   },
+   "8": {
+    "chunks": 259565,
+    "p50_ms": 17.32,
+    "p90_ms": 19.31
+   },
+   "16": {
+    "chunks": 61341,
+    "p50_ms": 20.96,
+    "p90_ms": 24.87
+   }
+  },
+  "ttft_ms": {
+   "mean": 457.1,
+   "p50": 265.2,
+   "p90": 719.6
+  },
+  "ttft_ms_per_output_token": 0.468,
+  "ttft_parts_ms_mean": {
+   "ttft": 457.1,
+   "http_ack": 29.0,
+   "server_queue": "not measured",
+   "server_prompt": "not measured",
+   "unattributed": 428.1
+  },
+  "in_flight_decoding": {
+   "mean": 3.65,
+   "p10": 1,
+   "p50": 3,
+   "p90": 7
+  },
+  "in_flight_reading_prompt": {
+   "mean": 0.31,
+   "p50": 0,
+   "p90": 1
+  },
+  "decoding_per_10_min": [
+   4.65,
+   2.18,
+   3.17,
+   5.17,
+   3.4,
+   3.36,
+   1.5
+  ],
+  "output_tok_s_per_gpu": 170.4,
+  "total_tok_s_per_gpu": 26696.0,
+  "source": "/home/gaurav/Work/Compilers/autoresearch-claude/data/calib/20261201-214625-agentx-c16",
+  "server": {
+   "read": false
+  },
+  "measured": {
+   "cached_tokens_per_request": {
+    "not_measured": "the server's responses carried no cached-token count",
+    "cause_allowed": false
+   },
+   "server_queue_ms": {
+    "not_measured": "no request log, no spans, no queue histogram",
+    "cause_allowed": false
+   },
+   "server_prompt_ms": {
+    "not_measured": "no spans and no prefill histogram (ours: see server_ttft_after_queue_ms)",
+    "cause_allowed": false
+   },
+   "decode_step_ms_by_shape": {
+    "not_measured": "no step records",
+    "cause_allowed": false
+   },
+   "gpu_busy_share": {
+    "not_measured": "no step records with GPU events",
+    "cause_allowed": false
+   },
+   "cache_hit_rate": {
+    "not_measured": "the server's metrics export is not among the load's files",
+    "cause_allowed": false
+   },
+   "acceptance_length": {
+    "not_measured": "the server's metrics export is not among the load's files",
+    "cause_allowed": false
+   }
+  }
+ },
+ "gaps_ms_per_output_token": [
+  {
+   "gap": "steady decode step (per token)",
+   "ours_ms": 10.594,
+   "ref_ms": 4.463,
+   "diff_ms": 6.131
+  },
+  {
+   "gap": "stopped behind another request's prompt (per token)",
+   "ours_ms": 2.068,
+   "ref_ms": 0.901,
+   "diff_ms": 1.167
+  },
+  {
+   "gap": "first token, spread over the output tokens",
+   "ours_ms": 1.125,
+   "ref_ms": 0.468,
+   "diff_ms": 0.657
+  },
+  {
+   "gap": "stopped otherwise (per token)",
+   "ours_ms": 0.007,
+   "ref_ms": 0.0,
+   "diff_ms": 0.007
+  }
+ ],
+ "not_measured": {
+  "ours": [
+   "decode_step_ms_by_shape",
+   "gpu_busy_share",
+   "server_prompt_ms",
+   "server_queue_ms"
+  ],
+  "vllm": [
+   "acceptance_length",
+   "cache_hit_rate",
+   "cached_tokens_per_request",
+   "decode_step_ms_by_shape",
+   "gpu_busy_share",
+   "server_prompt_ms",
+   "server_queue_ms"
+  ]
+ },
+ "rule": "a term not measured on a side is listed here and may not be given a cause in any report"
+}

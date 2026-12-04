@@ -59,7 +59,7 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-MAIN = Path("/home/gaurav/Work/Compilers/autoresearch-claude")
+MAIN = Path(__file__).resolve().parents[1]
 MAX_FILE = 20_000_000  # bytes; a larger file is listed, not read
 # Quantities the pages show, the keys that measure them in any record, and the stage that owns them
 QUANTITIES = {

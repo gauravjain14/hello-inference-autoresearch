@@ -1,0 +1,1 @@
+{"job": "T-1C (saved profile job, lease label saved-profile-dsv41-h200x4-1203-T-1C)", "withdrawn": "2026-12-04T10:32:31-0800", "by": "v2 lane, at the lead's request (2026-12-04 ~10:31)", "why": "a stale want blocking backfill; the all-rank comm accounting it was for comes from run 1204-060603's engine job and B-1's records", "scope_stopped": "arc-dsv41-boundary"}

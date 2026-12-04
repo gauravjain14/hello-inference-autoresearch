@@ -40,7 +40,7 @@ def run(paths: list[str], label: str, gpu: str = "H200", timeout: int = 3600, sr
     if on != "gpu" and file_s:
         raise ValueError(f"file_s applies to the GPU run, not to on={on!r}")
     src = Path(src).resolve()
-    app = f"arc-{label}"
+    app = f"neon-arc-{label}"
     # resin_app reads these at import
     if gpus < 1:
         raise ValueError(f"gpus must be at least 1, not {gpus}")

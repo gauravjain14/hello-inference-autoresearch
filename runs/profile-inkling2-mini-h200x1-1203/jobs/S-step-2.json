@@ -1,0 +1,59 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-2",
+ "job_suffix": "S-step-2",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "P2"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {
+  "P2": 1
+ },
+ "shapes": {
+  "P2": [
+   {
+    "batch": 1,
+    "prompt_tokens": 32768
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 163840
+   }
+  ]
+ },
+ "variants": [
+  {
+   "suffix": "farfa",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1"
+   }
+  },
+  {
+   "suffix": "shear",
+   "env": {
+    "RESIN_INKLING_SHEAR_BIAS": "1"
+   }
+  },
+  {
+   "suffix": "farfa-shear",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1"
+   }
+  }
+ ],
+ "about": "One 8,192-token prompt-reading step of Inkling-2-Mini at 16,384 and 81,920 tokens of history (the window of a 32,768- and a 163,840-token read), setting release (gated; release-launch's gate is waiting, so S-step-1 was refused: release-launch adds the 100 GB host tier and rejection verification, not run here), as is and with RESIN_INKLING_FAR_FA=1, RESIN_INKLING_SHEAR_BIAS=1 and both (engine lane-inkling-far-fa 2cc955b2), torch profiler kernel by kernel, host sampled; side by side with vLLM's same step (S-step-vllm-1)."
+}

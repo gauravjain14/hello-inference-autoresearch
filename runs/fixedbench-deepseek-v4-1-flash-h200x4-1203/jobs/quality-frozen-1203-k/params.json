@@ -1,0 +1,219 @@
+{
+ "oracle_file": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/artifacts/reference/oracle.json",
+ "ref_accuracy": {
+  "eval": "gsm8k",
+  "n": 1319,
+  "acc": 0.9689,
+  "stderr": 0.0048,
+  "no_answer": 0,
+  "empty": 0,
+  "seconds": 234.0,
+  "truncated": 1
+ },
+ "conc": [],
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-fbk",
+ "setting": "frozen-1203-k",
+ "profile": false,
+ "diagnostic": false,
+ "job_suffix": "quality-frozen-1203-k",
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "revision": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4,
+   "probe": "auto",
+   "probe_max_age_days": 30
+  },
+  "budget_usd": 800.0,
+  "timeline_h": 4.0,
+  "stop_after": null,
+  "max_rounds": null,
+  "stage": "full",
+  "priority": "lane",
+  "targets": [],
+  "v0_on": [],
+  "v0_loads": [],
+  "setting": null,
+  "profile_compare": [],
+  "followup_of": null,
+  "builds_on": null,
+  "workload": {
+   "kind": "agentx",
+   "mode": "official",
+   "conc": [
+    16,
+    1,
+    64
+   ],
+   "duration_s": null,
+   "isl": null,
+   "osl": null,
+   "isl_std": 0.0,
+   "osl_std": 0.0,
+   "lengths": [],
+   "trace_name": null,
+   "trace_jsonl": null,
+   "trace_file": null,
+   "trace_stats": null,
+   "turns": "auto",
+   "arrival": "concurrency",
+   "rates": [],
+   "pattern": "poisson",
+   "burstiness": null,
+   "max_in_flight": null,
+   "arrival_tolerance": 0.01
+  },
+  "goal": {
+   "kind": "pareto",
+   "factor": 2.0,
+   "target": null,
+   "stop_at_target": false
+  },
+  "reference": "vllm",
+  "fidelity": {
+   "metric": "kl_k3",
+   "threshold": 1e-05,
+   "accuracy_eval": "gsm8k",
+   "accuracy_n": null,
+   "accuracy_tol": 0.005,
+   "accuracy_accept_small": false,
+   "gsm8k_max_tokens": null,
+   "evals": [],
+   "eval_alpha": 0.05,
+   "lossy": false,
+   "lossy_kl_budget": null
+  },
+  "kernel_loop": {
+   "enabled": false,
+   "max_open": 2,
+   "agents_per_task": 3,
+   "max_rounds": 12,
+   "max_tasks_per_gap": 8,
+   "no_progress_rounds": 3,
+   "max_attempts": 2,
+   "min_gain_pct": 2.0,
+   "min_lost_s_per_h": 10.0,
+   "floor_tol": 0.1,
+   "budget_usd": null,
+   "kar_minutes": 60,
+   "profile_max_age_h": 24.0,
+   "profile_from": null,
+   "step_prompt_tokens": 512,
+   "step_batches": [
+    1,
+    32
+   ],
+   "step_prefill_depths": [
+    122880
+   ],
+   "step_decode": [],
+   "traffic_from": null,
+   "benchmark_loads": [
+    16
+   ],
+   "blind": null
+  },
+  "overhead_loop": {
+   "enabled": false,
+   "min_lost_s_per_h": 10.0,
+   "max_sites": 6,
+   "profile_job": null,
+   "profile_run": null,
+   "traffic_run": null,
+   "cover_min_share": 0.02
+  },
+  "decide": {
+   "enabled": false,
+   "k": 3,
+   "budget_usd": 100.0,
+   "layout_tries": 0,
+   "layout_budget_usd": 200.0
+  },
+  "lanes": {
+   "kernels": true,
+   "step": true,
+   "sched": true,
+   "runtime": true,
+   "specdec": false,
+   "arith": true,
+   "quant": true,
+   "max_agent_usd": 25.0,
+   "max_api_usd": null,
+   "max_job_usd": 20.0,
+   "max_iterations": 2,
+   "max_concurrent": 3,
+   "agents": "auto",
+   "agent_model": null
+  },
+  "dry_run": false,
+  "note": "Reference (vLLM) baseline on the fixed benchmark, docs/benchmark_fixed.md: 16, then 1, then 64 users (lead, 2026-12-03 11:58). Run by arc/fixed_bench_run.py, one job per load.",
+  "slo": {
+   "p90_intvty": null,
+   "p90_ttft": null,
+   "p90_itl_ms": null,
+   "tput_per_gpu": null,
+   "usd_per_mtok_all": null
+  },
+  "deployment": null,
+  "steering": {
+   "window_s": 0.0
+  },
+  "live": {
+   "enabled": false,
+   "deployed_run": null,
+   "source": null,
+   "window_s": 900.0,
+   "min_replay_s": 900.0,
+   "false_trigger_days": 30.0,
+   "hysteresis": 2,
+   "shape_shift": 1.5,
+   "slo_percentile": 90.0,
+   "capture_prompts": false,
+   "auto_rerun": false,
+   "rerun_kind": "settings",
+   "rerun_jobs": 5,
+   "gate": "owner_rule",
+   "auto_deploy": false,
+   "canary_max_share": 0.5,
+   "canary_max_windows": 20,
+   "rerun_budget_usd": null
+  },
+  "origin": null,
+  "weights": {
+   "hf_token_secret": null,
+   "path": null
+  },
+  "release": {
+   "deploy": false,
+   "ready_timeout_s": 3600,
+   "probe_interval_s": 20.0,
+   "canary_max_share": 0.5,
+   "windows_k": 2
+  },
+  "reliability": {
+   "infra_retries": 1,
+   "server_restarts": 1,
+   "health_every_s": 30.0,
+   "health_timeout_s": 10.0,
+   "unhealthy_after_s": 180.0,
+   "ready_timeout_s": 300.0,
+   "start_extra_min": 0,
+   "load_ceiling_s": null,
+   "stall_s": 1200
+  }
+ },
+ "timeout_s": 2700,
+ "reliability": {
+  "infra_retries": 1,
+  "server_restarts": 1,
+  "health_every_s": 30.0,
+  "health_timeout_s": 10.0,
+  "unhealthy_after_s": 180.0,
+  "ready_timeout_s": 300.0,
+  "start_extra_min": 0,
+  "load_ceiling_s": null,
+  "stall_s": 1200,
+  "allowance_s": 1200
+ }
+}

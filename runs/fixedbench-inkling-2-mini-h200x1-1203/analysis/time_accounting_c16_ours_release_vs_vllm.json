@@ -1,0 +1,425 @@
+{
+ "ours": {
+  "label": "ours",
+  "requests": 184,
+  "output_tokens_after_first": 128225,
+  "output_tokens": 128409,
+  "input_tokens": 17520317,
+  "window_s": 3609.4,
+  "ms_per_output_token": 189.089,
+  "steady_ms_per_token": 23.718,
+  "stalled_ms_per_token": 165.371,
+  "stalled_behind_a_prompt_ms_per_token": 165.067,
+  "stalled_otherwise_ms_per_token": 0.303,
+  "chunk_gap_p50_ms": 66.07,
+  "tokens_per_chunk": 2.273,
+  "step_ms_at_batch": {
+   "1": {
+    "chunks": 482,
+    "p50_ms": 9.15,
+    "p90_ms": 10.9
+   },
+   "2": {
+    "chunks": 2009,
+    "p50_ms": 12.19,
+    "p90_ms": 20.97
+   },
+   "4": {
+    "chunks": 11514,
+    "p50_ms": 18.02,
+    "p90_ms": 27.29
+   },
+   "8": {
+    "chunks": 25292,
+    "p50_ms": 61.31,
+    "p90_ms": 97.68
+   },
+   "16": {
+    "chunks": 17108,
+    "p50_ms": 77.75,
+    "p90_ms": 93.78
+   }
+  },
+  "ttft_ms": {
+   "mean": 182982.0,
+   "p50": 158964.2,
+   "p90": 394081.8
+  },
+  "ttft_ms_per_output_token": 262.199,
+  "ttft_parts_ms_mean": {
+   "ttft": 182982.0,
+   "http_ack": 1.9,
+   "server_queue": 138294.7,
+   "server_prompt": "not measured",
+   "unattributed": 44685.4
+  },
+  "in_flight_decoding": {
+   "mean": 6.72,
+   "p10": 1,
+   "p50": 7,
+   "p90": 12
+  },
+  "in_flight_reading_prompt": {
+   "mean": 9.33,
+   "p50": 9,
+   "p90": 13
+  },
+  "decoding_per_10_min": [
+   1.95,
+   8.94,
+   9.97,
+   9.08,
+   5.97,
+   4.45,
+   2.58
+  ],
+  "output_tok_s_per_gpu": 35.6,
+  "total_tok_s_per_gpu": 4889.6,
+  "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts",
+  "server": {
+   "read": true,
+   "file": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+   "cache_hit_rate": 0.2084,
+   "acceptance_length": 2.307,
+   "server_metrics": "resin",
+   "cache_hit_source": "resin:cached_tokens / resin:prompt_tokens",
+   "acceptance_source": "1 + resin:spec_accepted_tokens / resin:spec_verify_rows",
+   "queue_s_mean": 138.2947,
+   "server_engine": "resin",
+   "forward_s_total": {
+    "{\"attn_dp_rank\": \"0\", \"category\": \"decode\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 305.6761,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"draft\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"idle\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 0.0,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"prefill\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 3180.5514,
+    "{\"attn_dp_rank\": \"0\", \"category\": \"target_verify\", \"engine_type\": \"resin\", \"rank\": \"0\"}": 0.0
+   },
+   "idle_s_total": 5.4288,
+   "dp_sync_wait_s_mean": null
+  },
+  "measured": {
+   "cached_tokens_per_request": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts/profile_export.jsonl",
+    "requests": 184,
+    "of": 184,
+    "hit_rate": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.973,
+     "below_0.5": 0.734
+    },
+    "token_weighted": 0.2177,
+    "cause_allowed": true
+   },
+   "gpu_time_by_phase": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "metric": "resin:forward_execution_seconds (non-overlapping GPU execution intervals)",
+    "seconds": {
+     "decode": 305.68,
+     "draft": 0,
+     "idle": 0,
+     "prefill": 3180.55,
+     "target_verify": 0
+    },
+    "busy_s": 3486.23,
+    "share": {
+     "decode": 0.0877,
+     "draft": 0.0,
+     "idle": 0.0,
+     "prefill": 0.9123,
+     "target_verify": 0.0
+    },
+    "caveat": "mixed steps (prompts read and replies decoded in one step) count as prefill: their decode rows sit inside the prefill seconds",
+    "cause_allowed": true
+   },
+   "tokens_by_kind": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "prefill_compute": 17298222.0,
+    "prefill_cache": 3858688.0,
+    "decode": 176196.0,
+    "uncached_prompt_completed": 14485219.0,
+    "prompt_completed": 18298851.0,
+    "generation_completed": 128412.0,
+    "what": "realtime_tokens: live committed tokens by mode (prefill_compute includes replay after retraction); *_completed: tokens of completed requests",
+    "cause_allowed": true
+   },
+   "server_queue_ms": {
+    "not_measured": "no request log, no spans, no queue histogram",
+    "cause_allowed": false
+   },
+   "server_prompt_ms": {
+    "not_measured": "no spans and no prefill histogram (ours: see server_ttft_after_queue_ms)",
+    "cause_allowed": false
+   },
+   "decode_step_ms_by_shape": {
+    "not_measured": "no step records",
+    "cause_allowed": false
+   },
+   "gpu_busy_share": {
+    "not_measured": "no step records with GPU events",
+    "cause_allowed": false
+   },
+   "cache_hit_rate": {
+    "source": "resin:cached_tokens / resin:prompt_tokens",
+    "value": 0.2084,
+    "cause_allowed": true
+   },
+   "acceptance_length": {
+    "source": "1 + resin:spec_accepted_tokens / resin:spec_verify_rows",
+    "value": 2.307,
+    "cause_allowed": true
+   }
+  }
+ },
+ "ref": {
+  "label": "vllm",
+  "requests": 350,
+  "output_tokens_after_first": 310725,
+  "output_tokens": 311075,
+  "input_tokens": 37803653,
+  "window_s": 3600.8,
+  "ms_per_output_token": 100.894,
+  "steady_ms_per_token": 65.479,
+  "stalled_ms_per_token": 35.415,
+  "stalled_behind_a_prompt_ms_per_token": 35.374,
+  "stalled_otherwise_ms_per_token": 0.041,
+  "chunk_gap_p50_ms": 44.83,
+  "tokens_per_chunk": 3.066,
+  "step_ms_at_batch": {
+   "1": {
+    "chunks": 7131,
+    "p50_ms": 9.56,
+    "p90_ms": 10.18
+   },
+   "2": {
+    "chunks": 8536,
+    "p50_ms": 11.8,
+    "p90_ms": 13.11
+   },
+   "4": {
+    "chunks": 11522,
+    "p50_ms": 15.56,
+    "p90_ms": 17.54
+   },
+   "8": {
+    "chunks": 15154,
+    "p50_ms": 37.73,
+    "p90_ms": 1601.01
+   },
+   "16": {
+    "chunks": 59000,
+    "p50_ms": 296.91,
+    "p90_ms": 949.6
+   }
+  },
+  "ttft_ms": {
+   "mean": 91692.1,
+   "p50": 84582.3,
+   "p90": 203678.3
+  },
+  "ttft_ms_per_output_token": 103.166,
+  "ttft_parts_ms_mean": {
+   "ttft": 91692.1,
+   "http_ack": 234.5,
+   "server_queue": 81758.8,
+   "server_prompt": 8924.9,
+   "unattributed": 773.8
+  },
+  "in_flight_decoding": {
+   "mean": 8.71,
+   "p10": 5,
+   "p50": 9,
+   "p90": 12
+  },
+  "in_flight_reading_prompt": {
+   "mean": 8.91,
+   "p50": 9,
+   "p90": 13
+  },
+  "decoding_per_10_min": [
+   4.28,
+   10.14,
+   10.28,
+   9.41,
+   10.41,
+   7.74,
+   2
+  ],
+  "output_tok_s_per_gpu": 86.4,
+  "total_tok_s_per_gpu": 10585.1,
+  "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts",
+  "server": {
+   "read": true,
+   "file": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+   "cache_hit_rate": 0.2164,
+   "acceptance_length": 3.051,
+   "server_metrics": "vllm",
+   "cache_hit_source": "vllm:prefix_cache_hits / vllm:prefix_cache_queries",
+   "acceptance_source": "1 + vllm:spec_decode_num_accepted_tokens / vllm:spec_decode_num_drafts",
+   "queue_s_mean": 81.7588,
+   "server_engine": "vllm",
+   "prefill_s_mean": 8.9249,
+   "decode_s_mean": 89.5319,
+   "running_mean": 10.162,
+   "waiting_mean": 8.46
+  },
+  "measured": {
+   "cached_tokens_per_request": {
+    "not_measured": "the server's responses carried no cached-token count",
+    "cause_allowed": false
+   },
+   "server_queue_ms": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "metric": "vllm:request_queue_time_seconds",
+    "per": "proxy: vLLM server histograms (distribution across requests, not per request)",
+    "method": "aiperf scrapes the server's /metrics ~3 times a second during the measured window and keeps each histogram's count, sum and cumulative buckets for the window and for every 1-second slice (server_metrics_export.json). mean = sum / count (exact). p50/p90_bucket: the bucket bounds that hold the quantile (vLLM's buckets are coarse, e.g. 0-300 ms for queue time: nothing finer can be read from them). per_10_min: count and mean from the slices. No value is tied to a known request. Not used: the exact values of requests that ended alone in their 1-second slice, a sample biased toward quiet seconds (on vLLM DeepSeek c16, 2026-12-01: its TTFT p90 686 ms against the window's 1,000-2,500 ms bucket)",
+    "requests": 351,
+    "mean": 81758.78,
+    "p50_bucket_ms": [
+     60000.0,
+     120000.0
+    ],
+    "p90_bucket_ms": [
+     120000.0,
+     240000.0
+    ],
+    "per_10_min": [],
+    "cause_allowed": true
+   },
+   "server_prompt_ms": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "metric": "vllm:request_prefill_time_seconds",
+    "per": "proxy: vLLM server histograms (distribution across requests, not per request)",
+    "method": "aiperf scrapes the server's /metrics ~3 times a second during the measured window and keeps each histogram's count, sum and cumulative buckets for the window and for every 1-second slice (server_metrics_export.json). mean = sum / count (exact). p50/p90_bucket: the bucket bounds that hold the quantile (vLLM's buckets are coarse, e.g. 0-300 ms for queue time: nothing finer can be read from them). per_10_min: count and mean from the slices. No value is tied to a known request. Not used: the exact values of requests that ended alone in their 1-second slice, a sample biased toward quiet seconds (on vLLM DeepSeek c16, 2026-12-01: its TTFT p90 686 ms against the window's 1,000-2,500 ms bucket)",
+    "requests": 351,
+    "mean": 8924.93,
+    "p50_bucket_ms": [
+     2500.0,
+     5000.0
+    ],
+    "p90_bucket_ms": [
+     10000.0,
+     15000.0
+    ],
+    "per_10_min": [],
+    "cause_allowed": true
+   },
+   "server_decode_ms": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "metric": "vllm:request_decode_time_seconds",
+    "per": "proxy: vLLM server histograms (distribution across requests, not per request)",
+    "method": "aiperf scrapes the server's /metrics ~3 times a second during the measured window and keeps each histogram's count, sum and cumulative buckets for the window and for every 1-second slice (server_metrics_export.json). mean = sum / count (exact). p50/p90_bucket: the bucket bounds that hold the quantile (vLLM's buckets are coarse, e.g. 0-300 ms for queue time: nothing finer can be read from them). per_10_min: count and mean from the slices. No value is tied to a known request. Not used: the exact values of requests that ended alone in their 1-second slice, a sample biased toward quiet seconds (on vLLM DeepSeek c16, 2026-12-01: its TTFT p90 686 ms against the window's 1,000-2,500 ms bucket)",
+    "requests": 351,
+    "mean": 89531.85,
+    "p50_bucket_ms": [
+     20000.0,
+     30000.0
+    ],
+    "p90_bucket_ms": [
+     240000.0,
+     480000.0
+    ],
+    "per_10_min": [],
+    "cause_allowed": true
+   },
+   "server_ttft_ms": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "metric": "vllm:time_to_first_token_seconds",
+    "per": "proxy: vLLM server histograms (distribution across requests, not per request)",
+    "method": "aiperf scrapes the server's /metrics ~3 times a second during the measured window and keeps each histogram's count, sum and cumulative buckets for the window and for every 1-second slice (server_metrics_export.json). mean = sum / count (exact). p50/p90_bucket: the bucket bounds that hold the quantile (vLLM's buckets are coarse, e.g. 0-300 ms for queue time: nothing finer can be read from them). per_10_min: count and mean from the slices. No value is tied to a known request. Not used: the exact values of requests that ended alone in their 1-second slice, a sample biased toward quiet seconds (on vLLM DeepSeek c16, 2026-12-01: its TTFT p90 686 ms against the window's 1,000-2,500 ms bucket)",
+    "requests": 360,
+    "mean": 92968.98,
+    "p50_bucket_ms": [
+     80000.0,
+     160000.0
+    ],
+    "p90_bucket_ms": [
+     160000.0,
+     640000.0
+    ],
+    "per_10_min": [],
+    "cause_allowed": true
+   },
+   "request_time_by_phase": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "per": "proxy: each request's own wall time in the phase, summed (vllm:request_prefill_time_seconds, vllm:request_decode_time_seconds); requests overlap, so these are request-seconds, not GPU seconds",
+    "seconds": {
+     "prefill": 3132.65,
+     "decode": 31425.68
+    },
+    "share": {
+     "prefill": 0.0906,
+     "decode": 0.9094
+    },
+    "lacks": "vLLM exports no GPU-execution time by phase",
+    "cause_allowed": true
+   },
+   "tokens_by_kind": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/server_metrics_export.csv",
+    "prefill_compute": 30869150.0,
+    "prefill_cache": 8620288.0,
+    "prompt_completed": 39489438.0,
+    "generation_completed": 323511.0,
+    "what": "vllm:prompt_tokens_by_source (local_compute, local_cache_hit), vllm:prompt_tokens, vllm:generation_tokens",
+    "cause_allowed": true
+   },
+   "decode_step_ms_by_shape": {
+    "not_measured": "no step records",
+    "cause_allowed": false
+   },
+   "gpu_busy_share": {
+    "not_measured": "no step records with GPU events",
+    "cause_allowed": false
+   },
+   "cache_hit_rate": {
+    "source": "vllm:prefix_cache_hits / vllm:prefix_cache_queries",
+    "value": 0.2164,
+    "cause_allowed": true
+   },
+   "acceptance_length": {
+    "source": "1 + vllm:spec_decode_num_accepted_tokens / vllm:spec_decode_num_drafts",
+    "value": 3.051,
+    "cause_allowed": true
+   }
+  }
+ },
+ "gaps_ms_per_output_token": [
+  {
+   "gap": "first token, spread over the output tokens",
+   "ours_ms": 262.199,
+   "ref_ms": 103.166,
+   "diff_ms": 159.033
+  },
+  {
+   "gap": "stopped behind another request's prompt (per token)",
+   "ours_ms": 165.067,
+   "ref_ms": 35.374,
+   "diff_ms": 129.693
+  },
+  {
+   "gap": "stopped otherwise (per token)",
+   "ours_ms": 0.303,
+   "ref_ms": 0.041,
+   "diff_ms": 0.262
+  },
+  {
+   "gap": "steady decode step (per token)",
+   "ours_ms": 23.718,
+   "ref_ms": 65.479,
+   "diff_ms": -41.761
+  }
+ ],
+ "not_measured": {
+  "ours": [
+   "decode_step_ms_by_shape",
+   "gpu_busy_share",
+   "server_prompt_ms",
+   "server_queue_ms"
+  ],
+  "vllm": [
+   "cached_tokens_per_request",
+   "decode_step_ms_by_shape",
+   "gpu_busy_share"
+  ]
+ },
+ "rule": "a term not measured on a side is listed here and may not be given a cause in any report"
+}

@@ -1,0 +1,117 @@
+{
+ "1": {
+  "id": "447776",
+  "head_sha": "a3f7417553de793e4640b139b156f802567c1192",
+  "run_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/42341901521/attempts/1",
+  "trace": "semianalysis_cc_traces_weka_062126",
+  "spec": {
+   "method": "dspark",
+   "num_speculative_tokens": 5,
+   "draft_sample_method": "probabilistic",
+   "rejection_sample_method": "synthetic",
+   "enable_adaptive_verification": false,
+   "synthetic_acceptance_length": 3.51
+  },
+  "recipe": "dsv41flash-fp4-h200-vllm-agentic_tp4_c1",
+  "serve": [
+   "max-cudagraph-capture-size 64",
+   "max-num-batched-tokens 4096",
+   "max-num-seqs 16",
+   "tensor-parallel-size 4"
+  ],
+  "gpus": "4 backend / 8 configured (8/node, h200)",
+  "driver": []
+ },
+ "2": {
+  "id": "447777",
+  "head_sha": "a3f7417553de793e4640b139b156f802567c1192",
+  "run_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/42341901521/attempts/1",
+  "trace": "semianalysis_cc_traces_weka_062126",
+  "spec": {
+   "method": "dspark",
+   "num_speculative_tokens": 5,
+   "draft_sample_method": "probabilistic",
+   "rejection_sample_method": "synthetic",
+   "enable_adaptive_verification": false,
+   "synthetic_acceptance_length": 3.51
+  },
+  "recipe": "dsv41flash-fp4-h200-vllm-agentic_tp4_c2",
+  "serve": [
+   "max-cudagraph-capture-size 64",
+   "max-num-batched-tokens 4096",
+   "max-num-seqs 16",
+   "tensor-parallel-size 4"
+  ],
+  "gpus": "4 backend / 8 configured (8/node, h200)",
+  "driver": []
+ },
+ "4": {
+  "id": "447779",
+  "head_sha": "a3f7417553de793e4640b139b156f802567c1192",
+  "run_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/42341901521/attempts/1",
+  "trace": "semianalysis_cc_traces_weka_062126",
+  "spec": {
+   "method": "dspark",
+   "num_speculative_tokens": 5,
+   "draft_sample_method": "probabilistic",
+   "rejection_sample_method": "synthetic",
+   "enable_adaptive_verification": false,
+   "synthetic_acceptance_length": 3.51
+  },
+  "recipe": "dsv41flash-fp4-h200-vllm-agentic_tp4_c4",
+  "serve": [
+   "max-cudagraph-capture-size 64",
+   "max-num-batched-tokens 4096",
+   "max-num-seqs 16",
+   "tensor-parallel-size 4"
+  ],
+  "gpus": "4 backend / 8 configured (8/node, h200)",
+  "driver": []
+ },
+ "8": {
+  "id": "447781",
+  "head_sha": "a3f7417553de793e4640b139b156f802567c1192",
+  "run_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/42341901521/attempts/1",
+  "trace": "semianalysis_cc_traces_weka_062126",
+  "spec": {
+   "method": "dspark",
+   "num_speculative_tokens": 5,
+   "draft_sample_method": "probabilistic",
+   "rejection_sample_method": "synthetic",
+   "enable_adaptive_verification": false,
+   "synthetic_acceptance_length": 3.51
+  },
+  "recipe": "dsv41flash-fp4-h200-vllm-agentic_tp4_c8",
+  "serve": [
+   "max-cudagraph-capture-size 64",
+   "max-num-batched-tokens 4096",
+   "max-num-seqs 16",
+   "tensor-parallel-size 4"
+  ],
+  "gpus": "4 backend / 8 configured (8/node, h200)",
+  "driver": []
+ },
+ "16": {
+  "id": "447775",
+  "head_sha": "a3f7417553de793e4640b139b156f802567c1192",
+  "run_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/42341901521/attempts/1",
+  "trace": "semianalysis_cc_traces_weka_062126",
+  "spec": {
+   "method": "dspark",
+   "num_speculative_tokens": 5,
+   "draft_sample_method": "probabilistic",
+   "rejection_sample_method": "synthetic",
+   "enable_adaptive_verification": false,
+   "synthetic_acceptance_length": 3.51
+  },
+  "recipe": "dsv41flash-fp4-h200-vllm-agentic_tp4_c16",
+  "serve": [
+   "max-cudagraph-capture-size 128",
+   "max-num-batched-tokens 4096",
+   "max-num-seqs 32",
+   "tensor-parallel-size 4"
+  ],
+  "gpus": "4 backend / 8 configured (8/node, h200)",
+  "driver": []
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-b1-3",
+ "job_suffix": "D-b1-3",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D1"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "shapes": {
+  "D1": [
+   {
+    "batch": 1,
+    "prompt_tokens": 8192
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 227000
+   }
+  ]
+ },
+ "engine_env": {
+  "RESIN_SPEC_VERIFY": "rejection",
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1",
+  "RESIN_RETRACT_RESTORE": "1",
+  "RESIN_KF_INKLING_ACTIVATE": "1",
+  "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+  "RESIN_INKLING_DECODE_GRIDS": "1"
+ },
+ "engine_config": {
+  "prefix_cache_storage_gb": 100,
+  "prefix_cache_storage_policy": "write_through"
+ },
+ "about": "1-user decode step (the lead's lever 3), fsl-tier's switches and host tier at engine start, 8,192 and about 227,000 tokens of context, 40 steps each, + RESIN_INKLING_DECODE_GRIDS=1 (shear_project and the paired activation get a program per column block at decode; bit-identical). Prediction: -0.4 ms per step at both contexts (shear_project 6.7 -> 3.3 us and the paired activation about 9.5 -> 4.5 us per call, 48 each)."
+}

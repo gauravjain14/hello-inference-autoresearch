@@ -1,0 +1,52 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
+ "job": "A",
+ "tag": "T-1A",
+ "job_suffix": "T-1A",
+ "only": [
+  "D4"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "shapes": {
+  "D4": [
+   {
+    "batch": 6,
+    "prompt_tokens": 169690
+   },
+   {
+    "batch": 6,
+    "prompt_tokens": 108854
+   },
+   {
+    "batch": 4,
+    "prompt_tokens": 170492
+   },
+   {
+    "batch": 11,
+    "prompt_tokens": 105945
+   },
+   {
+    "batch": 10,
+    "prompt_tokens": 164901
+   }
+  ]
+ },
+ "about": "decode at the benchmark's own top decode regimes (users x context held), host sampled, one engine start; the five keys hold 0.470 of busy time; traffic shares of our DeepSeek frozen-1203 c16 fixed-benchmark load (bench lane, ledger run fixedbench-deepseek-v4-1-flash-h200x4-1203 stream accounting, source runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/analysis/traffic_shares_c16_ours_frozen1203.json, client side)"
+}

@@ -29,7 +29,7 @@ from arc.remote_end import born, call_state, note_event
 from arc.remote_end import events as remote_end_events
 from arc.remote_end import events
 
-VOLUME = "arc-results"  # the volume infra/launcher/outbox.py writes, mounted at /results by the job apps
+VOLUME = "neon-arc-results"  # the volume infra/launcher/outbox.py writes, mounted at /results by the job apps
 POLL_S = 30  # each wait for the result; a stop is obeyed between them
 LIVE_PULL_S = 60  # while waiting: the call's latest live snapshot (outbox.live) copied beside its record this often
 # The startup watchdog (the lead, 2026-12-04 03:4x: a job whose container failed at import was restarted by Modal for

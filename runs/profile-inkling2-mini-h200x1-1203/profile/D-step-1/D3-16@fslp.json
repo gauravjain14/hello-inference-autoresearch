@@ -1,0 +1,358 @@
+{
+ "scenario": {
+  "id": "D3-16@fslp",
+  "kind": "decode",
+  "batch": 16,
+  "prompt_tokens": 512,
+  "variant": "fslp",
+  "env": {
+   "RESIN_INKLING_FAR_FA": "1",
+   "RESIN_INKLING_SHEAR_BIAS": "1",
+   "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+   "RESIN_INKLING_SHEAR_PROJECT": "1"
+  },
+  "chunk": 8192
+ },
+ "windows": [
+  {
+   "what": "decode",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_INKLING_PDL": "1"
+   },
+   "steps": 40,
+   "events": 1566,
+   "step_ms": [
+    2.756,
+    16.345,
+    18.095,
+    18.429,
+    18.619,
+    18.834,
+    19.137,
+    18.694,
+    18.766,
+    19.217,
+    19.248,
+    19.065,
+    18.807,
+    21.048,
+    16.185,
+    18.767,
+    18.554,
+    18.87,
+    18.697,
+    18.653,
+    18.747,
+    18.897,
+    19.075,
+    19.198,
+    19.393,
+    18.969,
+    18.837,
+    18.919,
+    22.178,
+    16.587,
+    19.466,
+    19.279,
+    18.971,
+    19.364,
+    18.881,
+    19.427,
+    18.791,
+    19.31,
+    19.076,
+    19.005
+   ],
+   "trim_before_ns": 1796385941091175272,
+   "settle_steps": 1,
+   "settle_step_ms": [
+    3.837
+   ],
+   "k": 2,
+   "wall_s": 0.778334865000005,
+   "all_started": true,
+   "all_stopped": true,
+   "counters": {
+    "spec_draft_tokens": 4480.0,
+    "spec_accepted_tokens": 926.0,
+    "spec_verify_rows": 640.0,
+    "forward_execution_seconds:decode": 0.7580991420745848,
+    "forward_execution_seconds:draft": 0.0,
+    "forward_execution_seconds:idle": 0.0,
+    "forward_execution_seconds:prefill": 0.0,
+    "forward_execution_seconds:target_verify": 0.0,
+    "cuda_graph_passes:decode_cuda_graph": 40.0,
+    "cuda_graph_passes:decode_none": 0.0,
+    "cuda_graph_passes:prefill_cuda_graph": 0.0,
+    "cuda_graph_passes:prefill_none": 0.0
+   },
+   "acceptance_length": 2.446875,
+   "recorded": {
+    "meta": {
+     "what": "decode",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1"
+     },
+     "steps": 40,
+     "events": 1566,
+     "step_ms": [
+      2.756,
+      16.345,
+      18.095,
+      18.429,
+      18.619,
+      18.834,
+      19.137,
+      18.694,
+      18.766,
+      19.217,
+      19.248,
+      19.065,
+      18.807,
+      21.048,
+      16.185,
+      18.767,
+      18.554,
+      18.87,
+      18.697,
+      18.653,
+      18.747,
+      18.897,
+      19.075,
+      19.198,
+      19.393,
+      18.969,
+      18.837,
+      18.919,
+      22.178,
+      16.587,
+      19.466,
+      19.279,
+      18.971,
+      19.364,
+      18.881,
+      19.427,
+      18.791,
+      19.31,
+      19.076,
+      19.005
+     ],
+     "trim_before_ns": 1796385941091175272,
+     "settle_steps": 1,
+     "settle_step_ms": [
+      3.837
+     ],
+     "counted_counters": {
+      "spec_draft_tokens": 4480.0,
+      "spec_accepted_tokens": 926.0,
+      "spec_verify_rows": 640.0,
+      "forward_execution_seconds:decode": 0.7580991420745848,
+      "forward_execution_seconds:draft": 0.0,
+      "forward_execution_seconds:idle": 0.0,
+      "forward_execution_seconds:prefill": 0.0,
+      "forward_execution_seconds:target_verify": 0.0,
+      "cuda_graph_passes:decode_cuda_graph": 40.0,
+      "cuda_graph_passes:decode_none": 0.0,
+      "cuda_graph_passes:prefill_cuda_graph": 0.0,
+      "cuda_graph_passes:prefill_none": 0.0
+     },
+     "k": 2,
+     "wall_s": 0.778334865000005,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "ranks": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     }
+    ],
+    "rank_disagreement": []
+   }
+  }
+ ],
+ "variant_note": "the variant's variables are set in every engine process for each window only; decode steps replay CUDA graphs captured before the variant, so a switch read when a kernel is launched does not change the captured kernels",
+ "steps_to_first_tokens": 2,
+ "sites_window": {
+  "what": "sites: decode with CUDA graphs off",
+  "eager": true,
+  "pairs_with": 2,
+  "env": {
+   "RESIN_INKLING_FAR_FA": "1",
+   "RESIN_INKLING_SHEAR_BIAS": "1",
+   "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+   "RESIN_INKLING_SHEAR_PROJECT": "1",
+   "RESIN_INKLING_PDL": "1"
+  },
+  "steps": 3,
+  "events": 112,
+  "step_ms": [
+   5.758,
+   16.327,
+   5076.152
+  ],
+  "k": 3,
+  "wall_s": 5.098483785000013,
+  "all_started": true,
+  "all_stopped": true,
+  "counters": {
+   "spec_draft_tokens": 336.0,
+   "spec_accepted_tokens": 64.0,
+   "spec_verify_rows": 48.0,
+   "forward_execution_seconds:decode": 0.03316854095458899,
+   "forward_execution_seconds:draft": 0.019457792282104487,
+   "forward_execution_seconds:idle": 0.0,
+   "forward_execution_seconds:prefill": 0.0,
+   "forward_execution_seconds:target_verify": 5.04436083984375,
+   "cuda_graph_passes:decode_cuda_graph": 1.0,
+   "cuda_graph_passes:decode_none": 1.0,
+   "cuda_graph_passes:prefill_cuda_graph": 0.0,
+   "cuda_graph_passes:prefill_none": 0.0
+  },
+  "acceptance_length": 2.333333333333333
+ },
+ "seconds": 7.9,
+ "prompt_source": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-873f660dbb541294.json",
+  "requests": {
+   "requests": [
+    {
+     "kind": "exact first turn",
+     "conversation": "8e2301f72609826ad0eb34ad324cb9ac7adc",
+     "turn": 0,
+     "built": 526,
+     "trace_in": 512
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:013",
+     "turn": 0,
+     "built": 526,
+     "trace_in": 512
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "3c1fbf5cf98484c7f9ef07f2d4b00e65d829",
+     "turn": 0,
+     "built": 527,
+     "trace_in": 512
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:001",
+     "turn": 0,
+     "built": 527,
+     "trace_in": null
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "006c98de37d819e95b0840e25426bb7ca99d",
+     "turn": 0,
+     "built": 464,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_003_f5a11a71:aux:022",
+     "turn": 0,
+     "built": 463,
+     "trace_in": null
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0470d446a4514dfe0c6ad0be92853bd13287",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "05c249572509162371b7b82339674db64b5d",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0a279af1bec84c6ab033bb03f5d8bfd6b08d",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0bed163ac9566086e14ffd85c7481096d49d",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0db32e2f852a2ea24ed616b31975a84da5e4",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "12cfecf98c158ab54fb65980602421f00d69",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "1493faffdc8942e99daa22277f44871a40b8",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "15ab8fdb8831965bb01e45ac51829cb4e3e3",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "17808bf55e26681520f3f11f47b5e1260108",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "208d6e28928b0b3d3b33db3c690173d15be3",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448
+    }
+   ]
+  }
+ },
+ "batch_on_this_replica": {
+  "asked": 16,
+  "ran": 16,
+  "why": null
+ },
+ "limits": [
+  {
+   "k": 2,
+   "not_measured": "no GPU recorded kernels in this window"
+  }
+ ],
+ "sites": [
+  {
+   "rank": 0,
+   "missing": "no file"
+  }
+ ]
+}

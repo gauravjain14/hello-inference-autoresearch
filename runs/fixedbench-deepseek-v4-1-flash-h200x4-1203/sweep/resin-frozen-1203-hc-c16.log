@@ -1,0 +1,29 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 692, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 686, in main
+    recs = run(a.rid, spec, a.engine, a.benchmark, loads, setting=a.setting, fresh=a.fresh, capture=a.capture,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 415, in run
+    res = (job_fn or _subprocess_job)(rid, j)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 311, in _subprocess_job
+    with _lease(j, attach) as (lease_id, adopted):
+  File "/home/gaurav/anaconda3/lib/python3.11/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 287, in _lease
+    with gpu_lease(j["gpus"], j["label"], wait_s=24 * 3600, poll_s=15, priority=priority,
+  File "/home/gaurav/anaconda3/lib/python3.11/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/gpu_lease.py", line 482, in gpu_lease
+    wait_for_change(poll_s)
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/gpu_lease.py", line 530, in wait_for_change
+    time.sleep(min(step_s, left))
+  File "/home/gaurav/Work/Compilers/autoresearch-claude-fbk/arc/fixed_bench_run.py", line 497, in stop
+    raise KeyboardInterrupt(f"signal {signum}")
+KeyboardInterrupt: signal 15

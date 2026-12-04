@@ -1,0 +1,380 @@
+{
+ "rc": 0,
+ "info": {
+  "seed": 42,
+  "scenario": "agentx",
+  "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+  "seconds": 215.3,
+  "cache_bust_target": "none",
+  "apply_chat_template_in_harness": false,
+  "harness": "1.0.14",
+  "conversations": 9843,
+  "turns": 98827
+ },
+ "decompose": {
+  "cache_bust_target": "none",
+  "marker_tokens": 0,
+  "rows": [
+   {
+    "trace_in": 640,
+    "built": 670,
+    "content": 640,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 478,
+    "content": 448,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 640,
+    "built": 669,
+    "content": 639,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 88384,
+    "built": 88400,
+    "content": 88370,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 37760,
+    "built": 37784,
+    "content": 37754,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 704,
+    "built": 733,
+    "content": 703,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 478,
+    "content": 448,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 384,
+    "built": 413,
+    "content": 383,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 476,
+    "content": 446,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 477,
+    "content": 447,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 2560,
+    "built": 2591,
+    "content": 2561,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 640,
+    "built": 668,
+    "content": 638,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 45824,
+    "built": 45856,
+    "content": 45826,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 50560,
+    "built": 50565,
+    "content": 50535,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 88320,
+    "built": 88338,
+    "content": 88308,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 52544,
+    "built": 52570,
+    "content": 52540,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 478,
+    "content": 448,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 1728,
+    "built": 1760,
+    "content": 1730,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 704,
+    "built": 735,
+    "content": 705,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 88704,
+    "built": 88717,
+    "content": 88687,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 320,
+    "built": 350,
+    "content": 320,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 476,
+    "content": 446,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 640,
+    "built": 669,
+    "content": 639,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 384,
+    "built": 414,
+    "content": 384,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 478,
+    "content": 448,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 52288,
+    "built": 52324,
+    "content": 52294,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 50368,
+    "built": 50379,
+    "content": 50349,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 704,
+    "built": 734,
+    "content": 704,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 384,
+    "built": 413,
+    "content": 383,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 384,
+    "built": 414,
+    "content": 384,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 640,
+    "built": 670,
+    "content": 640,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 384,
+    "built": 414,
+    "content": 384,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 640,
+    "built": 670,
+    "content": 640,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 478,
+    "content": 448,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 47872,
+    "built": 47904,
+    "content": 47874,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 476,
+    "content": 446,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 320,
+    "built": 349,
+    "content": 319,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 384,
+    "built": 414,
+    "content": 384,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 448,
+    "built": 477,
+    "content": 447,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   },
+   {
+    "trace_in": 36544,
+    "built": 36565,
+    "content": 36535,
+    "system": 0,
+    "tools": 0,
+    "messages": 1,
+    "template_and_rest": 30
+   }
+  ]
+ }
+}

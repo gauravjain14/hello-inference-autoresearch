@@ -1,0 +1,31 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "B",
+ "tag": "P-skew2",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
+ "about": "job B, P2 only, every rank recorded by the torch profiler (kernels, launches): one 184,320-token prompt of the benchmark's own requests read in 4,096-token chunks on frozen-1203, three one-step windows (about 46k, 92k, 138k of history). Question (the lead, 2026-12-04 11:2x): which skew makes ranks wait ~30-45 ms per chunk in the MoE all-to-all, given the transport alone is ~0.6 ms per call (lane-bench-dsv41-a2a-alone, KB dsv41-h200x4-prompt-a2a-transport-alone-20261204). Per rank and MoE layer: the time before each dispatch, Humming expert time (the routed-load proxy), attention/indexer/HC time (the CP row split), and GPU idle with the launch that ends it (host lag; prefill runs eager). Predictions written before the run: H2 expert imbalance 3-8 ms per chunk (busiest rank's Humming 1.1-1.3x the mean per layer); H1 CP row split under 2 ms per chunk at depth; H4 host lag or a fixed per-rank asymmetry the rest, at least 20 ms per chunk. Wrong if the per-rank Humming spread summed over layers explains more than 20 ms. Supersedes the withdrawn P-skew; saved before the run.",
+ "job_suffix": "P-skew2",
+ "prompts": "agentx",
+ "only": [
+  "P2"
+ ],
+ "long_tokens": 184320,
+ "windows": {
+  "P2": 3
+ }
+}

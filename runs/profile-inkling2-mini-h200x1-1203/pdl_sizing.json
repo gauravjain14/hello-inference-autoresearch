@@ -1,0 +1,841 @@
+{
+ "decode16-fslp": {
+  "trace": "/tmp/claude-1000/-home-gaurav-Work-Compilers-sglang-serving/ff49bdd5-f607-4d2d-80f2-2ee88c5ba5d1/scratchpad/pdl/D-step-2-prof_0_rank0.json.gz",
+  "steps": 40,
+  "kernels_per_step": 1276.0,
+  "span_ms_per_step": 18.977201225,
+  "busy_ms_per_step": 19.067534300000002,
+  "pdl_addressable_idle_ms_per_step": 0.090989325,
+  "pdl_addressable_share": 0.004794665131132897,
+  "boundaries": {
+   "in one graph replay": {
+    "per_step": 1257.0,
+    "idle_ms_per_step": 0.1909,
+    "mean_us": 0.152
+   },
+   "in one graph replay | involves a copy or memset": {
+    "per_step": 45.0,
+    "idle_ms_per_step": 0.1019,
+    "mean_us": 2.265
+   },
+   "in one graph replay | kernel->kernel": {
+    "per_step": 1212.0,
+    "idle_ms_per_step": 0.089,
+    "mean_us": 0.073
+   },
+   "launched ahead (GPU side)": {
+    "per_step": 18.9,
+    "idle_ms_per_step": 0.0614,
+    "mean_us": 3.258
+   },
+   "launched ahead (GPU side) | involves a copy or memset": {
+    "per_step": 16.9,
+    "idle_ms_per_step": 0.0594,
+    "mean_us": 3.522
+   },
+   "in one graph replay | copy->aten": {
+    "per_step": 12.0,
+    "idle_ms_per_step": 0.0507,
+    "mean_us": 4.222
+   },
+   "in one graph replay | triton->triton": {
+    "per_step": 528.0,
+    "idle_ms_per_step": 0.0307,
+    "mean_us": 0.058
+   },
+   "in one graph replay | triton->gemm": {
+    "per_step": 157.0,
+    "idle_ms_per_step": 0.0232,
+    "mean_us": 0.148
+   },
+   "in one graph replay | triton->copy": {
+    "per_step": 16.0,
+    "idle_ms_per_step": 0.0227,
+    "mean_us": 1.418
+   },
+   "launched ahead (GPU side) | copy->aten": {
+    "per_step": 4.0,
+    "idle_ms_per_step": 0.0225,
+    "mean_us": 5.66
+   },
+   "in one graph replay | copy->gemm": {
+    "per_step": 9.0,
+    "idle_ms_per_step": 0.0193,
+    "mean_us": 2.148
+   },
+   "launched ahead (GPU side) | copy->copy": {
+    "per_step": 6.0,
+    "idle_ms_per_step": 0.0183,
+    "mean_us": 3.082
+   },
+   "launched ahead (GPU side) | aten->copy": {
+    "per_step": 4.0,
+    "idle_ms_per_step": 0.0129,
+    "mean_us": 3.242
+   },
+   "in one graph replay | gemm->triton": {
+    "per_step": 165.0,
+    "idle_ms_per_step": 0.0104,
+    "mean_us": 0.063
+   },
+   "in one graph replay | aten->aten": {
+    "per_step": 111.0,
+    "idle_ms_per_step": 0.01,
+    "mean_us": 0.09
+   },
+   "in one graph replay | aten->copy": {
+    "per_step": 5.0,
+    "idle_ms_per_step": 0.0077,
+    "mean_us": 1.547
+   },
+   "host late": {
+    "per_step": 0.1,
+    "idle_ms_per_step": 0.0056,
+    "mean_us": 45.075
+   },
+   "host late | involves a copy or memset": {
+    "per_step": 0.1,
+    "idle_ms_per_step": 0.0051,
+    "mean_us": 50.84
+   },
+   "launched ahead (GPU side) | copy->triton": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.0047,
+    "mean_us": 2.391
+   },
+   "in one graph replay | triton->moe": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.004,
+    "mean_us": 0.042
+   },
+   "in one graph replay | moe->triton": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0039,
+    "mean_us": 0.041
+   },
+   "in one graph replay | gemm->gemm": {
+    "per_step": 18.0,
+    "idle_ms_per_step": 0.0026,
+    "mean_us": 0.145
+   },
+   "host late | aten->copy": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0021,
+    "mean_us": 85.824
+   },
+   "launched ahead (GPU side) | kernel->kernel": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.002,
+    "mean_us": 0.996
+   },
+   "launched ahead (GPU side) | aten->aten": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.002,
+    "mean_us": 0.996
+   },
+   "host late | copy->triton": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0017,
+    "mean_us": 68.033
+   },
+   "in one graph replay | cute->copy": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0015,
+    "mean_us": 1.486
+   },
+   "host late | copy->copy": {
+    "per_step": 0.1,
+    "idle_ms_per_step": 0.0012,
+    "mean_us": 24.752
+   },
+   "in one graph replay | aten->triton": {
+    "per_step": 11.0,
+    "idle_ms_per_step": 0.0011,
+    "mean_us": 0.102
+   },
+   "launched ahead (GPU side) | triton->copy": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.001,
+    "mean_us": 0.993
+   },
+   "in one graph replay | gemm->aten": {
+    "per_step": 9.0,
+    "idle_ms_per_step": 0.0008,
+    "mean_us": 0.092
+   },
+   "in one graph replay | cute->gemm": {
+    "per_step": 6.0,
+    "idle_ms_per_step": 0.0007,
+    "mean_us": 0.12
+   },
+   "in one graph replay | aten->cute": {
+    "per_step": 7.0,
+    "idle_ms_per_step": 0.0007,
+    "mean_us": 0.098
+   },
+   "host late | kernel->kernel": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0006,
+    "mean_us": 22.016
+   },
+   "host late | aten->aten": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0006,
+    "mean_us": 22.016
+   },
+   "in one graph replay | aten->gemm": {
+    "per_step": 3.0,
+    "idle_ms_per_step": 0.0003,
+    "mean_us": 0.114
+   },
+   "in one graph replay | triton->aten": {
+    "per_step": 5.0,
+    "idle_ms_per_step": 0.0003,
+    "mean_us": 0.062
+   },
+   "in one graph replay | gemm->copy": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0,
+    "mean_us": 0.0
+   },
+   "in one graph replay | copy->triton": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0,
+    "mean_us": 0.0
+   }
+  }
+ },
+ "prefill-h40960-fslp": {
+  "trace": "/tmp/claude-1000/-home-gaurav-Work-Compilers-sglang-serving/ff49bdd5-f607-4d2d-80f2-2ee88c5ba5d1/scratchpad/pdl/S-step-6-prof_0_rank0.json.gz",
+  "steps": 1,
+  "kernels_per_step": 2580.0,
+  "span_ms_per_step": 347.484676,
+  "busy_ms_per_step": 338.664614,
+  "pdl_addressable_idle_ms_per_step": 1.672755,
+  "pdl_addressable_share": 0.004813895735649649,
+  "boundaries": {
+   "host late": {
+    "per_step": 57.0,
+    "idle_ms_per_step": 5.4005,
+    "mean_us": 94.745
+   },
+   "host late | involves a copy or memset": {
+    "per_step": 24.0,
+    "idle_ms_per_step": 3.661,
+    "mean_us": 152.542
+   },
+   "launched ahead (GPU side)": {
+    "per_step": 1898.0,
+    "idle_ms_per_step": 3.1456,
+    "mean_us": 1.657
+   },
+   "host late | copy->copy": {
+    "per_step": 20.0,
+    "idle_ms_per_step": 2.0502,
+    "mean_us": 102.511
+   },
+   "host late | kernel->kernel": {
+    "per_step": 33.0,
+    "idle_ms_per_step": 1.7395,
+    "mean_us": 52.712
+   },
+   "launched ahead (GPU side) | kernel->kernel": {
+    "per_step": 1123.0,
+    "idle_ms_per_step": 1.6401,
+    "mean_us": 1.46
+   },
+   "launched ahead (GPU side) | involves a copy or memset": {
+    "per_step": 775.0,
+    "idle_ms_per_step": 1.5054,
+    "mean_us": 1.943
+   },
+   "host late | copy->triton": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 1.4258,
+    "mean_us": 712.913
+   },
+   "host late | aten->aten": {
+    "per_step": 27.0,
+    "idle_ms_per_step": 0.7789,
+    "mean_us": 28.85
+   },
+   "launched ahead (GPU side) | copy->gemm": {
+    "per_step": 340.0,
+    "idle_ms_per_step": 0.774,
+    "mean_us": 2.276
+   },
+   "launched ahead (GPU side) | triton->triton": {
+    "per_step": 494.0,
+    "idle_ms_per_step": 0.7674,
+    "mean_us": 1.553
+   },
+   "host late | aten->triton": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.3574,
+    "mean_us": 178.72
+   },
+   "host late | triton->triton": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.342,
+    "mean_us": 342.017
+   },
+   "launched ahead (GPU side) | gemm->triton": {
+    "per_step": 195.0,
+    "idle_ms_per_step": 0.3145,
+    "mean_us": 1.613
+   },
+   "launched ahead (GPU side) | gemm->copy": {
+    "per_step": 192.0,
+    "idle_ms_per_step": 0.3022,
+    "mean_us": 1.574
+   },
+   "in one graph replay": {
+    "per_step": 624.0,
+    "idle_ms_per_step": 0.2888,
+    "mean_us": 0.463
+   },
+   "in one graph replay | involves a copy or memset": {
+    "per_step": 144.0,
+    "idle_ms_per_step": 0.2562,
+    "mean_us": 1.779
+   },
+   "launched ahead (GPU side) | aten->aten": {
+    "per_step": 223.0,
+    "idle_ms_per_step": 0.242,
+    "mean_us": 1.085
+   },
+   "host late | triton->aten": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.2356,
+    "mean_us": 117.776
+   },
+   "launched ahead (GPU side) | triton->copy": {
+    "per_step": 147.0,
+    "idle_ms_per_step": 0.225,
+    "mean_us": 1.531
+   },
+   "in one graph replay | copy->triton": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.1864,
+    "mean_us": 3.883
+   },
+   "host late | triton->copy": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.185,
+    "mean_us": 92.481
+   },
+   "launched ahead (GPU side) | triton->gemm": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.1355,
+    "mean_us": 1.412
+   },
+   "launched ahead (GPU side) | copy->triton": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.1278,
+    "mean_us": 2.663
+   },
+   "launched ahead (GPU side) | gemm->gemm": {
+    "per_step": 72.0,
+    "idle_ms_per_step": 0.1179,
+    "mean_us": 1.637
+   },
+   "in one graph replay | aten->copy": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0698,
+    "mean_us": 0.727
+   },
+   "launched ahead (GPU side) | aten->copy": {
+    "per_step": 20.0,
+    "idle_ms_per_step": 0.0356,
+    "mean_us": 1.782
+   },
+   "in one graph replay | kernel->kernel": {
+    "per_step": 480.0,
+    "idle_ms_per_step": 0.0326,
+    "mean_us": 0.068
+   },
+   "launched ahead (GPU side) | triton->aten": {
+    "per_step": 18.0,
+    "idle_ms_per_step": 0.0314,
+    "mean_us": 1.742
+   },
+   "host late | gemm->triton": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0255,
+    "mean_us": 25.536
+   },
+   "launched ahead (GPU side) | copy->aten": {
+    "per_step": 11.0,
+    "idle_ms_per_step": 0.0185,
+    "mean_us": 1.679
+   },
+   "launched ahead (GPU side) | aten->triton": {
+    "per_step": 17.0,
+    "idle_ms_per_step": 0.0175,
+    "mean_us": 1.031
+   },
+   "launched ahead (GPU side) | copy->copy": {
+    "per_step": 9.0,
+    "idle_ms_per_step": 0.0146,
+    "mean_us": 1.618
+   },
+   "launched ahead (GPU side) | fa4->aten": {
+    "per_step": 8.0,
+    "idle_ms_per_step": 0.014,
+    "mean_us": 1.748
+   },
+   "in one graph replay | triton->triton": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.009,
+    "mean_us": 0.093
+   },
+   "in one graph replay | moe->triton": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0079,
+    "mean_us": 0.082
+   },
+   "launched ahead (GPU side) | copy->fa4": {
+    "per_step": 8.0,
+    "idle_ms_per_step": 0.0078,
+    "mean_us": 0.98
+   },
+   "in one graph replay | triton->aten": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0044,
+    "mean_us": 0.046
+   },
+   "in one graph replay | gemm->triton": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.0043,
+    "mean_us": 0.089
+   },
+   "in one graph replay | aten->aten": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.0036,
+    "mean_us": 0.075
+   },
+   "in one graph replay | triton->moe": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0035,
+    "mean_us": 0.036
+   }
+  }
+ },
+ "prefill-h122880-fslp": {
+  "trace": "/tmp/claude-1000/-home-gaurav-Work-Compilers-sglang-serving/ff49bdd5-f607-4d2d-80f2-2ee88c5ba5d1/scratchpad/pdl/S-step-6-prof_1_rank0.json.gz",
+  "steps": 1,
+  "kernels_per_step": 2580.0,
+  "span_ms_per_step": 451.36022,
+  "busy_ms_per_step": 444.389234,
+  "pdl_addressable_idle_ms_per_step": 1.694566,
+  "pdl_addressable_share": 0.0037543538949887964,
+  "boundaries": {
+   "host late": {
+    "per_step": 56.0,
+    "idle_ms_per_step": 3.5898,
+    "mean_us": 64.104
+   },
+   "launched ahead (GPU side)": {
+    "per_step": 1899.0,
+    "idle_ms_per_step": 3.1006,
+    "mean_us": 1.633
+   },
+   "host late | involves a copy or memset": {
+    "per_step": 24.0,
+    "idle_ms_per_step": 2.1997,
+    "mean_us": 91.654
+   },
+   "launched ahead (GPU side) | kernel->kernel": {
+    "per_step": 1124.0,
+    "idle_ms_per_step": 1.6603,
+    "mean_us": 1.477
+   },
+   "host late | copy->copy": {
+    "per_step": 20.0,
+    "idle_ms_per_step": 1.4839,
+    "mean_us": 74.194
+   },
+   "launched ahead (GPU side) | involves a copy or memset": {
+    "per_step": 775.0,
+    "idle_ms_per_step": 1.4403,
+    "mean_us": 1.858
+   },
+   "host late | kernel->kernel": {
+    "per_step": 32.0,
+    "idle_ms_per_step": 1.3901,
+    "mean_us": 43.441
+   },
+   "launched ahead (GPU side) | triton->triton": {
+    "per_step": 495.0,
+    "idle_ms_per_step": 0.7845,
+    "mean_us": 1.585
+   },
+   "host late | aten->aten": {
+    "per_step": 27.0,
+    "idle_ms_per_step": 0.7362,
+    "mean_us": 27.265
+   },
+   "launched ahead (GPU side) | copy->gemm": {
+    "per_step": 340.0,
+    "idle_ms_per_step": 0.7114,
+    "mean_us": 2.092
+   },
+   "host late | aten->triton": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.5276,
+    "mean_us": 263.81
+   },
+   "host late | copy->triton": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.4763,
+    "mean_us": 238.131
+   },
+   "launched ahead (GPU side) | gemm->triton": {
+    "per_step": 195.0,
+    "idle_ms_per_step": 0.316,
+    "mean_us": 1.621
+   },
+   "launched ahead (GPU side) | gemm->copy": {
+    "per_step": 192.0,
+    "idle_ms_per_step": 0.2983,
+    "mean_us": 1.553
+   },
+   "in one graph replay": {
+    "per_step": 624.0,
+    "idle_ms_per_step": 0.2934,
+    "mean_us": 0.47
+   },
+   "in one graph replay | involves a copy or memset": {
+    "per_step": 144.0,
+    "idle_ms_per_step": 0.2592,
+    "mean_us": 1.8
+   },
+   "launched ahead (GPU side) | aten->aten": {
+    "per_step": 223.0,
+    "idle_ms_per_step": 0.2433,
+    "mean_us": 1.091
+   },
+   "host late | triton->copy": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.2396,
+    "mean_us": 119.778
+   },
+   "launched ahead (GPU side) | triton->copy": {
+    "per_step": 147.0,
+    "idle_ms_per_step": 0.2249,
+    "mean_us": 1.53
+   },
+   "in one graph replay | copy->triton": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.189,
+    "mean_us": 3.937
+   },
+   "launched ahead (GPU side) | triton->gemm": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.1378,
+    "mean_us": 1.436
+   },
+   "launched ahead (GPU side) | copy->triton": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.1323,
+    "mean_us": 2.756
+   },
+   "launched ahead (GPU side) | gemm->gemm": {
+    "per_step": 72.0,
+    "idle_ms_per_step": 0.1198,
+    "mean_us": 1.664
+   },
+   "host late | triton->aten": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.1064,
+    "mean_us": 53.2
+   },
+   "in one graph replay | aten->copy": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0702,
+    "mean_us": 0.731
+   },
+   "in one graph replay | kernel->kernel": {
+    "per_step": 480.0,
+    "idle_ms_per_step": 0.0343,
+    "mean_us": 0.071
+   },
+   "launched ahead (GPU side) | aten->copy": {
+    "per_step": 20.0,
+    "idle_ms_per_step": 0.0319,
+    "mean_us": 1.594
+   },
+   "launched ahead (GPU side) | triton->aten": {
+    "per_step": 18.0,
+    "idle_ms_per_step": 0.0267,
+    "mean_us": 1.481
+   },
+   "host late | gemm->triton": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0199,
+    "mean_us": 19.936
+   },
+   "launched ahead (GPU side) | aten->triton": {
+    "per_step": 17.0,
+    "idle_ms_per_step": 0.0194,
+    "mean_us": 1.143
+   },
+   "launched ahead (GPU side) | copy->aten": {
+    "per_step": 11.0,
+    "idle_ms_per_step": 0.0181,
+    "mean_us": 1.646
+   },
+   "launched ahead (GPU side) | copy->copy": {
+    "per_step": 9.0,
+    "idle_ms_per_step": 0.0157,
+    "mean_us": 1.742
+   },
+   "launched ahead (GPU side) | fa4->aten": {
+    "per_step": 8.0,
+    "idle_ms_per_step": 0.0128,
+    "mean_us": 1.604
+   },
+   "in one graph replay | triton->triton": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0095,
+    "mean_us": 0.099
+   },
+   "in one graph replay | moe->triton": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0079,
+    "mean_us": 0.082
+   },
+   "launched ahead (GPU side) | copy->fa4": {
+    "per_step": 8.0,
+    "idle_ms_per_step": 0.0078,
+    "mean_us": 0.976
+   },
+   "in one graph replay | triton->aten": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0047,
+    "mean_us": 0.049
+   },
+   "in one graph replay | gemm->triton": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.0044,
+    "mean_us": 0.092
+   },
+   "in one graph replay | aten->aten": {
+    "per_step": 48.0,
+    "idle_ms_per_step": 0.004,
+    "mean_us": 0.083
+   },
+   "in one graph replay | triton->moe": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.0037,
+    "mean_us": 0.039
+   }
+  }
+ },
+ "decode16-fslp-pdl": {
+  "trace": "/tmp/claude-1000/-home-gaurav-Work-Compilers-sglang-serving/ff49bdd5-f607-4d2d-80f2-2ee88c5ba5d1/scratchpad/pdl/D-step-3-prof_0_rank0.json.gz",
+  "steps": 40,
+  "kernels_per_step": 1276.0,
+  "span_ms_per_step": 19.04444105,
+  "busy_ms_per_step": 19.54085355,
+  "pdl_addressable_idle_ms_per_step": 0.095487325,
+  "pdl_addressable_share": 0.005013921109540781,
+  "boundaries": {
+   "in one graph replay": {
+    "per_step": 1257.0,
+    "idle_ms_per_step": 0.2119,
+    "mean_us": 0.169
+   },
+   "in one graph replay | involves a copy or memset": {
+    "per_step": 45.0,
+    "idle_ms_per_step": 0.1185,
+    "mean_us": 2.633
+   },
+   "in one graph replay | kernel->kernel": {
+    "per_step": 1212.0,
+    "idle_ms_per_step": 0.0934,
+    "mean_us": 0.077
+   },
+   "in one graph replay | copy->aten": {
+    "per_step": 12.0,
+    "idle_ms_per_step": 0.0701,
+    "mean_us": 5.842
+   },
+   "launched ahead (GPU side)": {
+    "per_step": 18.9,
+    "idle_ms_per_step": 0.0579,
+    "mean_us": 3.073
+   },
+   "launched ahead (GPU side) | involves a copy or memset": {
+    "per_step": 16.9,
+    "idle_ms_per_step": 0.0558,
+    "mean_us": 3.308
+   },
+   "in one graph replay | triton->gemm": {
+    "per_step": 157.0,
+    "idle_ms_per_step": 0.0249,
+    "mean_us": 0.159
+   },
+   "in one graph replay | triton->triton": {
+    "per_step": 528.0,
+    "idle_ms_per_step": 0.0217,
+    "mean_us": 0.041
+   },
+   "in one graph replay | triton->copy": {
+    "per_step": 16.0,
+    "idle_ms_per_step": 0.0215,
+    "mean_us": 1.345
+   },
+   "launched ahead (GPU side) | copy->aten": {
+    "per_step": 4.0,
+    "idle_ms_per_step": 0.0207,
+    "mean_us": 5.198
+   },
+   "in one graph replay | copy->gemm": {
+    "per_step": 9.0,
+    "idle_ms_per_step": 0.0185,
+    "mean_us": 2.051
+   },
+   "launched ahead (GPU side) | copy->copy": {
+    "per_step": 6.0,
+    "idle_ms_per_step": 0.0177,
+    "mean_us": 2.979
+   },
+   "in one graph replay | gemm->triton": {
+    "per_step": 165.0,
+    "idle_ms_per_step": 0.0144,
+    "mean_us": 0.087
+   },
+   "launched ahead (GPU side) | aten->copy": {
+    "per_step": 4.0,
+    "idle_ms_per_step": 0.0118,
+    "mean_us": 2.98
+   },
+   "in one graph replay | aten->aten": {
+    "per_step": 111.0,
+    "idle_ms_per_step": 0.0108,
+    "mean_us": 0.097
+   },
+   "in one graph replay | moe->triton": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.01,
+    "mean_us": 0.104
+   },
+   "in one graph replay | aten->copy": {
+    "per_step": 5.0,
+    "idle_ms_per_step": 0.0069,
+    "mean_us": 1.388
+   },
+   "host late": {
+    "per_step": 0.1,
+    "idle_ms_per_step": 0.0053,
+    "mean_us": 42.445
+   },
+   "host late | involves a copy or memset": {
+    "per_step": 0.1,
+    "idle_ms_per_step": 0.0047,
+    "mean_us": 47.096
+   },
+   "launched ahead (GPU side) | copy->triton": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.0045,
+    "mean_us": 2.284
+   },
+   "in one graph replay | aten->triton": {
+    "per_step": 11.0,
+    "idle_ms_per_step": 0.0042,
+    "mean_us": 0.386
+   },
+   "in one graph replay | triton->moe": {
+    "per_step": 96.0,
+    "idle_ms_per_step": 0.004,
+    "mean_us": 0.042
+   },
+   "launched ahead (GPU side) | kernel->kernel": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.0021,
+    "mean_us": 1.069
+   },
+   "launched ahead (GPU side) | aten->aten": {
+    "per_step": 2.0,
+    "idle_ms_per_step": 0.0021,
+    "mean_us": 1.069
+   },
+   "host late | aten->copy": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0018,
+    "mean_us": 71.36
+   },
+   "host late | copy->triton": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0017,
+    "mean_us": 68.8
+   },
+   "in one graph replay | cute->copy": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0015,
+    "mean_us": 1.451
+   },
+   "host late | copy->copy": {
+    "per_step": 0.1,
+    "idle_ms_per_step": 0.0012,
+    "mean_us": 24.112
+   },
+   "launched ahead (GPU side) | triton->copy": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0011,
+    "mean_us": 1.08
+   },
+   "in one graph replay | gemm->aten": {
+    "per_step": 9.0,
+    "idle_ms_per_step": 0.0009,
+    "mean_us": 0.105
+   },
+   "in one graph replay | cute->gemm": {
+    "per_step": 6.0,
+    "idle_ms_per_step": 0.0007,
+    "mean_us": 0.11
+   },
+   "in one graph replay | aten->cute": {
+    "per_step": 7.0,
+    "idle_ms_per_step": 0.0006,
+    "mean_us": 0.091
+   },
+   "host late | kernel->kernel": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0006,
+    "mean_us": 23.84
+   },
+   "host late | aten->aten": {
+    "per_step": 0.0,
+    "idle_ms_per_step": 0.0006,
+    "mean_us": 23.84
+   },
+   "in one graph replay | gemm->gemm": {
+    "per_step": 18.0,
+    "idle_ms_per_step": 0.0004,
+    "mean_us": 0.023
+   },
+   "in one graph replay | triton->aten": {
+    "per_step": 5.0,
+    "idle_ms_per_step": 0.0004,
+    "mean_us": 0.071
+   },
+   "in one graph replay | aten->gemm": {
+    "per_step": 3.0,
+    "idle_ms_per_step": 0.0003,
+    "mean_us": 0.111
+   },
+   "in one graph replay | gemm->copy": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0,
+    "mean_us": 0.0
+   },
+   "in one graph replay | copy->triton": {
+    "per_step": 1.0,
+    "idle_ms_per_step": 0.0,
+    "mean_us": 0.0
+   }
+  }
+ }
+}

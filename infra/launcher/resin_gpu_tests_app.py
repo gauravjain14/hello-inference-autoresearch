@@ -19,7 +19,7 @@ image = (resin_app.image
                         ignore=["**/__pycache__", "**/*.py[co]"])
          .add_local_dir(resin_app.RESIN / "tests", f"{TESTS}/tests", ignore=["**/__pycache__", "**/*.py[co]"])
          .add_local_file(resin_app.RESIN / "conftest.py", f"{TESTS}/conftest.py"))
-app = modal.App(os.environ.get("ARC_JOB_APP", "arc-resin-gpu-tests"))
+app = modal.App(os.environ.get("ARC_JOB_APP", "neon-arc-resin-gpu-tests"))
 
 
 RESULT = ("PASSED", "FAILED", "ERROR", "SKIPPED")  # pytest -rA's result lines

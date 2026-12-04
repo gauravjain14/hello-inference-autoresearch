@@ -1,0 +1,279 @@
+{
+ "ours": {
+  "label": "ours",
+  "requests": 184,
+  "output_tokens_after_first": 128225,
+  "output_tokens": 128409,
+  "input_tokens": 17520317,
+  "window_s": 3609.4,
+  "ms_per_output_token": 189.089,
+  "steady_ms_per_token": 23.718,
+  "stalled_ms_per_token": 165.371,
+  "stalled_behind_a_prompt_ms_per_token": 165.067,
+  "stalled_otherwise_ms_per_token": 0.303,
+  "chunk_gap_p50_ms": 66.07,
+  "tokens_per_chunk": 2.273,
+  "step_ms_at_batch": {
+   "1": {
+    "chunks": 482,
+    "p50_ms": 9.15,
+    "p90_ms": 10.9
+   },
+   "2": {
+    "chunks": 2009,
+    "p50_ms": 12.19,
+    "p90_ms": 20.97
+   },
+   "4": {
+    "chunks": 11514,
+    "p50_ms": 18.02,
+    "p90_ms": 27.29
+   },
+   "8": {
+    "chunks": 25292,
+    "p50_ms": 61.31,
+    "p90_ms": 97.68
+   },
+   "16": {
+    "chunks": 17108,
+    "p50_ms": 77.75,
+    "p90_ms": 93.78
+   }
+  },
+  "ttft_ms": {
+   "mean": 182982.0,
+   "p50": 158964.2,
+   "p90": 394081.8
+  },
+  "ttft_ms_per_output_token": 262.199,
+  "ttft_parts_ms_mean": {
+   "ttft": 182982.0,
+   "http_ack": 1.9,
+   "server_queue": "not measured",
+   "server_prompt": "not measured",
+   "unattributed": 182980.1
+  },
+  "in_flight_decoding": {
+   "mean": 6.72,
+   "p10": 1,
+   "p50": 7,
+   "p90": 12
+  },
+  "in_flight_reading_prompt": {
+   "mean": 9.33,
+   "p50": 9,
+   "p90": 13
+  },
+  "decoding_per_10_min": [
+   1.95,
+   8.94,
+   9.97,
+   9.08,
+   5.97,
+   4.45,
+   2.58
+  ],
+  "output_tok_s_per_gpu": 35.6,
+  "total_tok_s_per_gpu": 4889.6,
+  "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts",
+  "server": {
+   "read": false
+  },
+  "measured": {
+   "cached_tokens_per_request": {
+    "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts/profile_export.jsonl",
+    "requests": 184,
+    "of": 184,
+    "hit_rate": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.973,
+     "below_0.5": 0.734
+    },
+    "token_weighted": 0.2177,
+    "cause_allowed": true
+   },
+   "server_queue_ms": {
+    "not_measured": "no request log, no spans, no queue histogram",
+    "cause_allowed": false
+   },
+   "server_prompt_ms": {
+    "not_measured": "no spans and no prefill histogram (ours: see server_ttft_after_queue_ms)",
+    "cause_allowed": false
+   },
+   "decode_step_ms_by_shape": {
+    "not_measured": "no step records",
+    "cause_allowed": false
+   },
+   "gpu_busy_share": {
+    "not_measured": "no step records with GPU events",
+    "cause_allowed": false
+   },
+   "cache_hit_rate": {
+    "not_measured": "the server's metrics export is not among the load's files",
+    "cause_allowed": false
+   },
+   "acceptance_length": {
+    "not_measured": "the server's metrics export is not among the load's files",
+    "cause_allowed": false
+   }
+  }
+ },
+ "ref": {
+  "label": "vllm",
+  "requests": 350,
+  "output_tokens_after_first": 310725,
+  "output_tokens": 311075,
+  "input_tokens": 37803653,
+  "window_s": 3600.8,
+  "ms_per_output_token": 100.894,
+  "steady_ms_per_token": 65.479,
+  "stalled_ms_per_token": 35.415,
+  "stalled_behind_a_prompt_ms_per_token": 35.374,
+  "stalled_otherwise_ms_per_token": 0.041,
+  "chunk_gap_p50_ms": 44.83,
+  "tokens_per_chunk": 3.066,
+  "step_ms_at_batch": {
+   "1": {
+    "chunks": 7131,
+    "p50_ms": 9.56,
+    "p90_ms": 10.18
+   },
+   "2": {
+    "chunks": 8536,
+    "p50_ms": 11.8,
+    "p90_ms": 13.11
+   },
+   "4": {
+    "chunks": 11522,
+    "p50_ms": 15.56,
+    "p90_ms": 17.54
+   },
+   "8": {
+    "chunks": 15154,
+    "p50_ms": 37.73,
+    "p90_ms": 1601.01
+   },
+   "16": {
+    "chunks": 59000,
+    "p50_ms": 296.91,
+    "p90_ms": 949.6
+   }
+  },
+  "ttft_ms": {
+   "mean": 91692.1,
+   "p50": 84582.3,
+   "p90": 203678.3
+  },
+  "ttft_ms_per_output_token": 103.166,
+  "ttft_parts_ms_mean": {
+   "ttft": 91692.1,
+   "http_ack": 234.5,
+   "server_queue": "not measured",
+   "server_prompt": "not measured",
+   "unattributed": 91457.5
+  },
+  "in_flight_decoding": {
+   "mean": 8.71,
+   "p10": 5,
+   "p50": 9,
+   "p90": 12
+  },
+  "in_flight_reading_prompt": {
+   "mean": 8.91,
+   "p50": 9,
+   "p90": 13
+  },
+  "decoding_per_10_min": [
+   4.28,
+   10.14,
+   10.28,
+   9.41,
+   10.41,
+   7.74,
+   2
+  ],
+  "output_tok_s_per_gpu": 86.4,
+  "total_tok_s_per_gpu": 10585.1,
+  "source": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts",
+  "server": {
+   "read": false
+  },
+  "measured": {
+   "cached_tokens_per_request": {
+    "not_measured": "the server's responses carried no cached-token count",
+    "cause_allowed": false
+   },
+   "server_queue_ms": {
+    "not_measured": "no request log, no spans, no queue histogram",
+    "cause_allowed": false
+   },
+   "server_prompt_ms": {
+    "not_measured": "no spans and no prefill histogram (ours: see server_ttft_after_queue_ms)",
+    "cause_allowed": false
+   },
+   "decode_step_ms_by_shape": {
+    "not_measured": "no step records",
+    "cause_allowed": false
+   },
+   "gpu_busy_share": {
+    "not_measured": "no step records with GPU events",
+    "cause_allowed": false
+   },
+   "cache_hit_rate": {
+    "not_measured": "the server's metrics export is not among the load's files",
+    "cause_allowed": false
+   },
+   "acceptance_length": {
+    "not_measured": "the server's metrics export is not among the load's files",
+    "cause_allowed": false
+   }
+  }
+ },
+ "gaps_ms_per_output_token": [
+  {
+   "gap": "first token, spread over the output tokens",
+   "ours_ms": 262.199,
+   "ref_ms": 103.166,
+   "diff_ms": 159.033
+  },
+  {
+   "gap": "stopped behind another request's prompt (per token)",
+   "ours_ms": 165.067,
+   "ref_ms": 35.374,
+   "diff_ms": 129.693
+  },
+  {
+   "gap": "stopped otherwise (per token)",
+   "ours_ms": 0.303,
+   "ref_ms": 0.041,
+   "diff_ms": 0.262
+  },
+  {
+   "gap": "steady decode step (per token)",
+   "ours_ms": 23.718,
+   "ref_ms": 65.479,
+   "diff_ms": -41.761
+  }
+ ],
+ "not_measured": {
+  "ours": [
+   "acceptance_length",
+   "cache_hit_rate",
+   "decode_step_ms_by_shape",
+   "gpu_busy_share",
+   "server_prompt_ms",
+   "server_queue_ms"
+  ],
+  "vllm": [
+   "acceptance_length",
+   "cache_hit_rate",
+   "cached_tokens_per_request",
+   "decode_step_ms_by_shape",
+   "gpu_busy_share",
+   "server_prompt_ms",
+   "server_queue_ms"
+  ]
+ },
+ "rule": "a term not measured on a side is listed here and may not be given a cause in any report"
+}

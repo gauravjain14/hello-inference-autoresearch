@@ -1,0 +1,20 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 1500,
+ "job": "D",
+ "tag": "D-nsys-1",
+ "tool": "nsys",
+ "context": 131072,
+ "max_batch": 32,
+ "steps": 20,
+ "limit_s": 180,
+ "resin_src": "<the Inkling worktree that runs Inkling on H200; set by the agent that runs it>",
+ "roofline": "<v0.5's parallelism file for Inkling on 1x H200, if one exists>",
+ "about": "one decode window of D1 (1 user, 512 tokens) on Inkling-2-Mini, 1x H200, recorded by nsys: proves commit 3046938 (deployment saved before any window; the record names the tool) and is the Inkling v1 step; saved before the run"
+}

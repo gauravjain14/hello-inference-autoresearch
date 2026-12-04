@@ -1,0 +1,335 @@
+✓ Initialized. View run at 
+https://modal.com/apps/gauravjain14/main/ap-gd30s976zPntqhZ2IDxPYU
+✓ Created objects.
+├── 🔨 Created mount /home/gaurav/Work/inference/inference-observe/taps/io_taps
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/profile_groups.
+│   json
+├── 🔨 Created mount /home/gaurav/Work/inference/inference-observe/harness
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/profile_phase.p
+│   y
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/agentx_metrics.
+│   py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/deploy
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/infra/launcher
+├── 🔨 Created mount PythonPackage:infra
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/resin_models_cuda
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/pyproj
+│   ect.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/uv.loc
+│   k
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/Cargo.
+│   toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/Cargo.
+│   lock
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/pyproj
+│   ect.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/README
+│   .md
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/LICENS
+│   E
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/NOTICE
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/docs
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/crates
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/resin
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/resin_models_torch/__init__.py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /mlx/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/infra/launcher/agen
+│   tx_requirements.txt
+├── 🔨 Created function tools.
+└── 🔨 Created function nsys_cpu.
+
+==========
+== CUDA ==
+==========
+
+CUDA Version 13.3.1
+
+Container image Copyright (c) 2016-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+This container image and its contents are governed by the NVIDIA Deep Learning Container License.
+By pulling and using the container, you accept the terms and conditions of this license:
+https://developer.nvidia.com/ngc/nvidia-deep-learning-container-license
+
+A copy of this license is made available in this container at /NGC-DL-CONTAINER-LICENSE for your convenience.
+
+WARNING: The NVIDIA Driver was not detected.  GPU functionality will not be available.
+   Use the NVIDIA Container Toolkit to start this container with GPU support; see
+   https://docs.nvidia.com/datacenter/cloud-native/ .
+
+{
+ "help": "\t-b, --backtrace=\n\n\t   Possible values are 'lbr', 'fp', 'dwarf', or 'none'.\n\t   Select the backtrace method to use while sampling.\n\t   Select 'none' to disable backtrace collection.\n\t   Default is 'lbr'.\n\n--\n\t--cpuctxsw=\n\n\t   Possible values are 'process-tree', 'system-wide', or 'none'.\n--\n\t   If CPU IP/backtrace sampling is enabled, --cpuctxsw equals the --sample setting.\n\t   For example, if --sample=process-tree, then --cpuctxsw=process-tree.\n\t   If --sample=none and a target application is launched, the default is 'process-tree',\n\t   otherwise the default is 'none'.\n\n--\n\t--cudabacktrace=\n\n\t   Possible values are 'all','none','kernel','memory','sync','other'.\n\t   If tracing CUDA APIs, enable the collection of a backtrace when a CUDA API is invoked.\n\t   When selected, significant runtime overhead may occur.\n\t   Values may be combined using ','.\n--\n\t   Threshold is the duration, in nanoseconds, that CUDA APIs must execute before backtraces are\n\t   collected, e.g. 'kernel:500'.\n\t   Default value for each threshold is 80000ns (80us).\n--\n\t   app, application, backtrace, callback, capture, cli, command, cpu, cuda,\n\t   env, environment, export, file, filter, fork, frame, ftrace, gpu, hotkey,\n\t   interactive, log, logs, memory, metrics, mpi, nccl, network, nic, nvtx,\n--\n\t--osrt-backtrace-stack-size=\n\n\t   Set the stack dump size, in bytes, to generate backtraces for OS runtime libraries calls.\n\t   Default is 6144 (6 KiB).\n\n\t--osrt-backtrace-threshold=\n\n\t   Set the duration, in nanoseconds, that all OS  runtime  libraries calls must execute before\n\t   backtraces are collected.\n\t   Default is 80000 (80 microseconds).\n\n--\n\t--python-backtrace=\n\n\t   Optional values are 'cuda' and 'none'. If no value is given, 'cuda' is assumed.\n\t   Collect Python backtrace event when tracing the selected API's trigger.\n\t   Note that tracing and backtraces of the selected API and CPU sampling must be enabled.\n\t   Default is 'none'.\n\n--\n\t--python-sampling=\n\n\t   Possible values are 'true' or 'false'.\n\t   Sample Python backtrace.\n\t   Default is 'false'.\n\t   Note: This feature provides meaningful backtraces for Python processes. \n\t   When profiling Python-only workflows, consider disabling the CPU sampling option to reduce overhead.\n",
+ "profile": [
+  0,
+  "Collecting data...\nGenerating '/tmp/nsys-report-3233.qdstrm'\n\n[1/1] [0%                          ] cpu_report.nsys-rep\n[1/1] [0%                          ] cpu_report.nsys-rep\n[1/1] [===========50%              ] cpu_report.nsys-rep\n[1/1] [========================100%] cpu_report.nsys-rep\n[1/1] [========================100%] cpu_report.nsys-rep\nGenerated:\n\t/tmp/cpu_report.nsys-rep\n"
+ ],
+ "export": [
+  0,
+  "                             ]\n[=====================================52%                                      ]\n[======================================53%                                     ]\n[=======================================54%                                    ]\n[=======================================55%                                    ]\n[========================================56%                                   ]\n[=========================================57%                                  ]\n[==========================================58%                                 ]\n[===========================================59%                                ]\n[===========================================60%                                ]\n[============================================61%                               ]\n[=============================================62%                              ]\n[==============================================63%                             ]\n[==============================================64%                             ]\n[===============================================65%                            ]\n[================================================66%                           ]\n[=================================================67%                          ]\n[==================================================68%                         ]\n[==================================================69%                         ]\n[===================================================70%                        ]\n[====================================================71%                       ]\n[=====================================================72%                      ]\n[=====================================================73%                      ]\n[======================================================74%                     ]\n[=======================================================75%                    ]\n[========================================================76%                   ]\n[=========================================================77%                  ]\n[=========================================================78%                  ]\n[==========================================================79%                 ]\n[===========================================================80%                ]\n[============================================================81%               ]\n[============================================================82%               ]\n[=============================================================83%              ]\n[==============================================================84%             ]\n[===============================================================85%            ]\n[================================================================86%           ]\n[================================================================87%           ]\n[=================================================================88%          ]\n[==================================================================89%         ]\n[===================================================================90%        ]\n[===================================================================91%        ]\n[====================================================================92%       ]\n[=====================================================================93%      ]\n[======================================================================94%     ]\n[=======================================================================95%    ]\n[=======================================================================96%    ]\n[========================================================================97%   ]\n[=========================================================================98%  ]\n[==========================================================================99% ]\n[==========================================================================100%]\n"
+ ],
+ "all_tables": [
+  "StringIds",
+  "ANALYSIS_FILE",
+  "ProcessStreams",
+  "NVTX_PAYLOAD_SCHEMAS",
+  "NVTX_PAYLOAD_SCHEMA_ENTRIES",
+  "NVTX_PAYLOAD_ENUMS",
+  "NVTX_PAYLOAD_ENUM_ENTRIES",
+  "TARGET_INFO_SYSTEM_ENV",
+  "TARGET_INFO_SESSION_START_TIME",
+  "ANALYSIS_DETAILS",
+  "DIAGNOSTIC_EVENT",
+  "PROCESSES",
+  "NVTX_EVENTS",
+  "OSRT_API",
+  "OSRT_CALLCHAINS",
+  "PROFILER_OVERHEAD",
+  "ThreadNames",
+  "ENUM_NSYS_EVENT_TYPE",
+  "ENUM_NSYS_EVENT_CLASS",
+  "ENUM_NSYS_GENERIC_EVENT_SOURCE",
+  "ENUM_NSYS_GENERIC_EVENT_GROUP",
+  "ENUM_NSYS_GENERIC_EVENT_FIELD_TYPE",
+  "ENUM_NSYS_GENERIC_EVENT_FIELD_ETW_PROPERTY",
+  "ENUM_NSYS_GENERIC_EVENT_FIELD_ETW_TYPE",
+  "ENUM_NSYS_GENERIC_EVENT_FIELD_ETW_FLAGS",
+  "ENUM_STACK_UNWIND_METHOD",
+  "ENUM_SAMPLING_THREAD_STATE",
+  "ENUM_SCHEDULING_THREAD_BLOCK",
+  "ENUM_DIAGNOSTIC_SEVERITY_LEVEL",
+  "ENUM_DIAGNOSTIC_SOURCE_TYPE",
+  "ENUM_DIAGNOSTIC_TIMESTAMP_SOURCE",
+  "ENUM_OSRT_FILE_ACCESS_EVENT_TYPE",
+  "META_DATA_CAPTURE",
+  "META_DATA_EXPORT",
+  "OSRT_FILE_ACCESS_EVENTS",
+  "OSRT_FILE_ACCESS_DESCRIPTORS"
+ ],
+ "diagnostics": [
+  [
+   -612140,
+   null
+  ],
+  [
+   -601810,
+   null
+  ],
+  [
+   -543870,
+   null
+  ],
+  [
+   0,
+   null
+  ],
+  [
+   81080,
+   null
+  ],
+  [
+   10483650,
+   null
+  ],
+  [
+   27287639,
+   null
+  ],
+  [
+   27383849,
+   null
+  ],
+  [
+   27387649,
+   null
+  ],
+  [
+   27390719,
+   null
+  ],
+  [
+   29607859,
+   null
+  ],
+  [
+   37830188,
+   null
+  ],
+  [
+   37887428,
+   null
+  ],
+  [
+   38275118,
+   null
+  ],
+  [
+   43701678,
+   null
+  ],
+  [
+   3236391658,
+   null
+  ],
+  [
+   3454518113,
+   null
+  ]
+ ],
+ "tables": {
+  "StringIds": {
+   "rows": 173,
+   "columns": [
+    "id",
+    "value"
+   ]
+  },
+  "OSRT_CALLCHAINS": {
+   "rows": 153,
+   "columns": [
+    "id",
+    "symbol",
+    "module",
+    "kernelMode",
+    "thumbCode",
+    "unresolved",
+    "specialEntry",
+    "originalIP",
+    "unwindMethod",
+    "stackDepth"
+   ]
+  },
+  "ThreadNames": {
+   "rows": 24,
+   "columns": [
+    "nameId",
+    "priority",
+    "globalTid"
+   ]
+  },
+  "ENUM_SAMPLING_THREAD_STATE": {
+   "rows": 11,
+   "columns": [
+    "id",
+    "name",
+    "label"
+   ]
+  },
+  "ENUM_SCHEDULING_THREAD_BLOCK": {
+   "rows": 62,
+   "columns": [
+    "id",
+    "name",
+    "label"
+   ]
+  }
+ },
+ "first_rows": {
+  "OSRT_CALLCHAINS": [
+   [
+    1,
+    47,
+    0,
+    0,
+    0,
+    1,
+    null,
+    47129761867312,
+    null,
+    0
+   ],
+   [
+    1,
+    48,
+    0,
+    0,
+    0,
+    1,
+    null,
+    47129740416280,
+    null,
+    1
+   ],
+   [
+    1,
+    49,
+    0,
+    0,
+    0,
+    1,
+    null,
+    47129741257551,
+    null,
+    2
+   ],
+   [
+    1,
+    50,
+    0,
+    0,
+    0,
+    1,
+    null,
+    47129738682156,
+    null,
+    3
+   ],
+   [
+    1,
+    51,
+    0,
+    0,
+    0,
+    1,
+    null,
+    47129739047150,
+    null,
+    4
+   ]
+  ]
+ },
+ "environment": [
+  0,
+  "NVIDIA Nsight Systems version 2026.2.1.0\n\nGeneral Check\n- Platform: Linux\n- Timestamp counter supported: No\n\nCPU Profiling Environment Check\n- Root privilege: enabled\n- Linux Kernel Paranoid Level: 3 (some features maybe not available)\n- Linux Distribution: Ubuntu\n- Linux Kernel Version (4.19.0-gvisor): OK\n- Linux perf_event_open syscall available: Fail\n- Sampling trigger event available: Fail\n- Intel(c) Last Branch Record support: Not Available\n- CPU Profiling Environment (process-tree): Fail\n- CPU Profiling Environment (system-wide): Fail\n\nSee the product documentation at https://docs.nvidia.com/nsight-systems for more information,\nincluding information on how to set the Linux Kernel Paranoid Level.\n"
+ ],
+ "perf_event_paranoid": [
+  0,
+  "Linux modal 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016 x86_64 x86_64 x86_64 GNU/Linux\ncat: /proc/sys/kernel/perf_event_paranoid: No such file or directory\n"
+ ]
+}
+Stopping app - local entrypoint completed.
+✓ App completed. View run at 
+https://modal.com/apps/gauravjain14/main/ap-gd30s976zPntqhZ2IDxPYU

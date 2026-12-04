@@ -1,0 +1,23 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "D",
+ "tag": "D-ncu-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 20,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/analysis/roofline.json",
+ "about": "one decode window of D1 on frozen-1203 recorded by ncu (cudaProfilerStart/Stop around it): proof that the tool works on the engine; saved before the run",
+ "tool": "ncu"
+}

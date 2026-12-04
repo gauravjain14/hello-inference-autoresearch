@@ -1,0 +1,195 @@
+{
+ "what": "Inkling-2-Mini on 1x H200, fixed benchmark (AgentX, semianalysis_cc_traces_weka_062126), 8 vs 16 users: why both engines fall",
+ "loads": {
+  "vllm-c8": {
+   "artifacts": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c8/c8/aiperf_artifacts"
+  },
+  "vllm-c16": {
+   "artifacts": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts"
+  },
+  "ours-c8": {
+   "artifacts": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-farfa-fsl-tier-c8/c8/aiperf_artifacts"
+  },
+  "ours-c16": {
+   "artifacts": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-farfa-fsl-tier-c16/c16/aiperf_artifacts"
+  }
+ },
+ "per_request": {
+  "vllm-c8": {
+   "window_s": 3612,
+   "requests": 1008,
+   "ok": 1003,
+   "conversations": 43,
+   "isl_mean": 126173,
+   "isl_p50": 102467,
+   "isl_p90": 241142,
+   "isl_max": 549041,
+   "osl_mean": 1055.5,
+   "ttft_p50_s": 0.5,
+   "lat_p50_s": 4.36,
+   "live_conversations_p50/max": [
+    9,
+    14
+   ],
+   "working_set_tokens_p10/p50/p90/max": [
+    1312383,
+    1854017,
+    2143546,
+    2401126
+   ]
+  },
+  "vllm-c16": {
+   "window_s": 3601,
+   "requests": 351,
+   "ok": 350,
+   "conversations": 36,
+   "isl_mean": 108010,
+   "isl_p50": 92855,
+   "isl_p90": 164469,
+   "isl_max": 672667,
+   "osl_mean": 888.8,
+   "ttft_p50_s": 84.58,
+   "lat_p50_s": 147.5,
+   "live_conversations_p50/max": [
+    21,
+    24
+   ],
+   "working_set_tokens_p10/p50/p90/max": [
+    1266645,
+    3244372,
+    3541164,
+    3726084
+   ]
+  },
+  "ours-c8": {
+   "window_s": 3613,
+   "requests": 875,
+   "ok": 870,
+   "conversations": 42,
+   "isl_mean": 115597,
+   "isl_p50": 97004,
+   "isl_p90": 175717,
+   "isl_max": 528508,
+   "osl_mean": 930.7,
+   "ttft_p50_s": 0.69,
+   "lat_p50_s": 8.01,
+   "live_conversations_p50/max": [
+    9,
+    16
+   ],
+   "working_set_tokens_p10/p50/p90/max": [
+    1086133,
+    1802966,
+    2264124,
+    2508176
+   ]
+  },
+  "ours-c16": {
+   "window_s": 3585,
+   "requests": 436,
+   "ok": 433,
+   "conversations": 37,
+   "isl_mean": 114392,
+   "isl_p50": 98389,
+   "isl_p90": 164536,
+   "isl_max": 678760,
+   "osl_mean": 931.7,
+   "ttft_p50_s": 68.69,
+   "lat_p50_s": 104.74,
+   "live_conversations_p50/max": [
+    21,
+    24
+   ],
+   "working_set_tokens_p10/p50/p90/max": [
+    1300307,
+    3430687,
+    3679466,
+    3797471
+   ]
+  }
+ },
+ "server": {
+  "vllm-c8": {
+   "prompt_tokens": 127195760,
+   "cached": 115521152,
+   "hit": 0.9082,
+   "prefill_computed": 11674608,
+   "generated": 1058718,
+   "preemptions": 0,
+   "kv_pool_tokens": 2014960,
+   "kv_usage_avg": 0.249,
+   "running_avg": 3.25,
+   "waiting_avg": 0.49,
+   "queue_s_avg": 1.73,
+   "ttft_s_avg": 3.43,
+   "itl_s_avg": 0.0297,
+   "engine_steps": 141594,
+   "tokens_per_step_avg": 89.9,
+   "requests": 1008
+  },
+  "vllm-c16": {
+   "prompt_tokens": 39489438,
+   "cached": 8620288,
+   "hit": 0.2183,
+   "prefill_computed": 29331157,
+   "generated": 323511,
+   "preemptions": 49,
+   "kv_pool_tokens": 2013910,
+   "kv_usage_avg": 0.776,
+   "running_avg": 10.16,
+   "waiting_avg": 8.46,
+   "queue_s_avg": 81.76,
+   "ttft_s_avg": 92.97,
+   "itl_s_avg": 0.3168,
+   "engine_steps": 22934,
+   "tokens_per_step_avg": 1360.1,
+   "requests": 351,
+   "max_num_seqs": 32
+  },
+  "ours-c8": {
+   "prompt_tokens": 101473548,
+   "cached": 82939136,
+   "cached_host": 8148224,
+   "hit": 0.8173,
+   "prefill_compute": 18531657,
+   "decode_committed": 819875,
+   "retractions": 0,
+   "retraction_tokens_dropped": 0,
+   "evictions": 2009,
+   "running_avg": 4.92,
+   "queue_avg": 0.2,
+   "queue_s_avg": 0.81,
+   "itl_s_avg": 0.0203,
+   "forward_s": 3188.1,
+   "idle_s": 10.0,
+   "kv_group_tokens_occupied_avg": 1765017,
+   "kv_group_tokens_evictable_avg": 943171,
+   "requests": 876,
+   "engine_snapshot": "682a5a26 (engine identical to 284bcaba: only launcher watchdog commits between)"
+  },
+  "ours-c16": {
+   "prompt_tokens": 49708992,
+   "cached": 14267648,
+   "cached_host": 7622912,
+   "hit": 0.287,
+   "prefill_compute": 47711617,
+   "decode_committed": 418902,
+   "retractions": 174,
+   "retraction_tokens_dropped": 11323904,
+   "retraction_tokens_restored_host": 893696,
+   "evictions": 2437,
+   "running_avg": 11.03,
+   "queue_avg": 7.12,
+   "queue_s_avg": 52.41,
+   "itl_s_avg": 0.0879,
+   "forward_s": 3194.4,
+   "idle_s": 0.0,
+   "kv_group_tokens_occupied_avg": 2119047,
+   "kv_group_tokens_occupied_max": 2484096,
+   "kv_group_tokens_evictable_avg": 110060,
+   "requests": 436,
+   "engine_snapshot": "284bcaba"
+  }
+ },
+ "scripts": "computed read-only from the files above (aiperf profile_export.jsonl and server_metrics_export.csv)"
+}

@@ -1,0 +1,17 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "A",
+ "tag": "A-1",
+ "context": 1048576,
+ "max_batch": 64,
+ "steps": 40,
+ "limit_s": 180,
+ "about": "the profile phase, job A (D1-D4), on the product's default DeepSeek setting (gated); saved before the run"
+}

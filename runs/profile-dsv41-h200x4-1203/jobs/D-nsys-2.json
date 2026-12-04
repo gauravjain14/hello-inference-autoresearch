@@ -1,0 +1,23 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "D",
+ "tag": "D-nsys-2",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 20,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/analysis/roofline.json",
+ "about": "the nsys capture again, with commit 1373f63 (the record is made from the report); saved before the run",
+ "tool": "nsys"
+}

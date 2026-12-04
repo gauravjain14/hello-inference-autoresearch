@@ -1,0 +1,13 @@
+{
+ "job": "P-skew",
+ "withdrawn": "2026-12-04T05:56:21-0800",
+ "by": "v2 lane, at the lead's GPU plan (2026-12-04 ~05:55)",
+ "why": "superseded by the fresh DeepSeek run's first profile: its first engine job records every rank in each regime's comm window with the comm accounting (arc/comm_accounting.py, result.step.comm.by_regime), at launch class, ahead of this lane-class job",
+ "history": [
+  "04:03 queued (lane class, scope arc-dsv41-p-skew)",
+  "04:56:39 refused: the lane-v2-merge checkout had uncommitted files (arc/comm_accounting.py, its test)",
+  "05:29:53 re-queued from a clean worktree at 233e1e48 (scope arc-dsv41-p-skew2, GPU want 5ea4e04e451a)",
+  "05:56:21 withdrawn before it acquired GPUs (scope stopped; the want's process is gone)"
+ ],
+ "decode_answer_meanwhile": "B-1's per-rank recordings: KB dsv41/h200x4/decode/allreduce-skew-is-expert-imbalance, runs/profile-dsv41-h200x4-1203/analysis/comm_*_B-1.*"
+}

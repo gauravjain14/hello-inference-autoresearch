@@ -1,0 +1,57 @@
+{
+ "prompt_build": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-51aae3938ddde74c.json",
+  "sha256": "51aae3938ddde74c708e51f2fccaadc3b18287f4ea4a3bdafde284cab08d8107",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+   "seconds": 241.3,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "163840": [
+    {
+     "kind": "exact first turn",
+     "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+     "turn": 0,
+     "built": 164064,
+     "trace_in": 164160,
+     "message_tokens": 164049,
+     "template_and_system_tokens": 15
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  },
+  "cache": "hit",
+  "key": "09e90b28ac4be6a8fa2d6281c5229759017ce75811affe0de1d18a7096aaec49"
+ },
+ "wall_minutes": 0.4,
+ "code": {
+  "code": {
+   "path": "/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/88fdbd2f701b35fcd601c6677129400595d0033e",
+   "commit": "88fdbd2f701b35fcd601c6677129400595d0033e",
+   "tree": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa",
+   "dirty": [],
+   "reason": null,
+   "paths": [
+    "arc",
+    "infra",
+    "engine",
+    "bench",
+    "docs",
+    "arc_kernels",
+    "pyproject.toml",
+    "arc_engine.json"
+   ]
+  }
+ }
+}

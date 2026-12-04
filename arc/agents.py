@@ -38,7 +38,7 @@ from arc.gpu_lease import ROOT
 
 PY = "/home/gaurav/anaconda3/bin/python"
 CLAUDE = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
-WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / "autoresearch-claude-runs")))
+WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT / "worktrees")))
 LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
 KAR_REPO = Path("/home/gaurav/Work/Compilers/kernel-autoresearch-public")
 BRIEFS = ROOT / "arc" / "briefs"

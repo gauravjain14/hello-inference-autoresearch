@@ -1,0 +1,216 @@
+{
+ "checkpoint_revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7",
+ "deployable": true,
+ "deploys_from": {
+  "gateway_blob": "b04121cb68ce4c32d2b98359f4347023740c7eeb",
+  "launcher_commit": "1db12ff23aea59711ea96a7c1bbc1a4fdd0de567",
+  "serve_app_blob": "e7f31fb7bc1c16445817cd8c4a2d1be0528cb6cf",
+  "suite": {
+   "file": "/home/gaurav/Work/Compilers/autoresearch-claude/logs/suite_modal/1db12ff2/summary.json",
+   "ok": true,
+   "totals": {
+    "errors": 0,
+    "failed": 0,
+    "passed": 2802,
+    "skipped": 9
+   },
+   "why": null
+  }
+ },
+ "dry": false,
+ "engine_commit": "698d541adc4ae788f411578a7af4da945fbe7370",
+ "engine_settings": {
+  "chunk": 8192,
+  "draft_tokens": 7,
+  "enable_overlap": true,
+  "gmu": 0.9,
+  "max_batch": 32,
+  "prefix_cache": true,
+  "prefix_cache_storage_gb": 100,
+  "prefix_cache_storage_policy": "write_through",
+  "request_timeout_s": null,
+  "sigterm_drain_s": null
+ },
+ "engine_tree": "/home/gaurav/Work/Compilers/autoresearch-claude-fsl-tier-guard",
+ "gates": [],
+ "identity": {
+  "base_commit": "284bcaba4b31d248a9526f61588bcc664546fa6a",
+  "bit_identical": true,
+  "commit": "698d541adc4ae788f411578a7af4da945fbe7370",
+  "file": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/bench-1203/fsl-tier-guard-identity.json",
+  "summary": "identity-698d541a-fsl-tier:engine0-fsl_tier (698d541a) against identity-284bcaba-fsl-tier:engine0-fsl_tier (284bcaba): bit-identical; 16319 prompt tokens: 0 positions differ, greedy 128 tokens identical; 100243 prompt tokens: 0 positions differ, greedy 128 tokens identical; 318423 prompt tokens: 0 positions differ, greedy 128 tokens identical | identity-698d541a-fsl-tier:engine1-fsl_tier_unguarded (698d541a) against identity-284bcaba-fsl-tier:engine0-fsl_tier (284bcaba): bit-identical; 16319 prompt tokens: 0 positions differ, greedy 128 tokens identical; 100243 prompt tokens: 0 positions differ, greedy 128 tokens identical; 318423 prompt tokens: 0 positions differ, greedy 128 tokens identical"
+ },
+ "image": {
+  "builder": {
+   "infra/launcher/gateway.py": "b04121cb68ce4c32d2b98359f4347023740c7eeb",
+   "infra/launcher/resin_app.py": "ea6094e415cd66c22a2ffd8db5dd22813628d973",
+   "infra/launcher/resin_worker.py": "64edbb7010920c991cc673d54cb5ffb92f3090b4",
+   "infra/launcher/serve_app.py": "e7f31fb7bc1c16445817cd8c4a2d1be0528cb6cf"
+  },
+  "engine_source": {
+   "commit": "698d541adc4ae788f411578a7af4da945fbe7370",
+   "path": "engine/resin"
+  },
+  "gpu": "H200:1",
+  "locks": {
+   "engine/resin/Cargo.lock": "b537ca39148a7d84d222490ef2bb53e3e12f27e7",
+   "engine/resin/pyproject.toml": "3ff9eb0648b9658a8f4c4f87819e2842c3a8f3cc",
+   "engine/resin/uv.lock": "8afdea614f31ddc3ff8a733e69ab8c4982cf2a6f"
+  }
+ },
+ "launch_rule": {
+  "benchmark": "fixed",
+  "conc": 16,
+  "launchable": false,
+  "loads": [
+   {
+    "ours": null,
+    "users": 1,
+    "vllm": null
+   },
+   {
+    "ours": null,
+    "users": 2,
+    "vllm": null
+   },
+   {
+    "ours": null,
+    "users": 4,
+    "vllm": null
+   },
+   {
+    "ours": null,
+    "users": 8,
+    "vllm": null
+   },
+   {
+    "ok": true,
+    "ours": {
+     "record": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 30 (2026-12-04T04:48:24-0800, app ap-AUpzsphhjEe3JQMXgifhdg)",
+     "tok_s_per_gpu": 13929.6
+    },
+    "ratio": 1.316,
+    "users": 16,
+    "vllm": {
+     "record": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 11 (2026-12-03T20:20:20-0800, app ap-2pFyxM89DL1xxKXGZHf6Ux)",
+     "tok_s_per_gpu": 10585.1
+    }
+   },
+   {
+    "ours": null,
+    "users": 32,
+    "vllm": null
+   }
+  ],
+  "measured": [
+   16
+  ],
+  "missing": [
+   1,
+   2,
+   4,
+   8,
+   32
+  ],
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "note": null,
+  "ours": {
+   "record": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 30 (2026-12-04T04:48:24-0800, app ap-AUpzsphhjEe3JQMXgifhdg)",
+   "tok_s_per_gpu": 13929.6
+  },
+  "public_needs": "before the endpoint is shared publicly, every roll-out is blue/green with a spare GPU: stop-first rolls (a few minutes of 503) are for the private endpoint only (the lead, 2026-12-04 05:4x)",
+  "reference": {
+   "engine": "vllm",
+   "record": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 11 (2026-12-03T20:20:20-0800, app ap-2pFyxM89DL1xxKXGZHf6Ux)",
+   "tok_s_per_gpu": 10585.1
+  },
+  "required": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32
+  ],
+  "setting": "release-farfa-fsl-tier",
+  "status": "measured at 16 users only; sweep running",
+  "swappable": true,
+  "why": "not measured at 1, 2, 4, 8 and 32 users; no valid vLLM load at 1, 2, 4, 8 and 32 users to compare with"
+ },
+ "launchable": false,
+ "launcher_commit": "1db12ff23aea59711ea96a7c1bbc1a4fdd0de567",
+ "line": "launch-inkling-2-mini-h200x1",
+ "measured_config": {
+  "chunk": 8192,
+  "context": 1048576,
+  "draft_tokens": 7,
+  "enable_overlap": true,
+  "env": {
+   "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+   "RESIN_INKLING_FAR_FA": "1",
+   "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+   "RESIN_INKLING_SHEAR_BIAS": "1",
+   "RESIN_INKLING_SHEAR_PROJECT": "1",
+   "RESIN_KF_INKLING_ACTIVATE": "1",
+   "RESIN_RETRACT_RESTORE": "1",
+   "RESIN_SPEC_VERIFY": "rejection"
+  },
+  "gmu": 0.9,
+  "max_batch": 32,
+  "prefix_cache": true,
+  "prefix_cache_storage_gb": 100,
+  "prefix_cache_storage_policy": "write_through",
+  "request_timeout_s": null,
+  "settings_source": {
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json",
+   "max_batch": "arc_engine.json"
+  },
+  "sigterm_drain_s": null,
+  "topology": {
+   "attn_dp": 1,
+   "attn_tp": 1,
+   "chosen": null,
+   "copies": 1,
+   "cp": 1,
+   "ep": 1,
+   "label": null,
+   "source": "preset",
+   "world_size": 1
+  }
+ },
+ "measured_engine_commit": "284bcaba4b31d248a9526f61588bcc664546fa6a",
+ "measured_job": "/home/gaurav/Work/Compilers/autoresearch-claude-drv-fsltier/runs/fixedbench-inkling-2-mini-h200x1-1203/jobs/fixed-resin-release-farfa-fsl-tier-c16/result.json",
+ "model": "thinkingmachines/Inkling-2-Mini",
+ "price": {
+  "arithmetic": "$5.455 per GPU-hour / (13929.6 tokens/s per GPU x 3600 s) x 1,000,000 = $0.1088 per 1M tokens, prompt and output together",
+  "cost_usd_per_1m_tokens": 0.1088,
+  "kind": "cost at measured throughput (a calculation, not a price; the price is the owner's)",
+  "measured_by": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 30 (load_done, engine resin, 16 users, 2026-12-04T04:48:24-0800; app ap-AUpzsphhjEe3JQMXgifhdg): 13929.6 total tokens/s per GPU, 112.5 output",
+  "per_kind": "not given: the priced load did not record its GPU time by phase",
+  "price": "not set (the owner's call)",
+  "rate_source": "Modal's bill for the measured load's app ap-AUpzsphhjEe3JQMXgifhdg: the mean of its 1 whole billed hour(s), $5.455 each (its last hour not yet on the bill; $11.4789 billed so far over 106.01 wall minutes) on 1 H200 = $5.455 per GPU-hour, GPU, CPU and memory together (state/billing_cache.json); the list price is $4.99 (Modal list price (modal.com/pricing, 2026-12-01))",
+  "tok_s_per_gpu": 13929.6,
+  "usd_per_gpu_h": 5.455
+ },
+ "quality": "passed under the owner's rule (2026-12-04 01:54: single-run checks at most 1.0 point below vLLM nightly; HumanEval at 32k and the 68 long prompts as paired orders against vLLM's same orders, a loss only if the one-sided 90% upper bound of mean(ours - vLLM) is below -1.0 point, at least 4 orders), on this entry's own serving config, engine 284bcaba (long-prompt order 4 ran 682a5a26: the same engine tree, launcher-only commits after it), 2026-12-04 02:54-05:01: GSM8K 96.97 vs 96.29, MATH-500 96.2 vs 95.6 (inkling-ours-release-farfa-fsl-tier-1204-025545), GSM8K over the product's HTTP server 96.74 (inkling-ours-release-farfa-fsl-tier-http-1204-031922); HumanEval at 32k orders 1-4 (he32-ours-release-farfa-fsl-tier-o1..o4) against he32-vllm-o1..o4: mean -1.68, bounds -3.47 to +0.12, pass; the 68 long prompts orders 1-4 (trace-ours-release-farfa-fsl-tier-o1..o4: 61, 63, 60, 60) against trace-vllm-o1..o4 (60, 61, 62, 58): mean +1.10, bounds -1.18 to +3.38, pass (infra.bench.order_gate on main; config_check ok on every session; every session read back far_fa, shear_bias, shear_project, loop_mix_rows, paired_activate true, the tuning table loaded, the 100 GB host tier). Its scored load: record 30, 13,929.6 total tok/s per GPU against vLLM's 10,585.1 (record 11). A gate holds only for the config it ran",
+ "resin_model": "inkling2-mini",
+ "run": "launch-inkling-2-mini-h200x1",
+ "serving": {
+  "app": "arc-rel-d10026ed4c25",
+  "auth": "per-key gateway (infra/launcher/gateway.py)",
+  "eos": "model recipe (stops at end of sequence)",
+  "max_containers": 1,
+  "measured_with": "end of sequence ignored server-wide",
+  "min_containers": 1,
+  "needs": "the standing 1-GPU reservation (launch warden --reserve-at)",
+  "note": "The gate measured this engine with end-of-sequence ignored server-wide (the load harness needs fixed output lengths); the deployed server uses the model's own recipe and stops at end of sequence. Kernels, scheduler and engine settings are the same.",
+  "scale_to_zero": false,
+  "scaledown_s": 900
+ },
+ "setting": "release-farfa-fsl-tier",
+ "source": "the launch endpoint: named setting 'release-farfa-fsl-tier' (gate passed) on engine 698d541adc4a, measured by runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 30 (load_done, engine resin, 16 users, 2026-12-04T04:48:24-0800; app ap-AUpzsphhjEe3JQMXgifhdg): 13929.6 total tokens/s per GPU, 112.5 output",
+ "unsigned_gates_ignored": [],
+ "version": "rel-d10026ed4c25",
+ "why": null
+}

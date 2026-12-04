@@ -20,9 +20,9 @@ INKLING, INKLING_REV = "thinkingmachines/Inkling-2-Mini", "ed40e7da625f594fc9c49
 DSV41 = "deepseek-ai/DeepSeek-V4.1-Flash"
 IGN = ["**/__pycache__", "**/*.pyc"]
 
-app = modal.App("arc-bench")
+app = modal.App("neon-arc-bench")
 hf = modal.Volume.from_name("arc-hf-cache", version=2)
-results = modal.Volume.from_name("arc-results", create_if_missing=True, version=2)
+results = modal.Volume.from_name("neon-arc-results", create_if_missing=True, version=2)
 VOLS = {"/cache": hf, "/results": results}
 
 

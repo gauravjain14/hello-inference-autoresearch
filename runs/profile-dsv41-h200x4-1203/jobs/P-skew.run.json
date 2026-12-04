@@ -1,0 +1,66 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "B",
+ "tag": "P-skew",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
+ "about": "job B, P2 only: one 184,320-token prompt of the benchmark's own requests read in 4,096-token chunks on frozen-1203, three one-step windows (early, middle, late: about 46k, 92k and 138k of history), every rank recorded by the torch profiler: the per-rank time before each MoE all-to-all, for the 40-60 ms per chunk run 143750's P1/P2 windows spent in moeA2ADispatch + SanitizeExpertIds on rank 0 (docs/v2_deepseek.md section 13); saved before the run",
+ "job_suffix": "P-skew",
+ "prompts": "agentx",
+ "only": [
+  "P2"
+ ],
+ "long_tokens": 184320,
+ "windows": {
+  "P2": 3
+ },
+ "prompt_build": {
+  "file": "/results/prompts/agentx/deepseek-ai--DeepSeek-V4.1-Flash-28402d92ba1cc62a.json",
+  "sha256": "28402d92ba1cc62ae877ecbb121594ded1db6b35e3556b8ae3f0ff5e391ae28b",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+   "seconds": 215.9,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "184320": [
+    {
+     "kind": "exact first turn",
+     "conversation": "65c7b96990e2e7f206a2c01ed90474f56c57::fa:006",
+     "turn": 0,
+     "built": 184927,
+     "trace_in": 184960,
+     "message_tokens": 184897,
+     "template_and_system_tokens": 30
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  },
+  "cache": "hit",
+  "key": "51548d827daf3e302864b24ae1074aafbeb56a7871abf2b378369362cbbd7c09"
+ }
+}

@@ -1,0 +1,1310 @@
+{
+ "schema": "arc.roofline/1",
+ "generated": "2026-12-04T09:30:15-08:00",
+ "commit": "7643c873",
+ "model": {
+  "name": "thinkingmachines/Inkling-2-Mini",
+  "revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7",
+  "config": "loop layers 6-17 run 3 times; K = 7 drafts",
+  "weights": {
+   "file": "model-00001-of-00001.safetensors header (read from the HF cache volume by a CPU job on 2026-12-03)",
+   "sha256_of_the_header_copy": "6e704a6962c1a59cebd6cbf4adf75baa7ffb300e375bd26ef3237519f68dbfe8"
+  }
+ },
+ "hardware": {
+  "gpu": "H200",
+  "count": 1,
+  "quantities": {
+   "hbm_tbs": {
+    "value": 4.36,
+    "unit": "TB/s",
+    "label": "measured",
+    "finding_id": "hw/h200/hbm_tbs",
+    "source": "knowledge base finding hw/h200/hbm_tbs"
+   },
+   "bf16_tflops": {
+    "value": 777.7,
+    "unit": "TFLOP/s",
+    "label": "measured",
+    "finding_id": "hw/h200/bf16_tflops",
+    "source": "knowledge base finding hw/h200/bf16_tflops"
+   },
+   "fp8_tflops": {
+    "value": 1417.0,
+    "unit": "TFLOP/s",
+    "label": "measured",
+    "finding_id": "hw/h200/fp8_tflops",
+    "source": "knowledge base finding hw/h200/fp8_tflops"
+   },
+   "fp4_tflops": {
+    "value": null,
+    "unit": "TFLOP/s",
+    "label": "measured",
+    "finding_id": "hw/h200/fp4_tflops",
+    "source": "knowledge base finding hw/h200/fp4_tflops"
+   },
+   "hbm_read_tbs": {
+    "value": 4.36,
+    "unit": "TB/s",
+    "label": "measured",
+    "finding_id": "hw/h200/hbm_read_tbs",
+    "source": "knowledge base finding hw/h200/hbm_read_tbs"
+   },
+   "hbm_copy_tbs": {
+    "value": 4.095,
+    "unit": "TB/s",
+    "label": "measured",
+    "finding_id": "hw/h200/hbm_copy_tbs",
+    "source": "knowledge base finding hw/h200/hbm_copy_tbs"
+   },
+   "allreduce_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "alltoall_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "allgather_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "launch_host_us": {
+    "value": 5.67,
+    "unit": "us",
+    "label": "measured",
+    "finding_id": "hw/h200/launch_host_us",
+    "source": "knowledge base finding hw/h200/launch_host_us"
+   },
+   "launch_total_us": {
+    "value": 5.678,
+    "unit": "us",
+    "label": "measured",
+    "finding_id": "hw/h200/launch_total_us",
+    "source": "knowledge base finding hw/h200/launch_total_us"
+   },
+   "h2d_gbs": {
+    "value": 49.13,
+    "unit": "GB/s",
+    "label": "measured",
+    "finding_id": "hw/h200/h2d_gbs",
+    "source": "knowledge base finding hw/h200/h2d_gbs"
+   },
+   "d2h_gbs": {
+    "value": 55.34,
+    "unit": "GB/s",
+    "label": "measured",
+    "finding_id": "hw/h200/d2h_gbs",
+    "source": "knowledge base finding hw/h200/d2h_gbs"
+   },
+   "allreduce_us": {
+    "value": null,
+    "unit": "us",
+    "label": "unknown",
+    "finding_id": null,
+    "source": "not known"
+   },
+   "allreduce_graph_us": {
+    "value": null,
+    "unit": "us",
+    "label": "unknown",
+    "finding_id": null,
+    "source": "not known"
+   },
+   "alltoall_us": {
+    "value": null,
+    "unit": "us",
+    "label": "unknown",
+    "finding_id": null,
+    "source": "not known"
+   },
+   "alltoall_graph_us": {
+    "value": null,
+    "unit": "us",
+    "label": "unknown",
+    "finding_id": null,
+    "source": "not known"
+   }
+  },
+  "note": "measured values come from the knowledge base"
+ },
+ "assumptions": [
+  "experts: the distinct experts a layer visit reads, measured for 1 user with 7 drafts (8 rows: 30.3 at 8k context, 31.4 at 227k, of 128); other row counts assume uniform routing, which overstates the experts read when the rows share experts",
+  "KV-cache reads are counted per layer kind (arc/planner/model.py's attention, which D-b1-1's measured bytes match): global visits read every context token, local visits their window, the drafter one global row; decode rows without a stated context are at 8,192 tokens per user; a prompt's chunks each read the cache before them",
+  "each weight is read once per layer run, and layers 6-17 run 3 times per step",
+  "the vocabulary head is counted once per step",
+  "FP4 experts are multiplied at the FP8 peak rate, which is faster than H200 can do it",
+  "one prompt runs alone; no drafts are used in the prompt part"
+ ],
+ "rows": [
+  {
+   "id": "1 GPU/decode/1@8192",
+   "layout": "1 GPU",
+   "context": 8192,
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 2.7031,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer": 30.3,
+      "distinct_experts_from": "measured (KB inkling2-decode-distinct-experts-per-visit-h200-20261204 (state/kb.jsonl))",
+      "context": 8192,
+      "weights_GB": 11.316,
+      "kv_GB": 0.47,
+      "memory_GB": 11.79
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0784,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer": 30.3,
+      "distinct_experts_from": "measured (KB inkling2-decode-distinct-experts-per-visit-h200-20261204 (state/kb.jsonl))",
+      "context": 8192,
+      "weights_GB": 11.316,
+      "kv_GB": 0.47,
+      "memory_GB": 11.79
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer": 30.3,
+      "distinct_experts_from": "measured (KB inkling2-decode-distinct-experts-per-visit-h200-20261204 (state/kb.jsonl))",
+      "context": 8192,
+      "weights_GB": 11.316,
+      "kv_GB": 0.47,
+      "memory_GB": 11.79
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 2.7031,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 9.053,
+    "label": "measured",
+    "mode": "1 user with 7 drafts, GPU kernel time per decode step (D-b1-1 kernel-cost fit, 1,364 kernels)",
+    "commit": "284bcaba",
+    "source": "runs/profile-inkling2-mini-h200x1-1203/analysis/D-b1-1-kernel-cost-fit.json by_context.8192.kernel_ms"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 1,
+     "context": 8192,
+     "ms": 9.053,
+     "mode": "1 user with 7 drafts, GPU kernel time per decode step (D-b1-1 kernel-cost fit, 1,364 kernels)",
+     "commit": "284bcaba",
+     "source": "runs/profile-inkling2-mini-h200x1-1203/analysis/D-b1-1-kernel-cost-fit.json by_context.8192.kernel_ms"
+    }
+   ],
+   "gap_x": 3.35
+  },
+  {
+   "id": "1 GPU/decode/1@227000",
+   "layout": "1 GPU",
+   "context": 227000,
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 4.6112,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer": 31.4,
+      "distinct_experts_from": "measured (KB inkling2-decode-distinct-experts-per-visit-h200-20261204 (state/kb.jsonl))",
+      "context": 227000,
+      "weights_GB": 11.569,
+      "kv_GB": 8.536,
+      "memory_GB": 20.1
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0784,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer": 31.4,
+      "distinct_experts_from": "measured (KB inkling2-decode-distinct-experts-per-visit-h200-20261204 (state/kb.jsonl))",
+      "context": 227000,
+      "weights_GB": 11.569,
+      "kv_GB": 8.536,
+      "memory_GB": 20.1
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 8,
+      "distinct_experts_per_layer": 31.4,
+      "distinct_experts_from": "measured (KB inkling2-decode-distinct-experts-per-visit-h200-20261204 (state/kb.jsonl))",
+      "context": 227000,
+      "weights_GB": 11.569,
+      "kv_GB": 8.536,
+      "memory_GB": 20.1
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 4.6112,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 12.262,
+    "label": "measured",
+    "mode": "1 user with 7 drafts, GPU kernel time per decode step (D-b1-1 kernel-cost fit, 1,369 kernels)",
+    "commit": "284bcaba",
+    "source": "runs/profile-inkling2-mini-h200x1-1203/analysis/D-b1-1-kernel-cost-fit.json by_context.227000.kernel_ms"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 1,
+     "context": 227000,
+     "ms": 12.262,
+     "mode": "1 user with 7 drafts, GPU kernel time per decode step (D-b1-1 kernel-cost fit, 1,369 kernels)",
+     "commit": "284bcaba",
+     "source": "runs/profile-inkling2-mini-h200x1-1203/analysis/D-b1-1-kernel-cost-fit.json by_context.227000.kernel_ms"
+    }
+   ],
+   "gap_x": 2.66
+  },
+  {
+   "id": "1 GPU/decode/2",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "decode",
+   "users": 2,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 5.4896,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "users": 2,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 16,
+      "distinct_experts_per_layer": 81.1,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 22.995,
+      "kv_GB": 0.94,
+      "memory_GB": 23.93
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.1569,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 2,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 16,
+      "distinct_experts_per_layer": 81.1,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 22.995,
+      "kv_GB": 0.94,
+      "memory_GB": 23.93
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 2,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 16,
+      "distinct_experts_per_layer": 81.1,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 22.995,
+      "kv_GB": 0.94,
+      "memory_GB": 23.93
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 5.4896,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU/decode/4",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "decode",
+   "users": 4,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 7.2721,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "users": 4,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 32,
+      "distinct_experts_per_layer": 110.8,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 29.827,
+      "kv_GB": 1.879,
+      "memory_GB": 31.71
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.3138,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 4,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 32,
+      "distinct_experts_per_layer": 110.8,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 29.827,
+      "kv_GB": 1.879,
+      "memory_GB": 31.71
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 4,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 32,
+      "distinct_experts_per_layer": 110.8,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 29.827,
+      "kv_GB": 1.879,
+      "memory_GB": 31.71
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 7.2721,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU/decode/8",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "decode",
+   "users": 8,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 8.4878,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "users": 8,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 64,
+      "distinct_experts_per_layer": 125.7,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 33.249,
+      "kv_GB": 3.758,
+      "memory_GB": 37.01
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.6276,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 8,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 64,
+      "distinct_experts_per_layer": 125.7,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 33.249,
+      "kv_GB": 3.758,
+      "memory_GB": 37.01
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 8,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 64,
+      "distinct_experts_per_layer": 125.7,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 33.249,
+      "kv_GB": 3.758,
+      "memory_GB": 37.01
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 8.4878,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU/decode/16",
+   "layout": "1 GPU",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 7,
+   "bounds_ms": {
+    "memory": {
+     "value": 9.4692,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "users": 16,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 128,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 33.77,
+      "kv_GB": 7.516,
+      "memory_GB": 41.29
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.2552,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 128,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 33.77,
+      "kv_GB": 7.516,
+      "memory_GB": 41.29
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "chunk": 8192,
+      "steps": 1,
+      "verify_rows": 128,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": 8192,
+      "weights_GB": 33.77,
+      "kv_GB": 7.516,
+      "memory_GB": 41.29
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 9.4692,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 17.6451,
+    "label": "measured",
+    "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+    "commit": "7ffb099",
+    "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 16,
+     "ms": 17.6703,
+     "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+     "commit": "c95eb88",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.regimes"
+    },
+    {
+     "layout": "1 GPU",
+     "phase": "decode",
+     "size": 16,
+     "ms": 17.6451,
+     "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+     "commit": "7ffb099",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+    }
+   ],
+   "gap_x": 1.86
+  },
+  {
+   "id": "1 GPU, chunk 2,048/prefill/8192",
+   "layout": "1 GPU, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 30.0157,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "steps": 4,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 129.795,
+      "kv_GB": 1.074,
+      "memory_GB": 130.87
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 64.7144,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "steps": 4,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 129.795,
+      "kv_GB": 1.074,
+      "memory_GB": 130.87
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "steps": 4,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 129.795,
+      "kv_GB": 1.074,
+      "memory_GB": 130.87
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 64.7144,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 2,048/prefill/100000",
+   "layout": "1 GPU, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 382.2719,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "steps": 49,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 1579.564,
+      "kv_GB": 87.141,
+      "memory_GB": 1666.71
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 789.9578,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "steps": 49,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 1579.564,
+      "kv_GB": 87.141,
+      "memory_GB": 1666.71
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "steps": 49,
+      "rows_per_chunk": 2048,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 1579.564,
+      "kv_GB": 87.141,
+      "memory_GB": 1666.71
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 789.9578,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 4,096/prefill/8192",
+   "layout": "1 GPU, chunk 4,096",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 15.0987,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "steps": 2,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 65.361,
+      "kv_GB": 0.47,
+      "memory_GB": 65.83
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 64.7144,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "steps": 2,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 65.361,
+      "kv_GB": 0.47,
+      "memory_GB": 65.83
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "steps": 2,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 65.361,
+      "kv_GB": 0.47,
+      "memory_GB": 65.83
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 64.7144,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 4,096/prefill/100000",
+   "layout": "1 GPU, chunk 4,096",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 195.1407,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "steps": 25,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 806.354,
+      "kv_GB": 44.46,
+      "memory_GB": 850.81
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 789.9578,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "steps": 25,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 806.354,
+      "kv_GB": 44.46,
+      "memory_GB": 850.81
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "steps": 25,
+      "rows_per_chunk": 4096,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 806.354,
+      "kv_GB": 44.46,
+      "memory_GB": 850.81
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 789.9578,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "1 GPU, chunk 8,192/prefill/8192",
+   "layout": "1 GPU, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 7.6402,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "steps": 1,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 33.143,
+      "kv_GB": 0.168,
+      "memory_GB": 33.31
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 64.7144,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "steps": 1,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 33.143,
+      "kv_GB": 0.168,
+      "memory_GB": 33.31
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "steps": 1,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 33.143,
+      "kv_GB": 0.168,
+      "memory_GB": 33.31
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 64.7144,
+   "binds": "compute",
+   "measured_ms": {
+    "value": 408.028,
+    "label": "measured",
+    "mode": "one 8,192-token chunk",
+    "commit": "7ffb099",
+    "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.prefill"
+   },
+   "measured_all": [
+    {
+     "layout": "1 GPU, chunk 8,192",
+     "phase": "prefill",
+     "size": 8192,
+     "ms": 666.229,
+     "mode": "one 8,192-token chunk, first (cold) run",
+     "commit": "c95eb88",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.prefill"
+    },
+    {
+     "layout": "1 GPU, chunk 8,192",
+     "phase": "prefill",
+     "size": 8192,
+     "ms": 408.028,
+     "mode": "one 8,192-token chunk",
+     "commit": "7ffb099",
+     "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.prefill"
+    }
+   ],
+   "gap_x": 6.31
+  },
+  {
+   "id": "1 GPU, chunk 8,192/prefill/100000",
+   "layout": "1 GPU, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 1,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the product offers it on 1x H200",
+    "where": "infra/launcher/registry.py resin_runner"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 101.5752,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep + the KV cache it attends over) / HBM read bandwidth (hbm_read_tbs)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "steps": 13,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 419.749,
+      "kv_GB": 23.119,
+      "memory_GB": 442.87
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 789.9578,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "steps": 13,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 419.749,
+      "kv_GB": 23.119,
+      "memory_GB": 442.87
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "steps": 13,
+      "rows_per_chunk": 8192,
+      "distinct_experts_per_layer": 128.0,
+      "distinct_experts_from": "uniform routing (not measured at these rows)",
+      "context": null,
+      "weights_GB": 419.749,
+      "kv_GB": 23.119,
+      "memory_GB": 442.87
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 789.9578,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  }
+ ],
+ "rankings": [
+  {
+   "phase": "decode",
+   "size": 1,
+   "by_bound": [
+    "1 GPU/decode/1@8192",
+    "1 GPU/decode/1@227000"
+   ],
+   "by_measured": [
+    "1 GPU/decode/1@8192",
+    "1 GPU/decode/1@227000"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 2,
+   "by_bound": [
+    "1 GPU/decode/2"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 4,
+   "by_bound": [
+    "1 GPU/decode/4"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 8,
+   "by_bound": [
+    "1 GPU/decode/8"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 16,
+   "by_bound": [
+    "1 GPU/decode/16"
+   ],
+   "by_measured": [
+    "1 GPU/decode/16"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 8192,
+   "by_bound": [
+    "1 GPU, chunk 2,048/prefill/8192",
+    "1 GPU, chunk 4,096/prefill/8192",
+    "1 GPU, chunk 8,192/prefill/8192"
+   ],
+   "by_measured": [
+    "1 GPU, chunk 8,192/prefill/8192"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 100000,
+   "by_bound": [
+    "1 GPU, chunk 2,048/prefill/100000",
+    "1 GPU, chunk 4,096/prefill/100000",
+    "1 GPU, chunk 8,192/prefill/100000"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  }
+ ],
+ "target": {
+  "question_ms": 6.0,
+  "rows_that_can_be_below_by_bound": [
+   "1 GPU/decode/1@8192",
+   "1 GPU/decode/1@227000",
+   "1 GPU/decode/2"
+  ]
+ },
+ "sources": {
+  "bounds": "arc/planner/roofline_inkling.py (calculated)",
+  "measured": "arc/planner/fixtures/inkling_measured.json (each row names its file)",
+  "weights": "arc/planner/fixtures/inkling_weights.json"
+ }
+}

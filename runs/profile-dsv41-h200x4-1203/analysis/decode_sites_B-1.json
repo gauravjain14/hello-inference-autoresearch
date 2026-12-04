@@ -1,0 +1,92 @@
+{
+ "D2 1 user @100k": {
+  "other small kernels": [
+   0.868,
+   304.6
+  ],
+  "router + routing bookkeeping": [
+   1.429,
+   633.7
+  ],
+  "hyper-connections": [
+   1.25,
+   167.7
+  ],
+  "dense projections, FP8 GEMM (block32)": [
+   4.981,
+   253.5
+  ],
+  "dense projections, per-step weight dequant + BF16 GEMM": [
+   0.866,
+   91.7
+  ],
+  "norms, KV writes, rope": [
+   0.141,
+   48.7
+  ],
+  "attention (k1 main + combine)": [
+   1.761,
+   79.0
+  ],
+  "experts (Humming)": [
+   2.387,
+   125.8
+  ],
+  "all-reduce + broadcast (NCCL)": [
+   1.268,
+   43.9
+  ],
+  "sampling and token choice": [
+   0.139,
+   6.8
+  ],
+  "indexer (mqa logits, mask, top-k)": [
+   0.355,
+   21.4
+  ],
+  "_span_ms_per_step": 14.35
+ },
+ "D4 32 users @100k": {
+  "other small kernels": [
+   1.862,
+   343.6
+  ],
+  "router + routing bookkeeping": [
+   6.405,
+   628.9
+  ],
+  "hyper-connections": [
+   7.983,
+   167.7
+  ],
+  "dense projections, per-step weight dequant + BF16 GEMM": [
+   16.582,
+   1156.3
+  ],
+  "norms, KV writes, rope": [
+   0.143,
+   48.7
+  ],
+  "attention (k1 main + combine)": [
+   8.381,
+   79.0
+  ],
+  "experts (Humming)": [
+   9.87,
+   125.8
+  ],
+  "all-reduce + broadcast (NCCL)": [
+   4.668,
+   43.9
+  ],
+  "sampling and token choice": [
+   0.292,
+   6.8
+  ],
+  "indexer (mqa logits, mask, top-k)": [
+   6.012,
+   21.4
+  ],
+  "_span_ms_per_step": 60.07
+ }
+}

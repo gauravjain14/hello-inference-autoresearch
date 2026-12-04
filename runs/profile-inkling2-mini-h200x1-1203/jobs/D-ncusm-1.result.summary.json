@@ -1,0 +1,4 @@
+{
+ "error": "the job was interrupted before the engine returned (a stop, or its GPU yielded to a lane)",
+ "interrupted": true
+}

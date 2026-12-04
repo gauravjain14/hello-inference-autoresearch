@@ -28,7 +28,7 @@ from arc import gpu_lease
 from arc.gpu_lease import ROOT
 
 # the main checkout, where the shared runs are (arc.gpu_lease.CANONICAL once lane-v0-next is merged)
-CANONICAL = getattr(gpu_lease, "CANONICAL", Path("/home/gaurav/Work/Compilers/autoresearch-claude"))
+CANONICAL = getattr(gpu_lease, "CANONICAL", Path(__file__).resolve().parents[1])
 
 KV_SIZE = re.compile(r"GPU KV cache size: ([\d,]+) tokens")
 PLAN = re.compile(r"parent_capacity=(\d+)")

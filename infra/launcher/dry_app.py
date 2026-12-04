@@ -14,7 +14,7 @@ import modal
 from infra.launcher import outbox
 
 app = modal.App(os.environ.get("ARC_JOB_APP", "arc-run-dev-dry"))
-results = modal.Volume.from_name("arc-results", create_if_missing=True, version=2)
+results = modal.Volume.from_name("neon-arc-results", create_if_missing=True, version=2)
 image = modal.Image.debian_slim(python_version="3.12")
 if os.environ.get("ARC_DRY_FAIL_IMPORT") == "1":  # the startup watchdog's check: this image's containers fail at import
     image = image.env({"ARC_DRY_FAIL_IMPORT": "1"})

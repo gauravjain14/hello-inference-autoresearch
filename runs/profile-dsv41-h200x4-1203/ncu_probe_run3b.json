@@ -1,0 +1,122 @@
+✓ Initialized. View run at 
+https://modal.com/apps/gauravjain14/main/ap-BBRleMCPWWWSUxmKYIBS7j
+✓ Created objects.
+├── 🔨 Created mount /home/gaurav/Work/inference/inference-observe/taps/io_taps
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/profile_groups.
+│   json
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/agentx_metrics.
+│   py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/profile_phase.p
+│   y
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/deploy
+├── 🔨 Created mount /home/gaurav/Work/inference/inference-observe/harness
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/infra/launcher
+├── 🔨 Created mount PythonPackage:infra
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/resin_models_cuda
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/pyproj
+│   ect.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/uv.loc
+│   k
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/Cargo.
+│   toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/Cargo.
+│   lock
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/pyproj
+│   ect.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/README
+│   .md
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/LICENS
+│   E
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/NOTICE
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/docs
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/crates
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/resin
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/resin_models_torch/__init__.py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /mlx/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/infra/launcher/agen
+│   tx_requirements.txt
+├── 🔨 Created function metrics.
+├── 🔨 Created function probe.
+├── 🔨 Created function probe_lowmem.
+└── 🔨 Created function probe_peer.
+
+==========
+== CUDA ==
+==========
+
+CUDA Version 13.3.1
+
+Container image Copyright (c) 2016-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+This container image and its contents are governed by the NVIDIA Deep Learning Container License.
+By pulling and using the container, you accept the terms and conditions of this license:
+https://developer.nvidia.com/ngc/nvidia-deep-learning-container-license
+
+A copy of this license is made available in this container at /NGC-DL-CONTAINER-LICENSE for your convenience.
+
+Stopping app - local entrypoint completed.
+✓ App completed. View run at 
+https://modal.com/apps/gauravjain14/main/ap-BBRleMCPWWWSUxmKYIBS7j
+[
+ {
+  "case": "peer-tensor",
+  "hold_gb": 4,
+  "args": [
+   "--metrics",
+   "sm__ops_path_tensor_src_bf16_dst_fp32.sum,sm__ops_path_tensor_src_fp8.sum,smsp__sass_thread_inst_executed_op_ffma_pred_on.sum"
+  ],
+  "kernels": "regex:direct_copy",
+  "rc": 0,
+  "stdout": "rank 1 peer memory mapped at 0x402000000 size 4297064448\nrank 0 peer memory mapped at 0x402000000 size 4297064448\n",
+  "log": "==WARNING== Note: Running with unmodified GPU clocks. If not controlled otherwise, profiling results may be inconsistent.\n==PROF== Connected to process 71 (/usr/local/bin/python3)\n==PROF== Connected to process 72 (/usr/local/bin/python3)\n==PROF== Disconnected from process 71\n==PROF== Disconnected from process 72\n==WARNING== No kernels were profiled.\nAvailable Kernels:\n1. distribution_elementwise_grid_stride_kernel\n",
+  "ncu_logs": {}
+ },
+ {
+  "case": "peer-dram",
+  "hold_gb": 4,
+  "args": [
+   "--metrics",
+   "gpu__time_duration.sum,dram__bytes_read.sum,dram__bytes_write.sum"
+  ],
+  "kernels": "regex:direct_copy",
+  "rc": 0,
+  "stdout": "rank 0 peer memory mapped at 0x402000000 size 4297064448\nrank 1 peer memory mapped at 0x402000000 size 4297064448\n",
+  "log": "==WARNING== Note: Running with unmodified GPU clocks. If not controlled otherwise, profiling results may be inconsistent.\n==PROF== Connected to process 174 (/usr/local/bin/python3)\n==PROF== Connected to process 173 (/usr/local/bin/python3)\n==PROF== Disconnected from process 174\n==PROF== Disconnected from process 173\n==WARNING== No kernels were profiled.\nAvailable Kernels:\n1. distribution_elementwise_grid_stride_kernel\n",
+  "ncu_logs": {}
+ }
+]

@@ -1,0 +1,67 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-4",
+ "job_suffix": "S-step-4",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "P2"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {
+  "P2": 1
+ },
+ "shapes": {
+  "P2": [
+   {
+    "batch": 1,
+    "prompt_tokens": 32768
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 163840
+   }
+  ]
+ },
+ "variants": [
+  {
+   "suffix": "fsl",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1"
+   }
+  },
+  {
+   "suffix": "fsl-proj",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1"
+   }
+  },
+  {
+   "suffix": "fsl-proj-pack",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_INKLING_FAR_FA_PACK": "1"
+   }
+  }
+ ],
+ "about": "Whole 8,192-token prompt-reading step at 16,384 and 81,920 tokens of history, setting release (as is), and FAR_FA + SHEAR_BIAS + LOOP_MIX_ROWS (fsl, the S-step-3 control), + SHEAR_PROJECT (tensor-core sheared producer, 37b8b10a), + FAR_FA_PACK (FA4 pack_gqa): the sixth candidate's flag set. Engine lane-inkling-far-fa 37b8b10a."
+}

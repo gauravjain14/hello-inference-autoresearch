@@ -1,0 +1,41 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-7",
+ "job_suffix": "S-step-7",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "P2"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {
+  "P2": 2
+ },
+ "shapes": {
+  "P2": [
+   {
+    "batch": 1,
+    "prompt_tokens": 163840
+   }
+  ]
+ },
+ "about": "Whole 8,192-token prompt-reading step at 81,920 tokens of history, the sixth candidate's set (fslp) with PDL; RESIN_INKLING_PDL set at engine start (engine_env), so the CUDA graphs are captured with it: S-step-5/D-step-1's variants set it per window only, after capture (profile_worker's variant_note), so they cannot measure it (engine lane-inkling-far-fa 88fdbd2f: the duplicate launch_pdl fixed).",
+ "engine_env": {
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1",
+  "RESIN_INKLING_PDL": "1"
+ }
+}

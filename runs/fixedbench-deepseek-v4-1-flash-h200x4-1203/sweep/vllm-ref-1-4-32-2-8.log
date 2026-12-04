@@ -1,0 +1,2 @@
+[after-ab 09:07:24] waiting for run-deepseek-v4-1-flash-h200x4-1204-060603-op2-profile to acquire its GPUs
+[after-ab 09:11:51] held: waiter stopped before it started any load (the lead, 2026-12-04 ~09:15: InferenceX's published vLLM AgentX curve for DeepSeek-V4.1-Flash on H200 may become the reference; the vLLM loads are not re-run unless its config does not match the fixed benchmark)

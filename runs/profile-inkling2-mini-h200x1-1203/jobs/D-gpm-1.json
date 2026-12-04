@@ -1,0 +1,34 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 2400,
+ "job": "A",
+ "tag": "D-gpm-1",
+ "job_suffix": "D-gpm-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 10,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D3-16"
+ ],
+ "loads": [
+  16
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "about": "PDL's tail-wave bound (the lead 04:4x): decode at 16 users, fslp set at engine start, 10 steps under nsys with GPU 0's hardware metrics at 200 kHz; per kernel, the time at its end where SMs active sits below 50% while its last CTAs finish, summed per step. Prediction: tails 2-4% of the 18.98 ms step; kernels that never fill half the SMs about 15% (engine lane-inkling-far-fa 870fbc2a).",
+ "engine_env": {
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1"
+ },
+ "tool": "nsys-gpm"
+}

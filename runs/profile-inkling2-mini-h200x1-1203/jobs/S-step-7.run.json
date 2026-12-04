@@ -1,0 +1,77 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-7",
+ "job_suffix": "S-step-7",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "P2"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {
+  "P2": 2
+ },
+ "shapes": {
+  "P2": [
+   {
+    "batch": 1,
+    "prompt_tokens": 163840
+   }
+  ]
+ },
+ "about": "Whole 8,192-token prompt-reading step at 81,920 tokens of history, the sixth candidate's set (fslp) with PDL; RESIN_INKLING_PDL set at engine start (engine_env), so the CUDA graphs are captured with it: S-step-5/D-step-1's variants set it per window only, after capture (profile_worker's variant_note), so they cannot measure it (engine lane-inkling-far-fa 88fdbd2f: the duplicate launch_pdl fixed).",
+ "engine_env": {
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1",
+  "RESIN_INKLING_PDL": "1"
+ },
+ "prompt_build": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-51aae3938ddde74c.json",
+  "sha256": "51aae3938ddde74c708e51f2fccaadc3b18287f4ea4a3bdafde284cab08d8107",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+   "seconds": 241.3,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "163840": [
+    {
+     "kind": "exact first turn",
+     "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+     "turn": 0,
+     "built": 164064,
+     "trace_in": 164160,
+     "message_tokens": 164049,
+     "template_and_system_tokens": 15
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  },
+  "cache": "hit",
+  "key": "09e90b28ac4be6a8fa2d6281c5229759017ce75811affe0de1d18a7096aaec49"
+ },
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa"
+}

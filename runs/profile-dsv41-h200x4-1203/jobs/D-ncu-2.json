@@ -1,0 +1,23 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1500,
+ "job": "D",
+ "tag": "D-ncu-2",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 10,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/analysis/roofline.json",
+ "about": "ncu on GPU 0 only (--devices 0), 8 kernel nodes of the big multiplies, during D1 on frozen-1203; job limit 25 min (about 11 to start the engine, 10 to profile); saved before the run",
+ "tool": "ncu"
+}

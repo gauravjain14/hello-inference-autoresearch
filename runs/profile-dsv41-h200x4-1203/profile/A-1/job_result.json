@@ -1,0 +1,64 @@
+{
+ "gpus": [
+  "NVIDIA H200",
+  "NVIDIA H200",
+  "NVIDIA H200",
+  "NVIDIA H200"
+ ],
+ "engine_config": {
+  "context": 1048576,
+  "prefix_cache": true,
+  "enable_overlap": true,
+  "draft_tokens": 5,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null,
+  "max_batch": 64,
+  "chunk": 2048,
+  "gmu": 0.85,
+  "runner_options": {
+   "swa_replay_mode": "off",
+   "mixed_steps": false
+  },
+  "topology": {
+   "world_size": 4,
+   "attn_dp": 4,
+   "attn_tp": 1,
+   "ep": 4,
+   "cp": 1,
+   "copies": 1,
+   "source": "preset",
+   "chosen": null,
+   "label": null
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  },
+  "env": {
+   "ARC_HOPPER_MOE": "vllm",
+   "ARC_HOPPER_MOE_DETERMINISTIC": "1",
+   "ARC_HOPPER_INDEXER": "vllm"
+  }
+ },
+ "checkpoint": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+ "points": [],
+ "ref_accuracy": null,
+ "error": "rank 2 exited with code -11",
+ "traceback": "",
+ "worker_log_tail": "[worker] rank 1: importing at 0.0 s\n[worker] rank 0: importing at 0.0 s\n[worker] rank 3: importing at 0.0 s\n[worker] rank 2: importing at 0.0 s\n[worker] rank 1: joining the other GPUs at 4.4 s\n[worker] rank 2: joining the other GPUs at 4.4 s\n[worker] rank 0: joining the other GPUs at 4.4 s\n[worker] rank 3: joining the other GPUs at 4.4 s\n[worker] rank 0: making the GPU groups at 5.5 s\n[worker] rank 1: making the GPU groups at 5.5 s\n[worker] rank 2: making the GPU groups at 5.5 s[worker] rank 3: making the GPU groups at 5.5 s\n\n[worker] rank 1: loading the model at 6.5 s\n[worker] rank 0: loading the model at 6.5 s\n[worker] rank 2: loading the model at 6.5 s\n[worker] rank 3: loading the model at 6.5 s\n[worker] rank 1: capturing graphs at 326.6 s\n[worker] rank 0: capturing graphs at 326.6 s\n[worker] rank 2: capturing graphs at 326.6 s\n[worker] rank 3: capturing graphs at 326.7 s\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:175): Immutable value `end` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:175): Immutable value `end` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:175): Immutable value `end` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 20:18:32  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:175): Immutable value `end` is re-bound; use T.alloc_var to create a mutable variable.\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n  warn_once(FP_FUSION_DEFAULT_WARNING)\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n  warn_once(FP_FUSION_DEFAULT_WARNING)\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n  warn_once(FP_FUSION_DEFAULT_WARNING)\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n  warn_once(FP_FUSION_DEFAULT_WARNING)\n2026-12-03 20:19:04,110 - INFO - core.py:594 - flashinfer.jit: Building JIT module mnnvl_moe_alltoall; this can take several minutes on first use.\n2026-12-03 20:21:20  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:21:20  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:21:20  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:21:20  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 20:22:07,497 - INFO - core.py:594 - flashinfer.jit: Building JIT module resin_sampling_topk_69a9e660881db69c; this can take several minutes on first use.\nTraceback (most recent call last):\n  File \"/opt/arcl/resin_worker.py\", line 688, in <module>\n    main()\n  File \"/opt/arcl/resin_worker.py\", line 684, in main\n    launch(cfg, world)\n  File \"/opt/arcl/resin_worker.py\", line 659, in launch\n    while not ctx.join(timeout=5):\n              ^^^^^^^^^^^^^^^^^^^\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/process.py\", line 115, in join\n    raise self._error\nresin.process.ProcessError: worker rank 2 (pid 72) exited with code -11\n/usr/local/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 4 leaked semaphore objects to clean up at shutdown\n  warnings.warn('resource_tracker: There appear to be %d '\n",
+ "profile_phase": {
+  "folder": "/results/profile/profile-dsv41-h200x4-1203/A-1",
+  "windows": []
+ },
+ "minutes": 10.27,
+ "app_id": "ap-yjMRLkbs4BMBmISJKzyzjc",
+ "artifacts": [
+  "runs/profile-dsv41-h200x4-1203/artifacts/resin/worker.log"
+ ],
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-profile",
+ "named_setting": {
+  "name": "gated",
+  "gate": "passed"
+ }
+}

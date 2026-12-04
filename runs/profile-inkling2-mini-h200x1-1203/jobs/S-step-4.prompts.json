@@ -1,0 +1,66 @@
+{
+ "prompt_build": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+  "sha256": "06e85bf5ca9e65edb7dd087d6783c6bfd978e1766bdc1d5362568de0dc47558d",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+   "seconds": 193.3,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "32768": [
+    {
+     "kind": "replies approximate (deltas_with_responses)",
+     "conversation": "751fbb2089c7c4303f3ed241f3a7a27a3f2c",
+     "turn": 4,
+     "built": 32466,
+     "trace_in": 32448
+    }
+   ],
+   "163840": [
+    {
+     "kind": "exact first turn",
+     "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+     "turn": 0,
+     "built": 164064,
+     "trace_in": 164160,
+     "message_tokens": 164049,
+     "template_and_system_tokens": 15
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  },
+  "cache": "hit",
+  "key": "c9f3b488fcef977abaf6443daa25986606466a417822558c48322adbc1e4c965"
+ },
+ "wall_minutes": 0.42,
+ "code": {
+  "code": {
+   "path": "/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/37b8b10afd7c8394c38fe3d2fc82fe917b6714be",
+   "commit": "37b8b10afd7c8394c38fe3d2fc82fe917b6714be",
+   "tree": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa",
+   "dirty": [],
+   "reason": null,
+   "paths": [
+    "arc",
+    "infra",
+    "engine",
+    "bench",
+    "docs",
+    "arc_kernels",
+    "pyproject.toml",
+    "arc_engine.json"
+   ]
+  }
+ }
+}

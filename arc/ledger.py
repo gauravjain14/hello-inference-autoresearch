@@ -15,7 +15,7 @@ from pathlib import Path
 
 import os
 # One canonical home for every worktree, so all lanes share one ledger and one GPU lease log.
-ROOT = Path(os.environ.get("ARC_HOME", "/home/gaurav/Work/Compilers/autoresearch-claude"))
+ROOT = Path(os.environ.get("ARC_HOME", str(Path(__file__).resolve().parents[1])))
 GENESIS = "0" * 64
 
 

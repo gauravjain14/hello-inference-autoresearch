@@ -1,0 +1,13 @@
+{
+ "scenario": {
+  "id": "D4",
+  "kind": "decode",
+  "batch": 64,
+  "prompt_tokens": 100000,
+  "chunk": null
+ },
+ "windows": [],
+ "not_finished": "0 of 64 requests had a first token after 7 steps and 180 s",
+ "seconds": 191.4,
+ "limits": []
+}

@@ -1,0 +1,4041 @@
+{
+ "schema": "arc.roofline/1",
+ "generated": "2026-12-03T10:50:07-08:00",
+ "commit": "38355a9",
+ "model": {
+  "name": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "revision": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+  "config": "~/.cache/huggingface/.../314113f8a7dadb388215396ba5fbee2c610a04d6/config.json",
+  "weights": {
+   "file": "runs/dsv41-h200/artifacts/lane_a/tensors.json",
+   "sha256": "7facefb545673fd438d06bab2715d11e1f51df23af0a9ebb6a3474f0c42b10a0"
+  }
+ },
+ "hardware": {
+  "gpu": "H200",
+  "count": 4,
+  "quantities": {
+   "hbm_tbs": {
+    "value": 4.8,
+    "unit": "TB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "bf16_tflops": {
+    "value": 989,
+    "unit": "TFLOP/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "fp8_tflops": {
+    "value": 1979,
+    "unit": "TFLOP/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "fp4_tflops": {
+    "value": null,
+    "unit": "TFLOP/s",
+    "label": "unknown",
+    "finding_id": null,
+    "source": "not known"
+   },
+   "allreduce_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   },
+   "alltoall_gbs": {
+    "value": 450,
+    "unit": "GB/s",
+    "label": "datasheet",
+    "finding_id": null,
+    "source": "arc/planner/hardware.py, vendor datasheet peak"
+   }
+  },
+  "note": "no H200 hardware measurement is stored; every value below is the datasheet's, which is an upper limit, so the bounds are lower limits"
+ },
+ "assumptions": [
+  "experts are picked uniformly at random. Real routing may be skewed, so a step can touch fewer different experts than the expected number used here: the memory bound for a decode step is then not a strict lower bound.",
+  "each weight is read once per step at its stored size: FP8 weights 1 byte, the experts 0.53 bytes per parameter with scale.",
+  "the vocabulary head is counted once per step, not once for verify and once for drafts.",
+  "the experts' FP4 weights are multiplied at the FP8 peak rate. H200 has no FP4 unit, so this is faster than it can go.",
+  "a prefill uses the engine's bounded replay: layers 0-20 run on every prompt token, layers 21-39 on the last 140.",
+  "a decode step has 6 verify rows and 5 draft rows per user.",
+  "the hidden state travels as BF16; the sending and receiving directions of a link overlap fully.",
+  "one prompt runs alone in a prefill row. ADP4 gives it one GPU's attention; the other layouts spread it.",
+  "TP rows assume the engine had TP, which it does not (see runs_today)."
+ ],
+ "rows": [
+  {
+   "id": "TP4 + EP4/decode/1",
+   "layout": "TP4 + EP4 (InferenceX, Baseten)",
+   "split": {
+    "tp": 4,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 1.8704,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 8.978
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0257,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 46.93,
+      "BF16_GFLOP_per_gpu": 1.99
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0174,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 7.83
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 1.8704,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP4 + EP4/decode/16",
+   "layout": "TP4 + EP4 (InferenceX, Baseten)",
+   "split": {
+    "tp": 4,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 12.4909,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 59.956
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.4116,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 750.92,
+      "BF16_GFLOP_per_gpu": 31.77
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.2785,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 125.34
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 12.4909,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP4 + EP4/decode/64",
+   "layout": "TP4 + EP4 (InferenceX, Baseten)",
+   "split": {
+    "tp": 4,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 15.8604,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 76.13
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.6463,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3003.67,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 1.1141,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 501.35
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 15.8604,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP4 + EP4/prefill/8192",
+   "layout": "TP4 + EP4 (InferenceX, Baseten)",
+   "split": {
+    "tp": 4,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 22.7869,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 8192,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 109.377
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 16.5221,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 8192,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 32697.24,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 11.7441,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 8192,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 5284.82
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 22.7869,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP4 + EP4/prefill/100000",
+   "layout": "TP4 + EP4 (InferenceX, Baseten)",
+   "split": {
+    "tp": 4,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 209.1278,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 100000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 1003.813
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 198.8664,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 100000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 393556.59,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 143.36,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 100000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 64512.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 209.1278,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP4 + EP4/prefill/1000000",
+   "layout": "TP4 + EP4 (InferenceX, Baseten)",
+   "split": {
+    "tp": 4,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 1991.5184,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 1000000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 9559.288
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1986.3997,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 1000000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3931085.01,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 1433.6,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 1000000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=4 cp=1 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 645120.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 1991.5184,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "ADP4 + EP4/decode/1",
+   "layout": "ADP4 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one attention copy per GPU; the gated setting uses it",
+    "where": "infra/launcher/deepseek_v41.json settings.gated"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3136,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "GB_read_per_gpu": 15.905
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0631,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 108.9,
+      "BF16_GFLOP_per_gpu": 7.94
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0286,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "MB_sent_per_gpu": 12.88
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3136,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 21.789,
+    "label": "measured",
+    "mode": "one request, step time p50 of the tail, layout bench",
+    "commit": "da198d5",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 adp4-lc decode1"
+   },
+   "measured_all": [
+    {
+     "layout": "ADP4 + EP4",
+     "phase": "decode",
+     "size": 1,
+     "ms": 21.789,
+     "mode": "one request, step time p50 of the tail, layout bench",
+     "commit": "da198d5",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 adp4-lc decode1"
+    }
+   ],
+   "gap_x": 6.58
+  },
+  {
+   "id": "ADP4 + EP4/decode/16",
+   "layout": "ADP4 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one attention copy per GPU; the gated setting uses it",
+    "where": "infra/launcher/deepseek_v41.json settings.gated"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.9341,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 4,
+      "verify_rows_per_gpu_attention": 24,
+      "draft_rows": 20,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "GB_read_per_gpu": 66.884
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.4116,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 4,
+      "verify_rows_per_gpu_attention": 24,
+      "draft_rows": 20,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 750.92,
+      "BF16_GFLOP_per_gpu": 31.77
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.1145,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 4,
+      "verify_rows_per_gpu_attention": 24,
+      "draft_rows": 20,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "MB_sent_per_gpu": 51.52
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 13.9341,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "ADP4 + EP4/decode/64",
+   "layout": "ADP4 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one attention copy per GPU; the gated setting uses it",
+    "where": "infra/launcher/deepseek_v41.json settings.gated"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3036,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "GB_read_per_gpu": 83.057
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.6463,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3003.67,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.4579,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "MB_sent_per_gpu": 206.06
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3036,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "ADP4 + EP4/prefill/8192",
+   "layout": "ADP4 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one attention copy per GPU; the gated setting uses it",
+    "where": "infra/launcher/deepseek_v41.json settings.gated"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 42.1717,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "chunk_steps": 4,
+      "prompt_rows_per_gpu": 8192,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "GB_read_per_gpu": 202.424
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 37.9731,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "chunk_steps": 4,
+      "prompt_rows_per_gpu": 8192,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 75148.71,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 19.3077,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "chunk_steps": 4,
+      "prompt_rows_per_gpu": 8192,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "MB_sent_per_gpu": 8688.48
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 42.1717,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "ADP4 + EP4/prefill/100000",
+   "layout": "ADP4 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one attention copy per GPU; the gated setting uses it",
+    "where": "infra/launcher/deepseek_v41.json settings.gated"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 434.4951,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "chunk_steps": 49,
+      "prompt_rows_per_gpu": 100000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "GB_read_per_gpu": 2085.576
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 457.0585,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "chunk_steps": 49,
+      "prompt_rows_per_gpu": 100000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 904518.71,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 235.69,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "chunk_steps": 49,
+      "prompt_rows_per_gpu": 100000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "MB_sent_per_gpu": 106060.5
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 457.0585,
+   "binds": "compute",
+   "measured_ms": {
+    "value": 12527.2,
+    "label": "measured",
+    "mode": "one 100,008-token prompt alone, warm engine, second run",
+    "commit": "da198d5",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 adp4-lc one[1]"
+   },
+   "measured_all": [
+    {
+     "layout": "ADP4 + EP4",
+     "phase": "prefill",
+     "size": 100000,
+     "ms": 12527.2,
+     "mode": "one 100,008-token prompt alone, warm engine, second run",
+     "commit": "da198d5",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 adp4-lc one[1]"
+    }
+   ],
+   "gap_x": 27.41
+  },
+  {
+   "id": "ADP4 + EP4/prefill/1000000",
+   "layout": "ADP4 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one attention copy per GPU; the gated setting uses it",
+    "where": "infra/launcher/deepseek_v41.json settings.gated"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 4270.5456,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "chunk_steps": 489,
+      "prompt_rows_per_gpu": 1000000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "GB_read_per_gpu": 20498.619
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 4565.3808,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "chunk_steps": 489,
+      "prompt_rows_per_gpu": 1000000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 9034888.66,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 2356.9,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "chunk_steps": 489,
+      "prompt_rows_per_gpu": 1000000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=1 attn_dp=4 ep=4 replicas=1",
+      "MB_sent_per_gpu": 1060605.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 4565.3808,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 2,048/decode/1",
+   "layout": "CP4 + EP4, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one prompt's rows over 4 GPUs; this chunk is not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 1 (cp4-lc)"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3136,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 15.905
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0631,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 108.9,
+      "BF16_GFLOP_per_gpu": 7.94
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0087,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3.92
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3136,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 22.779,
+    "label": "measured",
+    "mode": "one request, step time p50 of the tail, layout bench",
+    "commit": "da198d5",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 cp4-lc decode1"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 2,048",
+     "phase": "decode",
+     "size": 1,
+     "ms": 22.779,
+     "mode": "one request, step time p50 of the tail, layout bench",
+     "commit": "da198d5",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 cp4-lc decode1"
+    }
+   ],
+   "gap_x": 6.87
+  },
+  {
+   "id": "CP4 + EP4, chunk 2,048/decode/16",
+   "layout": "CP4 + EP4, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one prompt's rows over 4 GPUs; this chunk is not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 1 (cp4-lc)"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.9341,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 66.884
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.0089,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 1742.39,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.1393,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 62.67
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 13.9341,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 2,048/decode/64",
+   "layout": "CP4 + EP4, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one prompt's rows over 4 GPUs; this chunk is not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 1 (cp4-lc)"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3036,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 83.057
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 4.0358,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 6969.55,
+      "BF16_GFLOP_per_gpu": 508.35
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.5571,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 250.68
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3036,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 2,048/prefill/8192",
+   "layout": "CP4 + EP4, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one prompt's rows over 4 GPUs; this chunk is not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 1 (cp4-lc)"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 42.1717,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "chunk_steps": 4,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 202.424
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 16.5221,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "chunk_steps": 4,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 32697.24,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 8.808,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 2048,
+      "chunk_steps": 4,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3963.62
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 42.1717,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 2,048/prefill/100000",
+   "layout": "CP4 + EP4, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one prompt's rows over 4 GPUs; this chunk is not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 1 (cp4-lc)"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 434.4951,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "chunk_steps": 49,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 2085.576
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 198.8664,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "chunk_steps": 49,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 393556.59,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 107.52,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 2048,
+      "chunk_steps": 49,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 48384.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 434.4951,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 7062.6,
+    "label": "measured",
+    "mode": "one 100,008-token prompt alone, warm engine, second run",
+    "commit": "da198d5",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 cp4-lc one[1]"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 2,048",
+     "phase": "prefill",
+     "size": 100000,
+     "ms": 7062.6,
+     "mode": "one 100,008-token prompt alone, warm engine, second run",
+     "commit": "da198d5",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 cp4-lc one[1]"
+    }
+   ],
+   "gap_x": 16.25
+  },
+  {
+   "id": "CP4 + EP4, chunk 2,048/prefill/1000000",
+   "layout": "CP4 + EP4, chunk 2,048",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 2048
+   },
+   "runs_today": {
+    "can": true,
+    "why": "one prompt's rows over 4 GPUs; this chunk is not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 1 (cp4-lc)"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 4270.5456,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "chunk_steps": 489,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 20498.619
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1986.3997,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "chunk_steps": 489,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3931085.01,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 1075.2,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 2048,
+      "chunk_steps": 489,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 483840.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 4270.5456,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 4,096/decode/1",
+   "layout": "CP4 + EP4, chunk 4,096 (ours)",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "frozen-1203 and frozen-1203-a use it",
+    "where": "infra/launcher/deepseek_v41.json settings.frozen-1203"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3136,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 15.905
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0631,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 108.9,
+      "BF16_GFLOP_per_gpu": 7.94
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0087,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3.92
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3136,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 13.4875,
+    "label": "measured",
+    "mode": "1 request(s) decoding steadily in the product job, median step wall time",
+    "commit": "69acc94",
+    "source": "state/gpu_smoke/ds-proofb2-1203-072836.json result.step.regimes (not in git)"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "decode",
+     "size": 1,
+     "ms": 15.096,
+     "mode": "one request, step time p50 of the tail, layout bench",
+     "commit": "bfcf44a",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 5 cp4 decode1"
+    },
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "decode",
+     "size": 1,
+     "ms": 14.088,
+     "mode": "one request, step time p50 of the tail, layout bench",
+     "commit": "ec2156a",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 cp4 decode1"
+    },
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "decode",
+     "size": 1,
+     "ms": 13.77,
+     "mode": "one user, HTTP streaming, real draft checks (tetris), GPU step time",
+     "commit": "ded1da3 (engine as d58e048), setting stack-1203-c",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 14 tetris_10_runs.step_ms_gpu"
+    },
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "decode",
+     "size": 1,
+     "ms": 13.4875,
+     "mode": "1 request(s) decoding steadily in the product job, median step wall time",
+     "commit": "69acc94",
+     "source": "state/gpu_smoke/ds-proofb2-1203-072836.json result.step.regimes (not in git)"
+    }
+   ],
+   "gap_x": 4.07
+  },
+  {
+   "id": "CP4 + EP4, chunk 4,096/decode/16",
+   "layout": "CP4 + EP4, chunk 4,096 (ours)",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "frozen-1203 and frozen-1203-a use it",
+    "where": "infra/launcher/deepseek_v41.json settings.frozen-1203"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.9341,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 66.884
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.0089,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 1742.39,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.1393,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 62.67
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 13.9341,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 42.3943,
+    "label": "measured",
+    "mode": "16 request(s) decoding steadily in the product job, median step wall time",
+    "commit": "69acc94",
+    "source": "state/gpu_smoke/ds-proofb2-1203-072836.json result.step.regimes (not in git)"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "decode",
+     "size": 16,
+     "ms": 42.3943,
+     "mode": "16 request(s) decoding steadily in the product job, median step wall time",
+     "commit": "69acc94",
+     "source": "state/gpu_smoke/ds-proofb2-1203-072836.json result.step.regimes (not in git)"
+    }
+   ],
+   "gap_x": 3.04
+  },
+  {
+   "id": "CP4 + EP4, chunk 4,096/decode/64",
+   "layout": "CP4 + EP4, chunk 4,096 (ours)",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "frozen-1203 and frozen-1203-a use it",
+    "where": "infra/launcher/deepseek_v41.json settings.frozen-1203"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3036,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 83.057
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 4.0358,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 6969.55,
+      "BF16_GFLOP_per_gpu": 508.35
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.5571,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 250.68
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3036,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 4,096/prefill/8192",
+   "layout": "CP4 + EP4, chunk 4,096 (ours)",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "frozen-1203 and frozen-1203-a use it",
+    "where": "infra/launcher/deepseek_v41.json settings.frozen-1203"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 24.7351,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 118.729
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 16.5221,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 32697.24,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 8.808,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3963.62
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 24.7351,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 4,096/prefill/100000",
+   "layout": "CP4 + EP4, chunk 4,096 (ours)",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "frozen-1203 and frozen-1203-a use it",
+    "where": "infra/launcher/deepseek_v41.json settings.frozen-1203"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 225.256,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 1081.229
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 198.8664,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 393556.59,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 107.52,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 48384.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 225.256,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 2525.9,
+    "label": "measured",
+    "mode": "one 100,008-token prompt alone, warm engine, second run",
+    "commit": "ec2156a",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 cp4 one[1]"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "prefill",
+     "size": 100000,
+     "ms": 2648.6,
+     "mode": "one 100,008-token prompt alone, warm engine, second run",
+     "commit": "bfcf44a",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 5 cp4 one[1]"
+    },
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "prefill",
+     "size": 100000,
+     "ms": 2525.9,
+     "mode": "one 100,008-token prompt alone, warm engine, second run",
+     "commit": "ec2156a",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 cp4 one[1]"
+    }
+   ],
+   "gap_x": 11.21
+  },
+  {
+   "id": "CP4 + EP4, chunk 4,096/prefill/1000000",
+   "layout": "CP4 + EP4, chunk 4,096 (ours)",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "frozen-1203 and frozen-1203-a use it",
+    "where": "infra/launcher/deepseek_v41.json settings.frozen-1203"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 2143.2812,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 10287.75
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1986.3997,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3931085.01,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 1075.2,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 483840.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 2143.2812,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 39600.0,
+    "label": "measured",
+    "mode": "one 1,000,319-token prompt, GPU prefill time (first token 46.12 s)",
+    "commit": "ded1da3 (engine as d58e048), setting stack-1203-c",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 14 long_prompt.gpu_prefill_s"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 4,096",
+     "phase": "prefill",
+     "size": 1000000,
+     "ms": 39600.0,
+     "mode": "one 1,000,319-token prompt, GPU prefill time (first token 46.12 s)",
+     "commit": "ded1da3 (engine as d58e048), setting stack-1203-c",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 14 long_prompt.gpu_prefill_s"
+    }
+   ],
+   "gap_x": 18.48
+  },
+  {
+   "id": "CP4 + EP4, chunk 8,192/decode/1",
+   "layout": "CP4 + EP4, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "ran in hand runs; not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 4"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3136,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 15.905
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0631,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 108.9,
+      "BF16_GFLOP_per_gpu": 7.94
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0087,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3.92
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3136,
+   "binds": "memory",
+   "measured_ms": {
+    "value": 15.039,
+    "label": "measured",
+    "mode": "one request, step time p50 of the tail, layout bench",
+    "commit": "1b27e01",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 4 cp4-stack-1203-chunk8192 decode1"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 8,192",
+     "phase": "decode",
+     "size": 1,
+     "ms": 15.039,
+     "mode": "one request, step time p50 of the tail, layout bench",
+     "commit": "1b27e01",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 4 cp4-stack-1203-chunk8192 decode1"
+    }
+   ],
+   "gap_x": 4.54
+  },
+  {
+   "id": "CP4 + EP4, chunk 8,192/decode/16",
+   "layout": "CP4 + EP4, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "ran in hand runs; not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 4"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.9341,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 66.884
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.0089,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 1742.39,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.1393,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 62.67
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 13.9341,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 8,192/decode/64",
+   "layout": "CP4 + EP4, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "ran in hand runs; not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 4"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3036,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 83.057
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 4.0358,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 6969.55,
+      "BF16_GFLOP_per_gpu": 508.35
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.5571,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 250.68
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3036,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 8,192/prefill/8192",
+   "layout": "CP4 + EP4, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "ran in hand runs; not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 4"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 16.0168,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "chunk_steps": 1,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 76.881
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 16.5221,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "chunk_steps": 1,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 32697.24,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 8.808,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 8192,
+      "chunk_steps": 1,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3963.62
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 16.5221,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 8,192/prefill/100000",
+   "layout": "CP4 + EP4, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "ran in hand runs; not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 4"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 120.6364,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "chunk_steps": 13,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 579.055
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 198.8664,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "chunk_steps": 13,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 393556.59,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 107.52,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 8192,
+      "chunk_steps": 13,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 48384.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 198.8664,
+   "binds": "compute",
+   "measured_ms": {
+    "value": 2242.7,
+    "label": "measured",
+    "mode": "one 100,008-token prompt alone, warm engine, second run",
+    "commit": "1b27e01",
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 4 cp4-stack-1203-chunk8192 one[1]"
+   },
+   "measured_all": [
+    {
+     "layout": "CP4 + EP4, chunk 8,192",
+     "phase": "prefill",
+     "size": 100000,
+     "ms": 2242.7,
+     "mode": "one 100,008-token prompt alone, warm engine, second run",
+     "commit": "1b27e01",
+     "source": "runs/dsv41-h200/ledger/stack.jsonl line 4 cp4-stack-1203-chunk8192 one[1]"
+    }
+   ],
+   "gap_x": 11.28
+  },
+  {
+   "id": "CP4 + EP4, chunk 8,192/prefill/1000000",
+   "layout": "CP4 + EP4, chunk 8,192",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 8192
+   },
+   "runs_today": {
+    "can": true,
+    "why": "ran in hand runs; not in the product file",
+    "where": "runs/dsv41-h200/ledger/stack.jsonl line 4"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 1079.649,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 8192,
+      "chunk_steps": 123,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 5182.315
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1986.3997,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 8192,
+      "chunk_steps": 123,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3931085.01,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 1075.2,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 8192,
+      "chunk_steps": 123,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 483840.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 1986.3997,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 16,384/decode/1",
+   "layout": "CP4 + EP4, chunk 16,384",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 16384
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the engine would accept the chunk size; never run",
+    "where": "no run"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3136,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 15.905
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0631,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 108.9,
+      "BF16_GFLOP_per_gpu": 7.94
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0087,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3.92
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3136,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 16,384/decode/16",
+   "layout": "CP4 + EP4, chunk 16,384",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 16384
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the engine would accept the chunk size; never run",
+    "where": "no run"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.9341,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 66.884
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.0089,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 1742.39,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.1393,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 16,
+      "verify_rows_per_gpu_attention": 96,
+      "draft_rows": 80,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 62.67
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 13.9341,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 16,384/decode/64",
+   "layout": "CP4 + EP4, chunk 16,384",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 16384
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the engine would accept the chunk size; never run",
+    "where": "no run"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3036,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 83.057
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 4.0358,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 6969.55,
+      "BF16_GFLOP_per_gpu": 508.35
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.5571,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 64,
+      "verify_rows_per_gpu_attention": 384,
+      "draft_rows": 320,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 250.68
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3036,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 16,384/prefill/8192",
+   "layout": "CP4 + EP4, chunk 16,384",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 16384
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the engine would accept the chunk size; never run",
+    "where": "no run"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 16.0168,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 16384,
+      "chunk_steps": 1,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 76.881
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 16.5221,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 16384,
+      "chunk_steps": 1,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 32697.24,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 8.808,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 16384,
+      "chunk_steps": 1,
+      "prompt_rows_per_gpu": 2048,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3963.62
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 16.5221,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 16,384/prefill/100000",
+   "layout": "CP4 + EP4, chunk 16,384",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 16384
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the engine would accept the chunk size; never run",
+    "where": "no run"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 68.3266,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 16384,
+      "chunk_steps": 7,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 327.968
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 198.8664,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 16384,
+      "chunk_steps": 7,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 393556.59,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 107.52,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 16384,
+      "chunk_steps": 7,
+      "prompt_rows_per_gpu": 25000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 48384.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 198.8664,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "CP4 + EP4, chunk 16,384/prefill/1000000",
+   "layout": "CP4 + EP4, chunk 16,384",
+   "split": {
+    "tp": 1,
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 16384
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the engine would accept the chunk size; never run",
+    "where": "no run"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 547.8329,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 16384,
+      "chunk_steps": 62,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "GB_read_per_gpu": 2629.598
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1986.3997,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 16384,
+      "chunk_steps": 62,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 3931085.01,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 1075.2,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 16384,
+      "chunk_steps": 62,
+      "prompt_rows_per_gpu": 250000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=4 attn_dp=1 ep=4 replicas=1",
+      "MB_sent_per_gpu": 483840.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 1986.3997,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "DP2 x CP2 + EP4/decode/1",
+   "layout": "DP2 x CP2 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the layout list allows it; never measured",
+    "where": "infra/launcher/deepseek_v41.json layouts"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 3.3136,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "GB_read_per_gpu": 15.905
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0631,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 108.9,
+      "BF16_GFLOP_per_gpu": 7.94
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0087,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 34.4,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3.92
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3.3136,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "DP2 x CP2 + EP4/decode/16",
+   "layout": "DP2 x CP2 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the layout list allows it; never measured",
+    "where": "infra/launcher/deepseek_v41.json layouts"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 13.9341,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 8,
+      "verify_rows_per_gpu_attention": 48,
+      "draft_rows": 40,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "GB_read_per_gpu": 66.884
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.6107,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 8,
+      "verify_rows_per_gpu_attention": 48,
+      "draft_rows": 40,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 1081.41,
+      "BF16_GFLOP_per_gpu": 63.54
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0696,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 8,
+      "verify_rows_per_gpu_attention": 48,
+      "draft_rows": 40,
+      "distinct_experts_per_layer_expected": 298.5,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "MB_sent_per_gpu": 31.33
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 13.9341,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "DP2 x CP2 + EP4/decode/64",
+   "layout": "DP2 x CP2 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the layout list allows it; never measured",
+    "where": "infra/launcher/deepseek_v41.json layouts"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3036,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 32,
+      "verify_rows_per_gpu_attention": 192,
+      "draft_rows": 160,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "GB_read_per_gpu": 83.057
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 2.4428,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 32,
+      "verify_rows_per_gpu_attention": 192,
+      "draft_rows": 160,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 4325.63,
+      "BF16_GFLOP_per_gpu": 254.17
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.2785,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 32,
+      "verify_rows_per_gpu_attention": 192,
+      "draft_rows": 160,
+      "distinct_experts_per_layer_expected": 383.1,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "MB_sent_per_gpu": 125.34
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3036,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "DP2 x CP2 + EP4/prefill/8192",
+   "layout": "DP2 x CP2 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the layout list allows it; never measured",
+    "where": "infra/launcher/deepseek_v41.json layouts"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 24.7351,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 4096,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "GB_read_per_gpu": 118.729
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 23.6724,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 4096,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 46847.73,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 7.8294,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 4096,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "MB_sent_per_gpu": 3523.22
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 24.7351,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "DP2 x CP2 + EP4/prefill/100000",
+   "layout": "DP2 x CP2 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the layout list allows it; never measured",
+    "where": "infra/launcher/deepseek_v41.json layouts"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 225.256,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 50000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "GB_read_per_gpu": 1081.229
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 284.9304,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 50000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 563877.3,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 95.5733,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 50000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "MB_sent_per_gpu": 43008.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 284.9304,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "DP2 x CP2 + EP4/prefill/1000000",
+   "layout": "DP2 x CP2 + EP4",
+   "split": {
+    "tp": 1,
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4,
+    "replicas": 1,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": true,
+    "why": "the layout list allows it; never measured",
+    "where": "infra/launcher/deepseek_v41.json layouts"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 2143.2812,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 500000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "GB_read_per_gpu": 10287.75
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 2846.0601,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 500000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "FP8_GFLOP_per_gpu": 5632352.89,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 955.7333,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 500000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=1 cp=2 attn_dp=2 ep=4 replicas=1",
+      "MB_sent_per_gpu": 430080.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 2846.0601,
+   "binds": "compute",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP2 + EP2, 2 replicas/decode/1",
+   "layout": "TP2 + EP2, 2 replicas",
+   "split": {
+    "tp": 2,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 2,
+    "replicas": 2,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "decode",
+   "users": 1,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 2.3843,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 17.6,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "GB_read_per_gpu": 11.445
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.0382,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 17.6,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "FP8_GFLOP_per_gpu": 67.59,
+      "BF16_GFLOP_per_gpu": 3.97
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0116,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 1,
+      "users_on_busiest_copy": 1,
+      "verify_rows_per_gpu_attention": 6,
+      "draft_rows": 5,
+      "distinct_experts_per_layer_expected": 17.6,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "MB_sent_per_gpu": 5.22
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 2.3843,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP2 + EP2, 2 replicas/decode/16",
+   "layout": "TP2 + EP2, 2 replicas",
+   "split": {
+    "tp": 2,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 2,
+    "replicas": 2,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "decode",
+   "users": 16,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 17.3064,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 8,
+      "verify_rows_per_gpu_attention": 48,
+      "draft_rows": 40,
+      "distinct_experts_per_layer_expected": 202.8,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "GB_read_per_gpu": 83.071
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 0.4116,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 8,
+      "verify_rows_per_gpu_attention": 48,
+      "draft_rows": 40,
+      "distinct_experts_per_layer_expected": 202.8,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "FP8_GFLOP_per_gpu": 750.92,
+      "BF16_GFLOP_per_gpu": 31.77
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.0928,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 16,
+      "users_on_busiest_copy": 8,
+      "verify_rows_per_gpu_attention": 48,
+      "draft_rows": 40,
+      "distinct_experts_per_layer_expected": 202.8,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "MB_sent_per_gpu": 41.78
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 17.3064,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP2 + EP2, 2 replicas/decode/64",
+   "layout": "TP2 + EP2, 2 replicas",
+   "split": {
+    "tp": 2,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 2,
+    "replicas": 2,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "decode",
+   "users": 64,
+   "draft_k": 5,
+   "bounds_ms": {
+    "memory": {
+     "value": 30.2859,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 32,
+      "verify_rows_per_gpu_attention": 192,
+      "draft_rows": 160,
+      "distinct_experts_per_layer_expected": 365.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "GB_read_per_gpu": 145.373
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1.6463,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 32,
+      "verify_rows_per_gpu_attention": 192,
+      "draft_rows": 160,
+      "distinct_experts_per_layer_expected": 365.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "FP8_GFLOP_per_gpu": 3003.67,
+      "BF16_GFLOP_per_gpu": 127.09
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 0.3714,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "users": 64,
+      "users_on_busiest_copy": 32,
+      "verify_rows_per_gpu_attention": 192,
+      "draft_rows": 160,
+      "distinct_experts_per_layer_expected": 365.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "MB_sent_per_gpu": 167.12
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 30.2859,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP2 + EP2, 2 replicas/prefill/8192",
+   "layout": "TP2 + EP2, 2 replicas",
+   "split": {
+    "tp": 2,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 2,
+    "replicas": 2,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "prefill",
+   "tokens": 8192,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 45.5738,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 4096,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "GB_read_per_gpu": 218.754
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 16.7737,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 4096,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "FP8_GFLOP_per_gpu": 33195.12,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 3.9147,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 8192,
+      "chunk": 4096,
+      "chunk_steps": 2,
+      "prompt_rows_per_gpu": 4096,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "MB_sent_per_gpu": 1761.61
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 45.5738,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP2 + EP2, 2 replicas/prefill/100000",
+   "layout": "TP2 + EP2, 2 replicas",
+   "split": {
+    "tp": 2,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 2,
+    "replicas": 2,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "prefill",
+   "tokens": 100000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 418.2555,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 50000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "GB_read_per_gpu": 2007.626
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 199.118,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 50000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "FP8_GFLOP_per_gpu": 394054.46,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 47.7867,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 100000,
+      "chunk": 4096,
+      "chunk_steps": 25,
+      "prompt_rows_per_gpu": 50000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "MB_sent_per_gpu": 21504.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 418.2555,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  },
+  {
+   "id": "TP2 + EP2, 2 replicas/prefill/1000000",
+   "layout": "TP2 + EP2, 2 replicas",
+   "split": {
+    "tp": 2,
+    "attn_dp": 1,
+    "cp": 1,
+    "ep": 2,
+    "replicas": 2,
+    "chunk": 4096
+   },
+   "runs_today": {
+    "can": false,
+    "why": "the engine's DeepSeek runner has attn_tp=False",
+    "where": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py:323"
+   },
+   "phase": "prefill",
+   "tokens": 1000000,
+   "draft_k": null,
+   "bounds_ms": {
+    "memory": {
+     "value": 3983.0368,
+     "formula": "bytes one GPU must read (dense weights / tp + expected different experts x size / ep) / memory bandwidth",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 500000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "GB_read_per_gpu": 19118.577
+     },
+     "label": "calculated"
+    },
+    "compute": {
+     "value": 1986.6513,
+     "formula": "matrix FLOPs one GPU must do / peak FLOP rate (FP8, plus the vocabulary head at BF16)",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 500000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "FP8_GFLOP_per_gpu": 3931582.88,
+      "BF16_GFLOP_per_gpu": 0.0
+     },
+     "label": "calculated"
+    },
+    "network": {
+     "value": 477.8667,
+     "formula": "bytes one GPU must send per layer x layers / link speed",
+     "inputs": {
+      "tokens": 1000000,
+      "chunk": 4096,
+      "chunk_steps": 245,
+      "prompt_rows_per_gpu": 500000,
+      "distinct_experts_per_layer_expected": 384.0,
+      "split": "tp=2 cp=1 attn_dp=1 ep=2 replicas=2",
+      "MB_sent_per_gpu": 215040.0
+     },
+     "label": "calculated"
+    }
+   },
+   "bound_ms": 3983.0368,
+   "binds": "memory",
+   "measured_ms": {
+    "value": null,
+    "label": "not measured",
+    "mode": null,
+    "commit": null,
+    "source": null
+   },
+   "measured_all": [],
+   "gap_x": null
+  }
+ ],
+ "rankings": [
+  {
+   "phase": "decode",
+   "size": 1,
+   "by_bound": [
+    "TP4 + EP4/decode/1",
+    "TP2 + EP2, 2 replicas/decode/1",
+    "ADP4 + EP4/decode/1",
+    "CP4 + EP4, chunk 2,048/decode/1",
+    "CP4 + EP4, chunk 4,096/decode/1",
+    "CP4 + EP4, chunk 8,192/decode/1",
+    "CP4 + EP4, chunk 16,384/decode/1",
+    "DP2 x CP2 + EP4/decode/1"
+   ],
+   "by_measured": [
+    "CP4 + EP4, chunk 4,096/decode/1",
+    "CP4 + EP4, chunk 8,192/decode/1",
+    "ADP4 + EP4/decode/1",
+    "CP4 + EP4, chunk 2,048/decode/1"
+   ],
+   "disagreements": [
+    {
+     "pair": [
+      "ADP4 + EP4/decode/1",
+      "CP4 + EP4, chunk 2,048/decode/1"
+     ],
+     "bound_says": "the same",
+     "measured_says": "ADP4 + EP4/decode/1 is faster"
+    },
+    {
+     "pair": [
+      "ADP4 + EP4/decode/1",
+      "CP4 + EP4, chunk 4,096/decode/1"
+     ],
+     "bound_says": "the same",
+     "measured_says": "CP4 + EP4, chunk 4,096/decode/1 is faster"
+    },
+    {
+     "pair": [
+      "ADP4 + EP4/decode/1",
+      "CP4 + EP4, chunk 8,192/decode/1"
+     ],
+     "bound_says": "the same",
+     "measured_says": "CP4 + EP4, chunk 8,192/decode/1 is faster"
+    },
+    {
+     "pair": [
+      "CP4 + EP4, chunk 2,048/decode/1",
+      "CP4 + EP4, chunk 4,096/decode/1"
+     ],
+     "bound_says": "the same",
+     "measured_says": "CP4 + EP4, chunk 4,096/decode/1 is faster"
+    },
+    {
+     "pair": [
+      "CP4 + EP4, chunk 2,048/decode/1",
+      "CP4 + EP4, chunk 8,192/decode/1"
+     ],
+     "bound_says": "the same",
+     "measured_says": "CP4 + EP4, chunk 8,192/decode/1 is faster"
+    },
+    {
+     "pair": [
+      "CP4 + EP4, chunk 4,096/decode/1",
+      "CP4 + EP4, chunk 8,192/decode/1"
+     ],
+     "bound_says": "the same",
+     "measured_says": "CP4 + EP4, chunk 4,096/decode/1 is faster"
+    }
+   ]
+  },
+  {
+   "phase": "decode",
+   "size": 16,
+   "by_bound": [
+    "TP4 + EP4/decode/16",
+    "ADP4 + EP4/decode/16",
+    "CP4 + EP4, chunk 2,048/decode/16",
+    "CP4 + EP4, chunk 4,096/decode/16",
+    "CP4 + EP4, chunk 8,192/decode/16",
+    "CP4 + EP4, chunk 16,384/decode/16",
+    "DP2 x CP2 + EP4/decode/16",
+    "TP2 + EP2, 2 replicas/decode/16"
+   ],
+   "by_measured": [
+    "CP4 + EP4, chunk 4,096/decode/16"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "decode",
+   "size": 64,
+   "by_bound": [
+    "TP4 + EP4/decode/64",
+    "ADP4 + EP4/decode/64",
+    "CP4 + EP4, chunk 2,048/decode/64",
+    "CP4 + EP4, chunk 4,096/decode/64",
+    "CP4 + EP4, chunk 8,192/decode/64",
+    "CP4 + EP4, chunk 16,384/decode/64",
+    "DP2 x CP2 + EP4/decode/64",
+    "TP2 + EP2, 2 replicas/decode/64"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 8192,
+   "by_bound": [
+    "CP4 + EP4, chunk 8,192/prefill/8192",
+    "CP4 + EP4, chunk 16,384/prefill/8192",
+    "TP4 + EP4/prefill/8192",
+    "CP4 + EP4, chunk 4,096/prefill/8192",
+    "DP2 x CP2 + EP4/prefill/8192",
+    "ADP4 + EP4/prefill/8192",
+    "CP4 + EP4, chunk 2,048/prefill/8192",
+    "TP2 + EP2, 2 replicas/prefill/8192"
+   ],
+   "by_measured": [],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 100000,
+   "by_bound": [
+    "CP4 + EP4, chunk 8,192/prefill/100000",
+    "CP4 + EP4, chunk 16,384/prefill/100000",
+    "TP4 + EP4/prefill/100000",
+    "CP4 + EP4, chunk 4,096/prefill/100000",
+    "DP2 x CP2 + EP4/prefill/100000",
+    "TP2 + EP2, 2 replicas/prefill/100000",
+    "CP4 + EP4, chunk 2,048/prefill/100000",
+    "ADP4 + EP4/prefill/100000"
+   ],
+   "by_measured": [
+    "CP4 + EP4, chunk 8,192/prefill/100000",
+    "CP4 + EP4, chunk 4,096/prefill/100000",
+    "CP4 + EP4, chunk 2,048/prefill/100000",
+    "ADP4 + EP4/prefill/100000"
+   ],
+   "disagreements": []
+  },
+  {
+   "phase": "prefill",
+   "size": 1000000,
+   "by_bound": [
+    "CP4 + EP4, chunk 8,192/prefill/1000000",
+    "CP4 + EP4, chunk 16,384/prefill/1000000",
+    "TP4 + EP4/prefill/1000000",
+    "CP4 + EP4, chunk 4,096/prefill/1000000",
+    "DP2 x CP2 + EP4/prefill/1000000",
+    "TP2 + EP2, 2 replicas/prefill/1000000",
+    "CP4 + EP4, chunk 2,048/prefill/1000000",
+    "ADP4 + EP4/prefill/1000000"
+   ],
+   "by_measured": [
+    "CP4 + EP4, chunk 4,096/prefill/1000000"
+   ],
+   "disagreements": []
+  }
+ ],
+ "target": {
+  "step_ms": 13.8,
+  "question_ms": 6.0,
+  "rows_that_can_be_below_by_bound": [
+   "TP4 + EP4/decode/1",
+   "ADP4 + EP4/decode/1",
+   "CP4 + EP4, chunk 2,048/decode/1",
+   "CP4 + EP4, chunk 4,096/decode/1",
+   "CP4 + EP4, chunk 8,192/decode/1",
+   "CP4 + EP4, chunk 16,384/decode/1",
+   "DP2 x CP2 + EP4/decode/1",
+   "TP2 + EP2, 2 replicas/decode/1"
+  ],
+  "note": "by bound only: a bound says what can't be beaten, not what will be reached"
+ },
+ "sources": {
+  "bounds": "arc/planner/roofline.py (calculated)",
+  "measured": "arc/planner/fixtures/roofline_measured.json (each row names its file)",
+  "weights": "arc/planner/fixtures/deepseek_v41_weights.json, from runs/dsv41-h200/artifacts/lane_a/tensors.json"
+ }
+}

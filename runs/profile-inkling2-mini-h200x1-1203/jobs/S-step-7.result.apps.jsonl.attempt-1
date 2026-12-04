@@ -1,0 +1,7 @@
+{"event": "spawning", "t": 1796386728.800375}
+{"event": "spawned", "t": 1796386728.8154223, "pid": 488238, "born": "161487894"}
+{"event": "starting", "t": 1796386729.8849063}
+{"event": "started", "t": 1796386739.7882397, "app_id": "ap-oG8sd0jtzDUEyLR06exu6p"}
+{"event": "called", "t": 1796386739.934586, "app_id": "ap-oG8sd0jtzDUEyLR06exu6p", "app": "arc-run-profile-inkling2-mini-h200x1-1203-resin-S-step-7", "call_id": "fc-01M90FWNMMVXRY3JN954H94RPT", "pid": 488238, "born": "161487894", "limit_s": 3600}
+{"event": "closed", "t": 1796386904.6359801}
+{"event": "collected", "t": 1796386909.8675227, "call_id": "fc-01M90FWNMMVXRY3JN954H94RPT", "out": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/profile-inkling2-mini-h200x1-1203/jobs/S-step-7.result.json"}

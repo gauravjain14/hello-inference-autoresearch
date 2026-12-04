@@ -801,7 +801,7 @@ def run_id(spec: RunSpec, now: float | None = None) -> str:
 
 def app_name(rid: str, job: str) -> str:
     """Modal app name for one job of a run: billing attributes spend to the run by this prefix."""
-    return f"arc-run-{rid}-{job}"[:63]
+    return f"neon-arc-run-{rid}-{job}"[:63]
 
 
 def app_job(job: str, params: dict) -> str:
@@ -810,4 +810,4 @@ def app_job(job: str, params: dict) -> str:
 
 
 def app_prefix(rid: str) -> str:
-    return f"arc-run-{rid}-"[:63]
+    return f"neon-arc-run-{rid}-"[:63]

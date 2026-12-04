@@ -30,7 +30,7 @@ image = (resin_app.image
          .add_local_file(BENCH, "/opt/moe_bench/k3_many_rows_bench.py")
          .add_local_dir(TESTS, "/opt/moe_bench/tests", ignore=["**/__pycache__"])
          .add_local_python_source("infra"))  # this module imports infra.launcher.resin_app in the container too
-app = modal.App("arc-k3-many-rows-bench")
+app = modal.App("neon-arc-k3-many-rows-bench")
 
 
 @app.function(image=image, gpu="H200:1", cpu=8.0, memory=65536, timeout=3600, volumes=resin_app.VOLUMES)

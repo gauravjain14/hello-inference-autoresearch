@@ -1,0 +1,4 @@
+{
+ "error": "refused: /home/gaurav/Work/Compilers/autoresearch-claude-v2-merge has uncommitted changes in what a job runs (arc/comm_accounting.py, arc/tests/test_comm_accounting.py): commit them, or give the job a dirty_reason",
+ "refused": true
+}

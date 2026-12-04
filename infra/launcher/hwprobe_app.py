@@ -16,7 +16,7 @@ import modal
 
 HERE = Path(__file__).resolve().parent
 TORCH = "torch==2.15.0"  # engine/resin/uv.lock's torch
-app = modal.App(os.environ.get("ARC_JOB_APP", "arc-run-dev-hwprobe"))
+app = modal.App(os.environ.get("ARC_JOB_APP", "neon-arc-run-dev-hwprobe"))
 GPU = os.environ.get("ARC_JOB_GPU", "H200:1")
 TIMEOUT = int(os.environ.get("ARC_JOB_TIMEOUT", "1200"))
 image = (modal.Image.debian_slim(python_version="3.12").pip_install(TORCH, "numpy")

@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-OUT = Path("/home/gaurav/Work/Compilers/autoresearch-claude/runs/bench-1203")
+OUT = Path(__file__).resolve().parents[2] / "runs" / "bench-1203"
 REPO, REV = "thinkingmachines/Inkling-2-Mini", "ed40e7da625f594fc9c4990f5f66be24873c22d7"
 NIGHTLY = "vllm/vllm-openai:nightly@sha256:206f242402932fa9b6d1a9f8887a52f0ff591c9764ed6f06177ff211d8b5f02a"
 CONC, SECONDS, CTX, BATCH = [1, 4, 16], 1200, 1_048_576, 32

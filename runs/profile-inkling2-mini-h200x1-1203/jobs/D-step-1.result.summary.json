@@ -1,0 +1,1182 @@
+{
+ "gpus": [
+  "NVIDIA H200"
+ ],
+ "engine_config": {
+  "context": 1048576,
+  "prefix_cache": true,
+  "enable_overlap": true,
+  "draft_tokens": 7,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null,
+  "max_batch": 32,
+  "chunk": 8192,
+  "gmu": 0.9,
+  "topology": {
+   "world_size": 1,
+   "attn_dp": 1,
+   "attn_tp": 1,
+   "ep": 1,
+   "cp": 1,
+   "copies": 1,
+   "source": "preset",
+   "chosen": null,
+   "label": null
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  },
+  "env": {}
+ },
+ "checkpoint": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+ "points": [],
+ "ref_accuracy": null,
+ "runner": "resin inkling2 (CudaRunner)",
+ "device": "NVIDIA H200",
+ "load_s": 29.4,
+ "capture_s": 196.7,
+ "max_batch_tokens": 8192,
+ "cache": "CacheCapacityPlan(total_memory_bytes=150123511808, free_memory_bytes=127133614080, memory_utilization=0.9, protected_free_bytes=15012351181, overhead_bytes=4294967296, cache_budget_bytes=107826295603, bytes_per_parent=41943040, reserved_parent_count=25, parent_capacity=2545, allocation_bytes=107793612800)",
+ "numerics": {
+  "weights": null,
+  "kv_cache": "bfloat16"
+ },
+ "deployment": {
+  "world_size": 1,
+  "attn_dp": 1,
+  "attn_tp": 1,
+  "ep": 1,
+  "cp": 1,
+  "expert_tp": 1,
+  "devices": [
+   "NVIDIA H200"
+  ],
+  "source": "preset",
+  "chosen": null,
+  "label": null,
+  "settings": {
+   "context": 1048576,
+   "max_batch": 32,
+   "chunk": 8192,
+   "gmu": 0.9,
+   "draft_tokens": 7,
+   "prefix_cache": true,
+   "enable_overlap": true
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  }
+ },
+ "tp": 1,
+ "fp8_weights": null,
+ "read_back": {
+  "scheduler": {
+   "max_batch_tokens": 8192,
+   "prefill_chunk_size": 8192,
+   "mixed_steps": false,
+   "prefill_budget_while_decoding": null
+  },
+  "runner_config": {
+   "max_batch_tokens": 8192,
+   "prefill_chunk_size": 8192,
+   "mixed_steps": false
+  },
+  "max_running_requests": 32,
+  "context_length": 1048576,
+  "prefix_cache": true,
+  "decode_turns": null,
+  "overlap_while_prefilling": null,
+  "runner": {
+   "swa_replay_mode": null,
+   "swa_replay_tokens": null,
+   "cp_partition": null,
+   "cp_min_rows_per_rank": null,
+   "draft_tokens": 7
+  },
+  "flags_as_asked": {}
+ },
+ "ready_s": 229.3,
+ "profile_phase": {
+  "records": [
+   {
+    "scenario": {
+     "id": "D3-16",
+     "kind": "decode",
+     "batch": 16,
+     "prompt_tokens": 512,
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "decode",
+      "steps": 40,
+      "events": 1566,
+      "step_ms": [
+       3.032,
+       16.031,
+       18.189,
+       18.399,
+       18.667,
+       18.9,
+       19.099,
+       18.817,
+       18.631,
+       19.127,
+       19.328,
+       19.087,
+       18.752,
+       21.67,
+       15.589,
+       18.659,
+       18.63,
+       18.897,
+       18.707,
+       18.622,
+       18.781,
+       18.942,
+       19.183,
+       19.17,
+       19.372,
+       18.978,
+       18.749,
+       18.987,
+       22.918,
+       15.964,
+       19.286,
+       19.269,
+       18.971,
+       19.22,
+       19.051,
+       19.451,
+       18.827,
+       19.236,
+       19.077,
+       18.997
+      ],
+      "trim_before_ns": 1796385938000395463,
+      "settle_steps": 1,
+      "settle_step_ms": [
+       3.688
+      ],
+      "k": 0,
+      "wall_s": 0.7783316880000086,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 4480.0,
+       "spec_accepted_tokens": 926.0,
+       "spec_verify_rows": 640.0,
+       "forward_execution_seconds:decode": 0.7582001914978027,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.0,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 40.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 0.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": 2.446875
+     }
+    ],
+    "steps_to_first_tokens": 2,
+    "sites_window": {
+     "what": "sites: decode with CUDA graphs off",
+     "eager": true,
+     "pairs_with": 0,
+     "steps": 3,
+     "events": 112,
+     "step_ms": [
+      5.558,
+      16.247,
+      376.191
+     ],
+     "k": 1,
+     "wall_s": 0.3982839360000128,
+     "all_started": true,
+     "all_stopped": true,
+     "counters": {
+      "spec_draft_tokens": 336.0,
+      "spec_accepted_tokens": 64.0,
+      "spec_verify_rows": 48.0,
+      "forward_execution_seconds:decode": 0.030905456542968723,
+      "forward_execution_seconds:draft": 0.045140766143798826,
+      "forward_execution_seconds:idle": 0.0,
+      "forward_execution_seconds:prefill": 0.0,
+      "forward_execution_seconds:target_verify": 0.3207128601074219,
+      "cuda_graph_passes:decode_cuda_graph": 1.0,
+      "cuda_graph_passes:decode_none": 1.0,
+      "cuda_graph_passes:prefill_cuda_graph": 0.0,
+      "cuda_graph_passes:prefill_none": 0.0
+     },
+     "acceptance_length": 2.333333333333333
+    },
+    "seconds": 3.2,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-873f660dbb541294.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "8e2301f72609826ad0eb34ad324cb9ac7adc",
+        "turn": 0,
+        "built": 526,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:013",
+        "turn": 0,
+        "built": 526,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "3c1fbf5cf98484c7f9ef07f2d4b00e65d829",
+        "turn": 0,
+        "built": 527,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:001",
+        "turn": 0,
+        "built": 527,
+        "trace_in": null
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "006c98de37d819e95b0840e25426bb7ca99d",
+        "turn": 0,
+        "built": 464,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_003_f5a11a71:aux:022",
+        "turn": 0,
+        "built": 463,
+        "trace_in": null
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0470d446a4514dfe0c6ad0be92853bd13287",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "05c249572509162371b7b82339674db64b5d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0a279af1bec84c6ab033bb03f5d8bfd6b08d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0bed163ac9566086e14ffd85c7481096d49d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0db32e2f852a2ea24ed616b31975a84da5e4",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "12cfecf98c158ab54fb65980602421f00d69",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "1493faffdc8942e99daa22277f44871a40b8",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "15ab8fdb8831965bb01e45ac51829cb4e3e3",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "17808bf55e26681520f3f11f47b5e1260108",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "208d6e28928b0b3d3b33db3c690173d15be3",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 16,
+     "ran": 16,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "D3-16@fslp",
+     "kind": "decode",
+     "batch": 16,
+     "prompt_tokens": 512,
+     "variant": "fslp",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "decode",
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1",
+       "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+       "RESIN_INKLING_SHEAR_PROJECT": "1",
+       "RESIN_INKLING_PDL": "1"
+      },
+      "steps": 40,
+      "events": 1566,
+      "step_ms": [
+       2.756,
+       16.345,
+       18.095,
+       18.429,
+       18.619,
+       18.834,
+       19.137,
+       18.694,
+       18.766,
+       19.217,
+       19.248,
+       19.065,
+       18.807,
+       21.048,
+       16.185,
+       18.767,
+       18.554,
+       18.87,
+       18.697,
+       18.653,
+       18.747,
+       18.897,
+       19.075,
+       19.198,
+       19.393,
+       18.969,
+       18.837,
+       18.919,
+       22.178,
+       16.587,
+       19.466,
+       19.279,
+       18.971,
+       19.364,
+       18.881,
+       19.427,
+       18.791,
+       19.31,
+       19.076,
+       19.005
+      ],
+      "trim_before_ns": 1796385941091175272,
+      "settle_steps": 1,
+      "settle_step_ms": [
+       3.837
+      ],
+      "k": 2,
+      "wall_s": 0.778334865000005,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 4480.0,
+       "spec_accepted_tokens": 926.0,
+       "spec_verify_rows": 640.0,
+       "forward_execution_seconds:decode": 0.7580991420745848,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.0,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 40.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 0.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": 2.446875
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only; decode steps replay CUDA graphs captured before the variant, so a switch read when a kernel is launched does not change the captured kernels",
+    "steps_to_first_tokens": 2,
+    "sites_window": {
+     "what": "sites: decode with CUDA graphs off",
+     "eager": true,
+     "pairs_with": 2,
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1",
+      "RESIN_INKLING_PDL": "1"
+     },
+     "steps": 3,
+     "events": 112,
+     "step_ms": [
+      5.758,
+      16.327,
+      5076.152
+     ],
+     "k": 3,
+     "wall_s": 5.098483785000013,
+     "all_started": true,
+     "all_stopped": true,
+     "counters": {
+      "spec_draft_tokens": 336.0,
+      "spec_accepted_tokens": 64.0,
+      "spec_verify_rows": 48.0,
+      "forward_execution_seconds:decode": 0.03316854095458899,
+      "forward_execution_seconds:draft": 0.019457792282104487,
+      "forward_execution_seconds:idle": 0.0,
+      "forward_execution_seconds:prefill": 0.0,
+      "forward_execution_seconds:target_verify": 5.04436083984375,
+      "cuda_graph_passes:decode_cuda_graph": 1.0,
+      "cuda_graph_passes:decode_none": 1.0,
+      "cuda_graph_passes:prefill_cuda_graph": 0.0,
+      "cuda_graph_passes:prefill_none": 0.0
+     },
+     "acceptance_length": 2.333333333333333
+    },
+    "seconds": 7.9,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-873f660dbb541294.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "8e2301f72609826ad0eb34ad324cb9ac7adc",
+        "turn": 0,
+        "built": 526,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:013",
+        "turn": 0,
+        "built": 526,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "3c1fbf5cf98484c7f9ef07f2d4b00e65d829",
+        "turn": 0,
+        "built": 527,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:001",
+        "turn": 0,
+        "built": 527,
+        "trace_in": null
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "006c98de37d819e95b0840e25426bb7ca99d",
+        "turn": 0,
+        "built": 464,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_003_f5a11a71:aux:022",
+        "turn": 0,
+        "built": 463,
+        "trace_in": null
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0470d446a4514dfe0c6ad0be92853bd13287",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "05c249572509162371b7b82339674db64b5d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0a279af1bec84c6ab033bb03f5d8bfd6b08d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0bed163ac9566086e14ffd85c7481096d49d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0db32e2f852a2ea24ed616b31975a84da5e4",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "12cfecf98c158ab54fb65980602421f00d69",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "1493faffdc8942e99daa22277f44871a40b8",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "15ab8fdb8831965bb01e45ac51829cb4e3e3",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "17808bf55e26681520f3f11f47b5e1260108",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "208d6e28928b0b3d3b33db3c690173d15be3",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 16,
+     "ran": 16,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "D3-16@fslp-pdl",
+     "kind": "decode",
+     "batch": 16,
+     "prompt_tokens": 512,
+     "variant": "fslp-pdl",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1",
+      "RESIN_INKLING_PDL": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "decode",
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1",
+       "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+       "RESIN_INKLING_SHEAR_PROJECT": "1",
+       "RESIN_INKLING_PDL": "1"
+      },
+      "steps": 40,
+      "events": 1566,
+      "step_ms": [
+       3.392,
+       16.048,
+       18.19,
+       18.434,
+       18.629,
+       18.824,
+       19.137,
+       18.64,
+       18.824,
+       19.138,
+       19.496,
+       18.916,
+       18.833,
+       21.004,
+       16.243,
+       18.61,
+       18.736,
+       19.43,
+       18.128,
+       18.61,
+       18.838,
+       18.928,
+       19.074,
+       19.282,
+       19.386,
+       18.945,
+       18.762,
+       18.973,
+       22.073,
+       16.647,
+       19.441,
+       19.275,
+       18.965,
+       19.242,
+       19.067,
+       19.397,
+       18.798,
+       19.304,
+       19.074,
+       19.016
+      ],
+      "trim_before_ns": 1796385949110521819,
+      "settle_steps": 1,
+      "settle_step_ms": [
+       116.726
+      ],
+      "k": 4,
+      "wall_s": 0.8759964759999832,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 4480.0,
+       "spec_accepted_tokens": 926.0,
+       "spec_verify_rows": 640.0,
+       "forward_execution_seconds:decode": 0.7586699180603027,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.0,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 40.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 0.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": 2.446875
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only; decode steps replay CUDA graphs captured before the variant, so a switch read when a kernel is launched does not change the captured kernels",
+    "steps_to_first_tokens": 2,
+    "error": "PostAcceptCudaError: Inkling 2 eager execution failed after execution began; persistent state may have changed and cannot be retried: triton.runtime.jit.KernelInterface.__getitem__.<locals>.<lambda>() got multiple values for keyword argument 'launch_pdl'",
+    "seconds": 16.8,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-873f660dbb541294.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "8e2301f72609826ad0eb34ad324cb9ac7adc",
+        "turn": 0,
+        "built": 526,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:013",
+        "turn": 0,
+        "built": 526,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "3c1fbf5cf98484c7f9ef07f2d4b00e65d829",
+        "turn": 0,
+        "built": 527,
+        "trace_in": 512
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:001",
+        "turn": 0,
+        "built": 527,
+        "trace_in": null
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "006c98de37d819e95b0840e25426bb7ca99d",
+        "turn": 0,
+        "built": 464,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_003_f5a11a71:aux:022",
+        "turn": 0,
+        "built": 463,
+        "trace_in": null
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0470d446a4514dfe0c6ad0be92853bd13287",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "05c249572509162371b7b82339674db64b5d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0a279af1bec84c6ab033bb03f5d8bfd6b08d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0bed163ac9566086e14ffd85c7481096d49d",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "0db32e2f852a2ea24ed616b31975a84da5e4",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "12cfecf98c158ab54fb65980602421f00d69",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "1493faffdc8942e99daa22277f44871a40b8",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "15ab8fdb8831965bb01e45ac51829cb4e3e3",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "17808bf55e26681520f3f11f47b5e1260108",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       },
+       {
+        "kind": "exact first turn",
+        "conversation": "208d6e28928b0b3d3b33db3c690173d15be3",
+        "turn": 0,
+        "built": 463,
+        "trace_in": 448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 16,
+     "ran": 16,
+     "why": null
+    }
+   }
+  ],
+  "windows": [
+   {
+    "meta": {
+     "what": "decode",
+     "steps": 40,
+     "events": 1566,
+     "step_ms": [
+      3.032,
+      16.031,
+      18.189,
+      18.399,
+      18.667,
+      18.9,
+      19.099,
+      18.817,
+      18.631,
+      19.127,
+      19.328,
+      19.087,
+      18.752,
+      21.67,
+      15.589,
+      18.659,
+      18.63,
+      18.897,
+      18.707,
+      18.622,
+      18.781,
+      18.942,
+      19.183,
+      19.17,
+      19.372,
+      18.978,
+      18.749,
+      18.987,
+      22.918,
+      15.964,
+      19.286,
+      19.269,
+      18.971,
+      19.22,
+      19.051,
+      19.451,
+      18.827,
+      19.236,
+      19.077,
+      18.997
+     ],
+     "trim_before_ns": 1796385938000395463,
+     "settle_steps": 1,
+     "settle_step_ms": [
+      3.688
+     ],
+     "counted_counters": {
+      "spec_draft_tokens": 4480.0,
+      "spec_accepted_tokens": 926.0,
+      "spec_verify_rows": 640.0,
+      "forward_execution_seconds:decode": 0.7582001914978027,
+      "forward_execution_seconds:draft": 0.0,
+      "forward_execution_seconds:idle": 0.0,
+      "forward_execution_seconds:prefill": 0.0,
+      "forward_execution_seconds:target_verify": 0.0,
+      "cuda_graph_passes:decode_cuda_graph": 40.0,
+      "cuda_graph_passes:decode_none": 0.0,
+      "cuda_graph_passes:prefill_cuda_graph": 0.0,
+      "cuda_graph_passes:prefill_none": 0.0
+     },
+     "k": 0,
+     "wall_s": 0.7783316880000086,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "ranks": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     }
+    ],
+    "rank_disagreement": []
+   },
+   {
+    "meta": {
+     "what": "sites: decode with CUDA graphs off",
+     "eager": true,
+     "pairs_with": 0,
+     "steps": 3,
+     "events": 112,
+     "step_ms": [
+      5.558,
+      16.247,
+      376.191
+     ],
+     "k": 1,
+     "wall_s": 0.3982839360000128,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "sites": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     }
+    ]
+   },
+   {
+    "meta": {
+     "what": "decode",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1"
+     },
+     "steps": 40,
+     "events": 1566,
+     "step_ms": [
+      2.756,
+      16.345,
+      18.095,
+      18.429,
+      18.619,
+      18.834,
+      19.137,
+      18.694,
+      18.766,
+      19.217,
+      19.248,
+      19.065,
+      18.807,
+      21.048,
+      16.185,
+      18.767,
+      18.554,
+      18.87,
+      18.697,
+      18.653,
+      18.747,
+      18.897,
+      19.075,
+      19.198,
+      19.393,
+      18.969,
+      18.837,
+      18.919,
+      22.178,
+      16.587,
+      19.466,
+      19.279,
+      18.971,
+      19.364,
+      18.881,
+      19.427,
+      18.791,
+      19.31,
+      19.076,
+      19.005
+     ],
+     "trim_before_ns": 1796385941091175272,
+     "settle_steps": 1,
+     "settle_step_ms": [
+      3.837
+     ],
+     "counted_counters": {
+      "spec_draft_tokens": 4480.0,
+      "spec_accepted_tokens": 926.0,
+      "spec_verify_rows": 640.0,
+      "forward_execution_seconds:decode": 0.7580991420745848,
+      "forward_execution_seconds:draft": 0.0,
+      "forward_execution_seconds:idle": 0.0,
+      "forward_execution_seconds:prefill": 0.0,
+      "forward_execution_seconds:target_verify": 0.0,
+      "cuda_graph_passes:decode_cuda_graph": 40.0,
+      "cuda_graph_passes:decode_none": 0.0,
+      "cuda_graph_passes:prefill_cuda_graph": 0.0,
+      "cuda_graph_passes:prefill_none": 0.0
+     },
+     "k": 2,
+     "wall_s": 0.778334865000005,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "ranks": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     }
+    ],
+    "rank_disagreement": []
+   },
+   {
+    "meta": {
+     "what": "sites: decode with CUDA graphs off",
+     "eager": true,
+     "pairs_with": 2,
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1"
+     },
+     "steps": 3,
+     "events": 112,
+     "step_ms": [
+      5.758,
+      16.327,
+      5076.152
+     ],
+     "k": 3,
+     "wall_s": 5.098483785000013,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "sites": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     }
+    ]
+   },
+   {
+    "meta": {
+     "what": "decode",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1",
+      "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+      "RESIN_INKLING_SHEAR_PROJECT": "1",
+      "RESIN_INKLING_PDL": "1"
+     },
+     "steps": 40,
+     "events": 1566,
+     "step_ms": [
+      3.392,
+      16.048,
+      18.19,
+      18.434,
+      18.629,
+      18.824,
+      19.137,
+      18.64,
+      18.824,
+      19.138,
+      19.496,
+      18.916,
+      18.833,
+      21.004,
+      16.243,
+      18.61,
+      18.736,
+      19.43,
+      18.128,
+      18.61,
+      18.838,
+      18.928,
+      19.074,
+      19.282,
+      19.386,
+      18.945,
+      18.762,
+      18.973,
+      22.073,
+      16.647,
+      19.441,
+      19.275,
+      18.965,
+      19.242,
+      19.067,
+      19.397,
+      18.798,
+      19.304,
+      19.074,
+      19.016
+     ],
+     "trim_before_ns": 1796385949110521819,
+     "settle_steps": 1,
+     "settle_step_ms": [
+      116.726
+     ],
+     "counted_counters": {
+      "spec_draft_tokens": 4480.0,
+      "spec_accepted_tokens": 926.0,
+      "spec_verify_rows": 640.0,
+      "forward_execution_seconds:decode": 0.7586699180603027,
+      "forward_execution_seconds:draft": 0.0,
+      "forward_execution_seconds:idle": 0.0,
+      "forward_execution_seconds:prefill": 0.0,
+      "forward_execution_seconds:target_verify": 0.0,
+      "cuda_graph_passes:decode_cuda_graph": 40.0,
+      "cuda_graph_passes:decode_none": 0.0,
+      "cuda_graph_passes:prefill_cuda_graph": 0.0,
+      "cuda_graph_passes:prefill_none": 0.0
+     },
+     "k": 4,
+     "wall_s": 0.8759964759999832,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "ranks": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     }
+    ],
+    "rank_disagreement": []
+   }
+  ],
+  "not_converted": [
+   "/results/profile/profile-inkling2-mini-h200x1-1203/D-step-1/converted_0_0",
+   "/results/profile/profile-inkling2-mini-h200x1-1203/D-step-1/converted_1_0",
+   "/results/profile/profile-inkling2-mini-h200x1-1203/D-step-1/converted_2_0",
+   "/results/profile/profile-inkling2-mini-h200x1-1203/D-step-1/converted_3_0",
+   "/results/profile/profile-inkling2-mini-h200x1-1203/D-step-1/converted_4_0"
+  ],
+  "folder": "/results/profile/profile-inkling2-mini-h200x1-1203/D-step-1"
+ },
+ "error": "RuntimeError: Engine is poisoned and its resources are quarantined: runner forward failed after accepting work: PostAcceptCudaError: Inkling 2 eager execution failed after execution began; persistent state may have changed and cannot be retried: triton.runtime.jit.KernelInterface.__getitem__.<locals>.<lambda>() got multiple values for keyword argument 'launch_pdl'",
+ "traceback": "Traceback (most recent call last):\n  File \"/opt/arcl/resin_worker.py\", line 762, in run_rank\n    engine.close()\nRuntimeError: Engine is poisoned and its resources are quarantined: runner forward failed after accepting work: PostAcceptCudaError: Inkling 2 eager execution failed after execution began; persistent state may have changed and cannot be retried: triton.runtime.jit.KernelInterface.__getitem__.<locals>.<lambda>() got multiple values for keyword argument 'launch_pdl'\n",
+ "kstore": {
+  "files": 0,
+  "bytes": 0,
+  "new": 0
+ },
+ "load": {
+  "rank0": {
+   "stages": [
+    [
+     "importing",
+     0.0
+    ],
+    [
+     "joining the other GPUs",
+     2.2
+    ],
+    [
+     "loading the model",
+     2.2
+    ],
+    [
+     "capturing graphs",
+     29.4
+    ]
+   ],
+   "read_gb": 0.83,
+   "stack": "Timeout (120 s)!\nThread 0x00002ba02a4aeb80 MainThread (most recent call first):\n  File \"<frozen genericpath>\", line 19 in exists\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/runtime/cache.py\", line 90 in get_group\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/compiler/compiler.py\", line 265 in compile\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/runtime/jit.py\", line 917 in _do_compile\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/runtime/jit.py\", line 765 in run\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/filtered_sampling.py\", line 208 in prepare_filters\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/sampling.py\", line 110 in sample_tensors\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/sampling.py\", line 190 in sample_block\n  File \"/opt/arc/models_cuda/resin_models_cuda/inkling2/cuda.py\", line 645 in sample\n  File \"/opt/arc/models_cuda/resin_models_cuda/inkling2/cuda.py\", line 580 in _decode\n  File \"/opt/arc/models_cuda/resin_models_cuda/inkling2/cuda.py\", line 650 in launch\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 501 in _capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 436 in capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 391 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 694 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 601 in capture_cuda_graphs\n  File \"/opt/arcl/resin_worker.py\", line 674 in run_rank\n  File \"/opt/arcl/resin_worker.py\", line 1000 in main\n  File \"/opt/arcl/resin_worker.py\", line 1007 in <module>\n\n"
+  }
+ },
+ "worker_log_tail": "[worker] rank 0: importing at 0.0 s\n[worker] rank 0: joining the other GPUs at 2.2 s\n[worker] rank 0: loading the model at 2.2 s\n[worker] rank 0: capturing graphs at 29.4 s\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n  warn_once(FP_FUSION_DEFAULT_WARNING)\n2026-12-04 12:02:41,303 - INFO - core.py:594 - flashinfer.jit: Building JIT module resin_sampling_topk_69a9e660881db69c; this can take several minutes on first use.\nUSDT:2026-12-04 12:05:37 44:44 SyncActivityProfilerHandler.cpp:39] profiler_start\nUSDT:2026-12-04 12:05:37 44:44 SyncActivityProfilerHandler.cpp:46] profiler_stop\nUSDT:2026-12-04 12:05:37 44:216 SyncActivityProfilerHandler.cpp:39] profiler_start\nUSDT:2026-12-04 12:05:38 44:216 SyncActivityProfilerHandler.cpp:46] profiler_stop\nUSDT:2026-12-04 12:05:39 44:216 SyncActivityProfilerHandler.cpp:39] profiler_start\nUSDT:2026-12-04 12:05:40 44:216 SyncActivityProfilerHandler.cpp:46] profiler_stop\nUSDT:2026-12-04 12:05:41 44:216 SyncActivityProfilerHandler.cpp:39] profiler_start\nUSDT:2026-12-04 12:05:41 44:216 SyncActivityProfilerHandler.cpp:46] profiler_stop\nUSDT:2026-12-04 12:05:42 44:216 SyncActivityProfilerHandler.cpp:39] profiler_start\nUSDT:2026-12-04 12:05:48 44:216 SyncActivityProfilerHandler.cpp:46] profiler_stop\nUSDT:2026-12-04 12:05:48 44:216 SyncActivityProfilerHandler.cpp:39] profiler_start\nUSDT:2026-12-04 12:05:49 44:216 SyncActivityProfilerHandler.cpp:46] profiler_stop\nUSDT:2026-12-04 12:05:50 44:216 SyncActivityProfilerHandler.cpp:39] profiler_start\nTraceback (most recent call last):\n  File \"/opt/arcl/resin_worker.py\", line 1007, in <module>\n    main()\n  File \"/opt/arcl/resin_worker.py\", line 1000, in main\n    run_rank(0, None, cfg)\n  File \"/opt/arcl/resin_worker.py\", line 762, in run_rank\n    engine.close()\nRuntimeError: Engine is poisoned and its resources are quarantined: runner forward failed after accepting work: PostAcceptCudaError: Inkling 2 eager execution failed after execution began; persistent state may have changed and cannot be retried: triton.runtime.jit.KernelInterface.__getitem__.<locals>.<lambda>() got multiple values for keyword argument 'launch_pdl'\n",
+ "minutes": 19.33,
+ "collected": "returned",
+ "app_id": "ap-ZzjemRxdgw3zpQuXPPRpDZ",
+ "call_id": "fc-01M90EWVQ8KPVGPFF19B73YA2B"
+}

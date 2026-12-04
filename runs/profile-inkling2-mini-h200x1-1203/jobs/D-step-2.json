@@ -1,0 +1,33 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-step-2",
+ "job_suffix": "D-step-2",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D3-16"
+ ],
+ "loads": [
+  16
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "about": "Decode steps at 16 users (drafts and verification on, setting release), fslp without PDL; RESIN_INKLING_PDL set at engine start (engine_env), so the CUDA graphs are captured with it: S-step-5/D-step-1's variants set it per window only, after capture (profile_worker's variant_note), so they cannot measure it (engine lane-inkling-far-fa 97c5cb30).",
+ "engine_env": {
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1"
+ }
+}

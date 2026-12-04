@@ -1,0 +1,2342 @@
+{
+ "rc": 0,
+ "info": {
+  "seed": 42,
+  "scenario": "agentx",
+  "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+  "seconds": 198.0,
+  "harness": "1.0.14",
+  "conversations": 9843,
+  "turns": 98827
+ },
+ "targets": {
+  "512": [
+   {
+    "kind": "exact first turn",
+    "conversation": "8e2301f72609826ad0eb34ad324cb9ac7adc",
+    "turn": 0,
+    "built": 541,
+    "trace_in": 512
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:001",
+    "turn": 0,
+    "built": 541,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "3c1fbf5cf98484c7f9ef07f2d4b00e65d829",
+    "turn": 0,
+    "built": 542,
+    "trace_in": 512
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:013",
+    "turn": 0,
+    "built": 542,
+    "trace_in": 512
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_010_74b487e6:aux:007",
+    "turn": 0,
+    "built": 480,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "15ab8fdb8831965bb01e45ac51829cb4e3e3",
+    "turn": 0,
+    "built": 480,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "37c8d244d81e01d3b70c9f7fe619d9392a24",
+    "turn": 0,
+    "built": 480,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "debc7f69e2c2fb94909ecdca600b0a4abd48",
+    "turn": 0,
+    "built": 480,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "b3063a45c5abbf0de6a8c18698d6d66b602b::sa:subagent_024_79a6d7fb:aux:010",
+    "turn": 0,
+    "built": 479,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "458bc16a2a50e993cc97c108d4d19cb9f453",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5cbd632dae8626a5743d4a3ce38bd74ff9dc",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "6c6be4bc5a49a5d1062b8becdbf188480843",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "8b4fa919eeed70e24f88f378ad22b98d2d0d",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "b0cc7a9746be5fbe1c8e7e931c664fc3e03c",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "da6fe54bfe104d95dca9b25fe9f1df95dc75",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "fd58552cd561b0fd7d5490415dfe966e2e20",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "33c12a75f9b49c1983a8d4d1dacb21ff90fe::aux:023",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "716b713429c25abc906c9fe185ebb4a7d60c::aux:000",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "7577f2dd2a138934eb22250db3db75dfd622::aux:000",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "aadd71d0581508ebff4de3a061c11c643eeb::aux:000",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "b4c638cc16e89d17c18da83951a87fbc44dd::aux:029",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "ce106d8a409642b9ef21ccd4b2c17550e2c3::aux:002",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "ffc9ee68609fce322f066be4f7daf3c62eff::aux:000",
+    "turn": 0,
+    "built": 479,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_003_f5a11a71:aux:004",
+    "turn": 0,
+    "built": 478,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "212e46e294bd09113e425ebc8a430cc528a6::sa:subagent_002_0192af5a:aux:000",
+    "turn": 0,
+    "built": 478,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "439e5f9ed3159bd826529d8ae5bd1536903f::sa:subagent_031_3cdf9a53:aux:001",
+    "turn": 0,
+    "built": 478,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5cbd632dae8626a5743d4a3ce38bd74ff9dc::sa:subagent_024_b8826aba:aux:002",
+    "turn": 0,
+    "built": 478,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "006c98de37d819e95b0840e25426bb7ca99d",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "0470d446a4514dfe0c6ad0be92853bd13287",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "0a279af1bec84c6ab033bb03f5d8bfd6b08d",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "0db32e2f852a2ea24ed616b31975a84da5e4",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "12cfecf98c158ab54fb65980602421f00d69",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "17808bf55e26681520f3f11f47b5e1260108",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "208d6e28928b0b3d3b33db3c690173d15be3",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "23a576b18cd4bacef3d1aa138b060b9407ce",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "2617aab5bca86e337183bf3bfed8812d1acf",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "264478eebbb2068593da2293ea8b67b31d4e",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "2954a6a9181ba856596885f176e08404f2d6",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "2a4f3506ac5efa421d361390686f34c038e7",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "2af7f718cc9974b522a7e4864aac085e5288",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "2b7f327fac593e81c0cf38cedd90b744b753",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "30aa41167f1a7700bef4c286e83a9f517abb",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "3531533f1f293048fc9691b112feafc44e62",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "421c59c8640de974ad4d7644b9ea88738998",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "46350c0355fa3f1922abb20cf7f5724bd7cd",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "47a89e30bcdf1bc8002a026ad7ebfc914766",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "4cb074e3cbf03d1709e2b44cbe575807813b",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5362c8854cfcd4e9b8a816230195741db50b",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5ed3de2b572d237576f034af300c1a1f65d3",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "6d5c6b957d5f634a7f820ddff7389e161def",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "6f1e16774e85dcceb24661f4767c28659a78",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "751372c9b44c0c709e564dc0c77c7942b841",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "79ea3049f1c4977e9457ffc2feeae309e24b",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "7b962f1dde638a046d1ce381c550fd26e664",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "7f37c31038bfac2d3330fdc6a820a0c81f2e",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "81fad784ca8c3f4136179dc73184409d21a2",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "9806eba7c1edc2b9150138f8aad21c3d9be4",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "9818ececb3adfe6094838a102661d831b228",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "99a5cdafdd06dc0465b165f1214f183a1129",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "9a7043c3f0a1f0d5c8a570523ddee7ae0b34",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "a41ce9f7012a1233c0c29ee8f590305932c3",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "a7287578d52482960c31cc8b57f023a16f7d",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "a8fdbf3a66dd9a5c616d189bf04fc7f60b47",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "a91bf3c00614e5be181fe11b7b497c829b46",
+    "turn": 0,
+    "built": 478,
+    "trace_in": 448
+   }
+  ],
+  "100000": [
+   {
+    "kind": "exact first turn",
+    "conversation": "5fc70a9165e6a1fd4bfd1add7ef5452205b2::sa:subagent_002_b09b0549:aux:009",
+    "turn": 0,
+    "built": 99839,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_125_3fba5757:aux:005",
+    "turn": 0,
+    "built": 100165,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "5b6e131844fbcb4a57f8cf516831dc679004::sa:subagent_031_71d8128e:fa:000",
+    "turn": 0,
+    "built": 100281,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_089_dff9980c:aux:013",
+    "turn": 0,
+    "built": 100292,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "9818ececb3adfe6094838a102661d831b228::fa:000",
+    "turn": 0,
+    "built": 99653,
+    "trace_in": 99648
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_114_cbfbf565:aux:005",
+    "turn": 0,
+    "built": 100353,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:005",
+    "turn": 0,
+    "built": 100357,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_096_a82e023a:aux:000",
+    "turn": 0,
+    "built": 100357,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_042_b6835861:aux:000",
+    "turn": 0,
+    "built": 100532,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_044_c197ede6:aux:000",
+    "turn": 0,
+    "built": 100533,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_043_64d1ceaf:aux:000",
+    "turn": 0,
+    "built": 100597,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_041_dc817ef6:aux:000",
+    "turn": 0,
+    "built": 100597,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_125_3fba5757:aux:002",
+    "turn": 0,
+    "built": 100605,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "9d20c96e47e16cb73b565cfc4d64e416c6ae::sa:subagent_003_d4fed782:aux:000",
+    "turn": 0,
+    "built": 100608,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "4b88101f5ed7507b73138a73dfbf55f972de::aux:002",
+    "turn": 0,
+    "built": 99285,
+    "trace_in": 99264
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_114_cbfbf565:aux:003",
+    "turn": 0,
+    "built": 100824,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_062_bb889c55:aux:000",
+    "turn": 0,
+    "built": 100865,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_063_939c2ed8:aux:000",
+    "turn": 0,
+    "built": 100865,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_059_530c24fe:aux:000",
+    "turn": 0,
+    "built": 100865,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_060_73750a2b:aux:000",
+    "turn": 0,
+    "built": 101184,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_061_acc33bc1:aux:000",
+    "turn": 0,
+    "built": 101184,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_114_cbfbf565:aux:006",
+    "turn": 0,
+    "built": 101185,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_064_fab06fe9:aux:000",
+    "turn": 0,
+    "built": 101186,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "7faf6e11ec2769f1f15ea43625155f9547a8::aux:009",
+    "turn": 0,
+    "built": 101237,
+    "trace_in": 101248
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_098_e935ed74:aux:003",
+    "turn": 0,
+    "built": 101299,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:006",
+    "turn": 0,
+    "built": 98563,
+    "trace_in": 98560
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_036_930573c0:aux:000",
+    "turn": 0,
+    "built": 101498,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_038_dc662337:aux:000",
+    "turn": 0,
+    "built": 101562,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_034_9ea9adf0:aux:000",
+    "turn": 0,
+    "built": 101562,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "631738ac31321409f3a8de750fd5cd0ea334::sa:subagent_056_ba73f763:aux:001",
+    "turn": 0,
+    "built": 98424,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "68156cf21f13cdb9f9caef5fbb95cafef6c5::sa:subagent_001_0eed7c30:fa:000",
+    "turn": 0,
+    "built": 101580,
+    "trace_in": null
+   },
+   {
+    "kind": "exact first turn",
+    "conversation": "f50cbb744582cdb59fe82ad9e1aed26fa696::sa:subagent_001_fc85e2bf:aux:005",
+    "turn": 0,
+    "built": 101613,
+    "trace_in": null
+   }
+  ]
+ },
+ "length_match": {
+  "exact first turn": [
+   [
+    542,
+    512
+   ],
+   [
+    541,
+    512
+   ],
+   [
+    542,
+    512
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    480,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    480,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    480,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    475,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    476,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    606,
+    576
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    477,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    478,
+    448
+   ],
+   [
+    479,
+    448
+   ],
+   [
+    670,
+    640
+   ],
+   [
+    669,
+    640
+   ],
+   [
+    413,
+    384
+   ],
+   [
+    668,
+    640
+   ],
+   [
+    669,
+    640
+   ],
+   [
+    414,
+    384
+   ],
+   [
+    99653,
+    99648
+   ],
+   [
+    99285,
+    99264
+   ],
+   [
+    101237,
+    101248
+   ],
+   [
+    98563,
+    98560
+   ],
+   [
+    101696,
+    101696
+   ],
+   [
+    101824,
+    101824
+   ],
+   [
+    98187,
+    98176
+   ],
+   [
+    101829,
+    101824
+   ],
+   [
+    98058,
+    98048
+   ],
+   [
+    97991,
+    97984
+   ],
+   [
+    97984,
+    97984
+   ],
+   [
+    97984,
+    97984
+   ],
+   [
+    102856,
+    102848
+   ],
+   [
+    103049,
+    103040
+   ],
+   [
+    96792,
+    96768
+   ],
+   [
+    96636,
+    96640
+   ],
+   [
+    103486,
+    103488
+   ],
+   [
+    96318,
+    96320
+   ],
+   [
+    103826,
+    103808
+   ],
+   [
+    96084,
+    96064
+   ],
+   [
+    104083,
+    104064
+   ],
+   [
+    95481,
+    95488
+   ],
+   [
+    105664,
+    105664
+   ],
+   [
+    94072,
+    94080
+   ],
+   [
+    106948,
+    106944
+   ],
+   [
+    107575,
+    107584
+   ],
+   [
+    91921,
+    91904
+   ],
+   [
+    91420,
+    91392
+   ],
+   [
+    91258,
+    91264
+   ],
+   [
+    91003,
+    91008
+   ],
+   [
+    90706,
+    90688
+   ],
+   [
+    109804,
+    109824
+   ],
+   [
+    90037,
+    90048
+   ],
+   [
+    89973,
+    89984
+   ],
+   [
+    89620,
+    89600
+   ],
+   [
+    89593,
+    89600
+   ]
+  ],
+  "replies approximate (deltas_with_responses)": [
+   [
+    413,
+    384
+   ],
+   [
+    673,
+    640
+   ],
+   [
+    5858,
+    5824
+   ],
+   [
+    5856,
+    5824
+   ],
+   [
+    6111,
+    6080
+   ],
+   [
+    7395,
+    7360
+   ],
+   [
+    7458,
+    7424
+   ],
+   [
+    7456,
+    7424
+   ],
+   [
+    7454,
+    7424
+   ],
+   [
+    7523,
+    7488
+   ],
+   [
+    7522,
+    7488
+   ],
+   [
+    7525,
+    7488
+   ],
+   [
+    7522,
+    7488
+   ],
+   [
+    7524,
+    7488
+   ],
+   [
+    7520,
+    7488
+   ],
+   [
+    7520,
+    7488
+   ],
+   [
+    7516,
+    7488
+   ],
+   [
+    7517,
+    7488
+   ],
+   [
+    7516,
+    7488
+   ],
+   [
+    7526,
+    7488
+   ],
+   [
+    7523,
+    7488
+   ],
+   [
+    7708,
+    7680
+   ],
+   [
+    7709,
+    7680
+   ],
+   [
+    7705,
+    7680
+   ],
+   [
+    7715,
+    7680
+   ],
+   [
+    7780,
+    7744
+   ],
+   [
+    10975,
+    10944
+   ],
+   [
+    11034,
+    11008
+   ],
+   [
+    11034,
+    11008
+   ],
+   [
+    11871,
+    11840
+   ],
+   [
+    13215,
+    13184
+   ],
+   [
+    17057,
+    17024
+   ],
+   [
+    17625,
+    17408
+   ],
+   [
+    18153,
+    17920
+   ],
+   [
+    18286,
+    18240
+   ],
+   [
+    18787,
+    18752
+   ],
+   [
+    18778,
+    18752
+   ],
+   [
+    18843,
+    18816
+   ],
+   [
+    19560,
+    19200
+   ],
+   [
+    19301,
+    19264
+   ],
+   [
+    20226,
+    19712
+   ],
+   [
+    20391,
+    20032
+   ],
+   [
+    20331,
+    20288
+   ],
+   [
+    21274,
+    20608
+   ],
+   [
+    20889,
+    20864
+   ],
+   [
+    20910,
+    20864
+   ],
+   [
+    22100,
+    21184
+   ],
+   [
+    22607,
+    21568
+   ],
+   [
+    23117,
+    22016
+   ],
+   [
+    25485,
+    23552
+   ],
+   [
+    23837,
+    23808
+   ],
+   [
+    24641,
+    24128
+   ],
+   [
+    26479,
+    25344
+   ],
+   [
+    28181,
+    25536
+   ],
+   [
+    26048,
+    25536
+   ],
+   [
+    26919,
+    26048
+   ],
+   [
+    27241,
+    26240
+   ],
+   [
+    26326,
+    26304
+   ],
+   [
+    27564,
+    26496
+   ],
+   [
+    28033,
+    26880
+   ],
+   [
+    31201,
+    27520
+   ],
+   [
+    30027,
+    27584
+   ],
+   [
+    28839,
+    28800
+   ],
+   [
+    28880,
+    28864
+   ],
+   [
+    28897,
+    28864
+   ],
+   [
+    28941,
+    28928
+   ],
+   [
+    28961,
+    28928
+   ],
+   [
+    29145,
+    29120
+   ],
+   [
+    29224,
+    29120
+   ],
+   [
+    29784,
+    29504
+   ],
+   [
+    34087,
+    29632
+   ],
+   [
+    29854,
+    29824
+   ],
+   [
+    32891,
+    29888
+   ],
+   [
+    31336,
+    30080
+   ],
+   [
+    30249,
+    30208
+   ],
+   [
+    30863,
+    30528
+   ],
+   [
+    31526,
+    30720
+   ],
+   [
+    33181,
+    31040
+   ],
+   [
+    33360,
+    31168
+   ],
+   [
+    31868,
+    31360
+   ],
+   [
+    31752,
+    31424
+   ],
+   [
+    37151,
+    31680
+   ],
+   [
+    31726,
+    31680
+   ],
+   [
+    31759,
+    31744
+   ],
+   [
+    35712,
+    31744
+   ],
+   [
+    31770,
+    31744
+   ],
+   [
+    33754,
+    31936
+   ],
+   [
+    32030,
+    32000
+   ],
+   [
+    32478,
+    32448
+   ],
+   [
+    38755,
+    32512
+   ],
+   [
+    33970,
+    32704
+   ],
+   [
+    39119,
+    32768
+   ],
+   [
+    36815,
+    33152
+   ],
+   [
+    39661,
+    33216
+   ],
+   [
+    33362,
+    33344
+   ],
+   [
+    39936,
+    33408
+   ],
+   [
+    33427,
+    33408
+   ],
+   [
+    36179,
+    33472
+   ],
+   [
+    33630,
+    33600
+   ],
+   [
+    33692,
+    33664
+   ],
+   [
+    36757,
+    33728
+   ],
+   [
+    38644,
+    33728
+   ],
+   [
+    34068,
+    34048
+   ],
+   [
+    36173,
+    34048
+   ],
+   [
+    40720,
+    34112
+   ],
+   [
+    34324,
+    34304
+   ],
+   [
+    34388,
+    34368
+   ],
+   [
+    34656,
+    34560
+   ],
+   [
+    35050,
+    34624
+   ],
+   [
+    35263,
+    34624
+   ],
+   [
+    35482,
+    34944
+   ],
+   [
+    42254,
+    34944
+   ],
+   [
+    35030,
+    35008
+   ],
+   [
+    39712,
+    35200
+   ],
+   [
+    35533,
+    35520
+   ],
+   [
+    35551,
+    35520
+   ],
+   [
+    42939,
+    35584
+   ],
+   [
+    39473,
+    35712
+   ],
+   [
+    36857,
+    35840
+   ],
+   [
+    36378,
+    35904
+   ],
+   [
+    37085,
+    35968
+   ],
+   [
+    41403,
+    36096
+   ],
+   [
+    36179,
+    36160
+   ],
+   [
+    36588,
+    36160
+   ],
+   [
+    36246,
+    36224
+   ],
+   [
+    39006,
+    36224
+   ],
+   [
+    41994,
+    36224
+   ],
+   [
+    36240,
+    36224
+   ],
+   [
+    41686,
+    36288
+   ],
+   [
+    44264,
+    36352
+   ],
+   [
+    36776,
+    36480
+   ],
+   [
+    36498,
+    36480
+   ],
+   [
+    104871,
+    99968
+   ],
+   [
+    136787,
+    99968
+   ],
+   [
+    112502,
+    99968
+   ],
+   [
+    115773,
+    99968
+   ],
+   [
+    103121,
+    99968
+   ],
+   [
+    117898,
+    99968
+   ],
+   [
+    107498,
+    99968
+   ],
+   [
+    100195,
+    99968
+   ],
+   [
+    126050,
+    99968
+   ],
+   [
+    109777,
+    99968
+   ],
+   [
+    116822,
+    99968
+   ],
+   [
+    107615,
+    99968
+   ],
+   [
+    106247,
+    99968
+   ],
+   [
+    129759,
+    99968
+   ],
+   [
+    103437,
+    99968
+   ],
+   [
+    102990,
+    99968
+   ],
+   [
+    100738,
+    99968
+   ],
+   [
+    102455,
+    99904
+   ],
+   [
+    107883,
+    99904
+   ],
+   [
+    156282,
+    99904
+   ],
+   [
+    110734,
+    99904
+   ],
+   [
+    99935,
+    99904
+   ],
+   [
+    106577,
+    99904
+   ],
+   [
+    102008,
+    99904
+   ],
+   [
+    122820,
+    99904
+   ],
+   [
+    110736,
+    99904
+   ],
+   [
+    103924,
+    99904
+   ],
+   [
+    101996,
+    99904
+   ],
+   [
+    109099,
+    99904
+   ],
+   [
+    105206,
+    99904
+   ],
+   [
+    101359,
+    99904
+   ],
+   [
+    105073,
+    99904
+   ],
+   [
+    99961,
+    99904
+   ],
+   [
+    99931,
+    99904
+   ],
+   [
+    100817,
+    100096
+   ],
+   [
+    100312,
+    100096
+   ],
+   [
+    100802,
+    100096
+   ],
+   [
+    99904,
+    99904
+   ],
+   [
+    112228,
+    99840
+   ],
+   [
+    100228,
+    100160
+   ],
+   [
+    103727,
+    99840
+   ],
+   [
+    104181,
+    100160
+   ],
+   [
+    101579,
+    99840
+   ],
+   [
+    107439,
+    99840
+   ],
+   [
+    134537,
+    99840
+   ],
+   [
+    118237,
+    100160
+   ],
+   [
+    110304,
+    99840
+   ],
+   [
+    106381,
+    99840
+   ],
+   [
+    153332,
+    99840
+   ],
+   [
+    102631,
+    99840
+   ],
+   [
+    101259,
+    99840
+   ],
+   [
+    100734,
+    100160
+   ],
+   [
+    99844,
+    99840
+   ],
+   [
+    116235,
+    100160
+   ],
+   [
+    106693,
+    99840
+   ],
+   [
+    108211,
+    99840
+   ],
+   [
+    127044,
+    100160
+   ],
+   [
+    116178,
+    99840
+   ],
+   [
+    108901,
+    99840
+   ],
+   [
+    111614,
+    100160
+   ],
+   [
+    101929,
+    100160
+   ],
+   [
+    112287,
+    99840
+   ],
+   [
+    114255,
+    99840
+   ],
+   [
+    99838,
+    99840
+   ],
+   [
+    113973,
+    100224
+   ],
+   [
+    101978,
+    100224
+   ],
+   [
+    107248,
+    100224
+   ],
+   [
+    100758,
+    100224
+   ]
+  ]
+ },
+ "file": "/results/prompts/agentx/deepseek-ai--DeepSeek-V4.1-Flash-50fc71b329551c8c.json",
+ "sha256": "50fc71b329551c8c884a67587b6d3164c56c35049519062cf84f2a631295600a"
+}

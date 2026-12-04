@@ -1,0 +1,1462 @@
+{
+ "schema": "arc.comm_model/1",
+ "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+ "machine": "4x H200 (one NVLink domain)",
+ "calibration": {
+  "prior": {
+   "latency_us": 12.0,
+   "gbs": 321.912402783463,
+   "basis": "prior: 12.0 us (planner assumption) + probe allreduce 4 GPUs, 1..16 MB"
+  },
+  "fitted": {
+   "latency_us": 11.192,
+   "gbs": 203.7,
+   "basis": "fitted to profile B-1 (D2, D4): in-graph NCCL AllReduce RING_LL"
+  },
+  "sigma": 0.348,
+  "broadcast_us": 4.29,
+  "probe_finding": "hw/h200x4/allreduce_gbs",
+  "rows": [
+   {
+    "scenario": "D1",
+    "users": 1,
+    "context": 512,
+    "used_for_fit": false,
+    "calls_per_step": {
+     "predicted": 43,
+     "measured": 43.0
+    },
+    "bytes_per_call": {
+     "predicted_target": 122880.0,
+     "predicted_draft": 102400.0,
+     "accounting_assumed": 20480.0
+    },
+    "transfer_us_per_call": {
+     "measured": 12.08,
+     "prior": 12.57,
+     "fitted": 12.09
+    },
+    "transfer_ms_per_step": {
+     "measured": 0.5193,
+     "fitted": 0.5197,
+     "prior": 0.5403
+    },
+    "bus_gbs": {
+     "with_engine_bytes": 15.1,
+     "with_accounting_bytes": 2.5
+    },
+    "hidden_ms": {
+     "measured": 0.0003,
+     "assumed": 0.0
+    },
+    "skew_ms": {
+     "measured": 0.8236,
+     "experts_ms": 2.285,
+     "sigma": 0.3604,
+     "predicted": 0.7952
+    }
+   },
+   {
+    "scenario": "D2",
+    "users": 1,
+    "context": 100000,
+    "used_for_fit": true,
+    "calls_per_step": {
+     "predicted": 43,
+     "measured": 41.925
+    },
+    "bytes_per_call": {
+     "predicted_target": 122880.0,
+     "predicted_draft": 102400.0,
+     "accounting_assumed": 20480.0
+    },
+    "transfer_us_per_call": {
+     "measured": 12.09,
+     "prior": 12.57,
+     "fitted": 12.09
+    },
+    "transfer_ms_per_step": {
+     "measured": 0.5067,
+     "fitted": 0.5197,
+     "prior": 0.5403
+    },
+    "bus_gbs": {
+     "with_engine_bytes": 15.1,
+     "with_accounting_bytes": 2.5
+    },
+    "hidden_ms": {
+     "measured": 0.0002,
+     "assumed": 0.0
+    },
+    "skew_ms": {
+     "measured": 0.7936,
+     "experts_ms": 2.254,
+     "sigma": 0.3521,
+     "predicted": 0.7844
+    }
+   },
+   {
+    "scenario": "D3",
+    "users": 32,
+    "context": 512,
+    "used_for_fit": false,
+    "calls_per_step": {
+     "predicted": 43,
+     "measured": 41.925
+    },
+    "bytes_per_call": {
+     "predicted_target": 3932160.0,
+     "predicted_draft": 3276800.0,
+     "accounting_assumed": 655360.0
+    },
+    "transfer_us_per_call": {
+     "measured": 39.74,
+     "prior": 30.11,
+     "fitted": 39.81
+    },
+    "transfer_ms_per_step": {
+     "measured": 1.666,
+     "fitted": 1.7119,
+     "prior": 1.2947
+    },
+    "bus_gbs": {
+     "with_engine_bytes": 146.7,
+     "with_accounting_bytes": 24.7
+    },
+    "hidden_ms": {
+     "measured": 0.0,
+     "assumed": 0.0
+    },
+    "skew_ms": {
+     "measured": 2.978,
+     "experts_ms": 12.1644,
+     "sigma": 0.2448,
+     "predicted": 4.2332
+    }
+   },
+   {
+    "scenario": "D4",
+    "users": 32,
+    "context": 100000,
+    "used_for_fit": true,
+    "calls_per_step": {
+     "predicted": 43,
+     "measured": 41.925
+    },
+    "bytes_per_call": {
+     "predicted_target": 3932160.0,
+     "predicted_draft": 3276800.0,
+     "accounting_assumed": 655360.0
+    },
+    "transfer_us_per_call": {
+     "measured": 39.8,
+     "prior": 30.11,
+     "fitted": 39.81
+    },
+    "transfer_ms_per_step": {
+     "measured": 1.6688,
+     "fitted": 1.7119,
+     "prior": 1.2947
+    },
+    "bus_gbs": {
+     "with_engine_bytes": 146.5,
+     "with_accounting_bytes": 24.7
+    },
+    "hidden_ms": {
+     "measured": 0.0,
+     "assumed": 0.0
+    },
+    "skew_ms": {
+     "measured": 3.2582,
+     "experts_ms": 9.4731,
+     "sigma": 0.3439,
+     "predicted": 3.2966
+    }
+   }
+  ],
+  "source": "profile B-1 of runs/profile-dsv41-h200x4-1203 (DeepSeek-V4.1-Flash, 4x H200, named setting frozen-1203: CP4 x EP4, 5 drafts, max batch 32; every rank recorded, 40 decode steps a window)",
+  "files": {
+   "runs/profile-dsv41-h200x4-1203/analysis/comm_accounting_B-1.json": "0c11e9fe8bd121aa7620e0edeb4f708aa343135fd642a83764106f3f2b79fbac",
+   "runs/profile-dsv41-h200x4-1203/profile/B-1/D1.json": "6e3fa8eb31b46c163ac0bf91d2267d4d4934a5a81d72b8d9aae1f70cc2d39f63",
+   "runs/profile-dsv41-h200x4-1203/profile/B-1/D2.json": "17c403ee72a4b49476b366c6bef1797d278d2614f453779e4897c4001cc36c4b",
+   "runs/profile-dsv41-h200x4-1203/profile/B-1/D3.json": "3ca7fee60e60182b8b4b7f3f85c13215615c6cf03080f9b2c0686fc538f1da22",
+   "runs/profile-dsv41-h200x4-1203/profile/B-1/D4.json": "6c126e36d822a12bd39b0d5848a5df62bbe86dffd488f847361cd49bc85d25e6"
+  },
+  "note": "The B-1 accounting's 655,360 bytes and 24.7 GB/s at 32 users assumed one row per user (batch x 5,120 x 4). A decode step verifies drafts + 1 = 6 rows per user, so the message is 3,932,160 bytes and the bus moved about 148 GB/s; the Dec 3 one-user profile already showed 6 rows x 5,120 x 4 = 122,880 bytes (arc/planner/fixtures/nccl_profile_1203.json)."
+ },
+ "loads": [
+  1,
+  2,
+  4,
+  8,
+  16,
+  32,
+  64,
+  128
+ ],
+ "ranking": [
+  {
+   "load": 1,
+   "decode_batch": 1,
+   "rows": [
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 1,
+     "step_ms": 13.815,
+     "basis": "predicted",
+     "predicted_ms": 13.815,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 2.254,
+      "collectives": 0.528,
+      "skew": 0.031
+     },
+     "at_load": null,
+     "rank": 1
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 1,
+     "step_ms": 14.568,
+     "basis": "predicted",
+     "predicted_ms": 14.568,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 2.254,
+      "collectives": 0.528,
+      "skew": 0.784
+     },
+     "at_load": null,
+     "rank": 2
+    },
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 1,
+     "step_ms": 15.083,
+     "basis": "predicted",
+     "predicted_ms": 15.083,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 2.254,
+      "collectives": 1.043,
+      "skew": 0.784
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 1,
+     "step_ms": 15.318,
+     "basis": "predicted",
+     "predicted_ms": 15.318,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 2.254,
+      "collectives": 1.278,
+      "skew": 0.784
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 2,
+   "decode_batch": 2,
+   "rows": [
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 2,
+     "step_ms": 15.704,
+     "basis": "predicted",
+     "predicted_ms": 15.704,
+     "parts_ms": {
+      "row groups (attention copy)": 12.159,
+      "experts": 2.938,
+      "collectives": 0.567,
+      "skew": 0.041
+     },
+     "at_load": null,
+     "rank": 1
+    },
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 2,
+     "step_ms": 16.005,
+     "basis": "predicted",
+     "predicted_ms": 16.005,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 2.938,
+      "collectives": 1.043,
+      "skew": 1.022
+     },
+     "at_load": null,
+     "rank": 2
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 2,
+     "step_ms": 16.24,
+     "basis": "predicted",
+     "predicted_ms": 16.24,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 2.938,
+      "collectives": 1.278,
+      "skew": 1.022
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 2,
+     "step_ms": 16.686,
+     "basis": "predicted",
+     "predicted_ms": 16.686,
+     "parts_ms": {
+      "row groups (attention copy)": 12.159,
+      "experts": 2.938,
+      "collectives": 0.567,
+      "skew": 1.022
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 4,
+   "decode_batch": 4,
+   "rows": [
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 4,
+     "step_ms": 17.609,
+     "basis": "predicted",
+     "predicted_ms": 17.609,
+     "parts_ms": {
+      "row groups (attention copy)": 11.001,
+      "experts": 4.128,
+      "collectives": 1.043,
+      "skew": 1.437
+     },
+     "at_load": null,
+     "rank": 1
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 4,
+     "step_ms": 19.124,
+     "basis": "predicted",
+     "predicted_ms": 19.124,
+     "parts_ms": {
+      "row groups (attention copy)": 12.159,
+      "experts": 4.128,
+      "collectives": 1.401,
+      "skew": 1.437
+     },
+     "at_load": null,
+     "rank": 2
+    },
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 4,
+     "step_ms": 19.303,
+     "basis": "predicted",
+     "predicted_ms": 19.303,
+     "parts_ms": {
+      "row groups (attention copy)": 14.474,
+      "experts": 4.128,
+      "collectives": 0.644,
+      "skew": 0.057
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 4,
+     "step_ms": 20.682,
+     "basis": "predicted",
+     "predicted_ms": 20.682,
+     "parts_ms": {
+      "row groups (attention copy)": 14.474,
+      "experts": 4.128,
+      "collectives": 0.644,
+      "skew": 1.437
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 8,
+   "decode_batch": 8,
+   "rows": [
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 8,
+     "step_ms": 21.27,
+     "basis": "predicted",
+     "predicted_ms": 21.27,
+     "parts_ms": {
+      "row groups (attention copy)": 12.159,
+      "experts": 5.931,
+      "collectives": 1.116,
+      "skew": 2.064
+     },
+     "at_load": null,
+     "rank": 1
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 8,
+     "step_ms": 24.116,
+     "basis": "predicted",
+     "predicted_ms": 24.116,
+     "parts_ms": {
+      "row groups (attention copy)": 14.474,
+      "experts": 5.931,
+      "collectives": 1.647,
+      "skew": 2.064
+     },
+     "at_load": null,
+     "rank": 2
+    },
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 8,
+     "step_ms": 25.915,
+     "basis": "predicted",
+     "predicted_ms": 25.915,
+     "parts_ms": {
+      "row groups (attention copy)": 19.104,
+      "experts": 5.931,
+      "collectives": 0.797,
+      "skew": 0.083
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 8,
+     "step_ms": 27.897,
+     "basis": "predicted",
+     "predicted_ms": 27.897,
+     "parts_ms": {
+      "row groups (attention copy)": 19.104,
+      "experts": 5.931,
+      "collectives": 0.797,
+      "skew": 2.064
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 16,
+   "decode_batch": 16,
+   "rows": [
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 16,
+     "step_ms": 26.547,
+     "basis": "predicted",
+     "predicted_ms": 26.547,
+     "parts_ms": {
+      "row groups (attention copy)": 14.474,
+      "experts": 8.021,
+      "collectives": 1.26,
+      "skew": 2.791
+     },
+     "at_load": null,
+     "rank": 1
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 16,
+     "step_ms": 32.055,
+     "basis": "predicted",
+     "predicted_ms": 32.055,
+     "parts_ms": {
+      "row groups (attention copy)": 19.104,
+      "experts": 8.021,
+      "collectives": 2.138,
+      "skew": 2.791
+     },
+     "at_load": null,
+     "rank": 2
+    },
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 16,
+     "step_ms": 37.602,
+     "basis": "predicted",
+     "predicted_ms": 37.602,
+     "parts_ms": {
+      "row groups (attention copy)": 28.364,
+      "experts": 8.021,
+      "collectives": 1.105,
+      "skew": 0.112
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 16,
+     "step_ms": 40.282,
+     "basis": "predicted",
+     "predicted_ms": 40.282,
+     "parts_ms": {
+      "row groups (attention copy)": 28.364,
+      "experts": 8.021,
+      "collectives": 1.105,
+      "skew": 2.791
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 32,
+   "decode_batch": 32,
+   "rows": [
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 33.423,
+     "basis": "predicted",
+     "predicted_ms": 33.423,
+     "parts_ms": {
+      "row groups (attention copy)": 19.104,
+      "experts": 9.473,
+      "collectives": 1.549,
+      "skew": 3.297
+     },
+     "at_load": null,
+     "rank": 1
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 44.254,
+     "basis": "predicted",
+     "predicted_ms": 44.254,
+     "parts_ms": {
+      "row groups (attention copy)": 28.364,
+      "experts": 9.473,
+      "collectives": 3.12,
+      "skew": 3.297
+     },
+     "at_load": null,
+     "rank": 2
+    },
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 32,
+     "step_ms": 58.21,
+     "basis": "predicted",
+     "predicted_ms": 58.21,
+     "parts_ms": {
+      "row groups (attention copy)": 46.885,
+      "experts": 9.473,
+      "collectives": 1.721,
+      "skew": 0.132
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 61.375,
+     "basis": "predicted",
+     "predicted_ms": 61.375,
+     "parts_ms": {
+      "row groups (attention copy)": 46.885,
+      "experts": 9.473,
+      "collectives": 1.721,
+      "skew": 3.297
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 64,
+   "decode_batch": 32,
+   "rows": [
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 33.423,
+     "basis": "predicted",
+     "predicted_ms": 33.423,
+     "parts_ms": {
+      "row groups (attention copy)": 19.104,
+      "experts": 9.473,
+      "collectives": 1.549,
+      "skew": 3.297
+     },
+     "at_load": {
+      "batch": 64,
+      "step_ms": 43.794,
+      "extrapolated": true
+     },
+     "rank": 1
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 44.254,
+     "basis": "predicted",
+     "predicted_ms": 44.254,
+     "parts_ms": {
+      "row groups (attention copy)": 28.364,
+      "experts": 9.473,
+      "collectives": 3.12,
+      "skew": 3.297
+     },
+     "at_load": {
+      "batch": 64,
+      "step_ms": 65.273,
+      "extrapolated": true
+     },
+     "rank": 2
+    },
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 32,
+     "step_ms": 58.21,
+     "basis": "predicted",
+     "predicted_ms": 58.21,
+     "parts_ms": {
+      "row groups (attention copy)": 46.885,
+      "experts": 9.473,
+      "collectives": 1.721,
+      "skew": 0.132
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 61.375,
+     "basis": "predicted",
+     "predicted_ms": 61.375,
+     "parts_ms": {
+      "row groups (attention copy)": 46.885,
+      "experts": 9.473,
+      "collectives": 1.721,
+      "skew": 3.297
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  },
+  {
+   "load": 128,
+   "decode_batch": 32,
+   "rows": [
+    {
+     "layout": "dp4-ep4",
+     "name": "DP4 x EP4 (DP attention)",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 33.423,
+     "basis": "predicted",
+     "predicted_ms": 33.423,
+     "parts_ms": {
+      "row groups (attention copy)": 19.104,
+      "experts": 9.473,
+      "collectives": 1.549,
+      "skew": 3.297
+     },
+     "at_load": {
+      "batch": 128,
+      "step_ms": 63.497,
+      "extrapolated": true
+     },
+     "rank": 1
+    },
+    {
+     "layout": "dp2-cp2-ep4",
+     "name": "DP2 x CP2 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 44.254,
+     "basis": "predicted",
+     "predicted_ms": 44.254,
+     "parts_ms": {
+      "row groups (attention copy)": 28.364,
+      "experts": 9.473,
+      "collectives": 3.12,
+      "skew": 3.297
+     },
+     "at_load": {
+      "batch": 64,
+      "step_ms": 65.273,
+      "extrapolated": true
+     },
+     "rank": 2
+    },
+    {
+     "layout": "cp4-etp4",
+     "name": "CP4 x expert-TP4",
+     "engine": {
+      "can": false,
+      "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+     },
+     "batch": 32,
+     "step_ms": 58.21,
+     "basis": "predicted",
+     "predicted_ms": 58.21,
+     "parts_ms": {
+      "row groups (attention copy)": 46.885,
+      "experts": 9.473,
+      "collectives": 1.721,
+      "skew": 0.132
+     },
+     "at_load": null,
+     "rank": 3
+    },
+    {
+     "layout": "cp4-ep4",
+     "name": "CP4 x EP4",
+     "engine": {
+      "can": true,
+      "why": "a named layout of infra/launcher/deepseek_v41.json"
+     },
+     "batch": 32,
+     "step_ms": 61.375,
+     "basis": "predicted",
+     "predicted_ms": 61.375,
+     "parts_ms": {
+      "row groups (attention copy)": 46.885,
+      "experts": 9.473,
+      "collectives": 1.721,
+      "skew": 3.297
+     },
+     "at_load": null,
+     "rank": 4
+    }
+   ]
+  }
+ ],
+ "predictions": [
+  {
+   "id": "layout/dsv41-h200x4/cp4-etp4/decode-1u-100k",
+   "layout": "CP4 x expert-TP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 1,
+    "expert_tp": 4
+   },
+   "engine": {
+    "can": false,
+    "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 1,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 13.815,
+   "band": [
+    11.05,
+    16.58
+   ],
+   "kill_if": "measured outside 11.05..16.58 ms",
+   "test": "the profile phase's decode scenario (1 user, 100k prompt) on layout {'attn_dp': 1, 'cp': 4, 'ep': 1, 'expert_tp': 4}; the engine job does not start it today: not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)",
+   "parts_ms": {
+    "row groups (attention copy)": 11.001,
+    "experts": 2.254,
+    "collectives": 0.528,
+    "skew": 0.031
+   },
+   "claim": "CP4 x expert-TP4 decodes 1 user at 100k in 13.8 ms, 5.2% below CP4 x EP4's 14.6 ms",
+   "decisive": "if measured >= 14.6 ms, CP4 x expert-TP4 does not beat CP4 x EP4 at 1 user: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/cp4-ep4/decode-1u-100k",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 1,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 14.568,
+   "band": [
+    13.11,
+    16.02
+   ],
+   "kill_if": "measured outside 13.11..16.02 ms",
+   "test": "the profile phase's decode scenario (1 user, 100k prompt) on layout {'attn_dp': 1, 'cp': 4, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 11.001,
+    "experts": 2.254,
+    "collectives": 0.528,
+    "skew": 0.784
+   }
+  },
+  {
+   "id": "layout/dsv41-h200x4/dp4-ep4/decode-1u-100k",
+   "layout": "DP4 x EP4 (DP attention)",
+   "engine_layout": {
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 1,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 15.083,
+   "band": [
+    12.07,
+    18.1
+   ],
+   "kill_if": "measured outside 12.07..18.1 ms",
+   "test": "the profile phase's decode scenario (1 user, 100k prompt) on layout {'attn_dp': 4, 'cp': 1, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 11.001,
+    "experts": 2.254,
+    "collectives": 1.043,
+    "skew": 0.784
+   },
+   "claim": "DP4 x EP4 (DP attention) decodes 1 user at 100k in 15.1 ms, 3.5% above CP4 x EP4's 14.6 ms",
+   "decisive": "if measured < 14.6 ms, the model is wrong about DP4 x EP4 (DP attention) at 1 user"
+  },
+  {
+   "id": "layout/dsv41-h200x4/dp2-cp2-ep4/decode-1u-100k",
+   "layout": "DP2 x CP2 x EP4",
+   "engine_layout": {
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 1,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 15.318,
+   "band": [
+    12.25,
+    18.38
+   ],
+   "kill_if": "measured outside 12.25..18.38 ms",
+   "test": "the profile phase's decode scenario (1 user, 100k prompt) on layout {'attn_dp': 2, 'cp': 2, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 11.001,
+    "experts": 2.254,
+    "collectives": 1.278,
+    "skew": 0.784
+   },
+   "claim": "DP2 x CP2 x EP4 decodes 1 user at 100k in 15.3 ms, 5.1% above CP4 x EP4's 14.6 ms",
+   "decisive": "if measured < 14.6 ms, the model is wrong about DP2 x CP2 x EP4 at 1 user"
+  },
+  {
+   "id": "layout/dsv41-h200x4/dp4-ep4/decode-4u-100k",
+   "layout": "DP4 x EP4 (DP attention)",
+   "engine_layout": {
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 4,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 17.609,
+   "band": [
+    14.09,
+    21.13
+   ],
+   "kill_if": "measured outside 14.09..21.13 ms",
+   "test": "the profile phase's decode scenario (4 users, 100k prompt) on layout {'attn_dp': 4, 'cp': 1, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 11.001,
+    "experts": 4.128,
+    "collectives": 1.043,
+    "skew": 1.437
+   },
+   "claim": "DP4 x EP4 (DP attention) decodes 4 users at 100k in 17.6 ms, 14.9% below CP4 x EP4's 20.7 ms",
+   "decisive": "if measured >= 20.7 ms, DP4 x EP4 (DP attention) does not beat CP4 x EP4 at 4 users: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/dp2-cp2-ep4/decode-4u-100k",
+   "layout": "DP2 x CP2 x EP4",
+   "engine_layout": {
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 4,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 19.124,
+   "band": [
+    15.3,
+    22.95
+   ],
+   "kill_if": "measured outside 15.3..22.95 ms",
+   "test": "the profile phase's decode scenario (4 users, 100k prompt) on layout {'attn_dp': 2, 'cp': 2, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 12.159,
+    "experts": 4.128,
+    "collectives": 1.401,
+    "skew": 1.437
+   },
+   "claim": "DP2 x CP2 x EP4 decodes 4 users at 100k in 19.1 ms, 7.5% below CP4 x EP4's 20.7 ms",
+   "decisive": "if measured >= 20.7 ms, DP2 x CP2 x EP4 does not beat CP4 x EP4 at 4 users: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/cp4-etp4/decode-4u-100k",
+   "layout": "CP4 x expert-TP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 1,
+    "expert_tp": 4
+   },
+   "engine": {
+    "can": false,
+    "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 4,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 19.303,
+   "band": [
+    15.44,
+    23.16
+   ],
+   "kill_if": "measured outside 15.44..23.16 ms",
+   "test": "the profile phase's decode scenario (4 users, 100k prompt) on layout {'attn_dp': 1, 'cp': 4, 'ep': 1, 'expert_tp': 4}; the engine job does not start it today: not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)",
+   "parts_ms": {
+    "row groups (attention copy)": 14.474,
+    "experts": 4.128,
+    "collectives": 0.644,
+    "skew": 0.057
+   },
+   "claim": "CP4 x expert-TP4 decodes 4 users at 100k in 19.3 ms, 6.7% below CP4 x EP4's 20.7 ms",
+   "decisive": "if measured >= 20.7 ms, CP4 x expert-TP4 does not beat CP4 x EP4 at 4 users: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/cp4-ep4/decode-4u-100k",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 4,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 20.682,
+   "band": [
+    18.61,
+    22.75
+   ],
+   "kill_if": "measured outside 18.61..22.75 ms",
+   "test": "the profile phase's decode scenario (4 users, 100k prompt) on layout {'attn_dp': 1, 'cp': 4, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 14.474,
+    "experts": 4.128,
+    "collectives": 0.644,
+    "skew": 1.437
+   }
+  },
+  {
+   "id": "layout/dsv41-h200x4/dp4-ep4/decode-32u-100k",
+   "layout": "DP4 x EP4 (DP attention)",
+   "engine_layout": {
+    "attn_dp": 4,
+    "cp": 1,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 32,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 33.423,
+   "band": [
+    26.74,
+    40.11
+   ],
+   "kill_if": "measured outside 26.74..40.11 ms",
+   "test": "the profile phase's decode scenario (32 users, 100k prompt) on layout {'attn_dp': 4, 'cp': 1, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 19.104,
+    "experts": 9.473,
+    "collectives": 1.549,
+    "skew": 3.297
+   },
+   "claim": "DP4 x EP4 (DP attention) decodes 32 users at 100k in 33.4 ms, 45.5% below CP4 x EP4's 61.4 ms",
+   "decisive": "if measured >= 61.4 ms, DP4 x EP4 (DP attention) does not beat CP4 x EP4 at 32 users: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/dp2-cp2-ep4/decode-32u-100k",
+   "layout": "DP2 x CP2 x EP4",
+   "engine_layout": {
+    "attn_dp": 2,
+    "cp": 2,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 32,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 44.254,
+   "band": [
+    35.4,
+    53.1
+   ],
+   "kill_if": "measured outside 35.4..53.1 ms",
+   "test": "the profile phase's decode scenario (32 users, 100k prompt) on layout {'attn_dp': 2, 'cp': 2, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 28.364,
+    "experts": 9.473,
+    "collectives": 3.12,
+    "skew": 3.297
+   },
+   "claim": "DP2 x CP2 x EP4 decodes 32 users at 100k in 44.3 ms, 27.9% below CP4 x EP4's 61.4 ms",
+   "decisive": "if measured >= 61.4 ms, DP2 x CP2 x EP4 does not beat CP4 x EP4 at 32 users: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/cp4-etp4/decode-32u-100k",
+   "layout": "CP4 x expert-TP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 1,
+    "expert_tp": 4
+   },
+   "engine": {
+    "can": false,
+    "why": "not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 32,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 58.21,
+   "band": [
+    46.57,
+    69.85
+   ],
+   "kill_if": "measured outside 46.57..69.85 ms",
+   "test": "the profile phase's decode scenario (32 users, 100k prompt) on layout {'attn_dp': 1, 'cp': 4, 'ep': 1, 'expert_tp': 4}; the engine job does not start it today: not a named layout; the replicated all-reduce path requires expert_tp = 1 (deepseek_v41/experts.py, cp_moe_reduce condition)",
+   "parts_ms": {
+    "row groups (attention copy)": 46.885,
+    "experts": 9.473,
+    "collectives": 1.721,
+    "skew": 0.132
+   },
+   "claim": "CP4 x expert-TP4 decodes 32 users at 100k in 58.2 ms, 5.2% below CP4 x EP4's 61.4 ms",
+   "decisive": "if measured >= 61.4 ms, CP4 x expert-TP4 does not beat CP4 x EP4 at 32 users: drop it"
+  },
+  {
+   "id": "layout/dsv41-h200x4/cp4-ep4/decode-32u-100k",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "engine": {
+    "can": true,
+    "why": "a named layout of infra/launcher/deepseek_v41.json"
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 32,
+    "prompt_tokens": 100000
+   },
+   "metric": "decode step ms (p50 of the profile window)",
+   "predicted": 61.375,
+   "band": [
+    55.24,
+    67.51
+   ],
+   "kill_if": "measured outside 55.24..67.51 ms",
+   "test": "the profile phase's decode scenario (32 users, 100k prompt) on layout {'attn_dp': 1, 'cp': 4, 'ep': 4}",
+   "parts_ms": {
+    "row groups (attention copy)": 46.885,
+    "experts": 9.473,
+    "collectives": 1.721,
+    "skew": 3.297
+   }
+  },
+  {
+   "id": "comm/dsv41-h200x4/cp4-ep4/allreduce-1u",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 1,
+    "prompt_tokens": 100000
+   },
+   "metric": "all-reduce transfer ms per step (arc/comm_accounting.py transfer_ms)",
+   "predicted": 0.5197,
+   "band": [
+    0.4158,
+    0.6236
+   ],
+   "kill_if": "measured outside 0.416..0.624 ms, or calls per step not 42-43",
+   "test": "the next all-rank profile of the current layout (comm accounting)"
+  },
+  {
+   "id": "comm/dsv41-h200x4/cp4-ep4/skew-1u",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 1,
+    "prompt_tokens": 100000
+   },
+   "metric": "all-reduce skew ms per step (arc/comm_accounting.py skew_ms)",
+   "predicted": 0.784,
+   "band": [
+    0.5488,
+    1.0192
+   ],
+   "kill_if": "measured skew / experts' time outside 0.25..0.45",
+   "test": "the next all-rank profile of the current layout (comm accounting)"
+  },
+  {
+   "id": "comm/dsv41-h200x4/cp4-ep4/allreduce-32u",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 32,
+    "prompt_tokens": 100000
+   },
+   "metric": "all-reduce transfer ms per step (arc/comm_accounting.py transfer_ms)",
+   "predicted": 1.7119,
+   "band": [
+    1.3695,
+    2.0543
+   ],
+   "kill_if": "measured outside 1.370..2.054 ms, or calls per step not 42-43",
+   "test": "the next all-rank profile of the current layout (comm accounting)"
+  },
+  {
+   "id": "comm/dsv41-h200x4/cp4-ep4/skew-32u",
+   "layout": "CP4 x EP4",
+   "engine_layout": {
+    "attn_dp": 1,
+    "cp": 4,
+    "ep": 4
+   },
+   "scenario": {
+    "kind": "decode",
+    "batch": 32,
+    "prompt_tokens": 100000
+   },
+   "metric": "all-reduce skew ms per step (arc/comm_accounting.py skew_ms)",
+   "predicted": 3.297,
+   "band": [
+    2.3079,
+    4.2861
+   ],
+   "kill_if": "measured skew / experts' time outside 0.25..0.45",
+   "test": "the next all-rank profile of the current layout (comm accounting)"
+  }
+ ],
+ "checks": {
+  "steps": [
+   {
+    "what": "CP4 x EP4, 1 user decoding at 100k cached (frozen engine ec2156a)",
+    "layout": "cp4-ep4",
+    "users": 1,
+    "measured_ms": 14.088,
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 (decode1)",
+    "predicted_ms": 14.568,
+    "error_pct": 3.4
+   },
+   {
+    "what": "CP4 x EP4, 4 users decoding at 100k cached (frozen engine ec2156a)",
+    "layout": "cp4-ep4",
+    "users": 4,
+    "measured_ms": 20.483,
+    "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 (decode4)",
+    "predicted_ms": 20.682,
+    "error_pct": 1.0
+   },
+   {
+    "what": "CP4 x EP4, 16 users (frozen-1203 in the product's job, 4,096-token prompts)",
+    "layout": "cp4-ep4",
+    "users": 16,
+    "measured_ms": 42.4,
+    "fit": "D1/D3 (512-token context: the nearer)",
+    "source": "infra/launcher/deepseek_v41.json frozen-1203 proof_b decode_step_ms_16_users",
+    "predicted_ms": 40.879,
+    "error_pct": -3.6
+   }
+  ],
+  "ab": {
+   "what": "same commit da198d5, 100k prompt: DP4 x EP4 vs CP4 x EP4 (older engine than the fit)",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 (layout_bench adp4-lc, cp4-lc)",
+   "ratio_dp4_over_cp4": {
+    "1": 0.9565,
+    "4": 0.8542
+   },
+   "prefill_step_ms": {
+    "one 100k prompt": {
+     "DP4": 253.3,
+     "CP4": 141.3
+    },
+    "four 100k prompts": {
+     "DP4": 281.9,
+     "CP4": 538.2
+    }
+   },
+   "predicted_ratio": {
+    "1": 1.0354,
+    "4": 0.8514
+   }
+  }
+ },
+ "band_basis": "the current layout's worst error on steps it was not fitted to: 3.6% (at least 10%); twice that for a layout with an unmeasured transport or expert split",
+ "assumptions": [
+  "overlap: none (B-1 measured at most 0.0003 ms a step of the all-reduce hidden on any rank; the engine has no two-batch overlap)",
+  "skew = sigma x experts' time; sigma 0.348 measured (B-1, 1 and 32 users); the same for every layout that shards whole experts (same routing); expert TP keeps only the residual (4% of it: the share of B-1's skew not in the expert GEMMs)",
+  "DP layouts: contexts equal across copies (the busiest copy has ceil(users / copies)); a real mix of context lengths adds attention imbalance",
+  "FlashInfer's all-to-all (DP layouts): latency taken as the NCCL all-reduce's fitted in-graph latency, bandwidth as the NCCL all-to-all probe's: neither is measured",
+  "max batch 32 per attention copy (frozen-1203): above 32 users a DP layout decodes more users at once (`at_load`)",
+  "the experts' time grows with the share of experts the step's rows touch (uniform routing); every other kernel group linearly with its copy's users; fitted at 1 and 32 users",
+  "prefill is not in the decode ranking: the same-commit A/B measured one 100k prompt 1.8x slower per step on DP4 (253 vs 141 ms) and four at once 1.9x faster (282 vs 538 ms)"
+ ]
+}

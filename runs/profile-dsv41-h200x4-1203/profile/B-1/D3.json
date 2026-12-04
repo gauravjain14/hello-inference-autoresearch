@@ -1,0 +1,874 @@
+{
+ "scenario": {
+  "id": "D3",
+  "kind": "decode",
+  "batch": 32,
+  "prompt_tokens": 512,
+  "chunk": 4096
+ },
+ "windows": [
+  {
+   "what": "decode",
+   "steps": 40,
+   "events": 6045,
+   "step_ms": [
+    12.146,
+    53.456,
+    58.845,
+    58.312,
+    58.789,
+    59.081,
+    60.631,
+    57.85,
+    59.3,
+    59.051,
+    59.556,
+    59.152,
+    59.38,
+    62.479,
+    56.741,
+    59.19,
+    59.164,
+    58.847,
+    59.846,
+    59.468,
+    61.695,
+    56.419,
+    59.305,
+    59.116,
+    59.292,
+    59.097,
+    59.247,
+    61.043,
+    57.008,
+    59.492,
+    59.844,
+    58.963,
+    59.602,
+    58.922,
+    62.681,
+    55.688,
+    59.318,
+    58.87,
+    12.919,
+    55.723
+   ],
+   "k": 2,
+   "wall_s": 2.323960876000001,
+   "all_started": true,
+   "all_stopped": true,
+   "counters": {},
+   "recorded": {
+    "meta": {
+     "what": "decode",
+     "steps": 40,
+     "events": 6045,
+     "step_ms": [
+      12.146,
+      53.456,
+      58.845,
+      58.312,
+      58.789,
+      59.081,
+      60.631,
+      57.85,
+      59.3,
+      59.051,
+      59.556,
+      59.152,
+      59.38,
+      62.479,
+      56.741,
+      59.19,
+      59.164,
+      58.847,
+      59.846,
+      59.468,
+      61.695,
+      56.419,
+      59.305,
+      59.116,
+      59.292,
+      59.097,
+      59.247,
+      61.043,
+      57.008,
+      59.492,
+      59.844,
+      58.963,
+      59.602,
+      58.922,
+      62.681,
+      55.688,
+      59.318,
+      58.87,
+      12.919,
+      55.723
+     ],
+     "k": 2,
+     "wall_s": 2.323960876000001,
+     "all_started": true,
+     "all_stopped": true
+    },
+    "ranks": [
+     {
+      "rank": 0,
+      "file": "/results/profile/profile-dsv41-h200x4-1203/B-1/prof_2_rank0.json.gz",
+      "bytes": 912174,
+      "sha256": "66dd3497bd2007ebc7618ae84b5a4faf84c0fd485a6767a307fddbc91bb0d4a5",
+      "window_s": 2.882,
+      "memory": {
+       "start": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 128.279924224,
+        "reserved_gb": 131.803906048
+       },
+       "end": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 128.279924224,
+        "reserved_gb": 131.803906048
+       }
+      },
+      "coverage_failures": [],
+      "steps": 40.0,
+      "kernels": 104888,
+      "kernels_per_step": 2622.2,
+      "ms_per_step": {
+       "MoE experts (Humming)": 12.26262625,
+       "other matmuls (nvjet/cublas)": 9.658676475,
+       "sparse attention kernels": 8.216442075,
+       "hyper-connections": 7.97685695,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 6.801617349999999,
+       "MoE routing and bookkeeping": 5.595191425,
+       "messages between GPUs (NCCL)": 4.399138875,
+       "long-history search (indexer)": 2.7177061,
+       "small glue (casts, fills, elementwise)": 1.87384375,
+       "sampling and token choice": 0.3491463,
+       "norms and KV writes": 0.24387187500000002,
+       "other": 0.123354075,
+       "copies and fills": 0.070434775,
+       "engram table reads": 0.017215050000000003,
+       "MoE messages between GPUs (all-to-all)": 0.0009452250000000001
+      },
+      "calls_per_step": {
+       "small glue (casts, fills, elementwise)": 541.075,
+       "copies and fills": 53.125,
+       "sampling and token choice": 17.55,
+       "long-history search (indexer)": 75.075,
+       "other": 26.325,
+       "hyper-connections": 167.7,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 510.9,
+       "other matmuls (nvjet/cublas)": 587.925,
+       "norms and KV writes": 97.5,
+       "sparse attention kernels": 78.975,
+       "MoE routing and bookkeeping": 335.4,
+       "MoE experts (Humming)": 83.85,
+       "messages between GPUs (NCCL)": 43.875,
+       "MoE messages between GPUs (all-to-all)": 0.975,
+       "engram table reads": 1.95
+      },
+      "kernel_sum_ms": 60.30706655,
+      "busy_ms": 57.281607574999995,
+      "gap_ms": 0.6868641249999999,
+      "span_ms": 57.968471699999995,
+      "largest_gaps_ms": [
+       5.088,
+       1.544,
+       1.219,
+       0.123,
+       0.097
+      ],
+      "streams": 3,
+      "host_calls_per_step": {
+       "cudaStreamIsCapturing": [
+        10.3,
+        0.051626799999999994
+       ],
+       "cudaEventRecordWithFlags": [
+        6.825,
+        0.021484975
+       ],
+       "cudaLaunchKernel": [
+        19.45,
+        0.164817025
+       ],
+       "cudaEventQuery": [
+        12.675,
+        0.034740625000000004
+       ],
+       "cudaMemcpyAsync": [
+        7.3,
+        0.079175375
+       ],
+       "cudaGraphLaunch": [
+        0.975,
+        3.9218088250000003
+       ],
+       "cudaEventSynchronize": [
+        0.975,
+        47.498043675000005
+       ],
+       "cudaEventElapsedTime": [
+        0.925,
+        0.001292875
+       ],
+       "cudaStreamSynchronize": [
+        0.025,
+        0.00022569999999999998
+       ],
+       "cudaDeviceSynchronize": [
+        0.05,
+        1.4670959
+       ]
+      },
+      "coverage": 0.9979545668185049,
+      "other_names": [
+       [
+        "_partials",
+        0.04340905
+       ],
+       [
+        "_mhc_post_fwd_kernel_kernel",
+        0.038224350000000004
+       ],
+       [
+        "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)",
+        0.013859
+       ],
+       [
+        "_compress_and_update_state_decode_kernel",
+        0.0124982
+       ],
+       [
+        "_compress_and_update_state_decode_kernel_1",
+        0.006183325
+       ],
+       [
+        "memset32",
+        0.00294385
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool> >(bool const*, bool*, long*, int, int, unsigned int, unsigned int, bool, std::greater_equal<bool>)",
+        0.00228405
+       ],
+       [
+        "_finish",
+        0.0021568250000000002
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim<long, std::multiplies<long> >(long*, long const*, unsigned int, unsigned int, unsigned int, long, std::multiplies<long>)",
+        0.0017954250000000002
+       ]
+      ],
+      "family_of": {
+       "small glue (casts, fills, elementwise)": "none",
+       "copies and fills": "none",
+       "sampling and token choice": "none",
+       "long-history search (indexer)": "memory",
+       "other": "none",
+       "hyper-connections": "none",
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": "memory",
+       "other matmuls (nvjet/cublas)": "memory",
+       "norms and KV writes": "none",
+       "sparse attention kernels": "memory",
+       "MoE routing and bookkeeping": "none",
+       "MoE experts (Humming)": "memory",
+       "messages between GPUs (NCCL)": "network",
+       "MoE messages between GPUs (all-to-all)": "network",
+       "engram table reads": "none"
+      }
+     },
+     {
+      "rank": 1,
+      "file": "/results/profile/profile-dsv41-h200x4-1203/B-1/prof_2_rank1.json.gz",
+      "bytes": 912328,
+      "sha256": "f110fc544cc2cdf2769c21eb124554ef6c8c0b20a4e5b3a0140e4cf1d23c7b3c",
+      "window_s": 2.867,
+      "memory": {
+       "start": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 0.0,
+        "reserved_gb": 0.0
+       },
+       "end": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 0.0,
+        "reserved_gb": 0.0
+       }
+      },
+      "coverage_failures": [],
+      "steps": 40.0,
+      "kernels": 104888,
+      "kernels_per_step": 2622.2,
+      "ms_per_step": {
+       "MoE experts (Humming)": 11.685826625,
+       "other matmuls (nvjet/cublas)": 9.6079682,
+       "sparse attention kernels": 8.208242325,
+       "hyper-connections": 7.97593885,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 6.80124225,
+       "MoE routing and bookkeeping": 5.599912175,
+       "messages between GPUs (NCCL)": 5.010613225,
+       "long-history search (indexer)": 2.7198070000000003,
+       "small glue (casts, fills, elementwise)": 1.8711887749999998,
+       "sampling and token choice": 0.347852725,
+       "norms and KV writes": 0.24362974999999998,
+       "other": 0.12327645000000001,
+       "copies and fills": 0.06858385,
+       "engram table reads": 0.017230625,
+       "MoE messages between GPUs (all-to-all)": 0.0009464749999999999
+      },
+      "calls_per_step": {
+       "small glue (casts, fills, elementwise)": 541.075,
+       "copies and fills": 53.125,
+       "sampling and token choice": 17.55,
+       "long-history search (indexer)": 75.075,
+       "other": 26.325,
+       "hyper-connections": 167.7,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 510.9,
+       "other matmuls (nvjet/cublas)": 587.925,
+       "norms and KV writes": 97.5,
+       "sparse attention kernels": 78.975,
+       "MoE routing and bookkeeping": 335.4,
+       "MoE experts (Humming)": 83.85,
+       "messages between GPUs (NCCL)": 43.875,
+       "MoE messages between GPUs (all-to-all)": 0.975,
+       "engram table reads": 1.95
+      },
+      "kernel_sum_ms": 60.2822593,
+      "busy_ms": 57.24650255,
+      "gap_ms": 0.7200430250000001,
+      "span_ms": 57.966545575,
+      "largest_gaps_ms": [
+       5.271,
+       2.171,
+       2.084,
+       0.121,
+       0.118
+      ],
+      "streams": 3,
+      "host_calls_per_step": {
+       "cudaEventQuery": [
+        12.825,
+        0.044491550000000005
+       ],
+       "cudaEventElapsedTime": [
+        0.975,
+        0.00115445
+       ],
+       "cudaStreamIsCapturing": [
+        10.3,
+        0.008819775
+       ],
+       "cudaEventRecordWithFlags": [
+        6.825,
+        0.021649075
+       ],
+       "cudaLaunchKernel": [
+        19.45,
+        0.15872977500000002
+       ],
+       "cudaMemcpyAsync": [
+        7.3,
+        0.078141125
+       ],
+       "cudaGraphLaunch": [
+        0.975,
+        2.98932765
+       ],
+       "cudaEventSynchronize": [
+        0.975,
+        46.839137425000004
+       ],
+       "cudaStreamSynchronize": [
+        0.025,
+        0.00048835
+       ],
+       "cudaDeviceSynchronize": [
+        0.025,
+        0.000438675
+       ]
+      },
+      "coverage": 0.9979550127776979,
+      "other_names": [
+       [
+        "_partials",
+        0.043523
+       ],
+       [
+        "_mhc_post_fwd_kernel_kernel",
+        0.038304424999999996
+       ],
+       [
+        "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)",
+        0.0137526
+       ],
+       [
+        "_compress_and_update_state_decode_kernel",
+        0.01240815
+       ],
+       [
+        "_compress_and_update_state_decode_kernel_1",
+        0.006172725
+       ],
+       [
+        "memset32",
+        0.0029498
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool> >(bool const*, bool*, long*, int, int, unsigned int, unsigned int, bool, std::greater_equal<bool>)",
+        0.002295875
+       ],
+       [
+        "_finish",
+        0.0021087249999999997
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim<long, std::multiplies<long> >(long*, long const*, unsigned int, unsigned int, unsigned int, long, std::multiplies<long>)",
+        0.00176115
+       ]
+      ],
+      "family_of": {
+       "small glue (casts, fills, elementwise)": "none",
+       "copies and fills": "none",
+       "sampling and token choice": "none",
+       "long-history search (indexer)": "memory",
+       "other": "none",
+       "hyper-connections": "none",
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": "memory",
+       "other matmuls (nvjet/cublas)": "memory",
+       "norms and KV writes": "none",
+       "sparse attention kernels": "memory",
+       "MoE routing and bookkeeping": "none",
+       "MoE experts (Humming)": "memory",
+       "messages between GPUs (NCCL)": "network",
+       "MoE messages between GPUs (all-to-all)": "network",
+       "engram table reads": "none"
+      }
+     },
+     {
+      "rank": 2,
+      "file": "/results/profile/profile-dsv41-h200x4-1203/B-1/prof_2_rank2.json.gz",
+      "bytes": 910930,
+      "sha256": "fe244f2a3aa42684800d45fb6acc0776e842432074b332bdcd35ef83038ea4de",
+      "window_s": 2.878,
+      "memory": {
+       "start": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 0.0,
+        "reserved_gb": 0.0
+       },
+       "end": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 0.0,
+        "reserved_gb": 0.0
+       }
+      },
+      "coverage_failures": [],
+      "steps": 40.0,
+      "kernels": 104888,
+      "kernels_per_step": 2622.2,
+      "ms_per_step": {
+       "MoE experts (Humming)": 12.373617475,
+       "other matmuls (nvjet/cublas)": 9.612616724999999,
+       "sparse attention kernels": 8.21523,
+       "hyper-connections": 7.98092235,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 6.806809025,
+       "MoE routing and bookkeeping": 5.61927635,
+       "messages between GPUs (NCCL)": 4.313696075,
+       "long-history search (indexer)": 2.72067995,
+       "small glue (casts, fills, elementwise)": 1.8752848,
+       "sampling and token choice": 0.34809775,
+       "norms and KV writes": 0.243601075,
+       "other": 0.123216225,
+       "copies and fills": 0.0651832,
+       "engram table reads": 0.017107875,
+       "MoE messages between GPUs (all-to-all)": 0.000934575
+      },
+      "calls_per_step": {
+       "small glue (casts, fills, elementwise)": 541.075,
+       "copies and fills": 53.125,
+       "sampling and token choice": 17.55,
+       "long-history search (indexer)": 75.075,
+       "other": 26.325,
+       "hyper-connections": 167.7,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 510.9,
+       "other matmuls (nvjet/cublas)": 587.925,
+       "norms and KV writes": 97.5,
+       "sparse attention kernels": 78.975,
+       "MoE routing and bookkeeping": 335.4,
+       "MoE experts (Humming)": 83.85,
+       "messages between GPUs (NCCL)": 43.875,
+       "MoE messages between GPUs (all-to-all)": 0.975,
+       "engram table reads": 1.95
+      },
+      "kernel_sum_ms": 60.316273450000004,
+      "busy_ms": 57.26780755,
+      "gap_ms": 0.6973438,
+      "span_ms": 57.96515135,
+      "largest_gaps_ms": [
+       5.3,
+       1.848,
+       1.776,
+       0.121,
+       0.1
+      ],
+      "streams": 3,
+      "host_calls_per_step": {
+       "cudaEventQuery": [
+        10.525,
+        0.093639275
+       ],
+       "cudaEventElapsedTime": [
+        0.975,
+        0.001279825
+       ],
+       "cudaStreamIsCapturing": [
+        10.3,
+        0.009020074999999999
+       ],
+       "cudaEventRecordWithFlags": [
+        6.825,
+        0.021674674999999997
+       ],
+       "cudaLaunchKernel": [
+        19.45,
+        0.2129901
+       ],
+       "cudaMemcpyAsync": [
+        7.3,
+        0.07756765
+       ],
+       "cudaGraphLaunch": [
+        0.975,
+        3.1951044499999997
+       ],
+       "cudaEventSynchronize": [
+        0.975,
+        46.575006275
+       ],
+       "cudaStreamSynchronize": [
+        0.025,
+        0.00020217500000000002
+       ],
+       "cudaDeviceSynchronize": [
+        0.025,
+        0.000456975
+       ]
+      },
+      "coverage": 0.9979571644938884,
+      "other_names": [
+       [
+        "_partials",
+        0.043392075
+       ],
+       [
+        "_mhc_post_fwd_kernel_kernel",
+        0.038148475
+       ],
+       [
+        "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)",
+        0.013842825
+       ],
+       [
+        "_compress_and_update_state_decode_kernel",
+        0.012461225
+       ],
+       [
+        "_compress_and_update_state_decode_kernel_1",
+        0.006194675
+       ],
+       [
+        "memset32",
+        0.002951925
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool> >(bool const*, bool*, long*, int, int, unsigned int, unsigned int, bool, std::greater_equal<bool>)",
+        0.0023025750000000003
+       ],
+       [
+        "_finish",
+        0.002112375
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim<long, std::multiplies<long> >(long*, long const*, unsigned int, unsigned int, unsigned int, long, std::multiplies<long>)",
+        0.001810075
+       ]
+      ],
+      "family_of": {
+       "small glue (casts, fills, elementwise)": "none",
+       "copies and fills": "none",
+       "sampling and token choice": "none",
+       "long-history search (indexer)": "memory",
+       "other": "none",
+       "hyper-connections": "none",
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": "memory",
+       "other matmuls (nvjet/cublas)": "memory",
+       "norms and KV writes": "none",
+       "sparse attention kernels": "memory",
+       "MoE routing and bookkeeping": "none",
+       "MoE experts (Humming)": "memory",
+       "messages between GPUs (NCCL)": "network",
+       "MoE messages between GPUs (all-to-all)": "network",
+       "engram table reads": "none"
+      }
+     },
+     {
+      "rank": 3,
+      "file": "/results/profile/profile-dsv41-h200x4-1203/B-1/prof_2_rank3.json.gz",
+      "bytes": 911549,
+      "sha256": "e99958e5b04603764810de9abc5ec08c3c0bd19db531f8dd722410e27db402e6",
+      "window_s": 2.886,
+      "memory": {
+       "start": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 0.0,
+        "reserved_gb": 0.0
+       },
+       "end": {
+        "free_gb": 10.996744192,
+        "total_gb": 150.123511808,
+        "allocated_gb": 0.0,
+        "reserved_gb": 0.0
+       }
+      },
+      "coverage_failures": [],
+      "steps": 40.0,
+      "kernels": 104888,
+      "kernels_per_step": 2622.2,
+      "ms_per_step": {
+       "MoE experts (Humming)": 12.335365325,
+       "other matmuls (nvjet/cublas)": 9.58936045,
+       "sparse attention kernels": 8.163826225,
+       "hyper-connections": 7.9734067,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 6.781437975,
+       "MoE routing and bookkeeping": 5.609114625,
+       "messages between GPUs (NCCL)": 4.504217525,
+       "long-history search (indexer)": 2.6961254,
+       "small glue (casts, fills, elementwise)": 1.8548681999999999,
+       "sampling and token choice": 0.34279505,
+       "norms and KV writes": 0.23973067499999998,
+       "other": 0.12250185,
+       "copies and fills": 0.06381485,
+       "engram table reads": 0.017068649999999998,
+       "MoE messages between GPUs (all-to-all)": 0.0009745250000000001
+      },
+      "calls_per_step": {
+       "small glue (casts, fills, elementwise)": 541.075,
+       "copies and fills": 53.125,
+       "sampling and token choice": 17.55,
+       "long-history search (indexer)": 75.075,
+       "other": 26.325,
+       "hyper-connections": 167.7,
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 510.9,
+       "other matmuls (nvjet/cublas)": 587.925,
+       "norms and KV writes": 97.5,
+       "sparse attention kernels": 78.975,
+       "MoE routing and bookkeeping": 335.4,
+       "MoE experts (Humming)": 83.85,
+       "messages between GPUs (NCCL)": 43.875,
+       "MoE messages between GPUs (all-to-all)": 0.975,
+       "engram table reads": 1.95
+      },
+      "kernel_sum_ms": 60.294608025,
+      "busy_ms": 57.25570235,
+      "gap_ms": 0.7104831500000001,
+      "span_ms": 57.966185499999995,
+      "largest_gaps_ms": [
+       5.29,
+       2.249,
+       2.205,
+       0.13,
+       0.113
+      ],
+      "streams": 3,
+      "host_calls_per_step": {
+       "cudaEventQuery": [
+        11.825,
+        0.08562995
+       ],
+       "cudaEventElapsedTime": [
+        0.975,
+        0.0013344
+       ],
+       "cudaStreamIsCapturing": [
+        10.3,
+        0.00913545
+       ],
+       "cudaEventRecordWithFlags": [
+        6.825,
+        0.020859700000000002
+       ],
+       "cudaLaunchKernel": [
+        19.45,
+        0.216650175
+       ],
+       "cudaMemcpyAsync": [
+        7.3,
+        0.074256475
+       ],
+       "cudaGraphLaunch": [
+        0.975,
+        3.12421995
+       ],
+       "cudaEventSynchronize": [
+        0.975,
+        46.644741599999996
+       ],
+       "cudaStreamSynchronize": [
+        0.025,
+        0.000202075
+       ],
+       "cudaDeviceSynchronize": [
+        0.025,
+        0.000472525
+       ]
+      },
+      "coverage": 0.997968278524189,
+      "other_names": [
+       [
+        "_partials",
+        0.043193550000000004
+       ],
+       [
+        "_mhc_post_fwd_kernel_kernel",
+        0.03795845
+       ],
+       [
+        "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)",
+        0.013682525000000001
+       ],
+       [
+        "_compress_and_update_state_decode_kernel",
+        0.012465125
+       ],
+       [
+        "_compress_and_update_state_decode_kernel_1",
+        0.006089575
+       ],
+       [
+        "memset32",
+        0.0029397
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool> >(bool const*, bool*, long*, int, int, unsigned int, unsigned int, bool, std::greater_equal<bool>)",
+        0.00227255
+       ],
+       [
+        "_finish",
+        0.0020825
+       ],
+       [
+        "void at::native::tensor_kernel_scan_innermost_dim<long, std::multiplies<long> >(long*, long const*, unsigned int, unsigned int, unsigned int, long, std::multiplies<long>)",
+        0.001817875
+       ]
+      ],
+      "family_of": {
+       "small glue (casts, fills, elementwise)": "none",
+       "copies and fills": "none",
+       "sampling and token choice": "none",
+       "long-history search (indexer)": "memory",
+       "other": "none",
+       "hyper-connections": "none",
+       "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": "memory",
+       "other matmuls (nvjet/cublas)": "memory",
+       "norms and KV writes": "none",
+       "sparse attention kernels": "memory",
+       "MoE routing and bookkeeping": "none",
+       "MoE experts (Humming)": "memory",
+       "messages between GPUs (NCCL)": "network",
+       "MoE messages between GPUs (all-to-all)": "network",
+       "engram table reads": "none"
+      }
+     }
+    ],
+    "rank_disagreement": []
+   }
+  }
+ ],
+ "steps_to_first_tokens": 1,
+ "seconds": 8.3,
+ "limits": [
+  {
+   "k": 2,
+   "rank": 0,
+   "rows": [
+    {
+     "limit_row": "memory",
+     "groups": [
+      "MoE experts (Humming)",
+      "other matmuls (nvjet/cublas)",
+      "sparse attention kernels",
+      "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)",
+      "long-history search (indexer)"
+     ],
+     "measured_ms": 39.65706825,
+     "limit_ms": null,
+     "lost_ms": null,
+     "limit": "not calculated",
+     "basis": "no roofline row for this layout, phase and size"
+    },
+    {
+     "limit_row": "none",
+     "groups": [
+      "hyper-connections",
+      "MoE routing and bookkeeping",
+      "small glue (casts, fills, elementwise)",
+      "sampling and token choice",
+      "norms and KV writes",
+      "other",
+      "copies and fills",
+      "engram table reads",
+      "gaps between kernels"
+     ],
+     "measured_ms": 16.936778325000002,
+     "limit_ms": null,
+     "lost_ms": null,
+     "limit": "not calculated",
+     "basis": "no roofline row for this layout, phase and size"
+    },
+    {
+     "limit_row": "network",
+     "groups": [
+      "messages between GPUs (NCCL)",
+      "MoE messages between GPUs (all-to-all)"
+     ],
+     "measured_ms": 4.4000841,
+     "limit_ms": null,
+     "lost_ms": null,
+     "limit": "not calculated",
+     "basis": "no roofline row for this layout, phase and size"
+    }
+   ],
+   "ranking": {
+    "ranked": [],
+    "not_calculated": [
+     {
+      "limit_row": "memory",
+      "measured_ms": 39.6571
+     },
+     {
+      "limit_row": "none",
+      "measured_ms": 16.9368
+     },
+     {
+      "limit_row": "network",
+      "measured_ms": 4.4001
+     }
+    ]
+   },
+   "limits_row": null,
+   "limits_file": null,
+   "limits_sha256": null,
+   "bound_at_context_tokens": null,
+   "measured_at_prompt_tokens": 512,
+   "why_no_limit": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json has no row for {'attn_dp': 1, 'cp': 4, 'tp': 1, 'ep': 4, 'chunk': 4096}, decode, size 32, prompt 512"
+  }
+ ]
+}

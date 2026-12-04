@@ -1,0 +1,14 @@
+{
+ "error": "TypeError: 'int' object is not iterable",
+ "traceback": "Traceback (most recent call last):\n  File \"/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/2cc955b2b6cbe2431172ec930f8bc7c359f6208b/infra/launcher/job.py\", line 855, in main\n    res = JOBS[a.job](a.run, spec, params)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/2cc955b2b6cbe2431172ec930f8bc7c359f6208b/infra/launcher/job.py\", line 765, in job_profile\n    by_window = {w[\"meta\"][\"k\"]: w for w in pr.get(\"windows\") or []}\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: 'int' object is not iterable\n",
+ "wall_minutes": 11.01,
+ "code": {
+  "code": {
+   "path": "/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/2cc955b2b6cbe2431172ec930f8bc7c359f6208b",
+   "commit": "2cc955b2b6cbe2431172ec930f8bc7c359f6208b",
+   "tree": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa",
+   "dirty": [],
+   "reason": null
+  }
+ }
+}

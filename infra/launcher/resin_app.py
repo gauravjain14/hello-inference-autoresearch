@@ -52,14 +52,14 @@ KERNEL_MOUNT = "/cache/resin-kernels"
 RESULTS = "/results"
 PORT = 18100
 DIAG_PORTS = {"tap": 18201, "bridge": 18250, "proxy": 18000, "collector": 18210, "collector_tap": 18211}
-BRIDGE_DICT = "arc-io-bridge"  # lane D's feed registry; the launcher writes only key run-<rid>, never "current"
+BRIDGE_DICT = "neon-arc-io-bridge"  # isolated feed registry for arc-neon
 
-app = modal.App(os.environ.get("ARC_JOB_APP", "arc-run-dev-resin"))
+app = modal.App(os.environ.get("ARC_JOB_APP", "neon-arc-run-dev-resin"))
 hf_volume = modal.Volume.from_name("arc-hf-cache", version=2)
-kernel_volume = modal.Volume.from_name("arc-launch-kernels", create_if_missing=True, version=2)
-results_volume = modal.Volume.from_name("arc-results", create_if_missing=True, version=2)
+kernel_volume = modal.Volume.from_name("neon-arc-kernels", create_if_missing=True, version=2)
+results_volume = modal.Volume.from_name("neon-arc-results", create_if_missing=True, version=2)
 KSTORE = "/kstore"  # tensors of recorded op calls by content (kernel_trace STORE_MIN), mounted read-only in the loop's boxes
-kstore_volume = modal.Volume.from_name("arc-kstore", create_if_missing=True, version=2)
+kstore_volume = modal.Volume.from_name("neon-arc-kstore", create_if_missing=True, version=2)
 VOLUMES = {HF_MOUNT: hf_volume, KERNEL_MOUNT: kernel_volume, RESULTS: results_volume, KSTORE: kstore_volume}
 GPU = os.environ.get("ARC_JOB_GPU", "H200:1")
 NGPU = int(GPU.split(":")[1]) if ":" in GPU else 1

@@ -1,0 +1,50 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-b1-1",
+ "job_suffix": "D-b1-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D1"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "shapes": {
+  "D1": [
+   {
+    "batch": 1,
+    "prompt_tokens": 8192
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 227000
+   }
+  ]
+ },
+ "engine_env": {
+  "RESIN_SPEC_VERIFY": "rejection",
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1",
+  "RESIN_RETRACT_RESTORE": "1",
+  "RESIN_KF_INKLING_ACTIVATE": "1",
+  "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json"
+ },
+ "engine_config": {
+  "prefix_cache_storage_gb": 100,
+  "prefix_cache_storage_policy": "write_through"
+ },
+ "about": "The sched lane (2026-12-04 06:2x): 1-user decode, where Inkling loses to vLLM (0.863x): release-farfa-fsl-tier's switches and host tier set at engine start on engine 284bcaba, drafts on (DSpark, 7), one user at 8,192 and about 227,000 tokens of context (the 1-user load's mean prompt), 40 steps each: step wall, GPU busy, kernels per step, the split by site (attention global and local, experts, dense GEMMs, drafter, unembed, sampling and verify). Prediction: at 227k the global attention calls take about a third of the step and the experts about a third; at 8k the experts about half."
+}

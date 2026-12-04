@@ -1,0 +1,48 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-step-1",
+ "job_suffix": "D-step-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D3-16"
+ ],
+ "loads": [
+  16
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "variants": [
+  {
+   "suffix": "fslp",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1"
+   }
+  },
+  {
+   "suffix": "fslp-pdl",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_INKLING_PDL": "1"
+   }
+  }
+ ],
+ "about": "Decode steps at 16 users (drafts and verification on, setting release): the sixth candidate's set with and without RESIN_INKLING_PDL=1 (engine lane-inkling-far-fa c7812bbf); PDL pays most where steps are many short kernels."
+}

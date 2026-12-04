@@ -1,0 +1,23 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "D",
+ "tag": "D-off-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096,
+  "enable_overlap": false
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/analysis/roofline.json",
+ "about": "D1 on frozen-1203 with overlap off, the fixture's own condition: settles whether the NCCL row's 23% gap comes from overlap; saved before the run"
+}

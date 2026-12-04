@@ -1,0 +1,52 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-b1-4",
+ "job_suffix": "D-b1-4",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D1"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "shapes": {
+  "D1": [
+   {
+    "batch": 1,
+    "prompt_tokens": 8192
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 227000
+   }
+  ]
+ },
+ "engine_env": {
+  "RESIN_SPEC_VERIFY": "rejection",
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1",
+  "RESIN_RETRACT_RESTORE": "1",
+  "RESIN_KF_INKLING_ACTIVATE": "1",
+  "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+  "RESIN_INKLING_DECODE_GRIDS": "1",
+  "RESIN_INKLING_DECODE_FULL_SPLITS": "auto"
+ },
+ "engine_config": {
+  "prefix_cache_storage_gb": 100,
+  "prefix_cache_storage_policy": "write_through"
+ },
+ "about": "1-user decode step (the lead's lever 3), fsl-tier's switches and host tier at engine start, 8,192 and about 227,000 tokens of context, 40 steps each, + DECODE_GRIDS=1 and RESIN_INKLING_DECODE_FULL_SPLITS=auto (one request: 32 KV splits on full-history decode; not bit-identical). Prediction: at 227k a further -1.2 ms (8 global calls 410 -> 271 us, the drafter's full-history call about -0.1 ms); at 8k a further -0.1 ms."
+}

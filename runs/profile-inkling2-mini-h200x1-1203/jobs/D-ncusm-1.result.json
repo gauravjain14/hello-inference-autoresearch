@@ -1,0 +1,207 @@
+{
+ "tag": "D-ncusm-1",
+ "job": "A",
+ "scenarios": [
+  "D3-16"
+ ],
+ "tools_planned": [
+  "ncu-sm"
+ ],
+ "prompts": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-873f660dbb541294.json",
+  "sha256": "873f660dbb541294b58c171d78b7d8881b3bdeb6e704454892f14da75acc8a71",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+   "seconds": 230.2,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "512": [
+    {
+     "kind": "exact first turn",
+     "conversation": "8e2301f72609826ad0eb34ad324cb9ac7adc",
+     "turn": 0,
+     "built": 526,
+     "trace_in": 512,
+     "message_tokens": 511,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "631738ac31321409f3a8de750fd5cd0ea334::aux:013",
+     "turn": 0,
+     "built": 526,
+     "trace_in": 512,
+     "message_tokens": 511,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "3c1fbf5cf98484c7f9ef07f2d4b00e65d829",
+     "turn": 0,
+     "built": 527,
+     "trace_in": 512,
+     "message_tokens": 512,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "c7f957fd16feff9c2426ddb164994f410ebb::sa:subagent_097_52008935:aux:001",
+     "turn": 0,
+     "built": 527,
+     "trace_in": null,
+     "message_tokens": 512,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "006c98de37d819e95b0840e25426bb7ca99d",
+     "turn": 0,
+     "built": 464,
+     "trace_in": 448,
+     "message_tokens": 449,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "5ed3de2b572d237576f034af300c1a1f65d3::sa:subagent_003_f5a11a71:aux:022",
+     "turn": 0,
+     "built": 463,
+     "trace_in": null,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0470d446a4514dfe0c6ad0be92853bd13287",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "05c249572509162371b7b82339674db64b5d",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0a279af1bec84c6ab033bb03f5d8bfd6b08d",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0bed163ac9566086e14ffd85c7481096d49d",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "0db32e2f852a2ea24ed616b31975a84da5e4",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "12cfecf98c158ab54fb65980602421f00d69",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "1493faffdc8942e99daa22277f44871a40b8",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "15ab8fdb8831965bb01e45ac51829cb4e3e3",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "17808bf55e26681520f3f11f47b5e1260108",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    },
+    {
+     "kind": "exact first turn",
+     "conversation": "208d6e28928b0b3d3b33db3c690173d15be3",
+     "turn": 0,
+     "built": 463,
+     "trace_in": 448,
+     "message_tokens": 448,
+     "template_and_system_tokens": 15
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  }
+ },
+ "app_id": null,
+ "error": "the job was interrupted before the engine returned (a stop, or its GPU yielded to a lane)",
+ "deployment": null,
+ "engine_config": null,
+ "read_back": null,
+ "records": [
+  "job_result.json"
+ ],
+ "analysis_error": null,
+ "wall_minutes": 13.65,
+ "code": {
+  "code": {
+   "path": "/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/dd23cd284d20c6d19ad60d3d9c171473aba57fe6",
+   "commit": "dd23cd284d20c6d19ad60d3d9c171473aba57fe6",
+   "tree": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa",
+   "dirty": [],
+   "reason": null,
+   "paths": [
+    "arc",
+    "infra",
+    "engine",
+    "bench",
+    "docs",
+    "arc_kernels",
+    "pyproject.toml",
+    "arc_engine.json"
+   ]
+  }
+ }
+}

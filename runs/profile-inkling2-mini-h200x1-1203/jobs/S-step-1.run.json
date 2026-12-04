@@ -1,0 +1,91 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-1",
+ "job_suffix": "S-step-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release-launch",
+ "only": [
+  "P2"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {
+  "P2": 1
+ },
+ "shapes": {
+  "P2": [
+   {
+    "batch": 1,
+    "prompt_tokens": 32768
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 163840
+   }
+  ]
+ },
+ "variants": [
+  {
+   "suffix": "farfa",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1"
+   }
+  }
+ ],
+ "about": "One 8,192-token prompt-reading step of Inkling-2-Mini at 16,384 and 81,920 tokens of history (the window of a 32,768- and a 163,840-token read, step index total//2), setting release-launch, as is and with RESIN_INKLING_FAR_FA=1 (engine lane-inkling-far-fa), torch profiler kernel by kernel, host sampled: the lead 2026-12-04 01:3x, side by side with vLLM's same step (infra/bench/step_profile_vllm.py), to rank the levers outside full-layer attention.",
+ "prompt_build": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+  "sha256": "06e85bf5ca9e65edb7dd087d6783c6bfd978e1766bdc1d5362568de0dc47558d",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+   "seconds": 193.3,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "32768": [
+    {
+     "kind": "replies approximate (deltas_with_responses)",
+     "conversation": "751fbb2089c7c4303f3ed241f3a7a27a3f2c",
+     "turn": 4,
+     "built": 32466,
+     "trace_in": 32448
+    }
+   ],
+   "163840": [
+    {
+     "kind": "exact first turn",
+     "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+     "turn": 0,
+     "built": 164064,
+     "trace_in": 164160,
+     "message_tokens": 164049,
+     "template_and_system_tokens": 15
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  },
+  "cache": "built",
+  "key": "c9f3b488fcef977abaf6443daa25986606466a417822558c48322adbc1e4c965"
+ },
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa"
+}

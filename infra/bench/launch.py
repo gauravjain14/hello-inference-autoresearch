@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-OUT = Path("/home/gaurav/Work/Compilers/autoresearch-claude/runs/bench-1203")  # the main checkout's: the question suite
+OUT = Path(__file__).resolve().parents[2] / "runs" / "bench-1203"  # the main checkout's: the question suite
 # where this session's records go (ARC_BENCH_OUT: a lane's own folder); the question suite is always read from OUT
 REC = Path(os.environ.get("ARC_BENCH_OUT") or OUT)
 # the 68 follow-a-variable questions again with a higher token limit, same for both engines (lead, 2026-12-03 01:19)

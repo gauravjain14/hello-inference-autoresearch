@@ -1,0 +1,7 @@
+{"event": "spawning", "t": 1796389322.779318}
+{"event": "spawned", "t": 1796389322.791626, "pid": 706354, "born": "161747292"}
+{"event": "starting", "t": 1796389323.946374}
+{"event": "started", "t": 1796389334.4450243, "app_id": "ap-ExxNe11NKb7kJ122A8hTw4"}
+{"event": "called", "t": 1796389334.6032438, "app_id": "ap-ExxNe11NKb7kJ122A8hTw4", "app": "arc-run-profile-inkling2-mini-h200x1-1203-resin-D-ncusm-1", "call_id": "fc-01M90JBVFJ6X98Z4GSNW5CKH07", "pid": 706354, "born": "161747292", "limit_s": 3600}
+{"event": "stopped", "t": 1796390142.4969573, "app_id": "ap-ExxNe11NKb7kJ122A8hTw4", "why": "held for the launch path: fsl-tier-guard identity check goes first (the lead 05:0x: the ncu tail-wave job can wait behind it); re-posted after it acquires"}
+{"event": "closed", "t": 1796390142.6843834}

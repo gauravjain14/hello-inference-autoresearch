@@ -1,0 +1,182 @@
+✓ Initialized. View run at 
+https://modal.com/apps/gauravjain14/main/ap-ste8dvTSqc5feom9HZpWjB
+✓ Created objects.
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/profile_groups.
+│   json
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/profile_phase.p
+│   y
+├── 🔨 Created mount /home/gaurav/Work/inference/inference-observe/taps/io_taps
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/arc/agentx_metrics.
+│   py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/deploy
+├── 🔨 Created mount /home/gaurav/Work/inference/inference-observe/harness
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/infra/launcher
+├── 🔨 Created mount PythonPackage:infra
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/resin_models_cuda
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/pyproj
+│   ect.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/uv.loc
+│   k
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/Cargo.
+│   toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/Cargo.
+│   lock
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/pyproj
+│   ect.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/README
+│   .md
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/LICENS
+│   E
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/NOTICE
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/docs
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/crates
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/resin
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /torch/resin_models_torch/__init__.py
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /mlx/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/engine/resin/models
+│   /cuda/pyproject.toml
+├── 🔨 Created mount 
+│   /home/gaurav/Work/Compilers/autoresearch-claude-profile2/infra/launcher/agen
+│   tx_requirements.txt
+├── 🔨 Created function metrics.
+└── 🔨 Created function probe.
+
+==========
+== CUDA ==
+==========
+
+CUDA Version 13.3.1
+
+Container image Copyright (c) 2016-2023, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+This container image and its contents are governed by the NVIDIA Deep Learning Container License.
+By pulling and using the container, you accept the terms and conditions of this license:
+https://developer.nvidia.com/ngc/nvidia-deep-learning-container-license
+
+A copy of this license is made available in this container at /NGC-DL-CONTAINER-LICENSE for your convenience.
+
+WARNING: The NVIDIA Driver was not detected.  GPU functionality will not be available.
+   Use the NVIDIA Container Toolkit to start this container with GPU support; see
+   https://docs.nvidia.com/datacenter/cloud-native/ .
+
+Stopping app - local entrypoint completed.
+✓ App completed. View run at 
+https://modal.com/apps/gauravjain14/main/ap-ste8dvTSqc5feom9HZpWjB
+{
+ "rc": 0,
+ "lines": [
+  "dram__bytes                                                                                 Counter         byte            # of bytes accessed in DRAM                                           ",
+  "dram__bytes_read                                                                            Counter         byte            # of bytes read from DRAM                                             ",
+  "dram__bytes_write                                                                           Counter         byte            # of bytes written to DRAM                                            ",
+  "gpu__time_duration                                                                    Counter         ns              equals to gpu__time_duration_measured_user if collectable, otherwise  ",
+  "gpu__time_duration_measured_user                                                      Counter         ns              context-aware time duration in nanoseconds                            ",
+  "gpu__time_duration_measured_wallclock                                                 Counter         ns              wall-clock duration in nanoseconds                                    ",
+  "lts__t_bytes                                                                Counter         byte            # of bytes requested                                                  ",
+  "nvlrx__bytes                                                                Counter         byte            # of bytes of NVLRX data, at 16B granularity                          ",
+  "nvlrx__bytes_data_protocol                                                  Counter         byte            # of bytes of NVLRX overhead data, at 16B granularity                 ",
+  "nvlrx__bytes_data_user                                                      Counter         byte            # of bytes of NVLRX user data, at 16B granularity                     ",
+  "nvlrx__bytes_packet_request                                                 Counter         byte            # of bytes of NVLRX request data, at 16B granularity                  ",
+  "nvlrx__bytes_packet_request_data_protocol                                   Counter         byte            # of bytes of NVLRX request protocol data, at 16B granularity         ",
+  "nvlrx__bytes_packet_request_data_user                                       Counter         byte            # of bytes of NVLRX request user data, at 16B granularity             ",
+  "nvlrx__bytes_packet_response                                                Counter         byte            # of bytes of NVLRX response data, at 16B granularity                 ",
+  "nvlrx__bytes_packet_response_data_protocol                                  Counter         byte            # of bytes of NVLRX response protocol data, at 16B granularity        ",
+  "nvlrx__bytes_packet_response_data_user                                      Counter         byte            # of bytes of NVLRX response user data, at 16B granularity            ",
+  "nvltx__bytes                                                                Counter         byte            # of bytes of NVLTX data, at 16B granularity                          ",
+  "nvltx__bytes_data_protocol                                                  Counter         byte            # of bytes of NVLTX overhead data, at 16B granularity                 ",
+  "nvltx__bytes_data_user                                                      Counter         byte            # of bytes of NVLTX user data, at 16B granularity                     ",
+  "nvltx__bytes_packet_request                                                 Counter         byte            # of bytes of NVLTX request data, at 16B granularity                  ",
+  "nvltx__bytes_packet_request_data_protocol                                   Counter         byte            # of bytes of NVLTX request protocol data, at 16B granularity         ",
+  "nvltx__bytes_packet_request_data_user                                       Counter         byte            # of bytes of NVLTX request user data, at 16B granularity             ",
+  "nvltx__bytes_packet_response                                                Counter         byte            # of bytes of NVLTX response data, at 16B granularity                 ",
+  "nvltx__bytes_packet_response_data_protocol                                  Counter         byte            # of bytes of NVLTX response protocol data, at 16B granularity        ",
+  "nvltx__bytes_packet_response_data_user                                      Counter         byte            # of bytes of NVLTX response user data, at 16B granularity            ",
+  "sm__inst_executed_pipe_tensor                                               Counter         inst            # of warp instructions executed by tensor pipe                        ",
+  "sm__inst_executed_pipe_tensor_op_dmma                                       Counter         inst            # of warp instructions executed by tensor pipe (DMMA ops)             ",
+  "sm__inst_executed_pipe_tensor_op_gmma                                       Counter         inst            # of warp instructions executed by tensor pipe                        ",
+  "sm__inst_executed_pipe_tensor_op_hmma                                       Counter         inst            # of warp instructions executed by tensor pipe                        ",
+  "sm__inst_executed_pipe_tensor_op_hmma_type_hfma2                            Counter         inst            # of warp instructions executed by tensor pipe (HFMA2.MMA ops)        ",
+  "sm__inst_executed_pipe_tensor_op_imma                                       Counter         inst            # of warp instructions executed by tensor pipe (IMMA/IGMMA/BMMA/BGMMA ",
+  "sm__ops_path_tensor_op_bgmma_src_int1                                       Counter                         # of math ops executed in Tensor path by op BGMMA with source INT1    ",
+  "sm__ops_path_tensor_op_bmma_src_int1                                        Counter                         # of math ops executed in Tensor path by BMMA with source INT1        ",
+  "sm__ops_path_tensor_op_hgmma_src_bf16_dst_fp32                              Counter                         # of math ops executed in Tensor path by HGMMA with source BF16 and   ",
+  "sm__ops_path_tensor_op_hgmma_src_bf16_dst_fp32_sparsity_off                 Counter                         # of math ops executed in Tensor path by op HGMMA with source BF16    ",
+  "sm__ops_path_tensor_op_hgmma_src_bf16_dst_fp32_sparsity_on                  Counter                         # of math ops executed in Tensor path by op HGMMA with source BF16    ",
+  "sm__ops_path_tensor_op_hgmma_src_fp16                                       Counter                         # of math ops executed in Tensor path by HGMMA with source FP16       ",
+  "sm__ops_path_tensor_op_hgmma_src_fp16_sparsity_off                          Counter                         # of math ops executed in Tensor path by op HGMMA with source FP16    ",
+  "sm__ops_path_tensor_op_hgmma_src_fp16_sparsity_on                           Counter                         # of math ops executed in Tensor path by op HGMMA with source FP16    ",
+  "sm__ops_path_tensor_op_hgmma_src_tf32_dst_fp32                              Counter                         # of math ops executed in Tensor path by HGMMA with source TF32 and   ",
+  "sm__ops_path_tensor_op_hgmma_src_tf32_dst_fp32_sparsity_off                 Counter                         # of math ops executed in Tensor path by op HGMMA with source TF32    ",
+  "sm__ops_path_tensor_op_hgmma_src_tf32_dst_fp32_sparsity_on                  Counter                         # of math ops executed in Tensor path by op HGMMA with source TF32    ",
+  "sm__ops_path_tensor_op_hmma_src_bf16_dst_fp32                               Counter                         # of math ops executed in Tensor path by HMMA with source BF16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_bf16_dst_fp32_sparsity_off                  Counter                         # of math ops executed in Tensor path by HMMA with source BF16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_bf16_dst_fp32_sparsity_on                   Counter                         # of math ops executed in Tensor path by HMMA with source BF16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_fp16                                        Counter                         # of math ops executed in Tensor path by HMMA with source FP16        ",
+  "sm__ops_path_tensor_op_hmma_src_fp16_dst_fp16                               Counter                         # of math ops executed in Tensor path by HMMA with source FP16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_fp16_dst_fp16_sparsity_off                  Counter                         # of math ops executed in Tensor path by op HMMA with source FP16 and ",
+  "sm__ops_path_tensor_op_hmma_src_fp16_dst_fp16_sparsity_on                   Counter                         # of math ops executed in Tensor path by op HMMA with source FP16 and ",
+  "sm__ops_path_tensor_op_hmma_src_fp16_dst_fp32                               Counter                         # of math ops executed in Tensor path by HMMA with source FP16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_fp16_dst_fp32_sparsity_off                  Counter                         # of math ops executed in Tensor path by HMMA with source FP16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_fp16_dst_fp32_sparsity_on                   Counter                         # of math ops executed in Tensor path by HMMA with source FP16 and    ",
+  "sm__ops_path_tensor_op_hmma_src_tf32_dst_fp32                               Counter                         # of math ops executed in Tensor path by HMMA with source TF32 and    ",
+  "sm__ops_path_tensor_op_hmma_src_tf32_dst_fp32_sparsity_off                  Counter                         # of math ops executed in Tensor path by HMMA with source TF32 and    ",
+  "sm__ops_path_tensor_op_hmma_src_tf32_dst_fp32_sparsity_on                   Counter                         # of math ops executed in Tensor path by HMMA with source TF32 and    ",
+  "sm__ops_path_tensor_op_igmma_src_int8                                       Counter                         # of math ops executed in Tensor path by IGMMA with source INT8       ",
+  "sm__ops_path_tensor_op_igmma_src_int8_sparsity_off                          Counter                         # of math ops executed in Tensor path by op IGMMA with source INT8    ",
+  "sm__ops_path_tensor_op_igmma_src_int8_sparsity_on                           Counter                         # of math ops executed in Tensor path by op IGMMA with source INT8    ",
+  "sm__ops_path_tensor_op_imma_src_int8                                        Counter                         # of math ops executed in Tensor path by IMMA with source INT8        ",
+  "sm__ops_path_tensor_op_imma_src_int8_sparsity_off                           Counter                         # of math ops executed in Tensor path by IMMA with source INT8 with   ",
+  "sm__ops_path_tensor_op_imma_src_int8_sparsity_on                            Counter                         # of math ops executed in Tensor path by IMMA with source INT8 with   ",
+  "sm__ops_path_tensor_src_bf16_dst_fp32                                       Counter                         # of math ops executed in Tensor path with source BF16 and            ",
+  "sm__ops_path_tensor_src_fp16                                                Counter                         # of math ops executed in Tensor path with source FP16                ",
+  "sm__ops_path_tensor_src_fp64                                                Counter                         # of math ops executed in Tensor path with source FP64                ",
+  "sm__ops_path_tensor_src_fp8                                                 Counter                         # of math ops executed in Tensor path with source FP8                 ",
+  "sm__ops_path_tensor_src_fp8_sparsity_off                                    Counter                         # of math ops executed in Tensor path with source FP8 with sparsity   ",
+  "sm__ops_path_tensor_src_fp8_sparsity_on                                     Counter                         # of math ops executed in Tensor path with source FP8 with sparsity on",
+  "sm__ops_path_tensor_src_int1                                                Counter                         # of math ops executed in Tensor path with source INT1                ",
+  "sm__ops_path_tensor_src_int8                                                Counter                         # of math ops executed in Tensor path with source INT8                ",
+  "sm__ops_path_tensor_src_tf32_dst_fp32                                       Counter                         # of math ops executed in Tensor path with source TF32 and            ",
+  "smsp__sass_thread_inst_executed_op_fadd_pred_on                             Counter         inst            # of FADD thread instructions executed where all predicates were true ",
+  "smsp__sass_thread_inst_executed_op_ffma_pred_on                             Counter         inst            # of FFMA thread instructions executed where all predicates were true ",
+  "smsp__sass_thread_inst_executed_op_fmul_pred_on                             Counter         inst            # of FMUL thread instructions executed where all predicates were true "
+ ],
+ "single_known": {
+  "gpu__time_duration.sum": true,
+  "dram__bytes_read.sum": true,
+  "dram__bytes_write.sum": true,
+  "sm__ops_path_tensor_src_bf16_dst_fp32.sum": true,
+  "sm__ops_path_tensor_src_fp8.sum": true,
+  "smsp__sass_thread_inst_executed_op_ffma_pred_on.sum": true
+ }
+}

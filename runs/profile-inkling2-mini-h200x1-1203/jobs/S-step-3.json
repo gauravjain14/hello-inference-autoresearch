@@ -1,0 +1,55 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "B",
+ "tag": "S-step-3",
+ "job_suffix": "S-step-3",
+ "context": 1048576,
+ "max_batch": 32,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "P2"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "windows": {
+  "P2": 1
+ },
+ "shapes": {
+  "P2": [
+   {
+    "batch": 1,
+    "prompt_tokens": 32768
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 163840
+   }
+  ]
+ },
+ "variants": [
+  {
+   "suffix": "farfa-shear",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1"
+   }
+  },
+  {
+   "suffix": "farfa-shear-loopmix",
+   "env": {
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1"
+   }
+  }
+ ],
+ "about": "Whole 8,192-token prompt-reading step of Inkling-2-Mini at 16,384 and 81,920 tokens of history, setting release, as is, with FAR_FA + SHEAR_BIAS (the fifth candidate's attention), and with LOOP_MIX_ROWS as well (engine lane-inkling-far-fa 49b30f01, warm-up windows counted: 7577006f); torch profiler, host sampled."
+}

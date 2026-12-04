@@ -1,0 +1,33 @@
+{
+ "trace": "/tmp/claude-1000/-home-gaurav-Work-Compilers-sglang-serving/ff49bdd5-f607-4d2d-80f2-2ee88c5ba5d1/scratchpad/pdl/b1-prof_0_rank0.json.gz",
+ "steps_in_window": 40,
+ "steps_split": 39,
+ "busy_ms_per_step": 9.052861641025642,
+ "kernels_per_step": 1364.0,
+ "sites_ms_per_step": {
+  "experts (Humming)": 2.9964,
+  "dense GEMMs (target)": 1.6814,
+  "loop, residual, conv and norms (target)": 1.6283,
+  "expert routing and activation": 0.7666,
+  "attention prologue (bias projection, norms)": 0.6267,
+  "vocabulary heads (2 full-vocab GEMMs)": 0.4325,
+  "attention, local (target)": 0.4005,
+  "attention, global (target)": 0.2155,
+  "verification, sampling and bookkeeping": 0.1549,
+  "drafter": 0.1113,
+  "attention, drafter": 0.0389
+ },
+ "launches_per_step": {
+  "experts (Humming)": 96.0,
+  "dense GEMMs (target)": 238.0,
+  "loop, residual, conv and norms (target)": 460.0,
+  "expert routing and activation": 192.0,
+  "attention prologue (bias projection, norms)": 120.0,
+  "vocabulary heads (2 full-vocab GEMMs)": 2.0,
+  "attention, local (target)": 80.0,
+  "attention, global (target)": 16.0,
+  "verification, sampling and bookkeeping": 109.0,
+  "drafter": 45.0,
+  "attention, drafter": 6.0
+ }
+}

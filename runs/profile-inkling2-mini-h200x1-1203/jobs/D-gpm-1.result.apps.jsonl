@@ -1,0 +1,7 @@
+{"event": "spawning", "t": 1796389002.5492346}
+{"event": "spawned", "t": 1796389002.551549, "pid": 686330, "born": "161715268"}
+{"event": "starting", "t": 1796389003.615629}
+{"event": "started", "t": 1796389014.7698674, "app_id": "ap-xqrdoGsTDKCHdblxHyTBLY"}
+{"event": "called", "t": 1796389015.0464563, "app_id": "ap-xqrdoGsTDKCHdblxHyTBLY", "app": "arc-run-profile-inkling2-mini-h200x1-1203-resin-D-gpm-1", "call_id": "fc-01M90J23A01PVAVSJ2ADG994K6", "pid": 686330, "born": "161715268", "limit_s": 2400}
+{"event": "closed", "t": 1796389182.7458122}
+{"event": "collected", "t": 1796389188.042773, "call_id": "fc-01M90J23A01PVAVSJ2ADG994K6", "out": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/profile-inkling2-mini-h200x1-1203/jobs/D-gpm-1.result.json"}

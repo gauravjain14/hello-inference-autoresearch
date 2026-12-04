@@ -1,0 +1,25 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "B",
+ "tag": "P-2",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
+ "about": "job B: prompt reading P1 (1 x 512), P2 (1 x 100,000, windows early/middle/late), P3 (4 x 100,000) on frozen-1203 with the benchmark's own first-turn requests (prompts: agentx) and the host sampled; the engine of main a8ca317c (no engine change on lane-profile-phase-2 92a77d8, the same engine as B-1/A-2); saved before the run, predictions in docs/profile_phase.md 'Job P-2'",
+ "job_suffix": "P-2",
+ "prompts": "agentx",
+ "host_sampling": true
+}

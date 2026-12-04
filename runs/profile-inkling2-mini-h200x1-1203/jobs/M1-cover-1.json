@@ -1,0 +1,58 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "C",
+ "tag": "M1-cover-1",
+ "job_suffix": "M1-cover-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "M1"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "shapes": {
+  "M1": [
+   {
+    "batch": 9,
+    "prompt_tokens": 338353
+   },
+   {
+    "batch": 7,
+    "prompt_tokens": 337976
+   },
+   {
+    "batch": 4,
+    "prompt_tokens": 298411
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 666837
+   },
+   {
+    "batch": 12,
+    "prompt_tokens": 106060
+   },
+   {
+    "batch": 9,
+    "prompt_tokens": 338353,
+    "reply_tokens": 170000
+   },
+   {
+    "batch": 7,
+    "prompt_tokens": 337976,
+    "reply_tokens": 200000
+   }
+  ]
+ },
+ "about": "Inkling-2-Mini mixed steps at the fixed benchmark's own top regimes (traffic shares of our release c16 load, fixedbench-inkling-2-mini-h200x1-1203 accounting d66ba9b82428: 0.875 of busy time), host sampled, one engine start, setting release; two more shapes whose replies hold 170k and 200k tokens each, to see whether the D4 host-idle switch (on at 1.9M tokens held, off at 1.0M) fires in mixed steps. Predictions in docs/v3_overheads.md 'M1 coverage', written before the run"
+}

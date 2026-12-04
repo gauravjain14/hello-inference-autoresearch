@@ -1,0 +1,18 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "A",
+ "tag": "A-2",
+ "context": 1048576,
+ "max_batch": 64,
+ "steps": 40,
+ "limit_s": 180,
+ "about": "job A again (D1-D4 on the product's default 'gated'), after main 440083e fixed the start-up crash; saved before the run",
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/analysis/roofline.json"
+}

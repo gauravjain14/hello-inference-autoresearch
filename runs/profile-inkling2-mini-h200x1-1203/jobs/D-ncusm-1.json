@@ -1,0 +1,34 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-ncusm-1",
+ "job_suffix": "D-ncusm-1",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 1,
+ "limit_s": 1800,
+ "setting": "release",
+ "only": [
+  "D3-16"
+ ],
+ "loads": [
+  16
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "about": "PDL's tail-wave bound, by ncu (nsys's GPU metrics do not start in a Modal container: D-gpm-1): decode at 16 users, fslp set at engine start, every kernel of 1 step (the 2-step run was stopped at 05:15 after 13 min for the launch path's identity check) with sm__cycles_active.avg against sm__cycles_elapsed.avg and its waves per SM; SM time idle inside kernels = duration x (1 - active/elapsed), split into kernels of at least one wave (their tails) and kernels under one wave. Prediction: tails 2-4% of the step; idle inside kernels under one wave 10-20% (engine lane-inkling-far-fa deb3528b).",
+ "engine_env": {
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1"
+ },
+ "tool": "ncu-sm"
+}

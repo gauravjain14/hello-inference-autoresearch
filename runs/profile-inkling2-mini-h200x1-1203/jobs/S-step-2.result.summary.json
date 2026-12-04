@@ -1,0 +1,921 @@
+{
+ "gpus": [
+  "NVIDIA H200"
+ ],
+ "engine_config": {
+  "context": 1048576,
+  "prefix_cache": true,
+  "enable_overlap": true,
+  "draft_tokens": 7,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null,
+  "max_batch": 32,
+  "chunk": 8192,
+  "gmu": 0.9,
+  "topology": {
+   "world_size": 1,
+   "attn_dp": 1,
+   "attn_tp": 1,
+   "ep": 1,
+   "cp": 1,
+   "copies": 1,
+   "source": "preset",
+   "chosen": null,
+   "label": null
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  },
+  "env": {}
+ },
+ "checkpoint": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+ "points": [],
+ "ref_accuracy": null,
+ "runner": "resin inkling2 (CudaRunner)",
+ "device": "NVIDIA H200",
+ "load_s": 43.1,
+ "capture_s": 221.8,
+ "max_batch_tokens": 8192,
+ "cache": "CacheCapacityPlan(total_memory_bytes=150123511808, free_memory_bytes=127133614080, memory_utilization=0.9, protected_free_bytes=15012351181, overhead_bytes=4294967296, cache_budget_bytes=107826295603, bytes_per_parent=41943040, reserved_parent_count=25, parent_capacity=2545, allocation_bytes=107793612800)",
+ "numerics": {
+  "weights": null,
+  "kv_cache": "bfloat16"
+ },
+ "deployment": {
+  "world_size": 1,
+  "attn_dp": 1,
+  "attn_tp": 1,
+  "ep": 1,
+  "cp": 1,
+  "expert_tp": 1,
+  "devices": [
+   "NVIDIA H200"
+  ],
+  "source": "preset",
+  "chosen": null,
+  "label": null,
+  "settings": {
+   "context": 1048576,
+   "max_batch": 32,
+   "chunk": 8192,
+   "gmu": 0.9,
+   "draft_tokens": 7,
+   "prefix_cache": true,
+   "enable_overlap": true
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  }
+ },
+ "tp": 1,
+ "fp8_weights": null,
+ "read_back": {
+  "scheduler": {
+   "max_batch_tokens": 8192,
+   "prefill_chunk_size": 8192,
+   "mixed_steps": false,
+   "prefill_budget_while_decoding": null
+  },
+  "runner_config": {
+   "max_batch_tokens": 8192,
+   "prefill_chunk_size": 8192,
+   "mixed_steps": false
+  },
+  "max_running_requests": 32,
+  "context_length": 1048576,
+  "prefix_cache": true,
+  "decode_turns": null,
+  "overlap_while_prefilling": null,
+  "runner": {
+   "swa_replay_mode": null,
+   "swa_replay_tokens": null,
+   "cp_partition": null,
+   "cp_min_rows_per_rank": null,
+   "draft_tokens": 7
+  },
+  "flags_as_asked": {}
+ },
+ "ready_s": 269.7,
+ "profile_phase": {
+  "records": [
+   {
+    "scenario": {
+     "id": "P2@b1p32768",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 32768,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 2,
+      "of_about": 4,
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       582.121
+      ],
+      "k": 0,
+      "wall_s": 0.5822810119999531,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.5809631958007815,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 5,
+    "seconds": 6.7,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "replies approximate (deltas_with_responses)",
+        "conversation": "751fbb2089c7c4303f3ed241f3a7a27a3f2c",
+        "turn": 4,
+        "built": 32466,
+        "trace_in": 32448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p163840",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 163840,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 10,
+      "of_about": 20,
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       1275.07
+      ],
+      "k": 1,
+      "wall_s": 1.2752705290000108,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 1.273590942382814,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 21,
+    "seconds": 24.9,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+        "turn": 0,
+        "built": 164064,
+        "trace_in": 164160
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p32768@farfa",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 32768,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "variant": "farfa",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 2,
+      "of_about": 4,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       393.804
+      ],
+      "k": 3,
+      "wall_s": 0.39395264200004476,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.3926534118652327,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only",
+    "warm_windows": [
+     {
+      "what": "variant warm-up step (not counted)",
+      "warm": true,
+      "step_index": 0,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       5788.028
+      ],
+      "k": 2,
+      "wall_s": 5.788201817000015,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 5.787002441406251,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 5,
+    "seconds": 7.5,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "replies approximate (deltas_with_responses)",
+        "conversation": "751fbb2089c7c4303f3ed241f3a7a27a3f2c",
+        "turn": 4,
+        "built": 32466,
+        "trace_in": 32448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p163840@farfa",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 163840,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "variant": "farfa",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 10,
+      "of_about": 20,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       478.088
+      ],
+      "k": 5,
+      "wall_s": 0.4782674420000035,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.4765922241210916,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only",
+    "warm_windows": [
+     {
+      "what": "variant warm-up step (not counted)",
+      "warm": true,
+      "step_index": 0,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       371.818
+      ],
+      "k": 4,
+      "wall_s": 0.3719646249999755,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.3708598022460947,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 21,
+    "seconds": 24.1,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+        "turn": 0,
+        "built": 164064,
+        "trace_in": 164160
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p32768@shear",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 32768,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "variant": "shear",
+     "env": {
+      "RESIN_INKLING_SHEAR_BIAS": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 2,
+      "of_about": 4,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       3418.239
+      ],
+      "k": 7,
+      "wall_s": 3.4183923330000425,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 3.4170690917968756,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only",
+    "warm_windows": [
+     {
+      "what": "variant warm-up step (not counted)",
+      "warm": true,
+      "step_index": 0,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       3490.087
+      ],
+      "k": 6,
+      "wall_s": 3.4902494140000044,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 3.4890100097656216,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 5,
+    "seconds": 8.2,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "replies approximate (deltas_with_responses)",
+        "conversation": "751fbb2089c7c4303f3ed241f3a7a27a3f2c",
+        "turn": 4,
+        "built": 32466,
+        "trace_in": 32448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p163840@shear",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 163840,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "variant": "shear",
+     "env": {
+      "RESIN_INKLING_SHEAR_BIAS": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 10,
+      "of_about": 20,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       766.734
+      ],
+      "k": 9,
+      "wall_s": 0.7668968880000193,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.7653005371093684,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only",
+    "warm_windows": [
+     {
+      "what": "variant warm-up step (not counted)",
+      "warm": true,
+      "step_index": 0,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       339.828
+      ],
+      "k": 8,
+      "wall_s": 0.3399827929999901,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.33880685424804824,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 21,
+    "seconds": 24.3,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+        "turn": 0,
+        "built": 164064,
+        "trace_in": 164160
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p32768@farfa-shear",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 32768,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "variant": "farfa-shear",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 2,
+      "of_about": 4,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       354.366
+      ],
+      "k": 11,
+      "wall_s": 0.35453701899996304,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.35310461425781625,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only",
+    "warm_windows": [
+     {
+      "what": "variant warm-up step (not counted)",
+      "warm": true,
+      "step_index": 0,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       1828.905
+      ],
+      "k": 10,
+      "wall_s": 1.8290603980000242,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 1.8277780761718816,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 5,
+    "seconds": 3.5,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "replies approximate (deltas_with_responses)",
+        "conversation": "751fbb2089c7c4303f3ed241f3a7a27a3f2c",
+        "turn": 4,
+        "built": 32466,
+        "trace_in": 32448
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   },
+   {
+    "scenario": {
+     "id": "P2@b1p163840@farfa-shear",
+     "kind": "prefill",
+     "batch": 1,
+     "prompt_tokens": 163840,
+     "windows": 1,
+     "planned_windows": 3,
+     "windows_set_by_job": true,
+     "planned_batch": 1,
+     "planned_prompt_tokens": 100000,
+     "shape_set_by_job": true,
+     "variant": "farfa-shear",
+     "env": {
+      "RESIN_INKLING_FAR_FA": "1",
+      "RESIN_INKLING_SHEAR_BIAS": "1"
+     },
+     "chunk": 8192
+    },
+    "windows": [
+     {
+      "what": "prefill step",
+      "step_index": 10,
+      "of_about": 20,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       436.685
+      ],
+      "k": 13,
+      "wall_s": 0.4368585009999606,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.4352749633789017,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "variant_note": "the variant's variables are set in every engine process for each window only",
+    "warm_windows": [
+     {
+      "what": "variant warm-up step (not counted)",
+      "warm": true,
+      "step_index": 0,
+      "env": {
+       "RESIN_INKLING_FAR_FA": "1",
+       "RESIN_INKLING_SHEAR_BIAS": "1"
+      },
+      "steps": 1,
+      "events": 0,
+      "step_ms": [
+       332.185
+      ],
+      "k": 12,
+      "wall_s": 0.33236308900001177,
+      "all_started": true,
+      "all_stopped": true,
+      "counters": {
+       "spec_draft_tokens": 0.0,
+       "spec_accepted_tokens": 0.0,
+       "spec_verify_rows": 0.0,
+       "forward_execution_seconds:decode": 0.0,
+       "forward_execution_seconds:draft": 0.0,
+       "forward_execution_seconds:idle": 0.0,
+       "forward_execution_seconds:prefill": 0.3310983581542928,
+       "forward_execution_seconds:target_verify": 0.0,
+       "cuda_graph_passes:decode_cuda_graph": 0.0,
+       "cuda_graph_passes:decode_none": 0.0,
+       "cuda_graph_passes:prefill_cuda_graph": 1.0,
+       "cuda_graph_passes:prefill_none": 0.0
+      },
+      "acceptance_length": null
+     }
+    ],
+    "steps_taken": 21,
+    "seconds": 24.0,
+    "prompt_source": {
+     "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-06e85bf5ca9e65ed.json",
+     "requests": {
+      "requests": [
+       {
+        "kind": "exact first turn",
+        "conversation": "cbbac1ac4e0a88cb6ee971ef166fe6a24222::fa:001",
+        "turn": 0,
+        "built": 164064,
+        "trace_in": 164160
+       }
+      ]
+     }
+    },
+    "batch_on_this_replica": {
+     "asked": 1,
+     "ran": 1,
+     "why": null
+    }
+   }
+  ],
+  "windows": 8,
+  "not_converted": [],
+  "analysis_error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)"
+ },
+ "kstore": {
+  "files": 0,
+  "bytes": 0,
+  "new": 0
+ },
+ "minutes": 6.65,
+ "collected": "returned",
+ "app_id": "ap-xHqFeTMc7OBgKxnRGKoaWt",
+ "call_id": "fc-01M907Q8FVKQ0VMP6WEVF3BB0J"
+}

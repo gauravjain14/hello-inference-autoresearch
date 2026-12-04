@@ -1,0 +1,12 @@
+{
+ "error": "the job was interrupted before the engine returned (a stop, or its GPU yielded to a lane)",
+ "interrupted": true,
+ "artifacts": [],
+ "files_complete": null,
+ "files_pulled": {},
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-far-fa",
+ "named_setting": {
+  "name": "release",
+  "gate": "passed"
+ }
+}

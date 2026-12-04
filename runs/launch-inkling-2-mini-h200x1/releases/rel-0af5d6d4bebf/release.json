@@ -1,0 +1,124 @@
+{
+ "checkpoint_revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7",
+ "deployable": true,
+ "dry": false,
+ "engine_commit": "b49eb73099da9eec2a108d23df9e21c06957b4df",
+ "engine_settings": {
+  "chunk": 8192,
+  "draft_tokens": 7,
+  "enable_overlap": true,
+  "gmu": 0.9,
+  "max_batch": 32,
+  "prefix_cache": true,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null
+ },
+ "engine_tree": "/home/gaurav/Work/Compilers/autoresearch-claude-release-b49eb730",
+ "gates": [],
+ "image": {
+  "builder": {
+   "infra/launcher/gateway.py": "1c7b1d8e086a3b650e64ba996bf4cad413ea73bb",
+   "infra/launcher/resin_app.py": "d8136bbe1c741fafb01b000d9a31edf094da0345",
+   "infra/launcher/resin_worker.py": "5b2a4174b77547070df0d153eae4792c0d17be5d",
+   "infra/launcher/serve_app.py": "f290067c56d0f1c78771e584ef54c160e6660a1d"
+  },
+  "engine_source": {
+   "commit": "b49eb73099da9eec2a108d23df9e21c06957b4df",
+   "path": "engine/resin"
+  },
+  "gpu": "H200:1",
+  "locks": {
+   "engine/resin/Cargo.lock": "b537ca39148a7d84d222490ef2bb53e3e12f27e7",
+   "engine/resin/pyproject.toml": "3ff9eb0648b9658a8f4c4f87819e2842c3a8f3cc",
+   "engine/resin/uv.lock": "8afdea614f31ddc3ff8a733e69ab8c4982cf2a6f"
+  }
+ },
+ "launch_rule": {
+  "conc": 16,
+  "launchable": false,
+  "ours": {
+   "record": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 13 (load_done, engine resin, 16 users, 2026-12-03T21:10:32-0800; app ap-R28RkXNHSEgTaRc2Asp0OI): 4889.6 total tokens/s per GPU, 35.6 output",
+   "tok_s_per_gpu": 4889.6
+  },
+  "reference": {
+   "engine": "vllm",
+   "record": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 11 (2026-12-03T20:20:20-0800, app ap-2pFyxM89DL1xxKXGZHf6Ux)",
+   "tok_s_per_gpu": 10585.1
+  },
+  "why": "4,889.6 total tokens/s per GPU is 53.8% short of vLLM's 10,585.1 at 16 users (0.462x)"
+ },
+ "launchable": false,
+ "launcher_commit": "f352f96a9655ac66b5d72dc6f1867e3d4f2385f4",
+ "line": "launch-inkling-2-mini-h200x1",
+ "measured_config": {
+  "chunk": 8192,
+  "context": 1048576,
+  "draft_tokens": 7,
+  "enable_overlap": true,
+  "env": {},
+  "gmu": 0.9,
+  "max_batch": 32,
+  "prefix_cache": true,
+  "request_timeout_s": null,
+  "settings_source": {
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json",
+   "max_batch": "arc_engine.json"
+  },
+  "sigterm_drain_s": null,
+  "topology": {
+   "attn_dp": 1,
+   "attn_tp": 1,
+   "chosen": null,
+   "copies": 1,
+   "cp": 1,
+   "ep": 1,
+   "label": null,
+   "source": "preset",
+   "world_size": 1
+  }
+ },
+ "measured_job": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/jobs/fixed-resin-release-c16/result.json",
+ "model": "thinkingmachines/Inkling-2-Mini",
+ "price": {
+  "arithmetic": {
+   "all": "$5.9059 per GPU-hour / (4889.6 tokens/s per GPU x 3600 s) x 1,000,000 = $0.3355 per 1M",
+   "output": "$5.9059 per GPU-hour / (35.6 tokens/s per GPU x 3600 s) x 1,000,000 = $46.0822 per 1M",
+   "prompt_cached": "$5.9059 per GPU-hour / (1011.6 tokens/s per GPU x 3600 s) x 1,000,000 = $1.6217 per 1M",
+   "prompt_uncached": "$5.9059 per GPU-hour / (3842.4 tokens/s per GPU x 3600 s) x 1,000,000 = $0.427 per 1M"
+  },
+  "cost_usd_per_1m": {
+   "all": 0.3355,
+   "output": 46.0822,
+   "prompt_cached": 1.6217,
+   "prompt_uncached": 0.427
+  },
+  "kind": "cost at measured throughput (a calculation, not a price; the price is the owner's)",
+  "measured_by": "runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 13 (load_done, engine resin, 16 users, 2026-12-03T21:10:32-0800; app ap-R28RkXNHSEgTaRc2Asp0OI): 4889.6 total tokens/s per GPU, 35.6 output; prompt split by its prefix-cache hit rate 0.2084",
+  "price": null,
+  "rate_source": "Modal's bill for the measured load's app ap-R28RkXNHSEgTaRc2Asp0OI: $21.9994 over 223.5 wall minutes on 1 H200 = $5.9059 per GPU-hour, GPU, CPU and memory together (state/billing_cache.json); the list price is $4.99 (Modal list price (modal.com/pricing, 2026-12-01))",
+  "tok_s_per_gpu": {
+   "all": 4889.6,
+   "output": 35.6,
+   "prompt_cached": 1011.6,
+   "prompt_uncached": 3842.4
+  },
+  "usd_per_gpu_h": 5.9059
+ },
+ "quality": "release re-gated on its own serving config, engine b49eb730, 2026-12-03 20:09-21:05: GSM8K 96.74 vs vLLM 96.29, MATH-500 96.8 vs 95.6, HumanEval 32k 94.51 vs 93.29, the 68 long prompts 94.12 vs 89.71, GSM8K over HTTP 96.66 vs 96.29 (runs/bench-1203/graded-inkling-1203-210514.json)",
+ "resin_model": "inkling2-mini",
+ "run": "launch-inkling-2-mini-h200x1",
+ "serving": {
+  "app": "arc-rel-0af5d6d4bebf",
+  "auth": "per-key gateway (infra/launcher/gateway.py)",
+  "eos": "model recipe (stops at end of sequence)",
+  "measured_with": "end of sequence ignored server-wide",
+  "note": "The gate measured this engine with end-of-sequence ignored server-wide (the load harness needs fixed output lengths); the deployed server uses the model's own recipe and stops at end of sequence. Kernels, scheduler and engine settings are the same.",
+  "scale_to_zero": true
+ },
+ "setting": "release",
+ "source": "the launch endpoint: named setting 'release' (gate passed) on engine b49eb73099da, measured by runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 13 (load_done, engine resin, 16 users, 2026-12-03T21:10:32-0800; app ap-R28RkXNHSEgTaRc2Asp0OI): 4889.6 total tokens/s per GPU, 35.6 output",
+ "unsigned_gates_ignored": [],
+ "version": "rel-0af5d6d4bebf",
+ "why": null
+}

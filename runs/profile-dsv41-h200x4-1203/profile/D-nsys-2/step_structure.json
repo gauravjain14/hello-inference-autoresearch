@@ -1,0 +1,1496 @@
+{
+ "steps": 20.0,
+ "kernels": 35120,
+ "launches_per_step": 1756.0,
+ "span_ms_per_step": 14.3645,
+ "busy_ms_per_step": 13.8225,
+ "idle_ms_per_step": 0.542,
+ "idle_intervals_per_step": 850.2,
+ "idle_share": 0.0377,
+ "pdl_in_trace": false,
+ "edges": [
+  {
+   "prev": "_moe_fused_mul_sum_kernel",
+   "next": "ncclDevKernel_AllReduce_Sum_f32_RING_LL",
+   "idle_ms_per_step": 0.1702,
+   "per_step": 43.0,
+   "idle_per_step": 43.0,
+   "mean_idle_us": 3.96
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "_hc_transition_a_rows",
+   "idle_ms_per_step": 0.0593,
+   "per_step": 36.0,
+   "idle_per_step": 36.0,
+   "mean_idle_us": 1.65
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0457,
+   "per_step": 50.0,
+   "idle_per_step": 50.0,
+   "mean_idle_us": 0.91
+  },
+  {
+   "prev": "indexSelectSmallIndex",
+   "next": "nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT",
+   "idle_ms_per_step": 0.0366,
+   "per_step": 5.0,
+   "idle_per_step": 5.0,
+   "mean_idle_us": 7.31
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0287,
+   "per_step": 9.0,
+   "idle_per_step": 9.0,
+   "mean_idle_us": 3.19
+  },
+  {
+   "prev": "unrolled_elementwise_kernel",
+   "next": "unrolled_elementwise_kernel",
+   "idle_ms_per_step": 0.0196,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 4.91
+  },
+  {
+   "prev": "unrolled_elementwise_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0178,
+   "per_step": 2.95,
+   "idle_per_step": 2.95,
+   "mean_idle_us": 6.04
+  },
+  {
+   "prev": "_hc_transition_b",
+   "next": "_router_chunk_logits",
+   "idle_ms_per_step": 0.0154,
+   "per_step": 42.0,
+   "idle_per_step": 42.0,
+   "mean_idle_us": 0.37
+  },
+  {
+   "prev": "fill",
+   "next": "computeBlockDigitCounts",
+   "idle_ms_per_step": 0.0152,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 15.18
+  },
+  {
+   "prev": "CatArrayBatchedCopy_vectorized",
+   "next": "nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT",
+   "idle_ms_per_step": 0.0138,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 13.84
+  },
+  {
+   "prev": "_hc_transition_b",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0133,
+   "per_step": 44.0,
+   "idle_per_step": 44.0,
+   "mean_idle_us": 0.3
+  },
+  {
+   "prev": "ncclDevKernel_AllReduce_Sum_f32_RING_LL",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.012,
+   "per_step": 43.0,
+   "idle_per_step": 43.0,
+   "mean_idle_us": 0.28
+  },
+  {
+   "prev": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o5120i64div81_tensorptrbf16_gmem_align16_o_2512001_None_None_tensorptrbf16gmemalign16o5120i64div81_None_tensor_0",
+   "next": "nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT",
+   "idle_ms_per_step": 0.0071,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 7.06
+  },
+  {
+   "prev": "ncclDevKernel_Broadcast_RING_LL",
+   "next": "unrolled_elementwise_kernel",
+   "idle_ms_per_step": 0.0065,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 6.47
+  },
+  {
+   "prev": "_hc_transition_a_rows",
+   "next": "_hc_transition_b",
+   "idle_ms_per_step": 0.0056,
+   "per_step": 86.0,
+   "idle_per_step": 64.35,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_k1_main",
+   "next": "_k1_combine",
+   "idle_ms_per_step": 0.0052,
+   "per_step": 38.0,
+   "idle_per_step": 30.1,
+   "mean_idle_us": 0.17
+  },
+  {
+   "prev": "CatArrayBatchedCopy_alignedK_contig",
+   "next": "ncclDevKernel_Broadcast_RING_LL",
+   "idle_ms_per_step": 0.0041,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 4.12
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o1280i64div81_tensorptrbf16_gmem_align16_o_4128001_None_None_tensorptrbf16gmemalign16o1280i64div81_None_tensor_0",
+   "idle_ms_per_step": 0.0037,
+   "per_step": 43.0,
+   "idle_per_step": 43.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0037,
+   "per_step": 40.0,
+   "idle_per_step": 40.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_k1_combine",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0032,
+   "per_step": 38.0,
+   "idle_per_step": 38.0,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "ncclDevKernel_Broadcast_RING_LL",
+   "idle_ms_per_step": 0.0031,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 3.08
+  },
+  {
+   "prev": "_scatter_gather_elementwise_kernel",
+   "next": "unrolled_elementwise_kernel",
+   "idle_ms_per_step": 0.0029,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 2.9
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_count_local_routes",
+   "idle_ms_per_step": 0.0028,
+   "per_step": 41.7,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 2.82
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0024,
+   "per_step": 14.0,
+   "idle_per_step": 14.0,
+   "mean_idle_us": 0.17
+  },
+  {
+   "prev": "humming",
+   "next": "_moe_fused_mul_sum_kernel",
+   "idle_ms_per_step": 0.0022,
+   "per_step": 43.0,
+   "idle_per_step": 28.3,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "elementwise_kernel_with_index",
+   "idle_ms_per_step": 0.002,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.49
+  },
+  {
+   "prev": "_k1_main",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0017,
+   "per_step": 5.0,
+   "idle_per_step": 5.0,
+   "mean_idle_us": 0.34
+  },
+  {
+   "prev": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "next": "_expand_metadata",
+   "idle_ms_per_step": 0.0016,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.64
+  },
+  {
+   "prev": "nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0016,
+   "per_step": 5.0,
+   "idle_per_step": 5.0,
+   "mean_idle_us": 0.31
+  },
+  {
+   "prev": "tensor_kernel_scan_innermost_dim_with_indices",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0015,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.49
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0014,
+   "per_step": 15.0,
+   "idle_per_step": 15.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "DeviceScanInitKernel",
+   "idle_ms_per_step": 0.0014,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.35
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "unrolled_elementwise_kernel",
+   "idle_ms_per_step": 0.0012,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.41
+  },
+  {
+   "prev": "_filter_stats_finish",
+   "next": "TopKThresholdKernel",
+   "idle_ms_per_step": 0.0012,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.18
+  },
+  {
+   "prev": "humming",
+   "next": "process_input_kernel",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 42.8,
+   "idle_per_step": 26.35,
+   "mean_idle_us": 0.04
+  },
+  {
+   "prev": "elementwise_kernel_with_index",
+   "next": "CatArrayBatchedCopy_alignedK_contig",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.12
+  },
+  {
+   "prev": "CatArrayBatchedCopy_alignedK_contig",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.12
+  },
+  {
+   "prev": "DeviceScanKernel",
+   "next": "reduce_kernel",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.07
+  },
+  {
+   "prev": "DeviceScanInitKernel",
+   "next": "DeviceScanKernel",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.07
+  },
+  {
+   "prev": "_scatter_gather_elementwise_kernel",
+   "next": "elementwise_kernel_with_index",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.07
+  },
+  {
+   "prev": "unrolled_elementwise_kernel",
+   "next": "_scatter_gather_elementwise_kernel",
+   "idle_ms_per_step": 0.0011,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.06
+  },
+  {
+   "prev": "reduce_kernel",
+   "next": "_scatter_gather_elementwise_kernel",
+   "idle_ms_per_step": 0.001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 1.05
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_k1_main",
+   "idle_ms_per_step": 0.0008,
+   "per_step": 32.0,
+   "idle_per_step": 13.2,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "splitKreduce_kernel",
+   "next": "_fp8_index_q_kernel",
+   "idle_ms_per_step": 0.0008,
+   "per_step": 8.0,
+   "idle_per_step": 8.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0007,
+   "per_step": 43.0,
+   "idle_per_step": 14.85,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "_convert_kv_index_kernel",
+   "next": "_k1_main",
+   "idle_ms_per_step": 0.0007,
+   "per_step": 8.0,
+   "idle_per_step": 8.0,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "elementwise_kernel_with_index",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0006,
+   "per_step": 7.0,
+   "idle_per_step": 7.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "_hc_transition_a_rows",
+   "idle_ms_per_step": 0.0006,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.3
+  },
+  {
+   "prev": "ncclDevKernel_Broadcast_RING_LL",
+   "next": "CatArrayBatchedCopy_alignedK_contig",
+   "idle_ms_per_step": 0.0006,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.58
+  },
+  {
+   "prev": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o512i64div81_tensorptrbf16_gmem_align16_o_451201_None_None_tensorptrbf16gmemalign16o512i64div81_None_tensorptr_0",
+   "next": "nvjet_sm90_tst_8x64_64x16_4x1_v_bz_TNN",
+   "idle_ms_per_step": 0.0005,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.13
+  },
+  {
+   "prev": "nvjet_sm90_tst_8x64_64x16_4x1_v_bz_TNN",
+   "next": "_fp8_index_store_kernel",
+   "idle_ms_per_step": 0.0005,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "_fp8_index_q_kernel",
+   "next": "sm90_fp8_paged_mqa_logits",
+   "idle_ms_per_step": 0.0005,
+   "per_step": 6.0,
+   "idle_per_step": 6.0,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "computeBlockDigitCounts",
+   "next": "computeDigitCumSum",
+   "idle_ms_per_step": 0.0005,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "radixSortKVInPlace",
+   "next": "_store_candidates_kernel",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.45
+  },
+  {
+   "prev": "process_input_kernel",
+   "next": "humming",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 42.9,
+   "idle_per_step": 8.8,
+   "mean_idle_us": 0.04
+  },
+  {
+   "prev": "_fp8_index_store_kernel",
+   "next": "nvjet_sm90_tst_64x8_64x16_1x1_h_bz_splitK_TNT",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "sm90_fp8_paged_mqa_logits",
+   "next": "_candidate_flags_kernel",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_mask_candidates_kernel",
+   "next": "topk_kernel",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_compress_and_update_state_decode_kernel_1",
+   "next": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o512i64div81_tensorptrbf16_gmem_align16_o_451201_None_None_tensorptrbf16gmemalign16o512i64div81_None_tensorptr_0",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "_candidate_flags_kernel",
+   "next": "_mask_candidates_kernel",
+   "idle_ms_per_step": 0.0004,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_count_local_routes",
+   "next": "_plan_expert_blocks",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 1.05,
+   "idle_per_step": 1.05,
+   "mean_idle_us": 0.28
+  },
+  {
+   "prev": "_mhc_post_fwd_kernel_kernel",
+   "next": "reduce_kernel",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "reduce_kernel",
+   "next": "_hc_transition_a_rows",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT",
+   "next": "indexSelectSmallIndex",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.28
+  },
+  {
+   "prev": "nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.27
+  },
+  {
+   "prev": "kernel_cutlass_histogram_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_ptr_0",
+   "next": "kernel_cutlass_finish_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_ptrf64_0",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "reduce_kernel",
+   "next": "indexSelectSmallIndex",
+   "idle_ms_per_step": 0.0003,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_mhc_post_fwd_kernel_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "computeDigitCumSum",
+   "next": "computeBlockwiseWithinKCounts",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 4.0,
+   "idle_per_step": 4.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "sm90_fp8_paged_mqa_logits",
+   "next": "topk_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "indexSelectSmallIndex",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "unrolled_elementwise_kernel",
+   "next": "sm90_paged_mqa_logits_metadata",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o1280i64div81_tensorptrbf16_gmem_align16_o_4128001_None_None_tensorptrbf16gmemalign16o1280i64div81_None_tensor_0",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "_fp8_index_q_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "reduce_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "reduce_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o5120i64div81_tensorptrbf16_gmem_align16_o_2512001_None_None_tensorptrbf16gmemalign16o5120i64div81_None_tensor_0",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "unrolled_elementwise_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 1.9,
+   "idle_per_step": 1.85,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "kernel_cutlass_finish_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_ptrf64_0",
+   "next": "kernel_cutlass_histogram_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_ptr_0",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "next": "_k1_main",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 3.0,
+   "idle_per_step": 1.95,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "index_elementwise_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "sm90_paged_mqa_logits_metadata",
+   "next": "sm90_fp8_paged_mqa_logits",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "computeBlockwiseWithinKCounts",
+   "next": "computeBlockDigitCounts",
+   "idle_ms_per_step": 0.0002,
+   "per_step": 3.0,
+   "idle_per_step": 3.0,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "_lookup",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "_scatter_gather_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_mhc_post_fwd_kernel_kernel",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "indexSelectSmallIndex",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.13
+  },
+  {
+   "prev": "_load_kv_index_kernel",
+   "next": "indexSelectSmallIndex",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "_scatter_gather_elementwise_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "DeviceScanByKeyInitKernel",
+   "next": "DeviceScanByKeyKernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "reduce_kernel",
+   "next": "CatArrayBatchedCopy_alignedK_contig",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "gatherTopK",
+   "next": "radixSortKVInPlace",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "unrolled_elementwise_kernel",
+   "next": "elementwise_kernel_with_index",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.12
+  },
+  {
+   "prev": "_scatter_gather_elementwise_kernel",
+   "next": "_scatter_gather_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_scatter_local_routes",
+   "next": "_per_token_group_quant_fp8_ue8m0",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.15,
+   "idle_per_step": 1.15,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "index_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_per_token_group_quant_fp8_ue8m0",
+   "next": "humming",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.15,
+   "idle_per_step": 1.15,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_lookup",
+   "next": "_block32_streamk_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 2.0,
+   "idle_per_step": 2.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_swiglu",
+   "next": "_count_local_routes",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.3,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 1.15
+  },
+  {
+   "prev": "_plan_expert_blocks",
+   "next": "_scatter_local_routes",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.05,
+   "idle_per_step": 1.05,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "_expand_metadata",
+   "next": "_filter_stats",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "CatArrayBatchedCopy_contig",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "CatArrayBatchedCopy_vectorized",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "_block_scores_kernel",
+   "next": "fill",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "_filter_stats",
+   "next": "_filter_stats_finish",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "CatArrayBatchedCopy_vectorized",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "sm90_fp8_paged_mqa_logits",
+   "next": "_block_scores_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "_store_candidates_kernel",
+   "next": "topk_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "distribution_elementwise_grid_stride_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.11
+  },
+  {
+   "prev": "CatArrayBatchedCopy_alignedK_contig",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_load_kv_index_kernel",
+   "next": "index_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_load_kv_index_kernel",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o5120i64div81_tensorptrbf16_gmem_align16_o_2512001_None_None_tensorptrbf16gmemalign16o5120i64div81_None_tensor_0",
+   "next": "CatArrayBatchedCopy_vectorized",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.09
+  },
+  {
+   "prev": "splitKreduce_kernel",
+   "next": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o512i64div81_tensorptrbf16_gmem_align16_o_451201_None_None_tensorptrbf16gmemalign16o512i64div81_None_tensorptr_0",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "nvjet_sm90_tss_64x8_64x16_4x1_v_bz_splitK_TNT",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 3.0,
+   "idle_per_step": 2.75,
+   "mean_idle_us": 0.03
+  },
+  {
+   "prev": "CatArrayBatchedCopy_contig",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "index_elementwise_kernel",
+   "next": "elementwise_kernel_with_index",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "_partials",
+   "next": "_finish",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "DeviceScanByKeyKernel",
+   "next": "DeviceScanByKeyInitKernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "_finish",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "_joint_mass",
+   "next": "kernel_cutlass_initialize_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_pt_0",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_hc_transition_a_rows",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 43.0,
+   "idle_per_step": 15.75,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_per_token_group_quant_fp8_ue8m0",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 25.75,
+   "idle_per_step": 1.2,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "tensor_kernel_scan_innermost_dim_with_indices",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "DeviceScanByKeyKernel",
+   "next": "gatherTopK",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "TopKThresholdKernel",
+   "next": "_joint_mass",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "kernel_cutlass_initialize_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_pt_0",
+   "next": "kernel_cutlass_histogram_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_ptr_0",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_scatter_local_routes",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 15.85,
+   "idle_per_step": 1.1,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "computeBlockwiseKthCounts",
+   "next": "DeviceScanByKeyInitKernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "kernel_cutlass_finish_resinbackendcuda_sampling_cutedsl_Nucleus_object_at__ptrf32_gmem_ptrf32_gmem_ptrf32_gmem_ptri8_gmem_ptri8_gmem_ptri64_gmem_ptri32_gmem_ptri32_gmem_ptri32_gmem_ptrf64_0",
+   "next": "_partials",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "computeBlockwiseWithinKCounts",
+   "next": "computeBlockwiseKthCounts",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "distribution_elementwise_grid_stride_kernel",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 1.0,
+   "idle_per_step": 1.0,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "nvjet_sm90_tst_64x8_64x16_1x1_h_bz_splitK_TNT",
+   "idle_ms_per_step": 0.0001,
+   "per_step": 4.0,
+   "idle_per_step": 1.9,
+   "mean_idle_us": 0.03
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "humming",
+   "idle_ms_per_step": 0.0,
+   "per_step": 22.8,
+   "idle_per_step": 0.4,
+   "mean_idle_us": 0.04
+  },
+  {
+   "prev": "_swiglu",
+   "next": "humming",
+   "idle_ms_per_step": 0.0,
+   "per_step": 19.15,
+   "idle_per_step": 0.3,
+   "mean_idle_us": 0.04
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_scatter_local_routes",
+   "idle_ms_per_step": 0.0,
+   "per_step": 39.3,
+   "idle_per_step": 0.15,
+   "mean_idle_us": 0.07
+  },
+  {
+   "prev": "_count_local_routes",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.05,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_per_token_group_quant_fp8_ue8m0",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 16.2,
+   "idle_per_step": 0.2,
+   "mean_idle_us": 0.04
+  },
+  {
+   "prev": "_count_local_routes",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.45,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 0.08
+  },
+  {
+   "prev": "_swiglu",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.1,
+   "idle_per_step": 0.05,
+   "mean_idle_us": 0.13
+  },
+  {
+   "prev": "_swiglu",
+   "next": "_plan_expert_blocks",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.85,
+   "idle_per_step": 0.05,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_plan_expert_blocks",
+   "idle_ms_per_step": 0.0,
+   "per_step": 41.1,
+   "idle_per_step": 0.05,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_swiglu",
+   "next": "_per_token_group_quant_fp8_ue8m0",
+   "idle_ms_per_step": 0.0,
+   "per_step": 16.1,
+   "idle_per_step": 0.05,
+   "mean_idle_us": 0.1
+  },
+  {
+   "prev": "_plan_expert_blocks",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0,
+   "per_step": 2.55,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 0.05
+  },
+  {
+   "prev": "_per_token_group_quant_fp8_ue8m0",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0,
+   "per_step": 19.2,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 0.03
+  },
+  {
+   "prev": "_swiglu",
+   "next": "_scatter_local_routes",
+   "idle_ms_per_step": 0.0,
+   "per_step": 2.65,
+   "idle_per_step": 0.05,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "_scatter_local_routes",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 2.8,
+   "idle_per_step": 0.05,
+   "mean_idle_us": 0.06
+  },
+  {
+   "prev": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o5120i64div81_tensorptrbf16_gmem_align16_o_2512001_None_None_tensorptrbf16gmemalign16o5120i64div81_None_tensor_0",
+   "next": "elementwise_kernel_with_index",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.0,
+   "idle_per_step": 0.95,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o5120i64div81_tensorptrbf16_gmem_align16_o_2512001_None_None_tensorptrbf16gmemalign16o5120i64div81_None_tensor_0",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.0,
+   "idle_per_step": 0.45,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "reduce_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 5.0,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "nvjet_sm90_tst_64x8_64x16_4x1_v_bz_splitK_TNT",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.0,
+   "idle_per_step": 0.1,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "prepare_engine_metadata_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 3.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "prepare_engine_metadata_kernel",
+   "next": "_load_kv_index_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 3.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 4.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_router_chunk_logits",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "_router_select",
+   "idle_ms_per_step": 0.0,
+   "per_step": 43.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "elementwise_kernel_with_index",
+   "idle_ms_per_step": 0.0,
+   "per_step": 43.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 85.95,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.95,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_swiglu",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.95,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.95,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "vectorized_elementwise_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 128.05,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_router_chunk_logits",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 42.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_plan_expert_blocks",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.75,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "vectorized_elementwise_kernel",
+   "next": "_mhc_post_fwd_kernel_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 7.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "kernel_cutlass_kernel_quackrmsnormRMSNorm_object_at__tensorptrbf16gmemalign16o1280i64div81_tensorptrbf16_gmem_align16_o_4128001_None_None_tensorptrbf16gmemalign16o1280i64div81_None_tensor_0",
+   "next": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 40.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "humming",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 20.7,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_streamk_kernel",
+   "next": "engram_gate_fwd_kernel_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 2.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "engram_gate_fwd_kernel_kernel",
+   "next": "_hc_transition_a_rows",
+   "idle_ms_per_step": 0.0,
+   "per_step": 2.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "nvjet_sm90_tss_64x8_64x16_4x1_v_bz_splitK_TNT",
+   "next": "splitKreduce_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 3.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "splitKreduce_kernel",
+   "next": "_compress_and_update_state_decode_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 3.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_compress_and_update_state_decode_kernel",
+   "next": "_compress_and_update_state_decode_kernel_1",
+   "idle_ms_per_step": 0.0,
+   "per_step": 3.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "nvjet_sm90_tst_64x8_64x16_1x1_h_bz_splitK_TNT",
+   "next": "splitKreduce_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 8.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "topk_kernel",
+   "next": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 4.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "next": "_convert_kv_index_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 4.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "humming",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.45,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "nvjet_sm90_tst_64x8_64x16_4x1_v_bz_splitK_TNT",
+   "next": "splitKreduce_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 1.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "topk_kernel",
+   "next": "_convert_kv_index_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 4.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "next": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 2.0,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_block32_gemm_kernel",
+   "next": "process_input_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.2,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "elementwise_kernel_with_index",
+   "next": "_swiglu",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.05,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "_swiglu",
+   "next": "elementwise_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.05,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  },
+  {
+   "prev": "elementwise_kernel",
+   "next": "_block32_gemm_kernel",
+   "idle_ms_per_step": 0.0,
+   "per_step": 0.05,
+   "idle_per_step": 0.0,
+   "mean_idle_us": 0.0
+  }
+ ],
+ "source": {
+  "file": "runs/profile-dsv41-h200x4-1203/profile/D-nsys-2/nsys_report.sqlite (pulled 2026-12-04 from the arc-results volume, profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.sqlite)",
+  "device": 0,
+  "pdl_column": "qmdPreexitDone",
+  "pdl_recorded": false,
+  "launch_types": [
+   1
+  ]
+ },
+ "what": "decode",
+ "made_by": "python -m arc.step_structure nsys nsys_report.sqlite --steps 20 --device 0 (lane-invent-live)"
+}

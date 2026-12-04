@@ -1,0 +1,828 @@
+{
+ "gpus": [
+  "NVIDIA H200",
+  "NVIDIA H200",
+  "NVIDIA H200",
+  "NVIDIA H200"
+ ],
+ "engine_config": {
+  "context": 1048576,
+  "prefix_cache": true,
+  "enable_overlap": true,
+  "draft_tokens": 5,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null,
+  "max_batch": 32,
+  "chunk": 4096,
+  "gmu": 0.85,
+  "checkpoint_interval": 131072,
+  "runner_options": {
+   "swa_replay_mode": "compact",
+   "swa_replay_tokens": 140,
+   "mixed_steps": false,
+   "cp_partition": "rows",
+   "cp_min_rows_per_rank": 128
+  },
+  "scheduler": {
+   "max_batch_tokens": 131072,
+   "prefill_budget_while_decoding": 4096
+  },
+  "decode_turns": [
+   4,
+   true
+  ],
+  "topology": {
+   "world_size": 4,
+   "attn_dp": 1,
+   "attn_tp": 1,
+   "ep": 4,
+   "cp": 4,
+   "copies": 1,
+   "source": "preset",
+   "chosen": null,
+   "label": null
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  },
+  "env": {
+   "ARC_HOPPER_MOE": "vllm",
+   "ARC_HOPPER_MOE_DETERMINISTIC": "1",
+   "ARC_HOPPER_INDEXER": "vllm",
+   "ARC_HOPPER_FP8_GEMM": "native",
+   "RESIN_KF_MOE_EPILOGUE": "1",
+   "RESIN_KF_HC_QUANT": "1",
+   "RESIN_STACK_PREFILL_HC": "1",
+   "RESIN_STACK_PREFILL_ROUTER_GEMM": "1",
+   "RESIN_STACK_SKIP_PLACEHOLDER": "1",
+   "RESIN_STACK_CP_MOE_REDUCE": "1",
+   "RESIN_STACK_TURN_EVICTION": "1",
+   "RESIN_STACK_SHORT_FIRST": "1",
+   "RESIN_STACK_NO_TAIL_SPLIT": "1",
+   "RESIN_STACK_TOKEN_MEMO": "1"
+  }
+ },
+ "checkpoint": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+ "points": [],
+ "ref_accuracy": null,
+ "load": {
+  "rank0": {
+   "stages": [
+    [
+     "importing",
+     0.0
+    ],
+    [
+     "joining the other GPUs",
+     5.6
+    ],
+    [
+     "making the GPU groups",
+     7.2
+    ],
+    [
+     "loading the model",
+     9.1
+    ],
+    [
+     "capturing graphs",
+     345.4
+    ]
+   ],
+   "read_gb": null,
+   "stack": "Timeout (540 s)!\nThread 0x00002b1f5190bb80 MainThread (most recent call first):\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/filelock/_api.py\", line 1234 in _poll_until_acquired\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/filelock/_api.py\", line 1057 in acquire\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/filelock/_api.py\", line 949 in __enter__\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/flashinfer/jit/core.py\", line 342 in build_and_load\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/flashinfer/comm/trtllm_moe_alltoall.py\", line 93 in _get_moe_alltoall_module_for_target\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/flashinfer/comm/trtllm_moe_alltoall.py\", line 380 in get_moe_alltoall_module\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/flashinfer/comm/trtllm_moe_alltoall.py\", line 893 in moe_a2a_get_workspace_size_per_rank\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/expert_parallel.py\", line 57 in __init__\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/expert_parallel.py\", line 186 in sparse_expert_transport\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/expert_parallel.py\", line 199 in _fixed\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/expert_parallel.py\", line 82 in __call__\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 536 in forward\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1798 in _call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787 in _wrapped_call_impl\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 281 in _routed_and_shared\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 253 in forward\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1798 in _call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787 in _wrapped_call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 497 in <lambda>\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/tensor_graphs.py\", line 126 in launch\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 501 in _capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 436 in capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 391 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 694 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 601 in capture_cuda_graphs\n  File \"/opt/arcl/resin_worker.py\", line 469 in run_rank\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/process.py\", line 37 in _run_worker\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 108 in run\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 314 in _bootstrap\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 135 in _main\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 122 in spawn_main\n  File \"<string>\", line 1 in <module>\n\n"
+  },
+  "rank1": {
+   "stages": [
+    [
+     "importing",
+     0.0
+    ],
+    [
+     "joining the other GPUs",
+     5.6
+    ],
+    [
+     "making the GPU groups",
+     7.2
+    ],
+    [
+     "loading the model",
+     9.1
+    ],
+    [
+     "capturing graphs",
+     345.4
+    ]
+   ],
+   "read_gb": null,
+   "stack": "Timeout (600 s)!\nThread 0x00002b67251d0b80 MainThread (most recent call first):\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/utils/_device.py\", line 122 in __torch_function__\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 253 in forward\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1798 in _call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787 in _wrapped_call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 497 in <lambda>\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/tensor_graphs.py\", line 126 in launch\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 501 in _capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 436 in capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 391 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 694 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 601 in capture_cuda_graphs\n  File \"/opt/arcl/resin_worker.py\", line 469 in run_rank\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/process.py\", line 37 in _run_worker\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 108 in run\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 314 in _bootstrap\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 135 in _main\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 122 in spawn_main\n  File \"<string>\", line 1 in <module>\n\n"
+  },
+  "rank2": {
+   "stages": [
+    [
+     "importing",
+     0.0
+    ],
+    [
+     "joining the other GPUs",
+     5.6
+    ],
+    [
+     "making the GPU groups",
+     7.2
+    ],
+    [
+     "loading the model",
+     9.1
+    ],
+    [
+     "capturing graphs",
+     345.4
+    ]
+   ],
+   "read_gb": null,
+   "stack": "Timeout (600 s)!\nThread 0x00002b291b124b80 MainThread (most recent call first):\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/utils/_device.py\", line 122 in __torch_function__\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 253 in forward\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1798 in _call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787 in _wrapped_call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 497 in <lambda>\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/tensor_graphs.py\", line 126 in launch\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 501 in _capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 436 in capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 391 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 694 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 601 in capture_cuda_graphs\n  File \"/opt/arcl/resin_worker.py\", line 469 in run_rank\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/process.py\", line 37 in _run_worker\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 108 in run\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 314 in _bootstrap\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 135 in _main\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 122 in spawn_main\n  File \"<string>\", line 1 in <module>\n\n"
+  },
+  "rank3": {
+   "stages": [
+    [
+     "importing",
+     0.0
+    ],
+    [
+     "joining the other GPUs",
+     5.6
+    ],
+    [
+     "making the GPU groups",
+     7.1
+    ],
+    [
+     "loading the model",
+     9.1
+    ],
+    [
+     "capturing graphs",
+     345.4
+    ]
+   ],
+   "read_gb": null,
+   "stack": "Timeout (600 s)!\nThread 0x00002ac79ace1b80 MainThread (most recent call first):\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/utils/_device.py\", line 122 in __torch_function__\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/expert_parallel_kernels.py\", line 227 in prepare_routes\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/expert_parallel.py\", line 109 in __call__\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/expert_parallel.py\", line 200 in _fixed\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/expert_parallel.py\", line 82 in __call__\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 536 in forward\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1798 in _call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787 in _wrapped_call_impl\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 281 in _routed_and_shared\n  File \"/opt/arc/models_cuda/resin_models_cuda/deepseek_v41/experts.py\", line 253 in forward\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1798 in _call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787 in _wrapped_call_impl\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 497 in <lambda>\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/tensor_graphs.py\", line 126 in launch\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 501 in _capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 436 in capture\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 391 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/graphs.py\", line 694 in capture_all\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/backend/cuda/runner.py\", line 601 in capture_cuda_graphs\n  File \"/opt/arcl/resin_worker.py\", line 469 in run_rank\n  File \"/opt/resin-deps/.venv/lib/python3.12/site-packages/resin/process.py\", line 37 in _run_worker\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 108 in run\n  File \"/usr/local/lib/python3.12/multiprocessing/process.py\", line 314 in _bootstrap\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 135 in _main\n  File \"/usr/local/lib/python3.12/multiprocessing/spawn.py\", line 122 in spawn_main\n  File \"<string>\", line 1 in <module>\n\n"
+  }
+ },
+ "worker_log_tail": "s unused and will be discarded.\n2026-12-03 22:02:54,725 - INFO - core.py:594 - flashinfer.jit: Building JIT module resin_sampling_topk_69a9e660881db69c; this can take several minutes on first use.\n2026-12-03 22:03:51,635 - INFO - core.py:594 - flashinfer.jit: Building JIT module mnnvl_moe_alltoall; this can take several minutes on first use.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:121): Immutable value `valid` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:121): Immutable value `valid` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:121): Immutable value `valid` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:41  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:48  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:121): Immutable value `valid` is re-bound; use T.alloc_var to create a mutable variable.\n2026-12-03 22:07:48  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:49  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:49  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\n2026-12-03 22:07:49  [TileLang:tilelang.language.eager.builder:WARNING] (batch_metadata.py:169): Return value `[None, None]` (<class 'list'>) is unused and will be discarded.\nThe target application terminated. One or more process it created re-parented.\nWaiting for termination of re-parented processes.\nUse the `--wait` option to modify this behavior.\nCapture range started in the application.\nCapture range ended in the application.\nGenerating '/tmp/nsys-report-cb09.qdstrm'\n\r[1/1] [0%                          ] nsys_report.nsys-repProcessing events...\n\r[1/1] [0%                          ] nsys_report.nsys-rep\r[1/1] [0%                          ] nsys_report.nsys-rep\r[1/1] [5%                          ] nsys_report.nsys-rep\r[1/1] [6%                          ] nsys_report.nsys-rep\r[1/1] [7%                          ] nsys_report.nsys-rep\r[1/1] [8%                          ] nsys_report.nsys-rep\r[1/1] [9%                          ] nsys_report.nsys-rep\r[1/1] [10%                         ] nsys_report.nsys-rep\r[1/1] [11%                         ] nsys_report.nsys-rep\r[1/1] [12%                         ] nsys_report.nsys-rep\r[1/1] [13%                         ] nsys_report.nsys-rep\r[1/1] [14%                         ] nsys_report.nsys-rep\r[1/1] [=15%                        ] nsys_report.nsys-rep\r[1/1] [=16%                        ] nsys_report.nsys-rep\r[1/1] [=17%                        ] nsys_report.nsys-rep\r[1/1] [==18%                       ] nsys_report.nsys-rep\r[1/1] [==19%                       ] nsys_report.nsys-rep\r[1/1] [==20%                       ] nsys_report.nsys-rep\r[1/1] [==21%                       ] nsys_report.nsys-rep\r[1/1] [===22%                      ] nsys_report.nsys-rep\r[1/1] [===23%                      ] nsys_report.nsys-rep\r[1/1] [===24%                      ] nsys_report.nsys-rep\r[1/1] [====25%                     ] nsys_report.nsys-rep\r[1/1] [====26%                     ] nsys_report.nsys-rep\r[1/1] [====27%                     ] nsys_report.nsys-rep\r[1/1] [====28%                     ] nsys_report.nsys-rep\r[1/1] [=====29%                    ] nsys_report.nsys-rep\r[1/1] [=====30%                    ] nsys_report.nsys-rep\r[1/1] [=====31%                    ] nsys_report.nsys-rep\r[1/1] [=====32%                    ] nsys_report.nsys-rep\r[1/1] [======33%                   ] nsys_report.nsys-rep\r[1/1] [======34%                   ] nsys_report.nsys-rep\r[1/1] [======35%                   ] nsys_report.nsys-rep\r[1/1] [=======36%                  ] nsys_report.nsys-rep\r[1/1] [=======37%                  ] nsys_report.nsys-rep\r[1/1] [=======38%                  ] nsys_report.nsys-rep\r[1/1] [=======39%                  ] nsys_report.nsys-rep\r[1/1] [========40%                 ] nsys_report.nsys-rep\r[1/1] [========41%                 ] nsys_report.nsys-rep\r[1/1] [========42%                 ] nsys_report.nsys-rep\r[1/1] [=========43%                ] nsys_report.nsys-rep\r[1/1] [=========44%                ] nsys_report.nsys-rep\r[1/1] [=========45%                ] nsys_report.nsys-rep\r[1/1] [=========46%                ] nsys_report.nsys-rep\r[1/1] [==========47%               ] nsys_report.nsys-rep\r[1/1] [==========48%               ] nsys_report.nsys-rep\r[1/1] [==========49%               ] nsys_report.nsys-rep\r[1/1] [========================100%] nsys_report.nsys-rep\r[1/1] [========================100%] nsys_report.nsys-rep\n/usr/local/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 4 leaked semaphore objects to clean up at shutdown\n  warnings.warn('resource_tracker: There appear to be %d '\nGenerated:\n\t/results/profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.nsys-rep\n",
+ "profile_phase": {
+  "folder": "/results/profile/profile-dsv41-h200x4-1203/D-nsys-2",
+  "windows": [
+   {
+    "meta": {
+     "what": "decode",
+     "steps": 20,
+     "events": 110,
+     "step_ms": [
+      17.216,
+      10.714,
+      11.013,
+      14.208,
+      14.442,
+      15.181,
+      13.567,
+      14.353,
+      14.314,
+      14.064,
+      14.436,
+      14.458,
+      14.35,
+      14.23,
+      14.666,
+      14.27,
+      14.33,
+      14.509,
+      13.859,
+      14.147
+     ],
+     "k": 0,
+     "wall_s": 0.2956499570000233,
+     "all_started": true,
+     "all_stopped": null
+    },
+    "ranks": [
+     {
+      "rank": 0,
+      "missing": "no file"
+     },
+     {
+      "rank": 1,
+      "missing": "no file"
+     },
+     {
+      "rank": 2,
+      "missing": "no file"
+     },
+     {
+      "rank": 3,
+      "missing": "no file"
+     }
+    ],
+    "rank_disagreement": []
+   }
+  ],
+  "tool_outputs": {
+   "tool": "nsys",
+   "reports": [
+    "/results/profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.nsys-rep"
+   ],
+   "export": [
+    {
+     "rc": 0,
+     "tail": "==========================================================91%        ]\n[====================================================================92%       ]\n[=====================================================================93%      ]\n[======================================================================94%     ]\n[=======================================================================95%    ]\n[=======================================================================96%    ]\n[========================================================================97%   ]\n[=========================================================================98%  ]\n[==========================================================================99% ]\n[==========================================================================100%]\n"
+    }
+   ],
+   "devices": [
+    {
+     "file": "/results/profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.sqlite",
+     "device": 0,
+     "steps": 20.0,
+     "kernels": 35120,
+     "kernels_per_step": 1756.0,
+     "ms_per_step": {
+      "dense multiplies (TileLang block32)": 5.28231745,
+      "MoE experts (Humming)": 2.34439195,
+      "sparse attention kernels": 1.75795285,
+      "messages between GPUs (NCCL)": 1.3960421,
+      "hyper-connections": 1.2666518999999998,
+      "MoE routing and bookkeeping": 1.13302915,
+      "other matmuls (nvjet/cublas)": 0.7968804,
+      "small glue (casts, fills, elementwise)": 0.7110303,
+      "long-history search (indexer)": 0.30777075,
+      "sampling and token choice": 0.2735594,
+      "norms and KV writes": 0.24974915000000003,
+      "other": 0.04254555,
+      "engram table reads": 0.011801599999999999
+     },
+     "calls_per_step": {
+      "small glue (casts, fills, elementwise)": 516.0,
+      "sampling and token choice": 18.0,
+      "long-history search (indexer)": 77.0,
+      "hyper-connections": 172.0,
+      "dense multiplies (TileLang block32)": 262.0,
+      "norms and KV writes": 100.0,
+      "sparse attention kernels": 81.0,
+      "MoE routing and bookkeeping": 344.0,
+      "MoE experts (Humming)": 86.0,
+      "messages between GPUs (NCCL)": 45.0,
+      "other": 18.0,
+      "other matmuls (nvjet/cublas)": 35.0,
+      "engram table reads": 2.0
+     },
+     "kernel_sum_ms": 15.57372255,
+     "busy_ms": 13.8225328,
+     "gap_ms": 0.54198495,
+     "span_ms": 14.36451775,
+     "largest_gaps_ms": [
+      0.279,
+      0.147,
+      0.106,
+      0.055,
+      0.025
+     ],
+     "streams": 3,
+     "coverage": 0.9972681194323704,
+     "other_names": [
+      [
+       "_mhc_post_fwd_kernel_kernel",
+       0.023711950000000002
+      ],
+      [
+       "_compress_and_update_state_decode_kernel",
+       0.0052288000000000005
+      ],
+      [
+       "_compress_and_update_state_decode_kernel_1",
+       0.0045471999999999995
+      ],
+      [
+       "_partials",
+       0.0030352
+      ],
+      [
+       "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool>>(const T1 *, T1 *, long *, int, int, unsigned int, unsigned int, T1, T2)",
+       0.00204
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanKernel<at_cuda_detail::cub::detail::scan::policy_hub<long, long, long, unsigned int, std::multiplies<long>>::Policy1000, const long *, long *, at_cuda_detail::cub::ScanTileState<long, (bool)1>, std::multiplies<long>, at_cuda_detail::cub::NullType, unsigned int, long, (bool)0, at_cuda_detail::cub::NullType>(T2, T3, T4, int, T5, T6, T7)",
+       0.001808
+      ],
+      [
+       "_finish",
+       0.0014096
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanInitKernel<at_cuda_detail::cub::ScanTileState<long, (bool)1>>(T1, int)",
+       0.0007648
+      ]
+     ],
+     "host_calls_per_step": {
+      "cudaProfilerStart_v4000": [
+       0.15,
+       0.0059676
+      ],
+      "cudaDeviceSynchronize_v3020": [
+       0.25,
+       0.6922148499999999
+      ],
+      "cudaEventQuery_v3020": [
+       42.3,
+       0.1666096
+      ],
+      "cudaStreamIsCapturing_v10000": [
+       40.0,
+       0.04209235
+      ],
+      "cudaEventRecordWithFlags_v11010": [
+       28.0,
+       0.1408404
+      ],
+      "cudaLaunchKernel_v7000": [
+       84.0,
+       0.8035266999999999
+      ],
+      "cudaMemcpyAsync_v3020": [
+       28.0,
+       0.35223335
+      ],
+      "cudaEventCreateWithFlags_v3020": [
+       8.0,
+       0.027138950000000002
+      ],
+      "cudaEventDestroy_v3020": [
+       8.0,
+       0.015186749999999999
+      ],
+      "cudaGraphLaunch_v10000": [
+       4.0,
+       15.65296295
+      ],
+      "cudaEventSynchronize_v3020": [
+       4.0,
+       16.388145299999998
+      ],
+      "cuKernelGetName": [
+       84.0,
+       0.03577255
+      ],
+      "cuCtxSynchronize_v2": [
+       0.15,
+       0.04032285
+      ],
+      "cuProfilerStart": [
+       0.05,
+       0.0043444
+      ]
+     }
+    },
+    {
+     "file": "/results/profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.sqlite",
+     "device": 1,
+     "steps": 20.0,
+     "kernels": 35120,
+     "kernels_per_step": 1756.0,
+     "ms_per_step": {
+      "dense multiplies (TileLang block32)": 5.3036137,
+      "MoE experts (Humming)": 2.2233151500000004,
+      "sparse attention kernels": 1.7669912,
+      "messages between GPUs (NCCL)": 1.47394585,
+      "hyper-connections": 1.2679389,
+      "MoE routing and bookkeeping": 1.1267524,
+      "other matmuls (nvjet/cublas)": 0.7969698000000001,
+      "small glue (casts, fills, elementwise)": 0.7132265,
+      "long-history search (indexer)": 0.31540835,
+      "sampling and token choice": 0.27285180000000003,
+      "norms and KV writes": 0.2495691,
+      "other": 0.0426543,
+      "engram table reads": 0.011873499999999999
+     },
+     "calls_per_step": {
+      "small glue (casts, fills, elementwise)": 516.0,
+      "sampling and token choice": 18.0,
+      "long-history search (indexer)": 77.0,
+      "hyper-connections": 172.0,
+      "dense multiplies (TileLang block32)": 262.0,
+      "norms and KV writes": 100.0,
+      "sparse attention kernels": 81.0,
+      "MoE routing and bookkeeping": 344.0,
+      "MoE experts (Humming)": 86.0,
+      "messages between GPUs (NCCL)": 45.0,
+      "other": 18.0,
+      "other matmuls (nvjet/cublas)": 35.0,
+      "engram table reads": 2.0
+     },
+     "kernel_sum_ms": 15.56511055,
+     "busy_ms": 13.8092391,
+     "gap_ms": 0.5538208,
+     "span_ms": 14.3630599,
+     "largest_gaps_ms": [
+      0.366,
+      0.207,
+      0.135,
+      0.063,
+      0.033
+     ],
+     "streams": 3,
+     "coverage": 0.9972596211338827,
+     "other_names": [
+      [
+       "_mhc_post_fwd_kernel_kernel",
+       0.0236176
+      ],
+      [
+       "_compress_and_update_state_decode_kernel",
+       0.00521755
+      ],
+      [
+       "_compress_and_update_state_decode_kernel_1",
+       0.0046912
+      ],
+      [
+       "_partials",
+       0.00308635
+      ],
+      [
+       "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool>>(const T1 *, T1 *, long *, int, int, unsigned int, unsigned int, T1, T2)",
+       0.0020128
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanKernel<at_cuda_detail::cub::detail::scan::policy_hub<long, long, long, unsigned int, std::multiplies<long>>::Policy1000, const long *, long *, at_cuda_detail::cub::ScanTileState<long, (bool)1>, std::multiplies<long>, at_cuda_detail::cub::NullType, unsigned int, long, (bool)0, at_cuda_detail::cub::NullType>(T2, T3, T4, int, T5, T6, T7)",
+       0.0018495999999999999
+      ],
+      [
+       "_finish",
+       0.0014144000000000001
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanInitKernel<at_cuda_detail::cub::ScanTileState<long, (bool)1>>(T1, int)",
+       0.0007648
+      ]
+     ],
+     "host_calls_per_step": {
+      "cudaProfilerStart_v4000": [
+       0.15,
+       0.0059676
+      ],
+      "cudaDeviceSynchronize_v3020": [
+       0.25,
+       0.6922148499999999
+      ],
+      "cudaEventQuery_v3020": [
+       42.3,
+       0.1666096
+      ],
+      "cudaStreamIsCapturing_v10000": [
+       40.0,
+       0.04209235
+      ],
+      "cudaEventRecordWithFlags_v11010": [
+       28.0,
+       0.1408404
+      ],
+      "cudaLaunchKernel_v7000": [
+       84.0,
+       0.8035266999999999
+      ],
+      "cudaMemcpyAsync_v3020": [
+       28.0,
+       0.35223335
+      ],
+      "cudaEventCreateWithFlags_v3020": [
+       8.0,
+       0.027138950000000002
+      ],
+      "cudaEventDestroy_v3020": [
+       8.0,
+       0.015186749999999999
+      ],
+      "cudaGraphLaunch_v10000": [
+       4.0,
+       15.65296295
+      ],
+      "cudaEventSynchronize_v3020": [
+       4.0,
+       16.388145299999998
+      ],
+      "cuKernelGetName": [
+       84.0,
+       0.03577255
+      ],
+      "cuCtxSynchronize_v2": [
+       0.15,
+       0.04032285
+      ],
+      "cuProfilerStart": [
+       0.05,
+       0.0043444
+      ]
+     }
+    },
+    {
+     "file": "/results/profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.sqlite",
+     "device": 2,
+     "steps": 20.0,
+     "kernels": 35120,
+     "kernels_per_step": 1756.0,
+     "ms_per_step": {
+      "dense multiplies (TileLang block32)": 5.28993415,
+      "MoE experts (Humming)": 2.3699463,
+      "sparse attention kernels": 1.7623837000000002,
+      "messages between GPUs (NCCL)": 1.316854,
+      "hyper-connections": 1.2674189500000002,
+      "MoE routing and bookkeeping": 1.1359846,
+      "other matmuls (nvjet/cublas)": 0.7967887,
+      "small glue (casts, fills, elementwise)": 0.7092346,
+      "long-history search (indexer)": 0.31529805,
+      "sampling and token choice": 0.27291265,
+      "norms and KV writes": 0.25008015,
+      "other": 0.04264965,
+      "engram table reads": 0.011848000000000001
+     },
+     "calls_per_step": {
+      "small glue (casts, fills, elementwise)": 516.0,
+      "sampling and token choice": 18.0,
+      "long-history search (indexer)": 77.0,
+      "hyper-connections": 172.0,
+      "dense multiplies (TileLang block32)": 262.0,
+      "norms and KV writes": 100.0,
+      "sparse attention kernels": 81.0,
+      "MoE routing and bookkeeping": 344.0,
+      "MoE experts (Humming)": 86.0,
+      "messages between GPUs (NCCL)": 45.0,
+      "other": 18.0,
+      "other matmuls (nvjet/cublas)": 35.0,
+      "engram table reads": 2.0
+     },
+     "kernel_sum_ms": 15.541333499999999,
+     "busy_ms": 13.8035854,
+     "gap_ms": 0.55945925,
+     "span_ms": 14.36304465,
+     "largest_gaps_ms": [
+      0.37,
+      0.194,
+      0.12,
+      0.062,
+      0.038
+     ],
+     "streams": 3,
+     "coverage": 0.9972557277662177,
+     "other_names": [
+      [
+       "_mhc_post_fwd_kernel_kernel",
+       0.023668849999999998
+      ],
+      [
+       "_compress_and_update_state_decode_kernel",
+       0.0052623999999999995
+      ],
+      [
+       "_compress_and_update_state_decode_kernel_1",
+       0.0046240000000000005
+      ],
+      [
+       "_partials",
+       0.0030352
+      ],
+      [
+       "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool>>(const T1 *, T1 *, long *, int, int, unsigned int, unsigned int, T1, T2)",
+       0.002032
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanKernel<at_cuda_detail::cub::detail::scan::policy_hub<long, long, long, unsigned int, std::multiplies<long>>::Policy1000, const long *, long *, at_cuda_detail::cub::ScanTileState<long, (bool)1>, std::multiplies<long>, at_cuda_detail::cub::NullType, unsigned int, long, (bool)0, at_cuda_detail::cub::NullType>(T2, T3, T4, int, T5, T6, T7)",
+       0.001872
+      ],
+      [
+       "_finish",
+       0.0013888
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanInitKernel<at_cuda_detail::cub::ScanTileState<long, (bool)1>>(T1, int)",
+       0.0007664
+      ]
+     ],
+     "host_calls_per_step": {
+      "cudaProfilerStart_v4000": [
+       0.15,
+       0.0059676
+      ],
+      "cudaDeviceSynchronize_v3020": [
+       0.25,
+       0.6922148499999999
+      ],
+      "cudaEventQuery_v3020": [
+       42.3,
+       0.1666096
+      ],
+      "cudaStreamIsCapturing_v10000": [
+       40.0,
+       0.04209235
+      ],
+      "cudaEventRecordWithFlags_v11010": [
+       28.0,
+       0.1408404
+      ],
+      "cudaLaunchKernel_v7000": [
+       84.0,
+       0.8035266999999999
+      ],
+      "cudaMemcpyAsync_v3020": [
+       28.0,
+       0.35223335
+      ],
+      "cudaEventCreateWithFlags_v3020": [
+       8.0,
+       0.027138950000000002
+      ],
+      "cudaEventDestroy_v3020": [
+       8.0,
+       0.015186749999999999
+      ],
+      "cudaGraphLaunch_v10000": [
+       4.0,
+       15.65296295
+      ],
+      "cudaEventSynchronize_v3020": [
+       4.0,
+       16.388145299999998
+      ],
+      "cuKernelGetName": [
+       84.0,
+       0.03577255
+      ],
+      "cuCtxSynchronize_v2": [
+       0.15,
+       0.04032285
+      ],
+      "cuProfilerStart": [
+       0.05,
+       0.0043444
+      ]
+     }
+    },
+    {
+     "file": "/results/profile/profile-dsv41-h200x4-1203/D-nsys-2/nsys_report.sqlite",
+     "device": 3,
+     "steps": 20.0,
+     "kernels": 35120,
+     "kernels_per_step": 1756.0,
+     "ms_per_step": {
+      "dense multiplies (TileLang block32)": 5.27247495,
+      "MoE experts (Humming)": 2.27947835,
+      "sparse attention kernels": 1.7619023999999999,
+      "messages between GPUs (NCCL)": 1.38814815,
+      "hyper-connections": 1.265798,
+      "MoE routing and bookkeeping": 1.1355689500000001,
+      "other matmuls (nvjet/cublas)": 0.7964837499999999,
+      "small glue (casts, fills, elementwise)": 0.7062977,
+      "long-history search (indexer)": 0.31451855,
+      "sampling and token choice": 0.2721665,
+      "norms and KV writes": 0.2518384,
+      "other": 0.0426224,
+      "engram table reads": 0.0117618
+     },
+     "calls_per_step": {
+      "small glue (casts, fills, elementwise)": 516.0,
+      "sampling and token choice": 18.0,
+      "long-history search (indexer)": 77.0,
+      "hyper-connections": 172.0,
+      "dense multiplies (TileLang block32)": 262.0,
+      "norms and KV writes": 100.0,
+      "sparse attention kernels": 81.0,
+      "MoE routing and bookkeeping": 344.0,
+      "MoE experts (Humming)": 86.0,
+      "messages between GPUs (NCCL)": 45.0,
+      "other": 18.0,
+      "other matmuls (nvjet/cublas)": 35.0,
+      "engram table reads": 2.0
+     },
+     "kernel_sum_ms": 15.4990599,
+     "busy_ms": 13.772789399999999,
+     "gap_ms": 0.5829988,
+     "span_ms": 14.355788200000001,
+     "largest_gaps_ms": [
+      0.356,
+      0.322,
+      0.314,
+      0.127,
+      0.09
+     ],
+     "streams": 3,
+     "coverage": 0.9972500009500577,
+     "other_names": [
+      [
+       "_mhc_post_fwd_kernel_kernel",
+       0.0235264
+      ],
+      [
+       "_compress_and_update_state_decode_kernel",
+       0.0054064000000000004
+      ],
+      [
+       "_compress_and_update_state_decode_kernel_1",
+       0.0047952
+      ],
+      [
+       "_partials",
+       0.0030112
+      ],
+      [
+       "void at::native::tensor_kernel_scan_innermost_dim_with_indices<bool, std::greater_equal<bool>>(const T1 *, T1 *, long *, int, int, unsigned int, unsigned int, T1, T2)",
+       0.0019904000000000002
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanKernel<at_cuda_detail::cub::detail::scan::policy_hub<long, long, long, unsigned int, std::multiplies<long>>::Policy1000, const long *, long *, at_cuda_detail::cub::ScanTileState<long, (bool)1>, std::multiplies<long>, at_cuda_detail::cub::NullType, unsigned int, long, (bool)0, at_cuda_detail::cub::NullType>(T2, T3, T4, int, T5, T6, T7)",
+       0.0017632
+      ],
+      [
+       "_finish",
+       0.0013952
+      ],
+      [
+       "void at_cuda_detail::cub::detail::scan::DeviceScanInitKernel<at_cuda_detail::cub::ScanTileState<long, (bool)1>>(T1, int)",
+       0.0007344
+      ]
+     ],
+     "host_calls_per_step": {
+      "cudaProfilerStart_v4000": [
+       0.15,
+       0.0059676
+      ],
+      "cudaDeviceSynchronize_v3020": [
+       0.25,
+       0.6922148499999999
+      ],
+      "cudaEventQuery_v3020": [
+       42.3,
+       0.1666096
+      ],
+      "cudaStreamIsCapturing_v10000": [
+       40.0,
+       0.04209235
+      ],
+      "cudaEventRecordWithFlags_v11010": [
+       28.0,
+       0.1408404
+      ],
+      "cudaLaunchKernel_v7000": [
+       84.0,
+       0.8035266999999999
+      ],
+      "cudaMemcpyAsync_v3020": [
+       28.0,
+       0.35223335
+      ],
+      "cudaEventCreateWithFlags_v3020": [
+       8.0,
+       0.027138950000000002
+      ],
+      "cudaEventDestroy_v3020": [
+       8.0,
+       0.015186749999999999
+      ],
+      "cudaGraphLaunch_v10000": [
+       4.0,
+       15.65296295
+      ],
+      "cudaEventSynchronize_v3020": [
+       4.0,
+       16.388145299999998
+      ],
+      "cuKernelGetName": [
+       84.0,
+       0.03577255
+      ],
+      "cuCtxSynchronize_v2": [
+       0.15,
+       0.04032285
+      ],
+      "cuProfilerStart": [
+       0.05,
+       0.0043444
+      ]
+     }
+    }
+   ]
+  },
+  "ended_by_tool": "worker ended in state 'profiling' without a result"
+ },
+ "minutes": 11.98,
+ "app_id": "ap-ViyxiGN6VbEKq0sewyDFNu",
+ "error": "the engine recorded no deployment",
+ "artifacts": [
+  "runs/profile-dsv41-h200x4-1203/artifacts/resin/worker.log"
+ ],
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-profile",
+ "named_setting": {
+  "name": "frozen-1203",
+  "gate": "passed"
+ }
+}

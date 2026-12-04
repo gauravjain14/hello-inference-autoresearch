@@ -1,0 +1,39 @@
+{
+ "engine": "vllm",
+ "version": "0.33.0",
+ "commit": "4ba787ec9",
+ "image": "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e",
+ "missing_files": [],
+ "model_type": "deepseek_v41",
+ "architectures": [
+  "DeepseekV41ForCausalLM"
+ ],
+ "flags_checked": "vLLM's argument dataclasses (engine flags only)",
+ "ok": true,
+ "stage": "flags",
+ "agentx_python": "Python 3.12.3",
+ "cause": null,
+ "collected": "returned",
+ "app_id": "ap-z8nuSbiB55JCLIspprQi1z",
+ "call_id": "fc-01M916DEFB3TBMTVXRE6ZYBS5W",
+ "wall_minutes": 2.07,
+ "code": {
+  "code": {
+   "path": "/home/gaurav/Work/Compilers/autoresearch-claude/state/snapshots/1ebfc8e6084872c343b1cdfb79519bb25f4e1a1c",
+   "commit": "1ebfc8e6084872c343b1cdfb79519bb25f4e1a1c",
+   "tree": "/home/gaurav/Work/Compilers/autoresearch-claude-fbk",
+   "dirty": [],
+   "reason": null,
+   "paths": [
+    "arc",
+    "infra",
+    "engine",
+    "bench",
+    "docs",
+    "arc_kernels",
+    "pyproject.toml",
+    "arc_engine.json"
+   ]
+  }
+ }
+}

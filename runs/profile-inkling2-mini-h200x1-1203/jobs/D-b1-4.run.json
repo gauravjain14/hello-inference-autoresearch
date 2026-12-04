@@ -1,0 +1,99 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ },
+ "timeout_s": 3600,
+ "job": "A",
+ "tag": "D-b1-4",
+ "job_suffix": "D-b1-4",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 900,
+ "setting": "release",
+ "only": [
+  "D1"
+ ],
+ "prompts": "agentx",
+ "host_sampling": true,
+ "shapes": {
+  "D1": [
+   {
+    "batch": 1,
+    "prompt_tokens": 8192
+   },
+   {
+    "batch": 1,
+    "prompt_tokens": 227000
+   }
+  ]
+ },
+ "engine_env": {
+  "RESIN_SPEC_VERIFY": "rejection",
+  "RESIN_INKLING_FAR_FA": "1",
+  "RESIN_INKLING_SHEAR_BIAS": "1",
+  "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+  "RESIN_INKLING_SHEAR_PROJECT": "1",
+  "RESIN_RETRACT_RESTORE": "1",
+  "RESIN_KF_INKLING_ACTIVATE": "1",
+  "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+  "RESIN_INKLING_DECODE_GRIDS": "1",
+  "RESIN_INKLING_DECODE_FULL_SPLITS": "auto"
+ },
+ "engine_config": {
+  "prefix_cache_storage_gb": 100,
+  "prefix_cache_storage_policy": "write_through"
+ },
+ "about": "1-user decode step (the lead's lever 3), fsl-tier's switches and host tier at engine start, 8,192 and about 227,000 tokens of context, 40 steps each, + DECODE_GRIDS=1 and RESIN_INKLING_DECODE_FULL_SPLITS=auto (one request: 32 KV splits on full-history decode; not bit-identical). Prediction: at 227k a further -1.2 ms (8 global calls 410 -> 271 us, the drafter's full-history call about -0.1 ms); at 8k a further -0.1 ms.",
+ "prompt_build": {
+  "file": "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-0e0a1a0b834abbf7.json",
+  "sha256": "0e0a1a0b834abbf7f9210116131fbb252a49eb68c8c5d6253591700c98d99c19",
+  "info": {
+   "seed": 42,
+   "scenario": "agentx",
+   "tokenizer": "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+   "seconds": 229.2,
+   "cache_bust_target": "none",
+   "apply_chat_template_in_harness": false,
+   "harness": "1.0.14",
+   "conversations": 9843,
+   "turns": 98827
+  },
+  "targets": {
+   "8192": [
+    {
+     "kind": "exact first turn",
+     "conversation": "7faf6e11ec2769f1f15ea43625155f9547a8::aux:044",
+     "turn": 0,
+     "built": 8204,
+     "trace_in": 8192,
+     "message_tokens": 8189,
+     "template_and_system_tokens": 15
+    }
+   ],
+   "227000": [
+    {
+     "kind": "exact first turn",
+     "conversation": "5b6e131844fbcb4a57f8cf516831dc679004::fa:026",
+     "turn": 0,
+     "built": 226814,
+     "trace_in": 226944,
+     "message_tokens": 226799,
+     "template_and_system_tokens": 15
+    }
+   ]
+  },
+  "wire": {
+   "cache_bust_target": "none",
+   "harness_applies_chat_template": false,
+   "note": "the harness sends chat messages and the server applies the model's chat template, so the template's tokens are in the request the engine reads; no cache-bust marker is added when the target is none"
+  },
+  "cache": "hit",
+  "key": "ab812193ffd4f0b0a771b19b2e148e7276032c5e03d20eb476fdadfb1bddcee1"
+ },
+ "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-decode-step"
+}

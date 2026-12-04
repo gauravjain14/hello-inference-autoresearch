@@ -1,0 +1,5 @@
+{"event": "spawning", "t": 1796412799.2684436}
+{"event": "spawned", "t": 1796412799.2697108, "pid": 1113550, "born": "164094939"}
+{"event": "starting", "t": 1796412800.4955604}
+{"event": "started", "t": 1796413479.2514179, "app_id": "ap-ZLPjVqpajYGmTBBHR88p6f"}
+{"event": "called", "t": 1796413479.4044313, "app_id": "ap-ZLPjVqpajYGmTBBHR88p6f", "app": "arc-run-profile-dsv41-h200x4-1203-resin-P-skew2", "call_id": "fc-01M919CPCZ2FJD5X1SP0KTYVXY", "pid": 1113550, "born": "164094939", "limit_s": 1800}

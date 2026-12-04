@@ -1,0 +1,32 @@
+window 0: 1720 all-reduces, skew 0.872 ms/step; slowest rank counts {1: 320, 3: 477, 2: 478, 0: 445}
+  by group (ms/step): {'experts': 0.817, 'gemm': 0.055, 'indexer': 0.0, 'hyper-connections': 0.0, 'attention k1': -0.0, 'other': -0.001}
+     0.572  void humming<MmaOpClass, Shape<0u, 4608u, 5120u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.223  void humming<MmaOpClass, Shape<0u, 5120u, 2304u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.049  _block32_gemm_kernel
+     0.024  _moe_fused_mul_sum_kernel
+     0.006  nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT
+     0.001  _lookup
+window 1: 1677 all-reduces, skew 0.836 ms/step; slowest rank counts {1: 390, 2: 457, 3: 417, 0: 413}
+  by group (ms/step): {'experts': 0.785, 'gemm': 0.054, 'attention k1': 0.0, 'hyper-connections': 0.0, 'indexer': -0.0, 'other': -0.003}
+     0.553  void humming<MmaOpClass, Shape<0u, 4608u, 5120u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.211  void humming<MmaOpClass, Shape<0u, 5120u, 2304u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.045  _block32_gemm_kernel
+     0.022  _moe_fused_mul_sum_kernel
+     0.009  nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT
+     0.000  _fused_norm_rope_hadamard_cast_store_kvcache_kernel
+window 2: 1677 all-reduces, skew 2.986 ms/step; slowest rank counts {1: 362, 3: 384, 0: 437, 2: 494}
+  by group (ms/step): {'experts': 2.961, 'other': 0.014, 'gemm': 0.012, 'attention k1': 0.002, 'hyper-connections': 0.002, 'indexer': -0.004}
+     2.010  void humming<MmaOpClass, Shape<0u, 4608u, 5120u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.914  void humming<MmaOpClass, Shape<0u, 5120u, 2304u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.027  _moe_fused_mul_sum_kernel
+     0.010  void process_input_kernel<Config, TuningConfig, (ProcessInputQuantizationPhase)0>(void const*, void*, float co
+     0.008  _count_local_routes
+     0.006  nvjet_sm90_tst_128x64_64x8_4x1_v_bz_TNT
+window 3: 1677 all-reduces, skew 3.270 ms/step; slowest rank counts {1: 371, 3: 308, 0: 402, 2: 596}
+  by group (ms/step): {'experts': 3.218, 'other': 0.029, 'gemm': 0.017, 'attention k1': 0.006, 'hyper-connections': 0.0, 'indexer': -0.0}
+     2.153  void humming<MmaOpClass, Shape<0u, 4608u, 5120u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     1.014  void humming<MmaOpClass, Shape<0u, 5120u, 2304u>, Shape<8u, 256u, 128u>, Shape<8u, 32u, 128u>, Shape<0u, 0u, 0
+     0.037  _moe_fused_mul_sum_kernel
+     0.016  _lookup
+     0.011  void process_input_kernel<Config, TuningConfig, (ProcessInputQuantizationPhase)0>(void const*, void*, float co
+     0.011  _count_local_routes
