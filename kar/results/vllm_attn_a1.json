@@ -1,0 +1,230 @@
+{
+ "gpu": "NVIDIA H200",
+ "torch": "2.14.0+cu130",
+ "rows": [
+  {
+   "name": "prefill_2048_c1_8k",
+   "rows": 2048,
+   "ctx": 8192,
+   "ratio": 1,
+   "compressed_rows": 8192,
+   "window_rows": 2175,
+   "kv_finite": true,
+   "rows_with_640_keys": 1.0,
+   "gather_path": "cutedsl",
+   "gather_compressed": {
+    "us_median": 9.3,
+    "us_min": 9.0,
+    "graph": true
+   },
+   "gather_window": {
+    "us_median": 7.2,
+    "us_min": 7.0,
+    "graph": true
+   },
+   "combine": {
+    "us_median": 13.3,
+    "us_min": 12.9,
+    "graph": true
+   },
+   "flashmla_h64": {
+    "us_median": 339.0,
+    "us_min": 336.6,
+    "graph": true
+   },
+   "flashmla_h16": {
+    "us_median": 368.3,
+    "us_min": 366.9,
+    "graph": true
+   },
+   "total_h64": {
+    "us_median": 355.2,
+    "us_min": 352.7,
+    "graph": true
+   },
+   "total_h16": {
+    "us_median": 381.8,
+    "us_min": 380.2,
+    "graph": true
+   },
+   "wall_s": 19.8
+  },
+  {
+   "name": "prefill_2048_c2_32k",
+   "rows": 2048,
+   "ctx": 32768,
+   "ratio": 2,
+   "compressed_rows": 16384,
+   "window_rows": 2175,
+   "kv_finite": true,
+   "rows_with_640_keys": 1.0,
+   "gather_path": "cutedsl",
+   "gather_compressed": {
+    "us_median": 12.1,
+    "us_min": 11.7,
+    "graph": true
+   },
+   "gather_window": {
+    "us_median": 7.6,
+    "us_min": 7.2,
+    "graph": true
+   },
+   "combine": {
+    "us_median": 13.8,
+    "us_min": 13.5,
+    "graph": true
+   },
+   "flashmla_h64": {
+    "us_median": 338.1,
+    "us_min": 336.4,
+    "graph": true
+   },
+   "flashmla_h16": {
+    "us_median": 368.8,
+    "us_min": 367.2,
+    "graph": true
+   },
+   "total_h64": {
+    "us_median": 358.2,
+    "us_min": 356.7,
+    "graph": true
+   },
+   "total_h16": {
+    "us_median": 386.7,
+    "us_min": 385.3,
+    "graph": true
+   },
+   "wall_s": 0.5
+  },
+  {
+   "name": "prefill_2048_c1_64k",
+   "rows": 2048,
+   "ctx": 65536,
+   "ratio": 1,
+   "compressed_rows": 65536,
+   "window_rows": 2175,
+   "kv_finite": true,
+   "rows_with_640_keys": 1.0,
+   "gather_path": "cutedsl",
+   "gather_compressed": {
+    "us_median": 29.4,
+    "us_min": 28.7,
+    "graph": true
+   },
+   "gather_window": {
+    "us_median": 7.6,
+    "us_min": 7.3,
+    "graph": true
+   },
+   "combine": {
+    "us_median": 13.8,
+    "us_min": 13.6,
+    "graph": true
+   },
+   "flashmla_h64": {
+    "us_median": 345.1,
+    "us_min": 342.4,
+    "graph": true
+   },
+   "flashmla_h16": {
+    "us_median": 367.6,
+    "us_min": 365.9,
+    "graph": true
+   },
+   "total_h64": {
+    "us_median": 379.5,
+    "us_min": 377.2,
+    "graph": true
+   },
+   "total_h16": {
+    "us_median": 404.1,
+    "us_min": 402.3,
+    "graph": true
+   },
+   "wall_s": 0.2
+  },
+  {
+   "name": "prefill_2048_c1_114k",
+   "rows": 2048,
+   "ctx": 116736,
+   "ratio": 1,
+   "compressed_rows": 116736,
+   "window_rows": 2175,
+   "kv_finite": true,
+   "rows_with_640_keys": 1.0,
+   "gather_path": "cutedsl",
+   "gather_compressed": {
+    "us_median": 51.2,
+    "us_min": 49.4,
+    "graph": true
+   },
+   "gather_window": {
+    "us_median": 7.4,
+    "us_min": 7.2,
+    "graph": true
+   },
+   "combine": {
+    "us_median": 13.9,
+    "us_min": 13.6,
+    "graph": true
+   },
+   "flashmla_h64": {
+    "us_median": 351.1,
+    "us_min": 348.9,
+    "graph": true
+   },
+   "flashmla_h16": {
+    "us_median": 370.4,
+    "us_min": 368.8,
+    "graph": true
+   },
+   "total_h64": {
+    "us_median": 409.2,
+    "us_min": 406.4,
+    "graph": true
+   },
+   "total_h16": {
+    "us_median": 428.0,
+    "us_min": 424.7,
+    "graph": true
+   },
+   "wall_s": 0.2
+  },
+  {
+   "name": "verify_b1_c1_32k",
+   "rows": 6,
+   "flashmla_decode_h64": {
+    "us_median": 20.6,
+    "us_min": 20.1,
+    "graph": true
+   }
+  },
+  {
+   "name": "verify_b8_c1_32k",
+   "rows": 48,
+   "flashmla_decode_h64": {
+    "us_median": 36.9,
+    "us_min": 36.2,
+    "graph": true
+   }
+  },
+  {
+   "name": "verify_b32_c2_64k",
+   "rows": 192,
+   "flashmla_decode_h64": {
+    "us_median": 83.2,
+    "us_min": 81.9,
+    "graph": true
+   }
+  },
+  {
+   "name": "verify_b64_c1_128k",
+   "rows": 384,
+   "flashmla_decode_h64": {
+    "us_median": 127.4,
+    "us_min": 126.5,
+    "graph": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,425 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "resin-telemetry/1",
+  "title": "Resin live traffic telemetry, one JSON line (see docs/telemetry_schema.md)",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/header"
+    },
+    {
+      "$ref": "#/$defs/footer"
+    },
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/step"
+    },
+    {
+      "$ref": "#/$defs/content"
+    }
+  ],
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "stream": {
+      "enum": [
+        "requests",
+        "steps",
+        "content"
+      ]
+    },
+    "header": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "header"
+        },
+        "v": {
+          "const": 1
+        },
+        "stream": {
+          "$ref": "#/$defs/stream"
+        },
+        "settings_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "engine_commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string"
+        },
+        "replica": {
+          "$ref": "#/$defs/count"
+        },
+        "pid": {
+          "$ref": "#/$defs/count"
+        },
+        "started_at": {
+          "$ref": "#/$defs/seconds"
+        },
+        "hash_scope": {
+          "$ref": "#/$defs/hash"
+        },
+        "block_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "step_every": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slow_step_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "content": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "dropped_total": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "kind",
+        "v",
+        "stream",
+        "settings_id",
+        "engine_commit",
+        "model",
+        "replica",
+        "pid",
+        "started_at",
+        "hash_scope",
+        "block_tokens",
+        "step_every",
+        "slow_step_ms",
+        "content",
+        "dropped_total"
+      ],
+      "additionalProperties": false
+    },
+    "footer": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "footer"
+        },
+        "v": {
+          "const": 1
+        },
+        "stream": {
+          "$ref": "#/$defs/stream"
+        },
+        "closed_at": {
+          "$ref": "#/$defs/seconds"
+        },
+        "records": {
+          "$ref": "#/$defs/count"
+        },
+        "dropped_total": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "kind",
+        "v",
+        "stream",
+        "closed_at",
+        "records",
+        "dropped_total"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "v": {
+          "const": 1
+        },
+        "settings_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "engine_commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "replica": {
+          "$ref": "#/$defs/count"
+        },
+        "request_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "session_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "parent_hash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arrived_at": {
+          "$ref": "#/$defs/seconds"
+        },
+        "prompt_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cached_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "shared_prefix_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "reused_prefix_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "prefix_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hash"
+          }
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "max_tokens": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finish_reason": {
+          "enum": [
+            "stop",
+            "length",
+            "abort",
+            "error"
+          ]
+        },
+        "queue_s": {
+          "$ref": "#/$defs/seconds"
+        },
+        "ttft_s": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "e2e_s": {
+          "$ref": "#/$defs/seconds"
+        },
+        "itl_ms": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mean": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "p50": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "p90": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "mean",
+                "p50",
+                "p90",
+                "max"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "in_flight_at_arrival": {
+          "$ref": "#/$defs/count"
+        },
+        "content_ref": {
+          "type": "string",
+          "pattern": "^content/content-[^/]+\\.jsonl(\\.part)?$"
+        }
+      },
+      "required": [
+        "kind",
+        "v",
+        "settings_id",
+        "engine_commit",
+        "replica",
+        "request_hash",
+        "session_hash",
+        "parent_hash",
+        "arrived_at",
+        "prompt_tokens",
+        "cached_tokens",
+        "reused_prefix_tokens",
+        "prefix_blocks",
+        "output_tokens",
+        "max_tokens",
+        "finish_reason",
+        "queue_s",
+        "ttft_s",
+        "e2e_s",
+        "itl_ms",
+        "in_flight_at_arrival"
+      ],
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "step"
+        },
+        "v": {
+          "const": 1
+        },
+        "settings_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "replica": {
+          "$ref": "#/$defs/count"
+        },
+        "step": {
+          "$ref": "#/$defs/count"
+        },
+        "t": {
+          "$ref": "#/$defs/seconds"
+        },
+        "step_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phase": {
+          "enum": [
+            "prefill",
+            "decode",
+            "mixed",
+            "idle"
+          ]
+        },
+        "prefill_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "decode_rows": {
+          "$ref": "#/$defs/count"
+        },
+        "decode_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "waiting": {
+          "$ref": "#/$defs/count"
+        },
+        "running": {
+          "$ref": "#/$defs/count"
+        },
+        "sampled": {
+          "enum": [
+            "every",
+            "slow"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "v",
+        "settings_id",
+        "replica",
+        "step",
+        "t",
+        "step_ms",
+        "phase",
+        "prefill_tokens",
+        "decode_rows",
+        "decode_tokens",
+        "waiting",
+        "running",
+        "sampled"
+      ],
+      "additionalProperties": false
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "content"
+        },
+        "v": {
+          "const": 1
+        },
+        "request_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "arrived_at": {
+          "$ref": "#/$defs/seconds"
+        },
+        "prompt_token_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/count"
+          }
+        },
+        "output_token_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/count"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "v",
+        "request_hash",
+        "arrived_at",
+        "prompt_token_ids"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

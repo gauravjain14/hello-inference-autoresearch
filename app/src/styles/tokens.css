@@ -1,0 +1,192 @@
+/*
+ * Design tokens. Editorial-technical: warm stone neutrals, near-black ink, one accent.
+ * Light is the default; dark is its own set of values (not an inversion), chosen with [data-theme="dark"] on <html>.
+ *
+ * Type: the system UI font for everything except ids and code (the system monospace font). One scale (12 13 14 16 20 24 32 48). Every figure
+ * uses tabular numerals (set on body).
+ * Spacing: an 8 px grid, with 4 px as the only half step.
+ * Color:
+ *   - ink: text and primary buttons;
+ *   - one accent (violet), used for our engine in charts and for the active state only;
+ *   - status (good, warn, bad): desaturated, reserved for state, always with an icon and a label.
+ * Chart series: dataviz reference palette hexes, chosen with its method and checked with scripts/validate_palette.js
+ * (all pairs, since the charts are scatter plots), light on #ffffff and dark on #171716: violet (ours), orange (vLLM),
+ * aqua (SGLang). All checks pass in both modes; in light, orange and aqua sit under 3:1 on white, so every chart
+ * carries direct labels and a table view.
+ */
+
+:root {
+  color-scheme: light;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-16: 16px;
+  --text-20: 20px;
+  --text-24: 24px;
+  --text-32: 32px;
+  --text-48: 48px;
+  --lh-12: 16px;
+  --lh-13: 20px;
+  --lh-14: 20px;
+  --lh-16: 24px;
+  --lh-20: 28px;
+  --lh-24: 32px;
+  --lh-32: 40px;
+  --lh-48: 56px;
+
+  --s-half: 4px;
+  --s-1: 8px;
+  --s-2: 16px;
+  --s-3: 24px;
+  --s-4: 32px;
+  --s-5: 40px;
+  --s-6: 48px;
+  --s-8: 64px;
+
+  /* surfaces (stone) */
+  --bg: #fafaf9;
+  --surface: #ffffff;
+  --surface-2: #f5f5f4;
+  --row-hover: #fafaf9;
+  --hover: #f3f2f0;
+  --border: #e7e5e4;
+  --border-strong: #d6d3d1;
+  --border-hover: #a8a29e;
+  --header-bg: rgba(255, 255, 255, 0.9);
+  --overlay: rgba(26, 25, 23, 0.32);
+  --skeleton-a: #f0efed;
+  --skeleton-b: #f7f6f5;
+  --selection: #e4defb;
+
+  /* ink: text, and primary buttons */
+  --text: #1a1917;
+  --text-2: #57534e;
+  --text-3: #78716c;
+  --text-4: #a8a29e;
+  --ink: #1a1917;
+  --ink-hover: #3a3734;
+  --on-ink: #ffffff;
+
+  /* the one accent: our engine, and the active state */
+  --accent: #6a4ce2;
+  --accent-hover: #5b3fd6;
+  --accent-soft: #f3f0fd;
+  --accent-border: #ddd5fa;
+  --accent-ring: rgba(106, 76, 226, 0.32);
+  --accent-text: #5b3fd6;
+
+  /* status: reserved, desaturated, always with an icon and a label */
+  --good: #3b8a4b;
+  --good-text: #2b6b3a;
+  --good-soft: #eef5ef;
+  --good-border: #cfe3d3;
+  --warn: #b7832b;
+  --warn-text: #86591a;
+  --warn-soft: #faf4e7;
+  --warn-border: #eedfbe;
+  --bad: #c0483d;
+  --bad-text: #a23a30;
+  --bad-soft: #faeeec;
+  --bad-border: #efd0cc;
+
+  /* tooltips and toasts: ink panels */
+  --pop-bg: #1a1917;
+  --pop-text: #fafaf9;
+  --pop-key: #a8a29e;
+
+  /* charts */
+  --series-ours: #6a4ce2;
+  --series-vllm: #f47230;
+  --series-sglang: #00b894;
+  --series-4: #f2a600;
+  --series-muted: #a8a29e;
+  --series-faint: #e7e5e4;
+  --chart-surface: #ffffff;
+  --chart-grid: #efeeec;
+  --chart-axis: #c9c5c1;
+  --band-fill: #dcebdf;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow-1: 0 1px 2px rgba(28, 25, 23, 0.04);
+  --shadow-pop: 0 12px 32px rgba(28, 25, 23, 0.12), 0 2px 6px rgba(28, 25, 23, 0.06);
+
+  --header-h: 56px;
+  --page-max: 1600px;
+  --page-pad: var(--s-5);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0e0e0d;
+  --surface: #171716;
+  --surface-2: #1f1e1c;
+  --row-hover: #1b1a19;
+  --hover: #242321;
+  --border: #2b2a27;
+  --border-strong: #3a3835;
+  --border-hover: #5a5752;
+  --header-bg: rgba(14, 14, 13, 0.88);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --skeleton-a: #1f1e1c;
+  --skeleton-b: #262523;
+  --selection: #3a3166;
+
+  --text: #edecea;
+  --text-2: #b5b2ac;
+  --text-3: #9c9891;
+  --text-4: #66635e;
+  --ink: #edecea;
+  --ink-hover: #ffffff;
+  --on-ink: #141413;
+
+  --accent: #9887ef;
+  --accent-hover: #ab9df4;
+  --accent-soft: rgba(152, 135, 239, 0.12);
+  --accent-border: rgba(152, 135, 239, 0.32);
+  --accent-ring: rgba(152, 135, 239, 0.45);
+  --accent-text: #b4a8f6;
+
+  --good: #5fae6e;
+  --good-text: #86c493;
+  --good-soft: rgba(95, 174, 110, 0.1);
+  --good-border: rgba(95, 174, 110, 0.3);
+  --warn: #d9a54a;
+  --warn-text: #e2ba70;
+  --warn-soft: rgba(217, 165, 74, 0.1);
+  --warn-border: rgba(217, 165, 74, 0.3);
+  --bad: #e26a5e;
+  --bad-text: #ee8e84;
+  --bad-soft: rgba(226, 106, 94, 0.1);
+  --bad-border: rgba(226, 106, 94, 0.32);
+
+  --pop-bg: #2a2927;
+  --pop-text: #f5f5f4;
+  --pop-key: #a8a29e;
+
+  --series-ours: #9887ef;
+  --series-vllm: #e76624;
+  --series-sglang: #00a888;
+  --series-4: #d28e05;
+  --series-muted: #6b6862;
+  --series-faint: #2b2a27;
+  --chart-surface: #171716;
+  --chart-grid: #242321;
+  --chart-axis: #45433f;
+  --band-fill: rgba(95, 174, 110, 0.22);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+@media (max-width: 1439px) {
+  :root {
+    --page-pad: var(--s-4);
+  }
+}

@@ -1,0 +1,788 @@
+{
+ "about": "How the engine job starts Inkling-2-Mini on 1x H200. The release engine's working settings: those of its AgentX and benchmark runs on 3 Dec (engine 0638c97). gate: passed, or the engine job refuses it.",
+ "model": "thinkingmachines/Inkling-2-Mini",
+ "gpu": "H200",
+ "count": 1,
+ "layouts": [
+  {
+   "attn_dp": 1,
+   "cp": 1,
+   "ep": 1
+  }
+ ],
+ "must_stay_off": {},
+ "default": "release",
+ "settings": {
+  "release": {
+   "label": "Release",
+   "gate": "passed",
+   "gate_facts": "deploy.models.QUALIFICATIONS[inkling2-mini, H200], on this entry's own serving config, engine b49eb730, 2026-12-03 20:09-21:05: GSM8K 96.74 vs vLLM nightly 96.29, MATH-500 96.8 vs 95.6, HumanEval at 32,768 tokens 94.51 vs 93.29, the 68 long prompts 94.12 vs 89.71, GSM8K over the product's HTTP server 96.66 vs 96.29, each at most 0.5 points below (runs/bench-1203/graded-inkling-1203-210514.json; sessions inkling-ours-release-1203-200948, he32-ours-release-1203-204201, trace-ours-release-1203-204844, inkling-ours-release-http-1203-205903; runs/inkling-2-mini-h200x1-1203/ledger/quality.jsonl note 7c883dd708d1). A gate holds only for the config it ran: the engine is not batch-invariant (KB quality-gate-valid-only-for-its-serving-config)",
+   "from": "engine b49eb730 (lane-fixedbench-runner-v0next; the launch candidate, the lead 2026-12-03 20:14): its fixed-benchmark 16-user load (run fixedbench-inkling-2-mini-h200x1-1203, job fixed-resin-release-c16, app read back this config, 4,889.6 tok/s per GPU) and the quality sessions in gate_facts; the config values (context, max_batch, chunk, gmu, draft_tokens) were first chosen on engine 0638c97 (runs/bench-1203/speed-inkling-ours-c16-1203-043047.json)",
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true
+   },
+   "superseded": [
+    {
+     "from": "release engine 0638c97: runs/bench-1203/speed-inkling-ours-c16-1203-043047.json (context, max_batch, chunk, gmu, draft_tokens) and its benchmark runs",
+     "gate_facts": "deploy.models.QUALIFICATIONS[inkling2-mini, H200]: GSM8K, MATH-500, HumanEval at 32,768 tokens and the 68 long prompts, each at most 0.5 points below vLLM nightly on the same questions (runs/inkling-2-mini-h200x1-1203/ledger/quality.jsonl)",
+     "why": "gated on engine 0638c97 at the bench harness's sizes (max_batch 64, context 131,072), not this entry's serving config; the launch candidate is (engine b49eb730, setting release) (the lead, 2026-12-03 20:14), re-gated on this config at 21:05",
+     "superseded_at": "2026-12-03"
+    }
+   ]
+  },
+  "release-farloop": {
+   "label": "Far-history loop",
+   "gate": "failed",
+   "gate_facts": {
+    "rule": "the owner's quality rule: each benchmark at most 0.5 points below vLLM on the same questions (docs/benchmark_fixed.md, Quality); the far loop was adopted by it (lane-inkling-next docs/inkling_next.md)",
+    "starting_evidence_only": "measured on lane-inkling-next engines, not on this branch's exact commit; the v2 run's gate measures quality again on the commit it serves (the lead, 2026-12-03 15:18)",
+    "gsm8k": {
+     "ours": "1,274 of 1,319 (96.59)",
+     "vllm": "1,270 of 1,319 (96.28)",
+     "engine": "lane-inkling-next 4360786, decode turns 4, short prompts first, far loop on (settings read back)"
+    },
+    "long_prompts_68": {
+     "ours": "61 (pass mark 61)",
+     "vllm": "61",
+     "far_loop_off_same_engine": "58",
+     "engine": "lane-inkling-next 245ac81, far loop on"
+    },
+    "fp64_element_checks": "4 of 149 cases over a limit set beforehand (far loop's error 22-27% above the old loop's, at 5e-7 to 2e-6); 63 of 141 compared cases bit-equal (lane-inkling-next docs/inkling_longread.md). Reported as measured; the owner's rule is the benchmark scores",
+    "not_measured_for_it": "MATH-500 and HumanEval at 32k (the release's other two deciding benchmarks)",
+    "status": "failed on the 68 long prompts (one run on its exact commit, the owner's rule; 2026-12-03 18:34)",
+    "multiple_variants": "With 68 long prompts one question is 1.47 points, so the 0.5-point rule decides on single questions there; and three variants are gated in turn on 2026-12-03 (release-combined failed 60 vs 61; then release-turns, then release-farloop), so the chance that one passes by luck rises with each: reported, not hidden (the lead, 16:35)",
+    "measured_on": "commit 33e1117c, infra/bench --setting release-farloop, 1x H200; the engine read back decode_turns None, RESIN_INKLING_FAR_LOOP=1, RESIN_STACK_SHORT_FIRST unset; every session's HTTP check served one chat request (200, through the native engine actor)",
+    "scores": {
+     "gsm8k": {
+      "ours": "1,270 of 1,319 (96.29%)",
+      "vllm": "1,270 (96.28%)",
+      "difference_points": 0.0,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/inkling-ours-release-farloop-1203-180159.json",
+       "runs/bench-combined/graded-inkling-1203-181335.json"
+      ]
+     },
+     "math500": {
+      "ours": "483 of 500 (96.6%)",
+      "vllm": "478 (95.6%)",
+      "difference_points": 1.0,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/inkling-ours-release-farloop-1203-180159.json",
+       "runs/bench-combined/graded-inkling-1203-181335.json"
+      ]
+     },
+     "humaneval32k": {
+      "ours": "157 of 164 (95.73%)",
+      "vllm": "153 (93.29%)",
+      "difference_points": 2.44,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/he32-ours-release-farloop-1203-181330.json",
+       "runs/bench-combined/graded-inkling-1203-182301.json"
+      ]
+     },
+     "trace32k (68 long prompts)": {
+      "ours": "60 of 68 (88.24%), 8 cut off at 32,768 tokens",
+      "vllm": "61 (89.71%)",
+      "difference_points": -1.47,
+      "result": "FAIL (more than 0.5 points below)",
+      "files": [
+       "runs/bench-combined/trace-ours-release-farloop-1203-182256.json",
+       "runs/bench-combined/graded-inkling-1203-183455.json"
+      ]
+     }
+    },
+    "serving_config_gate": {
+     "result": "FAIL on the 68 long prompts (59 vs vLLM's 61, -2.94 points); GSM8K, MATH-500 and HumanEval-32k pass",
+     "rule": "the lead, 2026-12-03 20:10: a gate counts only for the serving config it ran; this one ran release-farloop's own",
+     "measured_on": "commit 1166c84b (main ef8327fb's launcher), engine_commit 1166c84bb4d547f96118774e7a50db986a302f27 from the snapshot; engine config read back key by key equal to the setting's (config_check ok, every session): context 1,048,576, max_batch 32, chunk 8,192, gmu 0.9, draft_tokens 7, prefix_cache on; far loop on, no decode turns, short-first unset; HTTP check 200 via the native engine actor, every session",
+     "scores": {
+      "gsm8k": {
+       "ours": "1,270 of 1,319 (96.29%)",
+       "vllm": "1,270",
+       "difference_points": 0.0,
+       "result": "pass",
+       "files": [
+        "runs/bench-combined/inkling-ours-release-farloop-1203-212142.json",
+        "runs/bench-combined/graded-inkling-1203-215514.json"
+       ]
+      },
+      "math500": {
+       "ours": "483 of 500 (96.6%)",
+       "vllm": "478",
+       "difference_points": 1.0,
+       "result": "pass",
+       "files": [
+        "runs/bench-combined/inkling-ours-release-farloop-1203-212142.json",
+        "runs/bench-combined/graded-inkling-1203-215514.json"
+       ]
+      },
+      "humaneval32k": {
+       "ours": "155 of 164 (94.51%)",
+       "vllm": "153",
+       "difference_points": 1.22,
+       "result": "pass",
+       "files": [
+        "runs/bench-combined/he32-ours-release-farloop-1203-215506.json",
+        "runs/bench-combined/graded-inkling-1203-220439.json"
+       ]
+      },
+      "trace32k (68 long prompts)": {
+       "ours": "59 of 68 (86.76%), 8 cut off at 32,768 tokens",
+       "vllm": "61 (89.71%)",
+       "difference_points": -2.94,
+       "result": "FAIL (more than 0.5 points below)",
+       "files": [
+        "runs/bench-combined/trace-ours-release-farloop-1203-220433.json",
+        "runs/bench-combined/graded-inkling-1203-221616.json"
+       ]
+      }
+     },
+     "next": "the order-seed test on this setting and on release, same serving config (the lead: separate draws from a real loss)"
+    },
+    "order_seed_test": {
+     "what": "the 68 long prompts, three question orders per setting, each setting on its own serving config (config_check ok, engine_commit 10145cb642b0 every run); one run each",
+     "release-farloop": {
+      "right": [
+       59,
+       57,
+       60,
+       61
+      ],
+      "cut_off": [
+       8,
+       9,
+       8,
+       7
+      ],
+      "runs": "the gate, orders 1-3",
+      "mean": 59.25
+     },
+     "release": {
+      "right": [
+       59,
+       61,
+       64
+      ],
+      "cut_off": [
+       9,
+       6,
+       4
+      ],
+      "runs": "orders 1-3",
+      "mean": 61.33
+     },
+     "vllm": 61,
+     "verdict": "not settled by the rule written before the runs: release averages 2.08 questions above release-farloop (a real loss needed at least 2.5 with no overlap; draws needed within 1.5); the ranges overlap (57-61 against 59-64); Welch t 1.24 on 4 and 3 runs",
+     "files": [
+      "runs/bench-combined/graded-inkling-1203-221616.json",
+      "runs/bench-combined/graded-inkling-1203-223325.json",
+      "runs/bench-combined/graded-inkling-1203-224732.json",
+      "runs/bench-combined/graded-inkling-1203-225924.json",
+      "runs/bench-combined/graded-inkling-1203-231218.json",
+      "runs/bench-combined/graded-inkling-1203-232401.json",
+      "runs/bench-combined/graded-inkling-1203-233611.json"
+     ]
+    },
+    "order_rule_trace32k": {
+     "rule": "loss if the one-sided 90% upper bound of mean(ours - ref) is below -0.5 points; at least 4 orders; settled when the lower bound is at -0.5 or above, or at 10 orders",
+     "verdict": "loss",
+     "settled": true,
+     "why": "ours is below the reference by more than 0.5 points with 90% confidence (upper bound -1.42)",
+     "n": 4,
+     "mean_points": -2.574,
+     "upper90": -1.421,
+     "lower90": -3.727,
+     "pairs": [
+      {
+       "order": 0,
+       "ours": 59,
+       "ref": 61,
+       "d_points": -2.941,
+       "ours_tag": "trace-ours-release-farloop-1203-220433",
+       "ref_tag": "trace-vllm-1203-031835"
+      },
+      {
+       "order": 1,
+       "ours": 57,
+       "ref": 60,
+       "d_points": -4.412,
+       "ours_tag": "trace-ours-release-farloop-o1-1203-221720",
+       "ref_tag": "trace-vllm-o1-1203-234350"
+      },
+      {
+       "order": 2,
+       "ours": 60,
+       "ref": 61,
+       "d_points": -1.471,
+       "ours_tag": "trace-ours-release-farloop-o2-1203-223313",
+       "ref_tag": "trace-vllm-o2-1203-235857"
+      },
+      {
+       "order": 3,
+       "ours": 61,
+       "ref": 62,
+       "d_points": -1.471,
+       "ours_tag": "trace-ours-release-farloop-o3-1203-224727",
+       "ref_tag": "trace-vllm-o3-1204-001353"
+      }
+     ],
+     "record": "runs/bench-combined/order_gate-release-farloop-trace32k.json",
+     "computed_by": "infra/bench/order_gate.py",
+     "decided": "the lead on the owner's delegation, 2026-12-04: the paired-orders rule for benchmarks where one question is over 0.5 points",
+     "engine": [
+      "tree:cbfd82210d5e"
+     ],
+     "across_engines": "with vLLM order 4 (58, 10 cut off) the far loop's o4 pair is +4.41 points, but on engine tree 16233c2c (main's storage-reuse change entered engine/ after 10145cb6): counting it, 5 pairs, mean -1.18 points, upper bound +1.12, a pass not settled; one engine (cbfd8221, o0-o3) stays a loss. vLLM o5-o7 would give the far loop 4 pairs on 16233c2c (commit 7297105a, 2026-12-04 00:47)"
+    },
+    "regrade_one_point": {
+     "rule": "the owner, 2026-12-04 01:54: \"let's loosen the error to -1%. -0.5% is too tight\": single runs at most 1.0 point below vLLM; paired orders a loss only if the one-sided 90% upper bound of mean(ours - vLLM) is below -1.0 point",
+     "order_rule_trace32k": "loss stands: upper bound -1.42 is below -1.0 (orders 0-3, engine tree cbfd82210d5e; infra/bench/order_gate.py re-run at -1.0)",
+     "single_run_checks": "GSM8K 0.0, MATH-500 +1.0, HumanEval at 32k +1.22 on its own serving config: pass at -0.5 and at -1.0",
+     "gate": "failed (unchanged)",
+     "pending": "orders 4-7 on engine tree 16233c2c (o4 +4.41, o5 +1.47 so far) are judged at -1.0 when vLLM's o6/o7 are graded"
+    }
+   },
+   "from": "release (engine 0638c97) plus lane-inkling-next's far loop: attention_sm90.py and its test exactly as at 4153726 (the release's file was unchanged here); the decode-turn and short-first scheduler changes are not taken",
+   "env": {
+    "RESIN_INKLING_FAR_LOOP": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true
+   }
+  },
+  "release-combined": {
+   "label": "Far loop + short prompts first",
+   "gate": "failed",
+   "gate_facts": {
+    "rule": "the owner's quality rule: GSM8K, MATH-500, HumanEval at 32k and the 68 long prompts, each at most 0.5 points below vLLM nightly on the same questions, one run, on this exact engine commit",
+    "status": "failed on the 68 long prompts (one run, the owner's rule; 2026-12-03 16:31)",
+    "starting_evidence": "lane-inkling-next 7ffb099 (decode turns 4, short first with an every-fourth-step guard, far loop; Rust scheduler fields): AgentX 16 users 10,359 tok/s/GPU (old fast mode, speed-inkling-ours-c16-1203-075235); GSM8K 1,274 of 1,319 (4360786); long prompts 61 of 68 (245ac81)",
+    "differs_from_that_engine": "here decode turns run as a driver over the one-GPU engine (resin.backend.decode_turns.EngineTurns, the multi-GPU rule) and short-first is main's engine switch RESIN_STACK_SHORT_FIRST (stack-1203-b's sort; no every-fourth-step guard)",
+    "missed_at_c0e2c9f": "the gate's quality sessions (infra/bench) drove the engine directly, without the HTTP server, so they passed an engine the product could not serve: the native HttpServer refused the one-GPU decode-turns driver ('EngineTurns' object is not an instance of 'Engine'; fixed-benchmark load fixed-resin-release-combined-c16, app ap-YzZDVlVGxJP4rpqXaQmY5S). Fixed by serving such an engine through a one-replica coordinator (resin/server/local.py); every bench session now ends with an HTTP check on the engine it measured (infra/bench/inkling_worker.py http_check)",
+    "measured_on": "commit c0e2c9f (engine identical to de58a5b's except the HTTP wiring), infra/bench --setting release-combined, 1x H200; the engine read back decode_turns [4, true], RESIN_INKLING_FAR_LOOP=1, RESIN_STACK_SHORT_FIRST=1",
+    "scores": {
+     "gsm8k": {
+      "ours": "1,274 of 1,319 (96.59%)",
+      "vllm": "1,270 (96.28%)",
+      "difference_points": 0.3,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/inkling-ours-release-combined-1203-155558.json",
+       "runs/bench-combined/graded-inkling-1203-161028.json"
+      ]
+     },
+     "math500": {
+      "ours": "481 of 500 (96.2%)",
+      "vllm": "478 (95.6%)",
+      "difference_points": 0.6,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/inkling-ours-release-combined-1203-155558.json",
+       "runs/bench-combined/graded-inkling-1203-161028.json"
+      ]
+     },
+     "humaneval32k": {
+      "ours": "157 of 164 (95.73%)",
+      "vllm": "153 (93.29%)",
+      "difference_points": 2.44,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/he32-ours-release-combined-1203-161015.json",
+       "runs/bench-combined/graded-inkling-1203-161733.json"
+      ]
+     },
+     "trace32k (68 long prompts)": {
+      "ours": "60 of 68 (88.24%), 8 cut off at 32,768 tokens",
+      "vllm": "61 (89.71%)",
+      "difference_points": -1.47,
+      "result": "FAIL (more than 0.5 points below)",
+      "files": [
+       "runs/bench-combined/trace-ours-release-combined-1203-161646.json",
+       "runs/bench-combined/graded-inkling-1203-163109.json"
+      ]
+     }
+    },
+    "regrade_one_point": {
+     "rule": "the owner, 2026-12-04 01:54: \"let's loosen the error to -1%. -0.5% is too tight\": single runs at most 1.0 point below vLLM; benchmarks where one question is over 0.5 points by paired orders (at least 4)",
+     "single_run_checks": "GSM8K +0.3, MATH-500 +0.6, HumanEval at 32k +2.44: pass at -0.5 and at -1.0",
+     "trace32k": "one order at -1.47 points: below -1.0 as a single run; the paired-orders rule needs at least 4 orders, and none more were run (superseded by release-launch)",
+     "gate": "failed (unchanged: the one long-prompt run is more than 1.0 point below, and no orders were run to overturn it)"
+    }
+   },
+   "from": "release-farloop plus decode turns 4 (decode_on_prefilling_ranks on) and short prompts first, ported to main's engine (the lead, 2026-12-03 ~15:45)",
+   "env": {
+    "RESIN_INKLING_FAR_LOOP": "1",
+    "RESIN_STACK_SHORT_FIRST": "1"
+   },
+   "decode_turns": [
+    4,
+    true
+   ],
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true
+   }
+  },
+  "release-turns": {
+   "label": "Far loop + decode turns",
+   "gate": "failed",
+   "gate_facts": {
+    "rule": "the owner's quality rule: GSM8K, MATH-500, HumanEval at 32k and the 68 long prompts, each at most 0.5 points below vLLM nightly on the same questions, one run, on this exact engine commit",
+    "status": "failed on the 68 long prompts (one run, the owner's rule; 2026-12-03 18:01)",
+    "multiple_variants": "With 68 long prompts one question is 1.47 points, so the 0.5-point rule decides on single questions there; and three variants are gated in turn on 2026-12-03 (release-combined failed 60 vs 61; then release-turns, then release-farloop), so the chance that one passes by luck rises with each: reported, not hidden (the lead, 16:35)",
+    "from": "release-combined without short prompts first (the lead, 16:35)",
+    "measured_on": "commit 33e1117c, infra/bench --setting release-turns, 1x H200; the engine read back decode_turns [4, true], RESIN_INKLING_FAR_LOOP=1, RESIN_STACK_SHORT_FIRST unset; every session's HTTP check served one chat request (200, through LocalHttpCoordinator)",
+    "scores": {
+     "gsm8k": {
+      "ours": "1,274 of 1,319 (96.59%)",
+      "vllm": "1,270 (96.28%)",
+      "difference_points": 0.3,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/inkling-ours-release-turns-1203-173123.json",
+       "runs/bench-combined/graded-inkling-1203-174334.json"
+      ]
+     },
+     "math500": {
+      "ours": "481 of 500 (96.2%)",
+      "vllm": "478 (95.6%)",
+      "difference_points": 0.6,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/inkling-ours-release-turns-1203-173123.json",
+       "runs/bench-combined/graded-inkling-1203-174334.json"
+      ]
+     },
+     "humaneval32k": {
+      "ours": "157 of 164 (95.73%)",
+      "vllm": "153 (93.29%)",
+      "difference_points": 2.44,
+      "result": "pass",
+      "files": [
+       "runs/bench-combined/he32-ours-release-turns-1203-174325.json",
+       "runs/bench-combined/graded-inkling-1203-174937.json"
+      ]
+     },
+     "trace32k (68 long prompts)": {
+      "ours": "59 of 68 (86.76%), 8 cut off at 32,768 tokens",
+      "vllm": "61 (89.71%)",
+      "difference_points": -2.94,
+      "result": "FAIL (more than 0.5 points below)",
+      "files": [
+       "runs/bench-combined/trace-ours-release-turns-1203-174933.json",
+       "runs/bench-combined/graded-inkling-1203-180132.json"
+      ]
+     }
+    },
+    "against_release_combined": "GSM8K bit-identical (0 of 1,319 replies differ); MATH-500 28 of 500 replies differ in length, 6 in correctness (3 each way); HumanEval-32k 34 of 164 differ in length, 4 in correctness (2 each way); long prompts 65 of 68 differ in length, 9 in correctness (5 lost, 4 gained)",
+    "regrade_one_point": {
+     "rule": "the owner, 2026-12-04 01:54: \"let's loosen the error to -1%. -0.5% is too tight\": single runs at most 1.0 point below vLLM; benchmarks where one question is over 0.5 points by paired orders (at least 4)",
+     "single_run_checks": "GSM8K +0.3, MATH-500 +0.6, HumanEval at 32k +2.44: pass at -0.5 and at -1.0",
+     "trace32k": "one order at -2.94 points: below -1.0 as a single run; the paired-orders rule needs at least 4 orders, and none more were run (superseded by release-launch)",
+     "gate": "failed (unchanged: the one long-prompt run is more than 1.0 point below, and no orders were run to overturn it)"
+    }
+   },
+   "from": "release + the far loop + decode turns 4 (decoders run beside prompts); short prompts first OFF",
+   "env": {
+    "RESIN_INKLING_FAR_LOOP": "1"
+   },
+   "decode_turns": [
+    4,
+    true
+   ],
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true
+   }
+  },
+  "release-hosttier": {
+   "label": "CPU prefix cache",
+   "gate": "waiting",
+   "gate_facts": {
+    "rule": "the owner's quality rule: GSM8K, MATH-500, HumanEval at 32k and the 68 long prompts, each at most 0.5 points below vLLM nightly on the same questions, one run, on this exact serving config, ending with the HTTP check",
+    "why_it_should_hold": "the tier copies KV pages out to host memory and back (MemoryCacheStorage); no kernel or number changes, so a restored prefix is the bytes the GPU computed. Step order can still differ (another request's prompt is reloaded, not re-read), and greedy replies may move by single questions where rows share a step, as for any scheduling change",
+    "status": "waiting for its own gate (the lead, 2026-12-03 ~21:25: host tier first)"
+   },
+   "from": "release (engine 0638c97 settings) plus a 100 GB host-DRAM prefix tier, write_through (docs/inkling_hosttier.md; lane-inkling-hosttier)",
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   }
+  },
+  "release-rs": {
+   "label": "Rejection sampling",
+   "gate": "waiting",
+   "gate_facts": "waiting for its own gate on this exact serving config (the owner's rule: GSM8K, MATH-500, HumanEval at 32k, the 68 long prompts, GSM8K over HTTP, each at most 1.0 point below vLLM nightly; the owner, 2026-12-04 01:54: \"let's loosen the error to -1%. -0.5% is too tight\"; 0.5 before). Why it should hold: rejection sampling emits tokens distributed exactly as the target's (engine/resin/tests/test_rejection_verification.py), and greedy decoding is unchanged: 32 of 32 replies identical at temperature 0, exact against rejection, runs/bench-1203/accept-ours-verify-1203-225240.json",
+   "from": "release's config with speculative verification by rejection sampling (RESIN_SPEC_VERIFY=rejection; resin/backend/cuda/verification.py, lane-inkling-accept 6cd5db19): acceptance length at temperature 1 2.402 -> 2.674 on 32 of the benchmark's requests (accept-ours-verify-1203-225240)",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true
+   }
+  },
+  "release-launch": {
+   "label": "Launch base",
+   "gate": "passed",
+   "gate_facts": "passed under the owner's rule (2026-12-04, single-run checks at most 1.0 point below vLLM nightly, changed from 0.5 at 01:54; HumanEval at 32k and the 68 long prompts as paired orders against vLLM's same orders, a loss only if the one-sided 90% upper bound of mean(ours - vLLM) is below -1.0 point, at least 4 orders), on this entry's own serving config, engine 5d0c4f62, 2026-12-04 00:30-01:55: GSM8K 96.74 vs 96.29, MATH-500 95.8 vs 95.6 (inkling-ours-release-launch-1204-003051), GSM8K over the product's HTTP server 96.74 (inkling-ours-release-launch-http-1204-005458); HumanEval at 32k orders 1-4 (he32-ours-release-launch-o1..o4) against he32-vllm-o1..o4: pass, upper bound +0.04; the 68 long prompts orders 1-4 (trace-ours-release-launch-o1..o4: 62, 64, 59, 60) against trace-vllm-o1..o4 (60, 61, 62, 58): mean +1.47, bounds -1.79 to +4.73, pass (infra.bench.order_gate on main 1ebdf906; config_check ok on every session). A gate holds only for the config it ran",
+   "from": "the launch candidate (the lead, 2026-12-04, owner's deadline): main's engine (ba0b84ba, with the host-tier engine change) + the prefix-boundary retention fix (lane-inkling-loop 5360272c, cf5c4bf1) + rejection-sampling verification (lane-inkling-accept 6cd5db19); release's config with a 100 GB host-DRAM prefix tier (write_through) and RESIN_SPEC_VERIFY=rejection; the far loop off (its quality is unsettled)",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   }
+  },
+  "release-launch-farfa-shear": {
+   "label": "Fast attention, first try",
+   "gate": "invalid",
+   "gate_facts": "invalid, engine bug: FAR_FA gave rows with no far key (positions below the extent, 1,024) FA4's zero output with a finite LSE in the merge; fixed in da89acf0 (lane-inkling-far-fa). Its load and gate sessions were stopped 2026-12-04 02:06; release-launch-farfa-shear2 is the fixed build",
+   "from": "release-launch plus RESIN_INKLING_FAR_FA=1 (far history through FlashAttention-4 SM90, the bias band through ours) and RESIN_INKLING_SHEAR_BIAS=1 (the bias read in vLLM's sheared layout, no spills), engine main af6fcfa3 + lane-inkling-far-fa 2cc955b2. Measured per call (state/resin_gpu_tests/lane-bench-inkling-shear-20261204-014625.json): single loop 2.03-2.17x, local window 1.79x, FAR_FA band 1.8x faster with the shear; exact (LSE within 1.9e-6); far history 52.9 ms at 315k against the single loop's 419.3",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   }
+  },
+  "release-launch-farfa-shear3": {
+   "label": "Fast attention, launch base",
+   "gate": "stopped",
+   "gate_facts": "stopped 2026-12-04 03:33 (the lead): superseded by release-farfa-fsl (the same FAR_FA kernels plus bit-identical faster switches); early warning at 3 pairs: HumanEval at 32k -4.27, -1.22, 0.00 (mean -1.83, bounds -4.22 to +0.56), the 68 long prompts -4.41, 0.00, -4.41 (mean -2.94, bounds -5.72 to -0.17); GSM8K 96.97, MATH-500 96.2, HTTP 96.66. No verdict: its fourth orders were never run",
+   "from": "release-launch plus RESIN_INKLING_FAR_FA=1 and RESIN_INKLING_SHEAR_BIAS=1, engine main 67f37177 + lane-inkling-far-fa aa0e1395: FAR_FA with the fix (da89acf0: a row takes the far part only when its position is at least the extent) and SHEAR=1 on 2cc955b2's measured-exact shear pass (shear_project only with RESIN_INKLING_SHEAR_PROJECT=1, measured slower: 1.19 against 0.44 ms per launch). The fifth candidate; release-launch-farfa-shear ran the unfixed FAR_FA and is invalid",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   }
+  },
+  "release-farfa-fsl": {
+   "label": "Fast attention + fused kernels",
+   "gate": "passed",
+   "gate_facts": "passed under the owner's rule (2026-12-04 01:54: single-run checks at most 1.0 point below vLLM nightly; HumanEval at 32k and the 68 long prompts as paired orders against vLLM's same orders, a loss only if the one-sided 90% upper bound of mean(ours - vLLM) is below -1.0 point, at least 4 orders), on this entry's own serving config, engine d968946a, 2026-12-04 02:35-03:58: GSM8K 96.97 vs 96.29, MATH-500 96.2 vs 95.6 (inkling-ours-release-farfa-fsl-1204-023549), GSM8K over the product's HTTP server 96.51 (inkling-ours-release-farfa-fsl-http-1204-025145); HumanEval at 32k orders 1-4 (he32-ours-release-farfa-fsl-o1..o4: 153, 155, 156, 153) against he32-vllm-o1..o4 (159, 155, 154, 158): mean -1.37, bounds -3.30 to +0.56, pass; the 68 long prompts orders 1-4 (trace-ours-release-farfa-fsl-o1..o4: 60, 67, 61, 60) against trace-vllm-o1..o4 (60, 61, 62, 58): mean +2.57, bounds -1.16 to +6.30, pass (infra.bench.order_gate on main; config_check ok on every session; every session read back far_fa, shear_bias, shear_project, loop_mix_rows true). The far-check's quality controls: fsl moves prompt logprobs as a rounding-only change does (0.0688 against 0.0674) and less than vLLM differs from the single loop (0.0738). A gate holds only for the config it ran",
+   "from": "the sixth candidate (the lead, 2026-12-04): release's engine with the prefix-reuse fix (main 1ebdf906), rejection sampling, no host tier (it loses without the retraction restore: 69 against 25 retractions, 5.33M re-read tokens, arc.sched_account), and the profiling lane's measured, exact kernel set from lane-inkling-far-fa 674e9ef5: FAR_FA (with the no-far-key fix), SHEAR_BIAS, LOOP_MIX_ROWS (bit-equal, -21 to -25 ms per step), SHEAR_PROJECT on tensor cores (bit-identical, 0.16 against 0.44 ms per launch)",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true
+   },
+   "engine_commits": {
+    "measured": "d968946a",
+    "guarded": "9fe0d6a7",
+    "guarded_identity": "runs/bench-1203/fsl-guard-identity.json",
+    "note": "the gate and the scored load (record 28, 12,622.5 total tok/s per GPU) ran d968946a; 9fe0d6a7 is d968946a + lane-inkling-far-fa a807d8fb (FlashAttention-4 gets the page table behind a guard of page-0 entries: a query tile that sees no key read the entry before the table, which faulted when the table sat at the start of a graph-pool segment), proven bit-identical to d968946a in serving by its identity record (all pairs, 16,319 prompt tokens, 0 positions differ). Only these two engines are proven for this setting; another tree with the same change needs its own identity run"
+   }
+  },
+  "release-farfa-fsl-tier": {
+   "gate": "passed",
+   "gate_facts": "passed under the owner's rule (2026-12-04 01:54: single-run checks at most 1.0 point below vLLM nightly; HumanEval at 32k and the 68 long prompts as paired orders against vLLM's same orders, a loss only if the one-sided 90% upper bound of mean(ours - vLLM) is below -1.0 point, at least 4 orders), on this entry's own serving config, engine 284bcaba (long-prompt order 4 ran 682a5a26: the same engine tree, launcher-only commits after it), 2026-12-04 02:54-05:01: GSM8K 96.97 vs 96.29, MATH-500 96.2 vs 95.6 (inkling-ours-release-farfa-fsl-tier-1204-025545), GSM8K over the product's HTTP server 96.74 (inkling-ours-release-farfa-fsl-tier-http-1204-031922); HumanEval at 32k orders 1-4 (he32-ours-release-farfa-fsl-tier-o1..o4) against he32-vllm-o1..o4: mean -1.68, bounds -3.47 to +0.12, pass; the 68 long prompts orders 1-4 (trace-ours-release-farfa-fsl-tier-o1..o4: 61, 63, 60, 60) against trace-vllm-o1..o4 (60, 61, 62, 58): mean +1.10, bounds -1.18 to +3.38, pass (infra.bench.order_gate on main; config_check ok on every session; every session read back far_fa, shear_bias, shear_project, loop_mix_rows, paired_activate true, the tuning table loaded, the 100 GB host tier). Its scored load: record 30, 13,929.6 total tok/s per GPU against vLLM's 10,585.1 (record 11). A gate holds only for the config it ran",
+   "from": "the seventh candidate (the lead, 2026-12-04): release-farfa-fsl with the host tier back on (100 GB, write_through) and RESIN_RETRACT_RESTORE=1 (lane-inkling-retract-restore 15335fd5: a request retracted while running restores its history at readmission, from the device or the host tier, instead of replaying it; the tier lost 4.7% without it: 69 against 25 retractions, 5.33M against 2.81M tokens re-read); and the DeepSeek agent's two expert levers, bit-identical in every arm (runs/moe-experts-1204/validate-176.json): Humming block 176 from the measured table (-15.7 ms per 8,192-token step) and the paired activation pass (-4.7 ms), 2,882 -> 2,438 us per chain call",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "label": "Fast attention + CPU cache",
+   "engine_commits": {
+    "measured": "284bcaba",
+    "note": "lane-inkling-launch-fsl-tier: main 1ebdf906 + lane-inkling-far-fa 674e9ef5 + lane-inkling-retract-restore 15335fd5 + the expert levers (387d8b19, 8a909493, fa2b1c62); the gate and the scored load ran it. No guarded build is proven for it yet"
+   }
+  },
+  "release-farfa-fsl-tier-admit": {
+   "gate": "waiting",
+   "from": "NOT TO BE MEASURED (the lead, 2026-12-04): its engine has the decode cache bug that the ring fix (lane-inkling-ring-fix, merge train P37) closes; the A/B runs release-farfa-fsl-tier-ringfix-admit against release-farfa-fsl-tier-ringfix instead. Was: release-farfa-fsl-tier plus RESIN_RESTORE_AT_ADMIT=1 (lane-invent-live, the lead 2026-12-04): a prefix found in the host tier at arrival is loaded when admission selects the request, so a waiting request holds no pages and retract_one cannot drop a restore. Prediction, written before the code (runs/restore-at-admit-1204 ledger predictions): at 16 users, tokens dropped by retraction 11.3M/h toward 0, prefill compute down by up to 24%; kill if dropped tokens stay above 5.7M/h or prefill compute does not fall.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_RESTORE_AT_ADMIT": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "label": "CPU cache + admit restore (old engine)"
+  },
+  "release-farfa-fsl-tier-ringfix-admit": {
+   "gate": "waiting",
+   "from": "release-farfa-fsl-tier-ringfix (lane-inkling-ringfix-tier 19d8072b: the sched lane's decode cache fix) plus RESIN_RESTORE_AT_ADMIT=1 (lane-invent-admit 0fa18cc5), the lead 2026-12-04. Compared at 16 users against the ringfix setting's own 16-user load, on the same engine tree, so only the switch differs. Prediction written before the code (runs/restore-at-admit-1204, predictions): tokens dropped by retraction 11.3M/h toward 0, prefill compute down by up to 24%; kill if dropped tokens stay above half the ringfix load's, or prefill compute does not fall. Its own quality gate before any launch use.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_RESTORE_AT_ADMIT": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "engine_commits": {
+    "measured": null,
+    "note": "the engine tree is the ring fix (lane-inkling-ring-fix, merge train P37) with lane-invent-admit 0fa18cc5 merged (P38, mq/p38 7ad03aeb)"
+   },
+   "label": "Ring fix + admit restore"
+  },
+  "release-farfa-fsl-tier-ringfix-refresh": {
+   "gate": "waiting",
+   "from": "release-farfa-fsl-tier-ringfix plus RESIN_HOST_TIER_REFRESH=1 (lane-invent-admit): the CPU tier moves every block a store names to the recent end, so a conversation's chain stays whole as it grows (without it the first blocks of the longest conversations are evicted first and their chains break). Prediction written before the code (runs/restore-at-admit-1204 predictions): host-cached tokens up from the ringfix load's at 16 users; kill if they do not rise or prompt compute does not fall. Its own quality gate before any launch use.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_HOST_TIER_REFRESH": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "engine_commits": {
+    "measured": null,
+    "note": "the ring fix's engine tree with this lane's cache_storage.py change"
+   },
+   "label": "Ring fix + CPU tier refresh"
+  },
+  "release-farfa-fsl-tier-ringfix-admit-refresh": {
+   "gate": "waiting",
+   "from": "release-farfa-fsl-tier-ringfix plus both CPU-tier switches of lane-invent-admit: RESIN_RESTORE_AT_ADMIT=1 (0fa18cc5: a host hit found at arrival is loaded only when admission selects it) and RESIN_HOST_TIER_REFRESH=1 (1acbcbdc: a store moves every block it names to the recent end, so a conversation's chain stays whole). One 16-user load against the ringfix setting's own 16-user load on the same engine tree (the lead 2026-12-04: one load for both, split into release-farfa-fsl-tier-ringfix-admit and -refresh only if the result surprises). Prediction written before the load (runs/restore-at-admit-1204 predictions, 96bda1ac): retraction drops toward 0, host-cached tokens up, prefill compute down by the sum of both; kill if drops stay above half the ringfix load's, host-cached tokens do not rise, prefill compute does not fall or tok/s/GPU falls. Its own quality gate before any launch use.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_RESTORE_AT_ADMIT": "1",
+    "RESIN_HOST_TIER_REFRESH": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "engine_commits": {
+    "measured": null,
+    "note": "the ring fix's tree (lane-inkling-ringfix-tier 19d8072b, the ringfix load's) with lane-invent-admit 0fa18cc5 and 1acbcbdc: driver branch drv-admit-refresh"
+   },
+   "label": "Ring fix + admit restore + tier refresh"
+  },
+  "release-farfa-fsl-tier-ringfix-admit-refresh-hint": {
+   "gate": "waiting",
+   "from": "release-farfa-fsl-tier-ringfix-admit-refresh plus RESIN_HOST_TIER_EVICTION_HINT=1 (lane-invent-admit): the CPU tier is ordered by the GPU prefix cache's evictions (a chain the GPU evicts becomes the tier's most recent). Measured at 16 users against the admit-refresh load on the same engine tree. Prediction written before the code (runs/restore-at-admit-1204 predictions, 23c01e28): host-cached tokens up, prefill compute down; kill if host-cached tokens do not rise or prefill compute does not fall. Its own quality gate before any launch use.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_RESTORE_AT_ADMIT": "1",
+    "RESIN_HOST_TIER_REFRESH": "1",
+    "RESIN_HOST_TIER_EVICTION_HINT": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "engine_commits": {
+    "measured": null,
+    "note": "the admit-refresh load's tree with this lane's eviction hint commit"
+   },
+   "label": "Ring fix + admit + refresh + evict hint"
+  },
+  "release-farfa-fsl-tier-ringfix-admit-refresh-boundary": {
+   "gate": "waiting",
+   "from": "release-farfa-fsl-tier-ringfix-admit-refresh plus RESIN_PROMPT_BOUNDARY_WRITE_THROUGH=1 (lane-invent-admit): a prompt's boundary snapshot keeps normal recency on the GPU (undoing cf5c4bf1's evict-first) and is stored to the CPU tier when the prompt ends, so the next turn can resume there. Measured at 16 users against the admit-refresh load and at 8 users against the ringfix load (no retractions at 8 users, so restore at admission has nothing to act on there). Prediction written before the code (runs/restore-at-admit-1204 predictions, 48b01c6d): host-cached tokens up and recomputed prompt tokens down 5-25% at 8 users, 5-20% at 16. Its own quality gate before any launch use.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_RESTORE_AT_ADMIT": "1",
+    "RESIN_HOST_TIER_REFRESH": "1",
+    "RESIN_PROMPT_BOUNDARY_WRITE_THROUGH": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "engine_commits": {
+    "measured": null,
+    "note": "the admit-refresh load's tree (driver branch drv-admit-refresh) with this lane's prompt-boundary commit"
+   },
+   "label": "Ring fix + admit + refresh + boundary"
+  },
+  "release-farfa-fsl-tier-ringfix-admit-refresh-boundary-220g": {
+   "gate": "waiting",
+   "from": "release-farfa-fsl-tier-ringfix-admit-refresh-boundary with the CPU tier at one GPU's share of the node's host memory (the lead, 2026-12-04: the DGX H200 configuration, 2 TB for 8 GPUs, so at most 256 GiB of host memory per GPU for the whole container, the reference vLLM's node type too) less the engine's own host use: 256 - 36 = 220 GiB (the engine's own use is read on the load: [host-tier] memory_gib, rss and cgroup beside the tier). Measured at 16 users against the boundary setting's own 16-user load at 100 GiB. Prediction written before the setting (runs/restore-at-admit-1204 predictions, e9a2d3ea): host-cached tokens at least 2x, prefill compute down at least 20%; kill if not, or if the container's memory in use passes 256 GiB, or quality gates fail. Its own quality gate before any launch use.",
+   "env": {
+    "RESIN_SPEC_VERIFY": "rejection",
+    "RESIN_INKLING_FAR_FA": "1",
+    "RESIN_INKLING_SHEAR_BIAS": "1",
+    "RESIN_INKLING_LOOP_MIX_ROWS": "1",
+    "RESIN_INKLING_SHEAR_PROJECT": "1",
+    "RESIN_RETRACT_RESTORE": "1",
+    "RESIN_KF_INKLING_ACTIVATE": "1",
+    "ARC_MOE_TUNING_TABLE": "inkling2_h200_humming-0.1.19.json",
+    "RESIN_RESTORE_AT_ADMIT": "1",
+    "RESIN_HOST_TIER_REFRESH": "1",
+    "RESIN_PROMPT_BOUNDARY_WRITE_THROUGH": "1"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "draft_tokens": 7,
+    "prefix_cache": true,
+    "prefix_cache_storage_gb": 220,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "engine_commits": {
+    "measured": null,
+    "note": "the boundary setting's tree (driver branch drv-admit-refresh-boundary)"
+   },
+   "label": "Ring fix + boundary + 220 GiB CPU cache"
+  }
+ }
+}

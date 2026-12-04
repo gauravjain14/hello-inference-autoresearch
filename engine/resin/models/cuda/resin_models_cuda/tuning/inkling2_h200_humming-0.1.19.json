@@ -1,0 +1,82 @@
+{
+ "schema": 1,
+ "device": "NVIDIA H200",
+ "humming": "0.1.19",
+ "entries": [
+  {
+   "gemm": "w13",
+   "layer": "{\"sm_version\": 90, \"shape_n\": 2304, \"shape_k\": 2304, \"pad_shape_n\": 0, \"pad_shape_k\": 0, \"num_experts\": 128, \"b_dtype\": \"float4e2m1\", \"a_dtype\": \"bfloat16\", \"c_dtype\": \"bfloat16\", \"bs_dtype\": \"float8e4m3\", \"as_dtype\": null, \"input_quant_mode\": \"none\", \"input_scale_group_size\": 0, \"weight_scale_group_size\": 16, \"weight_scale_group_size_n\": 0, \"weight_scale_type\": \"group\", \"weight_scale_2_type\": \"tensor\", \"use_int_weight_scale\": false, \"use_fused_e8m0_scale\": false, \"has_zero_point\": false, \"is_fp_zero_point\": false, \"has_bias\": false, \"use_packed_k_layout\": false}",
+   "batch_invariant": false,
+   "config": {
+    "mma_type": "wgmma",
+    "block_shape": [
+     176,
+     256,
+     64
+    ],
+    "warp_shape": [
+     176,
+     32,
+     64
+    ],
+    "num_stages": 4,
+    "num_ctas_per_sm": 1,
+    "use_warp_spec": true,
+    "use_tma": true,
+    "use_stream_k": false,
+    "smem_reuse_mode": "none",
+    "producer_stage_unroll": 1,
+    "wgmma_split_issue_wait": true,
+    "wgmma_use_late_as": false,
+    "raster_group_m": 1,
+    "use_tma_a": false,
+    "use_tma_c": false,
+    "use_tma_as": false,
+    "use_tma_as2": false
+   },
+   "lower": 62848,
+   "upper": 131072,
+   "us": 1247.12,
+   "heuristic_us": 1451.98,
+   "finding": "inkling2/h200/humming-block-m-176-prefill"
+  },
+  {
+   "gemm": "w2",
+   "layer": "{\"sm_version\": 90, \"shape_n\": 2304, \"shape_k\": 1152, \"pad_shape_n\": 0, \"pad_shape_k\": 0, \"num_experts\": 128, \"b_dtype\": \"float4e2m1\", \"a_dtype\": \"bfloat16\", \"c_dtype\": \"bfloat16\", \"bs_dtype\": \"float8e4m3\", \"as_dtype\": null, \"input_quant_mode\": \"none\", \"input_scale_group_size\": 0, \"weight_scale_group_size\": 16, \"weight_scale_group_size_n\": 0, \"weight_scale_type\": \"group\", \"weight_scale_2_type\": \"tensor\", \"use_int_weight_scale\": false, \"use_fused_e8m0_scale\": false, \"has_zero_point\": false, \"is_fp_zero_point\": false, \"has_bias\": false, \"use_packed_k_layout\": false}",
+   "batch_invariant": false,
+   "config": {
+    "mma_type": "wgmma",
+    "block_shape": [
+     176,
+     256,
+     64
+    ],
+    "warp_shape": [
+     176,
+     32,
+     64
+    ],
+    "num_stages": 4,
+    "num_ctas_per_sm": 1,
+    "use_warp_spec": true,
+    "use_tma": true,
+    "use_stream_k": false,
+    "smem_reuse_mode": "none",
+    "producer_stage_unroll": 1,
+    "wgmma_split_issue_wait": true,
+    "wgmma_use_late_as": false,
+    "raster_group_m": 1,
+    "use_tma_a": false,
+    "use_tma_c": false,
+    "use_tma_as": false,
+    "use_tma_as2": false
+   },
+   "lower": 62848,
+   "upper": 131072,
+   "us": 710.05,
+   "heuristic_us": 806.9,
+   "finding": "inkling2/h200/humming-block-m-176-prefill"
+  }
+ ],
+ "about": "Inkling-2-Mini's NVFP4 expert GEMMs on H200 at prompt steps above 62,848 local routes (about 7,860 tokens x top 8): Humming's M block 176 instead of its heuristic 88, bit-identical (docs/moe_experts.md; measured in kar/bench/moe_experts_bench.py validate: the whole expert chain 2,882 -> 2,526 us at 8,192 tokens, the same bits). Turned on by ARC_MOE_TUNING_TABLE=<this file>."
+}

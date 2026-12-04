@@ -1,0 +1,56 @@
+{
+ "written": "2026-12-03T03:03:53-0800",
+ "what": "stack-1203-b (commit 434c358, round 3): CP4, 4,096-token chunks, saved points every 131,072 tokens, 16 AgentX users, 4x H200, with the host prefix tier (128 GiB) and without. What is modelled: the last short step of a prompt is gone (no_tail_split). Not modelled: token memo (tokenizer time), cp_moe_reduce (decode speed), unknown.",
+ "assumptions": [
+  "the host tier keeps every conversation the GPU drops, restores are free (it probably has a cost the model does not know)",
+  "the same load shape and engine speed as round 2"
+ ],
+ "predicted": {
+  "without the host tier": {
+   "tok_s_gpu": 14441,
+   "drop": 0.076,
+   "uncached_tokens_per_request": 25689,
+   "ttft_mean_s": 5.2
+  },
+  "with the host tier": {
+   "tok_s_gpu": 16473,
+   "drop": 0.0,
+   "uncached_tokens_per_request": 16656,
+   "ttft_mean_s": 2.4
+  }
+ },
+ "band_pct": 25,
+ "when_it_was_written": "no round 3 log existed (newest AgentX log is stack_agentx3)",
+ "model": "refit of 2026-12-03 ~03:05, AGENTX_X 0.825",
+ "measured": {
+  "without the host tier": {
+   "tok_s_gpu": 14626,
+   "requests": 506,
+   "source": "docs/stack_1203.md at 7067aa7, run 20261203-030935, commit ec2156a; also the lead, 2026-12-03 ~03:59"
+  },
+  "with the host tier": null
+ },
+ "error_pct": {
+  "without the host tier": -1.3
+ },
+ "right_total_wrong_parts": {
+  "not in the model": "two changes were on in that run (f71e8f6: short prompts first; a conversation's older turns dropped first) and I had predicted for 434c358",
+  "re-read prompt tokens, millions": {
+   "predicted": 4.6,
+   "measured": 1.5
+  },
+  "share of input from the cache": {
+   "predicted": 0.811,
+   "measured": 0.87
+  },
+  "decode step at about 4 replies, ms": {
+   "predicted": 19.3,
+   "measured": 22.6
+  },
+  "first token, s": {
+   "predicted mean": 5.2,
+   "measured middle": 0.54,
+   "measured slowest tenth": 2.1
+  }
+ }
+}

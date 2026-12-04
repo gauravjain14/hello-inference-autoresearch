@@ -1,0 +1,10 @@
+{
+ "model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+ "hardware": {"gpu": "H100", "count": 1},
+ "budget_usd": 40,
+ "timeline_h": 10,
+ "workload": {"kind": "fixed", "isl": 1024, "osl": 256, "conc": [1, 8], "duration_s": 300},
+ "lanes": {"kernels": false, "step": false, "sched": false, "runtime": false, "arith": false,
+           "max_iterations": 4, "max_agent_usd": 25},
+ "note": "Lane G1: the product ports a Llama-architecture model from arc/briefs/port.md, with no human commit (docs/port_lane_real_run.md)"
+}

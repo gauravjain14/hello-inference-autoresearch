@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lane K's kar launcher. kar itself is used read-only from kernel-autoresearch-public.
+# HOME is kar/home: its own kar caches (the shared ~/.cache/kar holds an H100 calibration filed under the H200 key),
+# its own backend defaults (kar/home/.config/kar/config.toml: Modal H200 x1, app arc-kar-lane-k), and symlinks to the
+# user's Claude Code and Modal credentials.
+LANEK="$(cd "$(dirname "$0")/.." && pwd)"
+export HOME="$LANEK/home"
+export KAR_PYTHON=/home/gaurav/anaconda3/bin/python
+export PATH="/home/gaurav/.local/bin:/home/gaurav/anaconda3/bin:$PATH"
+export DISABLE_AUTOUPDATER=1
+export KAR_MODAL_QUIET=1
+exec /home/gaurav/Work/Compilers/kernel-autoresearch-public/bin/kar "$@"

@@ -1,0 +1,213 @@
+{
+ "about": "What each Resin CUDA preset runs, read from its own config.json on Hugging Face at its pinned revision (arc.support.snapshot, 2026-12-03). A feature listed here means some Resin runner has a kernel for it on that preset's GPU; it does not mean that kernel fits another model unchanged.",
+ "presets": {
+  "gpt-oss-20b": {
+   "family": "gpt_oss",
+   "repo": "openai/gpt-oss-20b",
+   "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+   "gpu": "H200",
+   "model_type": "gpt_oss",
+   "architectures": [
+    "GptOssForCausalLM"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": true,
+   "layer_types": [
+    "full_attention",
+    "sliding_attention"
+   ],
+   "moe": true,
+   "experts": 32,
+   "experts_per_token": 4,
+   "quant": "mxfp4",
+   "torch_dtype": null
+  },
+  "gpt-oss-120b": {
+   "family": "gpt_oss",
+   "repo": "openai/gpt-oss-120b",
+   "revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+   "gpu": "H200",
+   "model_type": "gpt_oss",
+   "architectures": [
+    "GptOssForCausalLM"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": true,
+   "layer_types": [
+    "full_attention",
+    "sliding_attention"
+   ],
+   "moe": true,
+   "experts": 128,
+   "experts_per_token": 4,
+   "quant": "mxfp4",
+   "torch_dtype": null
+  },
+  "gemma4-e2b": {
+   "family": "gemma4",
+   "repo": "google/gemma-4-E2B-it",
+   "revision": "3e22461f65e89153144f8adb70e3b8c2cc9845a7",
+   "gpu": "A100-80GB",
+   "model_type": "gemma4",
+   "architectures": [
+    "Gemma4ForConditionalGeneration"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": true,
+   "layer_types": [
+    "full_attention",
+    "sliding_attention"
+   ],
+   "moe": false,
+   "experts": 0,
+   "experts_per_token": 0,
+   "quant": null,
+   "torch_dtype": "bfloat16"
+  },
+  "glm53-flash": {
+   "family": "glm5_next",
+   "repo": "nvidia/GLM-5.3-Flash-NVFP4",
+   "revision": "da920bb0b9f4a06727223a349e55468e38352348",
+   "gpu": "B200",
+   "model_type": "glm5_next",
+   "architectures": [
+    "Glm5NextForConditionalGeneration"
+   ],
+   "attention": "sparse_mla",
+   "indexer": true,
+   "sliding_window": false,
+   "layer_types": [
+    "deepseek_sparse_attention",
+    "linear_attention"
+   ],
+   "moe": true,
+   "experts": 288,
+   "experts_per_token": 8,
+   "quant": "modelopt",
+   "torch_dtype": "bfloat16"
+  },
+  "deepseek-v41": {
+   "family": "deepseek_v41",
+   "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+   "revision": "1bae0e1088993b9b82de08f59de5be5a34e42170",
+   "gpu": "B300",
+   "model_type": "deepseek_v41",
+   "architectures": [
+    "DeepseekV41ForCausalLM"
+   ],
+   "attention": "gqa",
+   "indexer": true,
+   "sliding_window": true,
+   "layer_types": [],
+   "moe": true,
+   "experts": 384,
+   "experts_per_token": 6,
+   "quant": "fp8",
+   "torch_dtype": null
+  },
+  "deepseek-v41-hopper": {
+   "family": "deepseek_v41",
+   "repo": "deepseek-ai/DeepSeek-V4.1-Flash",
+   "revision": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+   "gpu": "H200",
+   "model_type": "deepseek_v41",
+   "architectures": [
+    "DeepseekV41ForCausalLM"
+   ],
+   "attention": "gqa",
+   "indexer": true,
+   "sliding_window": true,
+   "layer_types": [],
+   "moe": true,
+   "experts": 384,
+   "experts_per_token": 6,
+   "quant": "fp8",
+   "torch_dtype": null
+  },
+  "gemma4-31b": {
+   "family": "gemma4",
+   "repo": "nvidia/Gemma-4-31B-IT-NVFP4",
+   "revision": "4135a98a9b728a548947683219633b25682223ac",
+   "gpu": "RTX-PRO-6000",
+   "model_type": "gemma4",
+   "architectures": [
+    "Gemma4ForConditionalGeneration"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": true,
+   "layer_types": [
+    "full_attention",
+    "sliding_attention"
+   ],
+   "moe": false,
+   "experts": 0,
+   "experts_per_token": 0,
+   "quant": "modelopt",
+   "torch_dtype": "bfloat16"
+  },
+  "qwen38-27b": {
+   "family": "qwen3_5",
+   "repo": "RadixArk/Qwen3.8-27B-NVFP4",
+   "revision": "554ebba9b5f1b79dc11246341960360e6ef05ef4",
+   "gpu": "B200",
+   "model_type": "qwen3_5",
+   "architectures": [
+    "Qwen3_5ForConditionalGeneration"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": false,
+   "layer_types": [
+    "full_attention",
+    "linear_attention"
+   ],
+   "moe": false,
+   "experts": 0,
+   "experts_per_token": 0,
+   "quant": "modelopt",
+   "torch_dtype": "bfloat16"
+  },
+  "inkling2-small": {
+   "family": "inkling2",
+   "repo": "thinkingmachines/Inkling-2-Small",
+   "revision": "2ad1157016e1aac77b6ff1b770e7c05229403134",
+   "gpu": "B300",
+   "model_type": "inkling2",
+   "architectures": [
+    "Inkling2ForConditionalGeneration"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": false,
+   "layer_types": [],
+   "moe": true,
+   "experts": 384,
+   "experts_per_token": 8,
+   "quant": "modelopt",
+   "torch_dtype": "bfloat16"
+  },
+  "inkling2-mini": {
+   "family": "inkling2_loop",
+   "repo": "thinkingmachines/Inkling-2-Mini",
+   "revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "gpu": "B300",
+   "model_type": "inkling2_loop",
+   "architectures": [
+    "Inkling2LoopForConditionalGeneration"
+   ],
+   "attention": "gqa",
+   "indexer": false,
+   "sliding_window": false,
+   "layer_types": [],
+   "moe": true,
+   "experts": 128,
+   "experts_per_token": 8,
+   "quant": "modelopt",
+   "torch_dtype": "bfloat16"
+  }
+ }
+}

@@ -1,0 +1,11 @@
+# Lane K's kar defaults (HOME is kar/home for every lane-K kar process; see kar/bin/karl).
+backend = "modal:H200:1"
+backend_opts = [
+  "app=arc-kar-lane-k",
+  "image=nvidia/cuda:13.3.1-devel-ubuntu22.04",
+  "add_python=3.11",
+  "apt=cuda-nsight-systems-13-3",
+  "pip=torch==2.15.0,triton==3.9.0,numpy,cuda-python==13.3.1,ninja",
+  "timeout_s=3600",
+]
+agent = "claude"

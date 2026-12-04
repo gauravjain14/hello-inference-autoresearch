@@ -1,0 +1,76 @@
+{
+ "about": "Kernel names to groups, first match wins, for every model. A kernel that matches nothing is shown under its own name in 'other'. limit: which bound of v0.5's roofline file (runs/<model>/analysis/roofline.json) the group is held to: memory (reading weights, experts and the KV cache), network (messages between GPUs), or none (work the roofline counts as zero: glue, norms, routing, sampling, copies; the app's convention in arc/accounting.py).",
+ "groups": [
+  {
+   "name": "messages between GPUs (NCCL)",
+   "pattern": "ncclDevKernel|nccl",
+   "limit": "network"
+  },
+  {
+   "name": "MoE messages between GPUs (all-to-all)",
+   "pattern": "moe_alltoall|moeA2A|mnnvl|^_receive$|^_prepare$|^_routes$|memcpy32_post",
+   "limit": "network"
+  },
+  {
+   "name": "sparse attention kernels",
+   "pattern": "_k1_|k1_main|k1_combine|sparse_attn|_hc_transition_b_rows_|flash_attn|paged_mla|mla_",
+   "limit": "memory"
+  },
+  {
+   "name": "long-history search (indexer)",
+   "pattern": "mqa_logits|indexer|_block_scores|_candidate|_mask_candidates|topk|_filter|_joint|_expand_metadata|_lookup|radixSort|mbtopk|_fp8_index|_convert_kv_index|kv_index",
+   "limit": "memory"
+  },
+  {
+   "name": "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)",
+   "pattern": "_block32_|fp8_gemm_kernel|_dequant_weight_kernel|_fake_quant_kernel",
+   "limit": "memory",
+   "source": "_block32_gemm_kernel: Triton, lane K3, engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py (ARC_HOPPER_FP8_GEMM=native, setting frozen-1203); fp8_gemm_kernel: TileLang, deepseek_v41/kernels.py (setting gated); _dequant_weight_kernel and _fake_quant_kernel: K3's many-row path (k3_fp8_gemm.py _dequant_path) writes BF16 copies of the weights and of the activations for its BF16 GEMM, every call: operand preparation of the dense multiply, so its time is the dense multiply's (lead, 2026-12-03). That path's BF16 GEMM runs as nvjet kernels, which names can't tell from other nvjet matmuls: they stay under 'other matmuls' until kernels are grouped by the code that launches them"
+  },
+  {
+   "name": "MoE experts (Humming)",
+   "pattern": "humming",
+   "limit": "memory"
+  },
+  {
+   "name": "hyper-connections",
+   "pattern": "_hc_",
+   "limit": "none"
+  },
+  {
+   "name": "MoE routing and bookkeeping",
+   "pattern": "_router|_scatter_local|_count_local|_plan_expert|_moe_fused|process_input_kernel|_per_token_group_quant|combine_kernel|_dequantize_and_gather",
+   "limit": "none"
+  },
+  {
+   "name": "other matmuls (nvjet/cublas)",
+   "pattern": "nvjet|cublas|gemm_kernel$",
+   "limit": "memory"
+  },
+  {
+   "name": "engram table reads",
+   "pattern": "engram|_dequantize",
+   "limit": "none"
+  },
+  {
+   "name": "norms and KV writes",
+   "pattern": "_fused_norm|_norm|rope|RMSNorm|rmsnorm",
+   "limit": "none"
+  },
+  {
+   "name": "sampling and token choice",
+   "pattern": "argmax|ArgMax|sampling|_sample|prepare_engine_metadata",
+   "limit": "none"
+  },
+  {
+   "name": "copies and fills",
+   "pattern": "^Mem",
+   "limit": "none"
+  },
+  {
+   "name": "small glue (casts, fills, elementwise)",
+   "pattern": "vectorized_elementwise|elementwise|reduce_kernel|indexSelect|arange|swiglu|quant|CatArray",
+   "limit": "none"
+  }
+ ]
+}

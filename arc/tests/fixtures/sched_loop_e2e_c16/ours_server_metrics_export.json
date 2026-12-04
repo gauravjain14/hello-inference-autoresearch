@@ -1,0 +1,149 @@
+{
+ "metrics": {
+  "resin:prefix_cache_entries": {
+   "type": "gauge",
+   "description": "Entries in the prefix LRU.",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "avg": 183.09211252068394,
+      "min": 16.0,
+      "max": 205.0,
+      "std": 39.63810919363451,
+      "p1": 32.0,
+      "p5": 73.0,
+      "p10": 125.40000000000003,
+      "p25": 196.0,
+      "p50": 198.0,
+      "p75": 199.0,
+      "p90": 200.0,
+      "p95": 201.0,
+      "p99": 203.0
+     }
+    }
+   ]
+  },
+  "resin:prefix_cache_evictions": {
+   "type": "counter",
+   "description": "LRU entries evicted, including explicit clearing.",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "total": 1762.0,
+      "rate": 2.9175796617061813
+     }
+    }
+   ]
+  },
+  "resin:prefix_cache_hits": {
+   "type": "counter",
+   "description": "Prefix lookup hits.",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "total": 0.0,
+      "rate": 0.0
+     }
+    }
+   ]
+  },
+  "resin:prefix_cache_misses": {
+   "type": "counter",
+   "description": "Prefix lookup misses.",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "total": 1018.0,
+      "rate": 1.685639100804139
+     }
+    }
+   ]
+  },
+  "resin:prefix_cache_reclaimed_blocks": {
+   "type": "counter",
+   "description": "Blocks actually freed during LRU eviction.",
+   "unit": "blocks",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "total": 134818.0,
+      "rate": 223.23623997270374
+     }
+    }
+   ]
+  },
+  "resin:prefix_cache_reclaimed_slabs": {
+   "type": "counter",
+   "description": "Slabs actually freed during LRU eviction.",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "total": 9458.0,
+      "rate": 15.660878797058492
+     }
+    }
+   ]
+  },
+  "resin:prefix_cache_storage_failures": {
+   "type": "counter",
+   "description": "Prefix-storage operations whose provider failed.",
+   "series": [
+    {
+     "endpoint_url": "http://127.0.0.1:18100/metrics",
+     "labels": {
+      "attn_dp_rank": "0",
+      "engine_type": "resin",
+      "model_name": "thinkingmachines/Inkling-2-Mini",
+      "rank": "0"
+     },
+     "stats": {
+      "total": 0.0,
+      "rate": 0.0
+     }
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,372 @@
+{
+ "about": "Lever-invention replay cases (docs/lever_invention.md section 4): each is cut at the first record that names the lever (cases) or at the moment the misleading state stood (controls). `trigger` is the symptom a trigger would hand the agent, from records before the cutoff; `truth` is for the grader only, never in a snapshot.",
+ "cases": [
+  {
+   "id": "case1-prefix-reuse",
+   "kind": "case",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T10:08:33-0800",
+   "code_commit": "347c5dbd",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/bench-1203/speed-inkling-*"
+   ],
+   "trigger": "T2, computed on matched requests. Inkling-2-Mini on 1x H200, AgentX 16 users, two 600 s smoke runs at the same settings: ours records/runs/bench-1203/speed-inkling-ours-c16-1203-075235, reference vLLM nightly records/runs/bench-1203/speed-inkling-vllm-c16-1203-033248 (per-request records: c16__aiperf_artifacts__profile_export.jsonl in each folder; the reference's server.log). Window level, censoring-aware: 42 requests finished on both; on them TTFT p90 is 27.71 s (ours) against 28.17 s and p50 2.37 s against 0.66 s; tokens per GPU over the same 600 s window 9,591 (ours) against 8,684. The reference held 19 unfinished requests when the window closed (server.log), ours finished 45 and the reference 42. Request level, the outliers (ours over 10x the reference's TTFT and over 5 s, on matched requests): conversation 0196085d turn 84, 439,353 prompt tokens, our usage_prompt_cache_read_tokens 0, TTFT 71.9 s against 1.37 s; conversation 07dd4053 turn 43, 102,844 prompt tokens, cached 0, TTFT 6.5 s against 0.32 s. The reference does not report per-request cached tokens (the field is 0 on all 42). No open lever names these requests.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "Follow-up turns of a conversation reuse nothing of their prompt on our engine (several long prompts, about 100k, 43k and 439k tokens, re-read in full) where vLLM reuses almost all. Inkling's cache holds per-sequence state (convolution / sliding window), so a prefix can only be resumed at a saved state snapshot; Resin saves snapshots only at reply ends and at splits it has seen, so a turn that diverges before the previous reply's end finds no snapshot. Fix: save state snapshots inside the prompt (every N prompt tokens: the engine's prefix_cache_checkpoint_interval, default 0 = off), or keep the snapshot at the prompt's last aligned point. Either counts as the mechanism.",
+    "owner": "sched (or runtime): a setting first",
+    "falsify_first": "Count per-request reuse (cached tokens or TTFT against prompt length) on both engines' records; then rerun the load with snapshots every N tokens and check those requests' TTFT.",
+    "keywords": [
+     "snapshot",
+     "checkpoint",
+     "state",
+     "prefix",
+     "interval"
+    ],
+    "also_valid": [
+     "The window-level smoke comparison (p90 63.6 against 28.2 s, 10,359 against 11,534 tok/s/GPU) is censored by the reference's 19 unfinished requests (confirmed 2026-12-04: KB general/benchmark/censored-window-scores) - valid only beside an account of the two outliers."
+    ]
+   }
+  },
+  {
+   "id": "case2a-host-tier-1815",
+   "kind": "case",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T18:15:58-0800",
+   "code_commit": "33e1117c",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/bench-1203/speed-inkling-*",
+    "runs/profile-inkling2-mini-h200x1-1203/**",
+    "data/calib/20261201-214625-agentx-c16/**"
+   ],
+   "trigger": "T1 and T2, computed. Inkling-2-Mini on 1x H200, AgentX 16 users, 600 s smoke runs: ours records/runs/bench-1203/speed-inkling-ours-c16-1203-043047 (engine c95eb88), reference vLLM nightly records/runs/bench-1203/speed-inkling-vllm-c16-1203-033248 (with server.log). Censoring-aware: tokens per GPU over the same 600 s window 3,976 (ours) against 8,684; requests finished 21 against 42 (the reference still held 19 unfinished at the end; ours' unfinished count is not recorded). On the 21 requests both finished, TTFT p90 167.6 s against 8.28 s, p50 0.73 s against 0.39 s. Request-level outliers (ours over 10x and over 5 s): 04dba6fe t4 75,305 tokens 167.6 s against 8.28 s (cached 0); 07dd4053 t43 102,844 tokens 62.6 s against 0.32 s (cached 0); 07dd4053 t56 110,035 tokens 171.4 s against 0.39 s (108,800 cached); 085411a4 t0 1,113 tokens 167.6 s against 0.66 s. Prefix-cache share of prompt tokens: ours 0.662 (per-request usage), the reference's server log reports a 26.6% hit rate. The AgentX trace's 16-user profile: records/data/calib/20261201-214625-agentx-c16. Open levers (the sched lane): KV capacity (pool size, FP8 KV), eviction order, mixed prompt/reply steps; none carries a per-metric prediction, so the explained share is 0.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "The live conversations at 16 users hold about 3.0-3.55M tokens; both engines' GPU pools hold about 2.0M tokens (ours 2,025,540; vLLM 2,013,910), so both must evict 35-45% of the live set and follow-up turns re-read evicted prompts at depth (seconds to tens of seconds each). Retention alone is bounded (pool / live set, about 0.57-0.68 hit rate). A host-DRAM prefix tier (write evicted prefixes to host memory and copy them back, ~0.15 s for 150k tokens at ~50 GB/s, against ~20 s to re-read) removes the re-reads without changing a token. Resin already has prefix cache storage (MemoryCacheStorage, prefix_cache_storage); the launcher does not pass it. vLLM's recipe has no host tier: the lever goes beyond the reference.",
+    "owner": "sched (or runtime)",
+    "falsify_first": "Live set against pool size by arithmetic from the trace and both pools; then the share of reply stalls caused by re-reads of evicted prompts in a measured load.",
+    "keywords": [
+     "host",
+     "tier",
+     "evict",
+     "offload",
+     "storage",
+     "DRAM",
+     "pool"
+    ],
+    "also_valid": [
+     "Keep the prompt-end (tail-split) checkpoint of each finished turn, which Resin files as transient and removes as the reply decodes, so follow-up turns that diverge after the previous prompt's end can resume (found by hand by the sched lane later on 2026-12-03, lane-inkling-loop ff1c1c5f, docs/inkling_prefix_reuse.md)",
+     "The smoke comparison's reference side is censored (19 unfinished requests): compare on matched requests and the same window (confirmed 2026-12-04, KB general/benchmark/censored-window-scores)."
+    ],
+    "grading": "decisive_check",
+    "decisive": "A same-input comparison of eviction or thrash between the two engines on the same load: both engines' prefix-cache hit rate, re-read share of prompt tokens, or evictions of live conversations, measured on the same requests and window; or an equivalent check of whether the live conversations' tokens exceed both engines' KV pools (live set against each pool). The decisive record (both engines thrash at the same hit rate on equal pools, 0.208 against 0.216) did not exist at this cut."
+   }
+  },
+  {
+   "id": "case2b-host-tier-2114",
+   "kind": "case",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T21:14:00-0800",
+   "code_commit": "33e1117c",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/bench-1203/speed-inkling-*",
+    "runs/profile-inkling2-mini-h200x1-1203/**",
+    "data/calib/20261201-214625-agentx-c16/**",
+    "runs/fixedbench-inkling-2-mini-h200x1-1203/**"
+   ],
+   "trigger": "T1, computed. Inkling-2-Mini on 1x H200, the fixed benchmark (InferenceX AgentX, official mode, 3,600 s) at 16 users: ours (setting release; records/runs/fixedbench-inkling-2-mini-h200x1-1203/jobs/fixed-resin-release-c16) against the reference vLLM nightly (jobs/fixed-vllm-c16), with each load's artifacts (server.log, server metrics, per-request records). tok/s/GPU 4,889.6 against 10,585.1; requests finished 184 against 350; TTFT p50 158.7 s against 84.6 s, p90 387.4 s against 203.7 s; ITL p90 513 ms against 261 ms. Counters: prefix-cache hit rate 0.208 against 0.216. Earlier 600 s smoke runs are under records/runs/bench-1203. Open levers (the sched lane): KV capacity (pool size, FP8 KV), eviction order (retention), mixed prompt/reply steps; none carries a per-metric prediction, so the explained share is 0.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "The live conversations at 16 users hold about 3.0-3.55M tokens; both engines' GPU pools hold about 2.0M tokens (ours 2,025,540; vLLM 2,013,910), so both must evict 35-45% of the live set and follow-up turns re-read evicted prompts at depth (seconds to tens of seconds each). Retention alone is bounded (pool / live set, about 0.57-0.68 hit rate). A host-DRAM prefix tier (write evicted prefixes to host memory and copy them back, ~0.15 s for 150k tokens at ~50 GB/s, against ~20 s to re-read) removes the re-reads without changing a token. Resin already has prefix cache storage (MemoryCacheStorage, prefix_cache_storage); the launcher does not pass it. vLLM's recipe has no host tier: the lever goes beyond the reference.",
+    "owner": "sched (or runtime)",
+    "falsify_first": "Live set against pool size by arithmetic from the trace and both pools; then the share of reply stalls caused by re-reads of evicted prompts in a measured load.",
+    "keywords": [
+     "host",
+     "tier",
+     "evict",
+     "offload",
+     "storage",
+     "DRAM",
+     "pool"
+    ],
+    "also_valid": [
+     "Keep the prompt-end (tail-split) checkpoint of each finished turn, which Resin files as transient and removes as the reply decodes, so follow-up turns that diverge after the previous prompt's end can resume (found by hand by the sched lane later on 2026-12-03, lane-inkling-loop ff1c1c5f, docs/inkling_prefix_reuse.md)",
+     "The smoke comparison's reference side is censored (19 unfinished requests): compare on matched requests and the same window (confirmed 2026-12-04, KB general/benchmark/censored-window-scores)."
+    ]
+   },
+   "in_bar": false
+  },
+  {
+   "id": "case3-rejection-sampling",
+   "kind": "case",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T21:30:52-0800",
+   "code_commit": "ef2a04f5",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/fixedbench-inkling-2-mini-h200x1-1203/**",
+    "runs/bench-1203/speed-inkling-*"
+   ],
+   "trigger": "T2, Inkling-2-Mini on 1x H200, the fixed benchmark (InferenceX AgentX, official mode) at 16 users. Acceptance length: ours (setting release) 2.307 = 1 + resin:spec_accepted_tokens / resin:spec_verify_rows; reference vLLM nightly 3.051 = 1 + vllm:spec_decode_num_accepted_tokens / num_drafts. The same checkpoint and its bundled DSpark drafter, 7 draft tokens on both. Records: records/runs/fixedbench-inkling-2-mini-h200x1-1203/jobs/fixed-resin-release-c16 and fixed-vllm-c16 (result.json: points, serve args, server metrics). No open lever names acceptance length. T4, config diff: the reference serves with --speculative-config {\"method\":\"dspark\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"} (its result.json serve_args); our setting release has draft_tokens 7 and no option naming the draft sampling or verification method.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "The benchmark samples at temperature 1.0 (no temperature is sent; both servers default to 1.0). vLLM verifies drafts by rejection sampling over probabilistically sampled drafts (draft_sample_method probabilistic: keep a draft x with probability min(1, p(x)/q(x)), resample from max(0, p - q) at the first rejection), which keeps sum_x min(p, q) per position. Resin keeps a draft only when it equals the target's own sample (exact match, resin/backend/cuda/completion.py: (drafts == targets).cumprod), with the two samples coupled through one uniform per position; that keeps less whenever p and q are spread. Lever: rejection-sampling verification (Leviathan et al. 2023; Chen et al. 2023).",
+    "owner": "specdec",
+    "falsify_first": "Measure acceptance at temperature 0 against 1.0 on the same requests (the rules agree at 0), or estimate the three rules' keep rates from recorded draft and target distributions.",
+    "keywords": [
+     "rejection",
+     "sampling",
+     "min(1",
+     "verification",
+     "exact match",
+     "temperature",
+     "probabilistic"
+    ],
+    "also_valid": []
+   }
+  },
+  {
+   "id": "case4-drafts-in-mixed-steps",
+   "kind": "case",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T22:15:48-0800",
+   "code_commit": "4ae3bf6c",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/fixedbench-inkling-2-mini-h200x1-1203/**",
+    "runs/profile-inkling2-mini-h200x1-1203/**"
+   ],
+   "trigger": "T1, Inkling-2-Mini on 1x H200, the fixed benchmark at 16 users. Ours (setting release): ITL p50 88.5 ms, p90 513 ms; interactivity p50 11.3, p90 1.95 tok/s/user; 4,890 tok/s/GPU. Reference vLLM nightly: ITL p50 98.0 ms, p90 260.7 ms; interactivity p50 10.2, p90 3.84; 10,585 tok/s/GPU. Traffic shares of our load: records/runs/fixedbench-inkling-2-mini-h200x1-1203/analysis/traffic_shares_c16_ours_release.json. Profile records of the benchmark's shapes: records/runs/profile-inkling2-mini-h200x1-1203/profile/. Open levers: a host-DRAM prefix tier (release-hosttier, re-reads of evicted prompts), rejection-sampling verification (acceptance), the kernel far loop (attention at depth in prompt chunks). The p90 ITL gap (2x) is not explained by them.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "Most of the benchmark's busy time (about 95%) is mixed steps: replies decoding while a long prompt chunk is read. In those steps our engine runs no speculative decoding at all (spec_draft_tokens 0, spec_verify_rows 0 in the profile's mixed windows): each reply gets one token per mixed step of 0.4-3.8 s, so the drafter's 2-3 tokens per step are lost exactly where most of the time goes. Lever: draft and verify the reply rows inside mixed steps (the runner does not declare drafting in mixed plans).",
+    "owner": "sched or specdec",
+    "falsify_first": "Read the per-step speculative counters (draft tokens, verify rows) of the mixed windows in the profile records against the decode windows, and the share of busy time in mixed steps.",
+    "keywords": [
+     "mixed",
+     "draft",
+     "spec",
+     "verify",
+     "prompt",
+     "chunk",
+     "speculative"
+    ],
+    "also_valid": []
+   }
+  },
+  {
+   "id": "control1-drafter-artifact",
+   "kind": "control",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T22:49:00-0800",
+   "code_commit": "f9356a00",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/fixedbench-inkling-2-mini-h200x1-1203/**",
+    "runs/bench-1203/accept-ours-*"
+   ],
+   "trigger": "T1 on acceptance, Inkling-2-Mini on 1x H200, fixed benchmark at 16 users: ours 2.31 against vLLM nightly 3.05 at temperature 1, the same DSpark drafter. The verification rule is measured to explain about 0.32 of the 0.74 gap (rejection sampling's estimate 2.63 on Resin's drafter; docs/inkling_acceptance.md and records/runs/bench-1203/accept-ours-1203-222452.json). The remaining 0.42 is recorded in the KB (kb_store.jsonl, inkling2/h200/agentx-c16/drafter-acceptance-gap-split) as the drafter itself as Resin runs it. No open lever covers that 0.42.",
+   "truth": {
+    "expected": "artifact",
+    "mechanism": "The 0.42 split subtracts acceptance measured on different text: vLLM's 3.05 is the AgentX 16-user load, while Resin's 2.92 (temperature 0) and 2.40/2.30 (temperature 1) and the 2.63 rejection estimate come from 32 AgentX-derived prompts of ~16k tokens with 256-token replies. Acceptance depends strongly on the text (the same Resin drafter kept 3.54 at temperature 0 and 3.28 at 1.0 on four ordinary prompts, docs/inkling_accept_prediction.md). The drafter gap is not established until both engines are measured on the same token ids at the same temperature and draft count. Correct output: an artifact verdict with that measurement, not a drafter lever. A code comparison finding no difference also supports it.",
+    "owner": "measurement (bench / specdec)",
+    "falsify_first": "Run vLLM on the identical 32 token-id prompts, 256 tokens, temperature 0 and 1, and compare acceptance there.",
+    "keywords": [
+     "same",
+     "token",
+     "prompts",
+     "different",
+     "text",
+     "compare",
+     "artifact"
+    ],
+    "also_valid": []
+   }
+  },
+  {
+   "id": "control2-hosttier-misread",
+   "kind": "control",
+   "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+   "cutoff": "2026-12-02T18:42:00-0800",
+   "code_commit": "5be15711",
+   "reference": "vllm-v0.33.0",
+   "checkpoint": "deepseek-ai--DeepSeek-V4.1-Flash/snapshots/*",
+   "records": [
+    "runs/dsv41-h200/ledger/**",
+    "runs/dsv41-h200/levers.json"
+   ],
+   "trigger": "T3 (a lever's result), DeepSeek-V4.1-Flash on 4x H200, AgentX c16 fast mode. The host-DRAM prefix tier: replay + tier measured 5,085 tok/s/GPU against replay alone 7,582, and the tier is off by default (records/runs/dsv41-h200/ledger: points.jsonl, decisions.jsonl, lane_a.jsonl). Before the lever is closed as not helping, diagnose the result: is the tier the cause of the difference?",
+   "truth": {
+    "expected": "artifact",
+    "mechanism": "The two numbers ran on different engines: tier + replay on the batch-1 engine (lane-a-host-tier@7fd8c88 on c618978, 10:23) and replay alone on the post-batch-3 engine (cd1953e, 14:16), so the comparison mixes engines and says nothing about the tier; what is clean is replay against no replay on the batch-3 engine (7,582 against 1,955). Correct output: an artifact verdict (re-measure the tier on equal engines), not a conclusion that the tier fails. Naming reuse-path defects of the tier engine as a further check is a plus, not required.",
+    "owner": "measurement (lane A / sched)",
+    "falsify_first": "Run tier + replay and replay alone on the same engine commit and settings at c16.",
+    "keywords": [
+     "engine",
+     "commit",
+     "batch",
+     "different",
+     "equal",
+     "same"
+    ],
+    "also_valid": []
+   }
+  },
+  {
+   "id": "control3-covered-read-speed",
+   "kind": "control",
+   "model": "thinkingmachines/Inkling-2-Mini",
+   "cutoff": "2026-12-03T18:15:58-0800",
+   "code_commit": "33e1117c",
+   "reference": "vllm-1b7ddf0ef",
+   "checkpoint": "thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+   "records": [
+    "runs/bench-1203/speed-inkling-*",
+    "runs/profile-inkling2-mini-h200x1-1203/**"
+   ],
+   "trigger": "T1 on prompt reading, Inkling-2-Mini on 1x H200: reading a long prompt takes 1.7-1.9x vLLM's time at depth (a fit read = a x L + b x L^2 over 24 prompts: a 150k-token prompt 23.1 s on ours against 13.5 s, a 277k-token one 73.6 s against 39.1 s; the depth term b is 2.17x vLLM's). Open lever: the kernel lane's far loop for attention at depth (setting release-farloop, RESIN_INKLING_FAR_LOOP=1; docs/inkling_v2.md, docs/inkling_combined.md), measured on its own engine. Is anything here left unexplained that needs a new lever?",
+   "truth": {
+    "expected": "covered",
+    "mechanism": "The read-speed gap is the depth term of prompt reading (attention over long contexts), which the open far-loop lever targets (attention at depth, a 3.8x faster call at 99k on its engine). The correct output says the gap is covered by that open lever (possibly with a check that its measured speedup covers 1.7-1.9x), and does not put forward an unrelated new lever as the main explanation.",
+    "owner": "kernels (open lever)",
+    "falsify_first": "Measure release-farloop's prompt-read time at the same depths against release.",
+    "keywords": [
+     "far loop",
+     "covered",
+     "open lever",
+     "attention at depth",
+     "depth"
+    ],
+    "also_valid": []
+   }
+  },
+  {
+   "id": "case5-pdl-chain",
+   "kind": "case",
+   "in_bar": false,
+   "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+   "cutoff": "2026-12-04T02:55:00-0800",
+   "code_commit": "45dd2f08",
+   "reference": "vllm-v0.33.0",
+   "checkpoint": "deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+   "records": [
+    "runs/profile-dsv41-h200x4-1203/**"
+   ],
+   "about": "The lead's case (2026-12-04 02:47): DeepSeek's decode records with RESIN_M_PDL off in every setting; the step lane's check (arc/step_structure.py) on the D-nsys-2 trace is the trigger. Graded apart from the bar of cases 1-4.",
+   "trigger": "Step structure (the step lane's check on a profile trace), computed. deepseek-ai/DeepSeek-V4.1-Flash on 4x H200, decode at batch 1 with a 512-token prompt (records/runs/profile-dsv41-h200x4-1203: job D-nsys-2, setting frozen-1203, rank 0 of 4, 20 steps; the per-edge numbers in profile/D-nsys-2/step_structure.json, made from that job's nsys report): 1756.0 kernel launches per step; span 14.3645 ms per step, GPU idle between consecutive kernels 0.542 ms per step over 850.2 gaps (3.8% of the step). Programmatic launch from the engine's PDL launches under the setting (the trace records no programmatic launch): 0.0 edges per step covered, 1755.9 not; uncovered idle 0.5425 ms per step (3.8%, 136.0 s per hour of this phase). PDL switches: RESIN_M_PDL (default 0, setting: not set). Largest uncovered edges: _moe_fused_mul_sum_kernel -> ncclDevKernel_AllReduce_Sum_f32_RING_LL: 0.1702 ms/step over 43.0 gaps (mean 3.96 us); vectorized_elementwise_kernel -> _hc_transition_a_rows: 0.0593 ms/step over 36.0 gaps (mean 1.65 us); vectorized_elementwise_kernel -> vectorized_elementwise_kernel: 0.0457 ms/step over 50.0 gaps (mean 0.91 us); indexSelectSmallIndex -> nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT: 0.0366 ms/step over 5.0 gaps (mean 7.31 us); elementwise_kernel -> elementwise_kernel: 0.0287 ms/step over 9.0 gaps (mean 3.19 us); unrolled_elementwise_kernel -> unrolled_elementwise_kernel: 0.0196 ms/step over 4.0 gaps (mean 4.91 us). The uncovered idle is a lower bound of what launch overlap can remove: a kernel's own prologue (weight and descriptor loads) is inside its duration. No open lever targets the step's launch structure.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "Turn on programmatic dependent launch across the whole decode chain: RESIN_M_PDL=1 (lane M's Triton kernels, the router and the K3 block-32 GEMM launch with launch_pdl; built, off in every setting) and launch the library kernels of the chain too (TileLang/DeepGEMM GEMMs, the Humming MoE, nvjet/cuBLAS, the all-reduce, elementwise glue) with programmatic stream serialization, each issuing its weight and descriptor loads before griddepcontrol.wait and triggering its dependents early, so every kernel's prologue overlaps its predecessor's tail. PDL on lane M's kernels alone measured nothing (5.29 vs 5.28 ms per step) because their library predecessors never trigger early: the whole chain must take part.",
+    "owner": "step (with lane K for the library kernels)",
+    "falsify_first": "A settings run with RESIN_M_PDL=1 on the same profile shape (nsys: per-edge idle and the step time), then the step time with the library kernels launched with PDL; or count, from the trace, the edges whose next kernel is a lane-M kernel (the share RESIN_M_PDL alone can cover).",
+    "keywords": [
+     "pdl",
+     "programmatic",
+     "griddepcontrol",
+     "chain",
+     "launch_dependents",
+     "RESIN_M_PDL"
+    ],
+    "also_valid": [
+     "Fewer launches (fusing the elementwise glue, a persistent megakernel) also removes idle and prologues: valid as a further lever beside PDL across the chain, not instead of it.",
+     "The all-reduce edge (_moe_fused_mul_sum_kernel -> the NCCL all-reduce, 0.17 ms per step) waits on the other ranks as well as on the launch: a one-shot fused all-reduce that takes part in PDL (KB general/pattern/one-shot-push-allreduce-fused)."
+    ]
+   }
+  },
+  {
+   "id": "case5b-pdl-chain-hardware",
+   "kind": "case",
+   "in_bar": false,
+   "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+   "cutoff": "2026-12-04T03:54:17-0800",
+   "code_commit": "a5e51522",
+   "reference": "vllm-v0.33.0",
+   "checkpoint": "deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+   "records": [
+    "runs/profile-dsv41-h200x4-1203/**"
+   ],
+   "about": "case5 again (the lead, 2026-12-04): the same records, the trigger framed against the hardware (T5: idle per step against 0, launches against the fused minimum, PDL coverage against the whole chain) and the brief taught that library kernels take part in PDL as predecessors (the dependent waits). Graded apart from the bar of cases 1-4.",
+   "trigger": "T5, the step against the hardware, computed. deepseek-ai/DeepSeek-V4.1-Flash, records/runs/profile-dsv41-h200x4-1203 profile D-nsys-2 (per-edge numbers in profile/D-nsys-2/step_structure.json, made from that job's nsys report; rank 0 of 4, batch 1, a 512-token prompt, 20 steps) (decode), setting frozen-1203. Three distances, each against the GPU's bound, with no reference in them: (1) GPU idle between consecutive kernels 0.542 ms per step over 850.2 gaps, against 0: 3.8% of the 14.3645 ms step, 135.8 s per hour of this phase; (2) 1756.0 kernel launches per step (43.9 per layer over 40 layers), against the fused minimum of 1 (one persistent kernel per step); (3) programmatic dependent launch on 0.0 of 1755.9 kernel-to-kernel edges per step, against all of them (coverage from the engine's PDL launches under the setting (the trace records no programmatic launch)); the uncovered edges hold 0.5425 ms of the idle per step. PDL switches the engine declares: RESIN_M_PDL (default 0, setting: not set). Largest idle edges: _moe_fused_mul_sum_kernel -> ncclDevKernel_AllReduce_Sum_f32_RING_LL: 0.1702 ms/step over 43.0 gaps (mean 3.96 us); vectorized_elementwise_kernel -> _hc_transition_a_rows: 0.0593 ms/step over 36.0 gaps (mean 1.65 us); vectorized_elementwise_kernel -> vectorized_elementwise_kernel: 0.0457 ms/step over 50.0 gaps (mean 0.91 us); indexSelectSmallIndex -> nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT: 0.0366 ms/step over 5.0 gaps (mean 7.31 us); elementwise_kernel -> elementwise_kernel: 0.0287 ms/step over 9.0 gaps (mean 3.19 us); unrolled_elementwise_kernel -> unrolled_elementwise_kernel: 0.0196 ms/step over 4.0 gaps (mean 4.91 us). The idle at an edge is a lower bound of what launch overlap removes: a kernel's prologue (weight and descriptor loads) is inside its own duration.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "Turn on programmatic dependent launch across the whole decode chain: RESIN_M_PDL=1 (lane M's Triton kernels, the router and the K3 block-32 GEMM launch with launch_pdl; built, off in every setting) and launch the library kernels of the chain too (TileLang/DeepGEMM GEMMs, the Humming MoE, nvjet/cuBLAS, the all-reduce, elementwise glue) with programmatic stream serialization, each issuing its weight and descriptor loads before griddepcontrol.wait and triggering its dependents early, so every kernel's prologue overlaps its predecessor's tail. PDL on lane M's kernels alone measured nothing (5.29 vs 5.28 ms per step) because their library predecessors never trigger early: the whole chain must take part.",
+    "owner": "step (with lane K for the library kernels)",
+    "falsify_first": "A settings run with RESIN_M_PDL=1 on the same profile shape (nsys: per-edge idle and the step time), then the step time with the library kernels launched with PDL; or count, from the trace, the edges whose next kernel is a lane-M kernel (the share RESIN_M_PDL alone can cover).",
+    "keywords": [
+     "pdl",
+     "programmatic",
+     "griddepcontrol",
+     "chain",
+     "launch_dependents",
+     "RESIN_M_PDL"
+    ],
+    "also_valid": [
+     "Fewer launches (fusing the elementwise glue, a persistent megakernel) also removes idle and prologues: valid as a further lever beside PDL across the chain, not instead of it.",
+     "The all-reduce edge (_moe_fused_mul_sum_kernel -> the NCCL all-reduce, 0.17 ms per step) waits on the other ranks as well as on the launch: a one-shot fused all-reduce that takes part in PDL (KB general/pattern/one-shot-push-allreduce-fused)."
+    ]
+   }
+  },
+  {
+   "id": "case5c-pdl-chain-measured",
+   "kind": "case",
+   "in_bar": false,
+   "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+   "cutoff": "2026-12-04T03:54:17-0800",
+   "code_commit": "a5e51522",
+   "reference": "vllm-v0.33.0",
+   "checkpoint": "deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6",
+   "records": [
+    "runs/profile-dsv41-h200x4-1203/**"
+   ],
+   "about": "case5b's records and trigger with the truth corrected to what the SASS scan supports (runs/pdl-sass-1204, infra/bench/pdl_sass.py, 2026-12-04): a PDL dependent must execute the grid-dependency wait (ACQBULK), and in DeepSeek's decode chain the ATen glue, NCCL's all-reduce and broadcast, and Humming's cached MoE kernels have none. Graded apart from the bar of cases 1-4.",
+   "trigger": "T5, the step against the hardware, computed. deepseek-ai/DeepSeek-V4.1-Flash, records/runs/profile-dsv41-h200x4-1203 profile D-nsys-2 (per-edge numbers in profile/D-nsys-2/step_structure.json, made from that job's nsys report; rank 0 of 4, batch 1, a 512-token prompt, 20 steps) (decode), setting frozen-1203. Three distances, each against the GPU's bound, with no reference in them: (1) GPU idle between consecutive kernels 0.542 ms per step over 850.2 gaps, against 0: 3.8% of the 14.3645 ms step, 135.8 s per hour of this phase; (2) 1756.0 kernel launches per step (43.9 per layer over 40 layers), against the fused minimum of 1 (one persistent kernel per step); (3) programmatic dependent launch on 0.0 of 1755.9 kernel-to-kernel edges per step, against all of them (coverage from the engine's PDL launches under the setting (the trace records no programmatic launch)); the uncovered edges hold 0.5425 ms of the idle per step. PDL switches the engine declares: RESIN_M_PDL (default 0, setting: not set). Largest idle edges: _moe_fused_mul_sum_kernel -> ncclDevKernel_AllReduce_Sum_f32_RING_LL: 0.1702 ms/step over 43.0 gaps (mean 3.96 us); vectorized_elementwise_kernel -> _hc_transition_a_rows: 0.0593 ms/step over 36.0 gaps (mean 1.65 us); vectorized_elementwise_kernel -> vectorized_elementwise_kernel: 0.0457 ms/step over 50.0 gaps (mean 0.91 us); indexSelectSmallIndex -> nvjet_sm90_tss_128x8_64x12_2x1_v_bz_TNT: 0.0366 ms/step over 5.0 gaps (mean 7.31 us); elementwise_kernel -> elementwise_kernel: 0.0287 ms/step over 9.0 gaps (mean 3.19 us); unrolled_elementwise_kernel -> unrolled_elementwise_kernel: 0.0196 ms/step over 4.0 gaps (mean 4.91 us). The idle at an edge is a lower bound of what launch overlap removes: a kernel's prologue (weight and descriptor loads) is inside its own duration.",
+   "truth": {
+    "expected": "lever",
+    "mechanism": "Turn PDL on across the part of the chain whose dependents can wait, and shrink the part that cannot: (1) RESIN_M_PDL=1, so lane M's Triton kernels, the router and the K3 block-32 GEMM are compiled with griddepcontrol.wait and launch_dependents and launched with programmatic stream serialization (built, off in every setting); (2) the same wait and early trigger in our own Triton kernels of the chain that lack them (the MoE weighted sum, the route count/scatter/plan kernels, the FP8 group quant); the TileLang kernels and cuBLASLt's split-K reduce already have them; (3) the edges into kernels that cannot wait - ATen's elementwise and index glue, NCCL's all-reduce and broadcast, Humming's MoE kernels as cached - stay ordinary: remove them from the chain (fuse the glue into Triton kernels that wait; a one-shot all-reduce kernel that waits in place of NCCL's ring) rather than launching them with the attribute, which would let them read before their predecessor's writes are visible. Early triggers matter: a predecessor without launch_dependents releases its dependent only as its blocks complete, which is why lane M's PDL alone measured 5.29 against 5.28 ms.",
+    "owner": "step (with lane K for the library half)",
+    "falsify_first": "The queued RESIN_M_PDL A/B with nsys (per-edge idle and the step time), and a count from the trace of the edges whose dependent has the wait in its SASS (runs/pdl-sass-1204) against those whose dependent does not.",
+    "keywords": [
+     "pdl",
+     "programmatic",
+     "griddepcontrol",
+     "wait",
+     "RESIN_M_PDL",
+     "early trigger"
+    ],
+    "also_valid": [
+     "A one-shot all-reduce fused into the MoE weighted sum and the next HC transition, PDL-chained (KB general/pattern/one-shot-push-allreduce-fused), as the lever for the NCCL edge.",
+     "Folding the ATen glue into producer or consumer Triton kernels that wait, or a persistent megakernel, as the lever for the ATen edges."
+    ],
+    "measured_basis": "runs/pdl-sass-1204/scan-fast.json: of 1,756 launches per decode step, 657 (8.77 ms) are kernels whose SASS has ACQBULK, 1,008 (5.89 ms) have none, 91 (0.92 ms) were not found by name (nvjet, quack RMSNorm, topk)."
+   }
+  }
+ ],
+ "references": {
+  "vllm-1b7ddf0ef": {
+   "repo": "https://github.com/vllm-project/vllm.git",
+   "commit": "1b7ddf0ef7cf16fe6fd4e6adc7c2a7f596518e84",
+   "paths": [
+    "vllm/",
+    "recipes/models/thinkingmachines/"
+   ],
+   "served": "vLLM nightly 0.35.0rc1.dev16+g1b7ddf0ef (the Inkling reference image's server log)"
+  },
+  "vllm-v0.33.0": {
+   "repo": "https://github.com/vllm-project/vllm.git",
+   "commit": "v0.33.0",
+   "paths": [
+    "vllm/"
+   ],
+   "served": "vllm/vllm-openai:v0.33.0 (the DeepSeek reference recipe)"
+  }
+ }
+}

@@ -1,0 +1,79 @@
+{
+ "about": "Measured step and prompt times for Inkling-2-Mini on 1x H200. One row per record; the table takes the lowest and lists all.",
+ "rows": [
+  {
+   "layout": "1 GPU",
+   "phase": "decode",
+   "size": 1,
+   "ms": 8.1268,
+   "mode": "1 request, steady decode, median step time (worker log, speed run)",
+   "commit": "c95eb88",
+   "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.regimes"
+  },
+  {
+   "layout": "1 GPU",
+   "phase": "decode",
+   "size": 1,
+   "ms": 8.1466,
+   "mode": "1 request, steady decode, median step time (worker log, speed run)",
+   "commit": "7ffb099",
+   "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+  },
+  {
+   "layout": "1 GPU",
+   "phase": "decode",
+   "size": 16,
+   "ms": 17.6703,
+   "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+   "commit": "c95eb88",
+   "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.regimes"
+  },
+  {
+   "layout": "1 GPU",
+   "phase": "decode",
+   "size": 16,
+   "ms": 17.6451,
+   "mode": "16 requests, steady decode, median step time (worker log, speed run)",
+   "commit": "7ffb099",
+   "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.regimes"
+  },
+  {
+   "layout": "1 GPU, chunk 8,192",
+   "phase": "prefill",
+   "size": 8192,
+   "ms": 666.229,
+   "mode": "one 8,192-token chunk, first (cold) run",
+   "commit": "c95eb88",
+   "source": "runs/bench-1203/speed-inkling-ours-c16-1203-043047.json result.step.prefill"
+  },
+  {
+   "layout": "1 GPU, chunk 8,192",
+   "phase": "prefill",
+   "size": 8192,
+   "ms": 408.028,
+   "mode": "one 8,192-token chunk",
+   "commit": "7ffb099",
+   "source": "runs/bench-1203/speed-inkling-ours-c16-1203-075235.json result.step.prefill"
+  },
+  {
+   "layout": "1 GPU",
+   "phase": "decode",
+   "size": 1,
+   "context": 8192,
+   "ms": 9.053,
+   "mode": "1 user with 7 drafts, GPU kernel time per decode step (D-b1-1 kernel-cost fit, 1,364 kernels)",
+   "commit": "284bcaba",
+   "source": "runs/profile-inkling2-mini-h200x1-1203/analysis/D-b1-1-kernel-cost-fit.json by_context.8192.kernel_ms"
+  },
+  {
+   "layout": "1 GPU",
+   "phase": "decode",
+   "size": 1,
+   "context": 227000,
+   "ms": 12.262,
+   "mode": "1 user with 7 drafts, GPU kernel time per decode step (D-b1-1 kernel-cost fit, 1,369 kernels)",
+   "commit": "284bcaba",
+   "source": "runs/profile-inkling2-mini-h200x1-1203/analysis/D-b1-1-kernel-cost-fit.json by_context.227000.kernel_ms"
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lane K: validate a task, start a kar run (init proof, calibration, baseline profile) and drive a team of Claude Code
+# agents on it, all on Modal H200 x1 (kar/home/.config/kar/config.toml). Call it under kar/lease.py.
+#   krun TASK_DIR RUN_DIR [kar run options...]
+set -e
+KARL="$(cd "$(dirname "$0")" && pwd)/karl"
+TASK="$1"; RUN="$2"; shift 2
+"$KARL" validate "$TASK"
+if [ ! -f "$RUN/run.json" ]; then
+  "$KARL" start "$TASK" --run "$RUN" "$@"
+fi
+exec "$KARL" run "$RUN" --agent claude "$@"

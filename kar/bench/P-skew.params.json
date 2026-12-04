@@ -1,0 +1,31 @@
+{
+ "spec": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+   "gpu": "H200",
+   "count": 4
+  }
+ },
+ "timeout_s": 1800,
+ "job": "B",
+ "tag": "P-skew",
+ "context": 1048576,
+ "max_batch": 32,
+ "steps": 40,
+ "limit_s": 180,
+ "setting": "frozen-1203",
+ "engine_config": {
+  "chunk": 4096
+ },
+ "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
+ "about": "job B, P2 only: one 184,320-token prompt of the benchmark's own requests read in 4,096-token chunks on frozen-1203, three one-step windows (early, middle, late: about 46k, 92k and 138k of history), every rank recorded by the torch profiler: the per-rank time before each MoE all-to-all, for the 40-60 ms per chunk run 143750's P1/P2 windows spent in moeA2ADispatch + SanitizeExpertIds on rank 0 (docs/v2_deepseek.md section 13); saved before the run",
+ "job_suffix": "P-skew",
+ "prompts": "agentx",
+ "only": [
+  "P2"
+ ],
+ "long_tokens": 184320,
+ "windows": {
+  "P2": 3
+ }
+}

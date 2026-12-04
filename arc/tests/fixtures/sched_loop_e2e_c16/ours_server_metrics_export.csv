@@ -1,0 +1,12 @@
+Endpoint,Type,Metric,Unit,avg,min,max,std,p1,p5,p10,p25,p50,p75,p90,p95,p99,attn_dp_rank,engine_type,group,model_name,pool,rank,state,Description
+127.0.0.1:18100,gauge,resin:prefix_cache_entries,,183.0921,16.0000,205.0000,39.6381,32.0000,73.0000,125.4000,196.0000,198.0000,199.0000,200.0000,201.0000,203.0000,0,resin,,thinkingmachines/Inkling-2-Mini,,0,,Entries in the prefix LRU.
+
+Endpoint,Type,Metric,Unit,total,rate,rate_avg,rate_min,rate_max,rate_std,attn_dp_rank,cache_source,category,engine_type,mode,model_name,rank,Description
+127.0.0.1:18100,counter,resin:prefix_cache_evictions,,1762.0000,2.9176,,,,,0,,,resin,,thinkingmachines/Inkling-2-Mini,0,"LRU entries evicted, including explicit clearing."
+127.0.0.1:18100,counter,resin:prefix_cache_hits,,0.0000,0.0000,,,,,0,,,resin,,thinkingmachines/Inkling-2-Mini,0,Prefix lookup hits.
+127.0.0.1:18100,counter,resin:prefix_cache_misses,,1018.0000,1.6856,,,,,0,,,resin,,thinkingmachines/Inkling-2-Mini,0,Prefix lookup misses.
+127.0.0.1:18100,counter,resin:prefix_cache_reclaimed_blocks,blocks,134818.0000,223.2362,,,,,0,,,resin,,thinkingmachines/Inkling-2-Mini,0,Blocks actually freed during LRU eviction.
+127.0.0.1:18100,counter,resin:prefix_cache_reclaimed_slabs,,9458.0000,15.6609,,,,,0,,,resin,,thinkingmachines/Inkling-2-Mini,0,Slabs actually freed during LRU eviction.
+127.0.0.1:18100,counter,resin:prefix_cache_storage_failures,,0.0000,0.0000,,,,,0,,,resin,,thinkingmachines/Inkling-2-Mini,0,Prefix-storage operations whose provider failed.
+
+Endpoint,Type,Metric,Unit,count,count_rate,sum,sum_rate,avg,p1_estimate,p5_estimate,p10_estimate,p25_estimate,p50_estimate,p75_estimate,p90_estimate,p95_estimate,p99_estimate,attn_dp_rank,engine_type,model_name,rank,Description,buckets

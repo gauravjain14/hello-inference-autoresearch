@@ -1,0 +1,722 @@
+[
+ {
+  "isl_x": 0.8,
+  "acc": 1.5,
+  "case": "release (LRU)",
+  "requests": 19,
+  "p50_ttft_s": 481.555,
+  "p90_ttft_s": 734.904,
+  "p50_itl_ms": 2733.709,
+  "p90_itl_ms": 6193.758,
+  "p50_intvty": 0.366,
+  "p90_intvty": 0.161,
+  "tput_per_gpu": 1389.151,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.992,
+   "first": 0.0,
+   "new": 0.008
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 1.5,
+  "case": "pool x2 (FP8 KV)",
+  "requests": 634,
+  "p50_ttft_s": 0.058,
+  "p90_ttft_s": 1.241,
+  "p50_itl_ms": 40.156,
+  "p90_itl_ms": 52.351,
+  "p50_intvty": 24.903,
+  "p90_intvty": 19.102,
+  "tput_per_gpu": 21742.551,
+  "cache_hit_rate": 0.967,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.379,
+   "first": 0.325,
+   "new": 0.296
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 1.5,
+  "case": "host tier 100 GB",
+  "requests": 627,
+  "p50_ttft_s": 0.18,
+  "p90_ttft_s": 6.508,
+  "p50_itl_ms": 39.942,
+  "p90_itl_ms": 46.595,
+  "p50_intvty": 25.036,
+  "p90_intvty": 21.462,
+  "tput_per_gpu": 20483.315,
+  "cache_hit_rate": 0.582,
+  "host_hit_rate": 0.38,
+  "stall_share": {
+   "reread": 0.375,
+   "first": 0.331,
+   "new": 0.294
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 1.5,
+  "case": "no eviction (inf pool)",
+  "requests": 668,
+  "p50_ttft_s": 0.056,
+  "p90_ttft_s": 1.22,
+  "p50_itl_ms": 39.825,
+  "p90_itl_ms": 52.066,
+  "p50_intvty": 25.11,
+  "p90_intvty": 19.207,
+  "tput_per_gpu": 23524.04,
+  "cache_hit_rate": 0.972,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.041,
+   "first": 0.547,
+   "new": 0.411
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 1.5,
+  "case": "mixed b2048 (LRU)",
+  "requests": 17,
+  "p50_ttft_s": 460.725,
+  "p90_ttft_s": 541.477,
+  "p50_itl_ms": 336.474,
+  "p90_itl_ms": 427.394,
+  "p50_intvty": 2.972,
+  "p90_intvty": 2.34,
+  "tput_per_gpu": 569.141,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.768,
+   "first": 0.218,
+   "new": 0.013
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 1.5,
+  "case": "mixed b2048, pool x2",
+  "requests": 631,
+  "p50_ttft_s": 0.121,
+  "p90_ttft_s": 1.86,
+  "p50_itl_ms": 40.026,
+  "p90_itl_ms": 54.399,
+  "p50_intvty": 24.984,
+  "p90_intvty": 18.383,
+  "tput_per_gpu": 21894.99,
+  "cache_hit_rate": 0.966,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.369,
+   "first": 0.279,
+   "new": 0.351
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 3.0,
+  "case": "release (LRU)",
+  "requests": 19,
+  "p50_ttft_s": 481.555,
+  "p90_ttft_s": 734.904,
+  "p50_itl_ms": 2718.825,
+  "p90_itl_ms": 6177.097,
+  "p50_intvty": 0.368,
+  "p90_intvty": 0.162,
+  "tput_per_gpu": 1389.151,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.992,
+   "first": 0.0,
+   "new": 0.008
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 3.0,
+  "case": "pool x2 (FP8 KV)",
+  "requests": 1341,
+  "p50_ttft_s": 0.066,
+  "p90_ttft_s": 1.202,
+  "p50_itl_ms": 15.804,
+  "p90_itl_ms": 24.327,
+  "p50_intvty": 63.274,
+  "p90_intvty": 41.107,
+  "tput_per_gpu": 41519.631,
+  "cache_hit_rate": 0.971,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.27,
+   "first": 0.118,
+   "new": 0.612
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 3.0,
+  "case": "host tier 100 GB",
+  "requests": 1206,
+  "p50_ttft_s": 0.102,
+  "p90_ttft_s": 1.476,
+  "p50_itl_ms": 15.038,
+  "p90_itl_ms": 22.326,
+  "p50_intvty": 66.497,
+  "p90_intvty": 44.791,
+  "tput_per_gpu": 39845.724,
+  "cache_hit_rate": 0.816,
+  "host_hit_rate": 0.153,
+  "stall_share": {
+   "reread": 0.256,
+   "first": 0.232,
+   "new": 0.512
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 3.0,
+  "case": "no eviction (inf pool)",
+  "requests": 1433,
+  "p50_ttft_s": 0.07,
+  "p90_ttft_s": 1.201,
+  "p50_itl_ms": 15.694,
+  "p90_itl_ms": 21.758,
+  "p50_intvty": 63.721,
+  "p90_intvty": 45.961,
+  "tput_per_gpu": 44618.473,
+  "cache_hit_rate": 0.973,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.058,
+   "first": 0.207,
+   "new": 0.735
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 3.0,
+  "case": "mixed b2048 (LRU)",
+  "requests": 16,
+  "p50_ttft_s": 400.671,
+  "p90_ttft_s": 519.287,
+  "p50_itl_ms": 98.066,
+  "p90_itl_ms": 214.543,
+  "p50_intvty": 10.197,
+  "p90_intvty": 4.661,
+  "tput_per_gpu": 506.565,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.707,
+   "first": 0.284,
+   "new": 0.01
+  }
+ },
+ {
+  "isl_x": 0.8,
+  "acc": 3.0,
+  "case": "mixed b2048, pool x2",
+  "requests": 1299,
+  "p50_ttft_s": 0.113,
+  "p90_ttft_s": 1.568,
+  "p50_itl_ms": 15.165,
+  "p90_itl_ms": 23.331,
+  "p50_intvty": 65.943,
+  "p90_intvty": 42.861,
+  "tput_per_gpu": 41419.604,
+  "cache_hit_rate": 0.972,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.222,
+   "first": 0.142,
+   "new": 0.636
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 1.5,
+  "case": "release (LRU)",
+  "requests": 17,
+  "p50_ttft_s": 472.314,
+  "p90_ttft_s": 1048.408,
+  "p50_itl_ms": 2552.821,
+  "p90_itl_ms": 5525.4,
+  "p50_intvty": 0.392,
+  "p90_intvty": 0.181,
+  "tput_per_gpu": 892.083,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.963,
+   "first": 0.021,
+   "new": 0.016
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 1.5,
+  "case": "pool x2 (FP8 KV)",
+  "requests": 435,
+  "p50_ttft_s": 0.198,
+  "p90_ttft_s": 2.933,
+  "p50_itl_ms": 57.354,
+  "p90_itl_ms": 77.495,
+  "p50_intvty": 17.435,
+  "p90_intvty": 12.904,
+  "tput_per_gpu": 18174.977,
+  "cache_hit_rate": 0.934,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.562,
+   "first": 0.259,
+   "new": 0.179
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 1.5,
+  "case": "host tier 100 GB",
+  "requests": 160,
+  "p50_ttft_s": 5.405,
+  "p90_ttft_s": 351.762,
+  "p50_itl_ms": 54.538,
+  "p90_itl_ms": 1529.911,
+  "p50_intvty": 18.336,
+  "p90_intvty": 0.654,
+  "tput_per_gpu": 6403.881,
+  "cache_hit_rate": 0.024,
+  "host_hit_rate": 0.778,
+  "stall_share": {
+   "reread": 0.844,
+   "first": 0.095,
+   "new": 0.061
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 1.5,
+  "case": "no eviction (inf pool)",
+  "requests": 575,
+  "p50_ttft_s": 0.184,
+  "p90_ttft_s": 2.307,
+  "p50_itl_ms": 53.042,
+  "p90_itl_ms": 75.045,
+  "p50_intvty": 18.853,
+  "p90_intvty": 13.325,
+  "tput_per_gpu": 23473.638,
+  "cache_hit_rate": 0.967,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.023,
+   "first": 0.548,
+   "new": 0.429
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 1.5,
+  "case": "mixed b2048 (LRU)",
+  "requests": 23,
+  "p50_ttft_s": 438.719,
+  "p90_ttft_s": 763.937,
+  "p50_itl_ms": 273.128,
+  "p90_itl_ms": 466.539,
+  "p50_intvty": 3.661,
+  "p90_intvty": 2.143,
+  "tput_per_gpu": 921.655,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.526,
+   "first": 0.45,
+   "new": 0.023
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 1.5,
+  "case": "mixed b2048, pool x2",
+  "requests": 472,
+  "p50_ttft_s": 0.352,
+  "p90_ttft_s": 7.108,
+  "p50_itl_ms": 58.242,
+  "p90_itl_ms": 86.147,
+  "p50_intvty": 17.17,
+  "p90_intvty": 11.608,
+  "tput_per_gpu": 18934.037,
+  "cache_hit_rate": 0.935,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.436,
+   "first": 0.369,
+   "new": 0.195
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 3.0,
+  "case": "release (LRU)",
+  "requests": 17,
+  "p50_ttft_s": 472.314,
+  "p90_ttft_s": 1048.408,
+  "p50_itl_ms": 2534.439,
+  "p90_itl_ms": 5505.305,
+  "p50_intvty": 0.395,
+  "p90_intvty": 0.182,
+  "tput_per_gpu": 892.083,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.963,
+   "first": 0.021,
+   "new": 0.016
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 3.0,
+  "case": "pool x2 (FP8 KV)",
+  "requests": 736,
+  "p50_ttft_s": 0.176,
+  "p90_ttft_s": 2.738,
+  "p50_itl_ms": 21.399,
+  "p90_itl_ms": 35.391,
+  "p50_intvty": 46.731,
+  "p90_intvty": 28.256,
+  "tput_per_gpu": 30387.689,
+  "cache_hit_rate": 0.955,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.615,
+   "first": 0.172,
+   "new": 0.213
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 3.0,
+  "case": "host tier 100 GB",
+  "requests": 159,
+  "p50_ttft_s": 6.266,
+  "p90_ttft_s": 352.017,
+  "p50_itl_ms": 31.986,
+  "p90_itl_ms": 1206.718,
+  "p50_intvty": 31.264,
+  "p90_intvty": 0.829,
+  "tput_per_gpu": 6492.618,
+  "cache_hit_rate": 0.023,
+  "host_hit_rate": 0.783,
+  "stall_share": {
+   "reread": 0.846,
+   "first": 0.095,
+   "new": 0.06
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 3.0,
+  "case": "no eviction (inf pool)",
+  "requests": 1033,
+  "p50_ttft_s": 0.145,
+  "p90_ttft_s": 2.072,
+  "p50_itl_ms": 21.559,
+  "p90_itl_ms": 31.916,
+  "p50_intvty": 46.385,
+  "p90_intvty": 31.332,
+  "tput_per_gpu": 43572.333,
+  "cache_hit_rate": 0.972,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.035,
+   "first": 0.402,
+   "new": 0.562
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 3.0,
+  "case": "mixed b2048 (LRU)",
+  "requests": 22,
+  "p50_ttft_s": 493.853,
+  "p90_ttft_s": 773.496,
+  "p50_itl_ms": 82.751,
+  "p90_itl_ms": 109.715,
+  "p50_intvty": 12.084,
+  "p90_intvty": 9.115,
+  "tput_per_gpu": 907.18,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.93,
+   "first": 0.009,
+   "new": 0.061
+  }
+ },
+ {
+  "isl_x": 1.0,
+  "acc": 3.0,
+  "case": "mixed b2048, pool x2",
+  "requests": 737,
+  "p50_ttft_s": 0.287,
+  "p90_ttft_s": 7.693,
+  "p50_itl_ms": 21.246,
+  "p90_itl_ms": 36.586,
+  "p50_intvty": 47.068,
+  "p90_intvty": 27.333,
+  "tput_per_gpu": 28876.556,
+  "cache_hit_rate": 0.943,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.616,
+   "first": 0.13,
+   "new": 0.255
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 1.5,
+  "case": "release (LRU)",
+  "requests": 17,
+  "p50_ttft_s": 433.985,
+  "p90_ttft_s": 655.504,
+  "p50_itl_ms": 4121.696,
+  "p90_itl_ms": 7044.753,
+  "p50_intvty": 0.243,
+  "p90_intvty": 0.142,
+  "tput_per_gpu": 1085.424,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.593,
+   "first": 0.394,
+   "new": 0.013
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 1.5,
+  "case": "pool x2 (FP8 KV)",
+  "requests": 131,
+  "p50_ttft_s": 0.911,
+  "p90_ttft_s": 584.39,
+  "p50_itl_ms": 61.193,
+  "p90_itl_ms": 582.311,
+  "p50_intvty": 16.342,
+  "p90_intvty": 1.717,
+  "tput_per_gpu": 7391.734,
+  "cache_hit_rate": 0.731,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.848,
+   "first": 0.036,
+   "new": 0.116
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 1.5,
+  "case": "host tier 100 GB",
+  "requests": 15,
+  "p50_ttft_s": 378.007,
+  "p90_ttft_s": 1242.147,
+  "p50_itl_ms": 9681.15,
+  "p90_itl_ms": 14050.372,
+  "p50_intvty": 0.103,
+  "p90_intvty": 0.071,
+  "tput_per_gpu": 896.12,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.393,
+  "stall_share": {
+   "reread": 0.633,
+   "first": 0.351,
+   "new": 0.016
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 1.5,
+  "case": "no eviction (inf pool)",
+  "requests": 380,
+  "p50_ttft_s": 0.259,
+  "p90_ttft_s": 4.446,
+  "p50_itl_ms": 69.468,
+  "p90_itl_ms": 102.719,
+  "p50_intvty": 14.395,
+  "p90_intvty": 9.735,
+  "tput_per_gpu": 19233.42,
+  "cache_hit_rate": 0.951,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.006,
+   "first": 0.63,
+   "new": 0.365
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 1.5,
+  "case": "mixed b2048 (LRU)",
+  "requests": 18,
+  "p50_ttft_s": 462.251,
+  "p90_ttft_s": 796.193,
+  "p50_itl_ms": 319.37,
+  "p90_itl_ms": 646.212,
+  "p50_intvty": 3.131,
+  "p90_intvty": 1.547,
+  "tput_per_gpu": 807.14,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.808,
+   "first": 0.18,
+   "new": 0.012
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 1.5,
+  "case": "mixed b2048, pool x2",
+  "requests": 13,
+  "p50_ttft_s": 1643.558,
+  "p90_ttft_s": 1979.154,
+  "p50_itl_ms": 228.511,
+  "p90_itl_ms": 492.56,
+  "p50_intvty": 4.376,
+  "p90_intvty": 2.03,
+  "tput_per_gpu": 1076.893,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.899,
+   "first": 0.096,
+   "new": 0.004
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 3.0,
+  "case": "release (LRU)",
+  "requests": 17,
+  "p50_ttft_s": 433.985,
+  "p90_ttft_s": 655.504,
+  "p50_itl_ms": 4106.46,
+  "p90_itl_ms": 7027.314,
+  "p50_intvty": 0.244,
+  "p90_intvty": 0.142,
+  "tput_per_gpu": 1085.424,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.593,
+   "first": 0.394,
+   "new": 0.013
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 3.0,
+  "case": "pool x2 (FP8 KV)",
+  "requests": 159,
+  "p50_ttft_s": 1.124,
+  "p90_ttft_s": 606.996,
+  "p50_itl_ms": 32.988,
+  "p90_itl_ms": 200.274,
+  "p50_intvty": 30.314,
+  "p90_intvty": 4.993,
+  "tput_per_gpu": 8670.439,
+  "cache_hit_rate": 0.755,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.841,
+   "first": 0.034,
+   "new": 0.125
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 3.0,
+  "case": "host tier 100 GB",
+  "requests": 15,
+  "p50_ttft_s": 378.007,
+  "p90_ttft_s": 1242.148,
+  "p50_itl_ms": 9667.015,
+  "p90_itl_ms": 14035.591,
+  "p50_intvty": 0.103,
+  "p90_intvty": 0.071,
+  "tput_per_gpu": 896.12,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.393,
+  "stall_share": {
+   "reread": 0.633,
+   "first": 0.351,
+   "new": 0.016
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 3.0,
+  "case": "no eviction (inf pool)",
+  "requests": 587,
+  "p50_ttft_s": 0.311,
+  "p90_ttft_s": 4.639,
+  "p50_itl_ms": 27.691,
+  "p90_itl_ms": 44.22,
+  "p50_intvty": 36.113,
+  "p90_intvty": 22.614,
+  "tput_per_gpu": 29163.459,
+  "cache_hit_rate": 0.959,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.02,
+   "first": 0.445,
+   "new": 0.535
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 3.0,
+  "case": "mixed b2048 (LRU)",
+  "requests": 25,
+  "p50_ttft_s": 517.95,
+  "p90_ttft_s": 778.21,
+  "p50_itl_ms": 100.657,
+  "p90_itl_ms": 210.268,
+  "p50_intvty": 9.935,
+  "p90_intvty": 4.756,
+  "tput_per_gpu": 1167.151,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 0.492,
+   "first": 0.496,
+   "new": 0.012
+  }
+ },
+ {
+  "isl_x": 1.2,
+  "acc": 3.0,
+  "case": "mixed b2048, pool x2",
+  "requests": 11,
+  "p50_ttft_s": 1446.069,
+  "p90_ttft_s": 2149.649,
+  "p50_itl_ms": 132.573,
+  "p90_itl_ms": 205.825,
+  "p50_intvty": 7.543,
+  "p90_intvty": 4.858,
+  "tput_per_gpu": 1018.644,
+  "cache_hit_rate": 0.0,
+  "host_hit_rate": 0.0,
+  "stall_share": {
+   "reread": 1.0,
+   "first": 0.0,
+   "new": 0.0
+  }
+ }
+]

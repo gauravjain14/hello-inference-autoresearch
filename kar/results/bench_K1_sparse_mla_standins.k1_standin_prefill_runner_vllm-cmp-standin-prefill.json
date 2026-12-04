@@ -1,0 +1,152 @@
+{
+ "rc": 0,
+ "seconds": 11.0,
+ "gpus": [
+  "NVIDIA H200, 143771 MiB, 620.70.06"
+ ],
+ "report": {
+  "gpu": "NVIDIA H200",
+  "torch": "2.15.0+cu132",
+  "func": "standins:k1_standin_prefill_runner",
+  "shapes": [
+   {
+    "name": "prefill_2048_c1_64k",
+    "kind": "scored",
+    "args": {
+     "batch": 1,
+     "q": 2048,
+     "ext": "fp4",
+     "ctx": 65536
+    },
+    "checks": [
+     [
+      {
+       "mean_abs": 0.00012966300424407343,
+       "max_abs": 0.002838612332750623,
+       "ref_mean_abs": 0.00010082967164229806,
+       "ref_max_abs": 0.002838612332750623,
+       "finite": true,
+       "mean_ratio": 1.2859607904314525,
+       "max_ratio": 1.0,
+       "rel_l2_vs_ref": 0.002178475948121847,
+       "rel_l2_vs_exact": 0.0022137240437628577,
+       "mean_rel": 0.0020910614651585787,
+       "max_rel": 0.0034728098331401605,
+       "ref_rel_l2_vs_exact": 0.0018553999144831938
+      }
+     ]
+    ],
+    "time": {
+     "us_median": 1395.4079747200012,
+     "us_min": 1366.8160438537598,
+     "graph": false
+    },
+    "wall_s": 6.1
+   },
+   {
+    "name": "prefill_2048_c1_8k",
+    "kind": "scored",
+    "args": {
+     "batch": 1,
+     "q": 2048,
+     "ext": "fp4",
+     "ctx": 8192
+    },
+    "checks": [
+     [
+      {
+       "mean_abs": 0.00012911786499577964,
+       "max_abs": 0.002964303186960726,
+       "ref_mean_abs": 0.0001004135103229367,
+       "ref_max_abs": 0.002964303186960726,
+       "finite": true,
+       "mean_ratio": 1.2858614799993324,
+       "max_ratio": 1.0,
+       "rel_l2_vs_ref": 0.0021744290922163533,
+       "rel_l2_vs_exact": 0.002212332206740457,
+       "mean_rel": 0.0020899627998423823,
+       "max_rel": 0.0039429055553351555,
+       "ref_rel_l2_vs_exact": 0.0018543580869708213
+      }
+     ]
+    ],
+    "time": {
+     "us_median": 1281.3439965248108,
+     "us_min": 1242.9440021514893,
+     "graph": false
+    },
+    "wall_s": 0.3
+   },
+   {
+    "name": "prefill_2048_c2_32k",
+    "kind": "scored",
+    "args": {
+     "batch": 1,
+     "q": 2048,
+     "ext": "fp4",
+     "ctx": 32768,
+     "ratio": 2
+    },
+    "checks": [
+     [
+      {
+       "mean_abs": 0.00012910601948372706,
+       "max_abs": 0.0034601759721011316,
+       "ref_mean_abs": 0.000100443502003717,
+       "ref_max_abs": 0.0034601759721011316,
+       "finite": true,
+       "mean_ratio": 1.2853595992595857,
+       "max_ratio": 1.0,
+       "rel_l2_vs_ref": 0.002176378422742092,
+       "rel_l2_vs_exact": 0.0022129494144461814,
+       "mean_rel": 0.0020901388392474654,
+       "max_rel": 0.0050186517611891576,
+       "ref_rel_l2_vs_exact": 0.0018554323972010457
+      }
+     ]
+    ],
+    "time": {
+     "us_median": 1252.8640031814575,
+     "us_min": 1224.128007888794,
+     "graph": false
+    },
+    "wall_s": 1.3
+   },
+   {
+    "name": "prefill_2048_c1_114k",
+    "kind": "scored",
+    "args": {
+     "batch": 1,
+     "q": 2048,
+     "ext": "fp4",
+     "ctx": 116736
+    },
+    "checks": [
+     [
+      {
+       "mean_abs": 0.00012995804027491153,
+       "max_abs": 0.0025426367566615538,
+       "ref_mean_abs": 0.0001011284045349013,
+       "ref_max_abs": 0.0023260334122013337,
+       "finite": true,
+       "mean_ratio": 1.2850795073115246,
+       "max_ratio": 1.0931213383797564,
+       "rel_l2_vs_ref": 0.002184262828728065,
+       "rel_l2_vs_exact": 0.002213314040332908,
+       "mean_rel": 0.0020922617189279105,
+       "max_rel": 0.0033150906190244373,
+       "ref_rel_l2_vs_exact": 0.0018552631754914946
+      }
+     ]
+    ],
+    "time": {
+     "us_median": 1566.1760568618774,
+     "us_min": 1551.4880418777466,
+     "graph": false
+    },
+    "wall_s": 0.3
+   }
+  ]
+ },
+ "tail": "  capture failed (AcceleratorError: CUDA error: operation failed due to a previous error during capture\nSearch for `cudaErrorStreamCaptureInvalidated' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more i); timing eager\n{\"name\": \"prefill_2048_c1_64k\", \"kind\": \"scored\", \"args\": {\"batch\": 1, \"q\": 2048, \"ext\": \"fp4\", \"ctx\": 65536}, \"checks\": [[{\"mean_abs\": 0.00012966300424407343, \"max_abs\": 0.002838612332750623, \"ref_mean_abs\": 0.00010082967164229806, \"ref_max_abs\": 0.002838612332750623, \"finite\": true, \"mean_ratio\": 1.2859607904314525, \"max_ratio\": 1.0, \"rel_l2_vs_ref\": 0.002178475948121847, \"rel_l2_vs_exact\": 0.0022137240437628577, \"mean_rel\": 0.0020910614651585787, \"max_rel\": 0.0034728098331401605, \"ref_rel_l2_vs_exact\": 0.0018553999144831938}]], \"time\": {\"us_median\": 1395.4079747200012, \"us_min\": 1366.8160438537598, \"graph\": false}, \"wall_s\": 6.1}\n  capture failed (AcceleratorError: CUDA error: operation failed due to a previous error during capture\nSearch for `cudaErrorStreamCaptureInvalidated' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more i); timing eager\n{\"name\": \"prefill_2048_c1_8k\", \"kind\": \"scored\", \"args\": {\"batch\": 1, \"q\": 2048, \"ext\": \"fp4\", \"ctx\": 8192}, \"checks\": [[{\"mean_abs\": 0.00012911786499577964, \"max_abs\": 0.002964303186960726, \"ref_mean_abs\": 0.0001004135103229367, \"ref_max_abs\": 0.002964303186960726, \"finite\": true, \"mean_ratio\": 1.2858614799993324, \"max_ratio\": 1.0, \"rel_l2_vs_ref\": 0.0021744290922163533, \"rel_l2_vs_exact\": 0.002212332206740457, \"mean_rel\": 0.0020899627998423823, \"max_rel\": 0.0039429055553351555, \"ref_rel_l2_vs_exact\": 0.0018543580869708213}]], \"time\": {\"us_median\": 1281.3439965248108, \"us_min\": 1242.9440021514893, \"graph\": false}, \"wall_s\": 0.3}\n  capture failed (AcceleratorError: CUDA error: operation failed due to a previous error during capture\nSearch for `cudaErrorStreamCaptureInvalidated' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more i); timing eager\n{\"name\": \"prefill_2048_c2_32k\", \"kind\": \"scored\", \"args\": {\"batch\": 1, \"q\": 2048, \"ext\": \"fp4\", \"ctx\": 32768, \"ratio\": 2}, \"checks\": [[{\"mean_abs\": 0.00012910601948372706, \"max_abs\": 0.0034601759721011316, \"ref_mean_abs\": 0.000100443502003717, \"ref_max_abs\": 0.0034601759721011316, \"finite\": true, \"mean_ratio\": 1.2853595992595857, \"max_ratio\": 1.0, \"rel_l2_vs_ref\": 0.002176378422742092, \"rel_l2_vs_exact\": 0.0022129494144461814, \"mean_rel\": 0.0020901388392474654, \"max_rel\": 0.0050186517611891576, \"ref_rel_l2_vs_exact\": 0.0018554323972010457}]], \"time\": {\"us_median\": 1252.8640031814575, \"us_min\": 1224.128007888794, \"graph\": false}, \"wall_s\": 1.3}\n  capture failed (AcceleratorError: CUDA error: operation failed due to a previous error during capture\nSearch for `cudaErrorStreamCaptureInvalidated' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more i); timing eager\n{\"name\": \"prefill_2048_c1_114k\", \"kind\": \"scored\", \"args\": {\"batch\": 1, \"q\": 2048, \"ext\": \"fp4\", \"ctx\": 116736}, \"checks\": [[{\"mean_abs\": 0.00012995804027491153, \"max_abs\": 0.0025426367566615538, \"ref_mean_abs\": 0.0001011284045349013, \"ref_max_abs\": 0.0023260334122013337, \"finite\": true, \"mean_ratio\": 1.2850795073115246, \"max_ratio\": 1.0931213383797564, \"rel_l2_vs_ref\": 0.002184262828728065, \"rel_l2_vs_exact\": 0.002213314040332908, \"mean_rel\": 0.0020922617189279105, \"max_rel\": 0.0033150906190244373, \"ref_rel_l2_vs_exact\": 0.0018552631754914946}]], \"time\": {\"us_median\": 1566.1760568618774, \"us_min\": 1551.4880418777466, \"graph\": false}, \"wall_s\": 0.3}\n\n--stderr--\n"
+}

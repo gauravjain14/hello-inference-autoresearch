@@ -1,0 +1,150 @@
+{
+ "about": "Measured step and prompt times for the roofline table. One row per record; the table takes the lowest and lists all.",
+ "ledger_sha256": "8fd17e1fbacd1f7cb3cf6d7dfdf6470843b726ed1afab4fb3268fffacc305e64",
+ "rows": [
+  {
+   "layout": "ADP4 + EP4",
+   "phase": "decode",
+   "size": 1,
+   "ms": 21.789,
+   "mode": "one request, step time p50 of the tail, layout bench",
+   "commit": "da198d5",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 adp4-lc decode1"
+  },
+  {
+   "layout": "ADP4 + EP4",
+   "phase": "prefill",
+   "size": 100000,
+   "ms": 12527.2,
+   "mode": "one 100,008-token prompt alone, warm engine, second run",
+   "commit": "da198d5",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 adp4-lc one[1]"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 2,048",
+   "phase": "decode",
+   "size": 1,
+   "ms": 22.779,
+   "mode": "one request, step time p50 of the tail, layout bench",
+   "commit": "da198d5",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 cp4-lc decode1"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 2,048",
+   "phase": "prefill",
+   "size": 100000,
+   "ms": 7062.6,
+   "mode": "one 100,008-token prompt alone, warm engine, second run",
+   "commit": "da198d5",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 1 cp4-lc one[1]"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 8,192",
+   "phase": "decode",
+   "size": 1,
+   "ms": 15.039,
+   "mode": "one request, step time p50 of the tail, layout bench",
+   "commit": "1b27e01",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 4 cp4-stack-1203-chunk8192 decode1"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 8,192",
+   "phase": "prefill",
+   "size": 100000,
+   "ms": 2242.7,
+   "mode": "one 100,008-token prompt alone, warm engine, second run",
+   "commit": "1b27e01",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 4 cp4-stack-1203-chunk8192 one[1]"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 1,
+   "ms": 15.096,
+   "mode": "one request, step time p50 of the tail, layout bench",
+   "commit": "bfcf44a",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 5 cp4 decode1"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "prefill",
+   "size": 100000,
+   "ms": 2648.6,
+   "mode": "one 100,008-token prompt alone, warm engine, second run",
+   "commit": "bfcf44a",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 5 cp4 one[1]"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 1,
+   "ms": 14.088,
+   "mode": "one request, step time p50 of the tail, layout bench",
+   "commit": "ec2156a",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 cp4 decode1"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "prefill",
+   "size": 100000,
+   "ms": 2525.9,
+   "mode": "one 100,008-token prompt alone, warm engine, second run",
+   "commit": "ec2156a",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 6 cp4 one[1]"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 1,
+   "ms": 13.77,
+   "mode": "one user, HTTP streaming, real draft checks (tetris), GPU step time",
+   "commit": "ded1da3 (engine as d58e048), setting stack-1203-c",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 14 tetris_10_runs.step_ms_gpu"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "prefill",
+   "size": 1000000,
+   "ms": 39600.0,
+   "mode": "one 1,000,319-token prompt, GPU prefill time (first token 46.12 s)",
+   "commit": "ded1da3 (engine as d58e048), setting stack-1203-c",
+   "source": "runs/dsv41-h200/ledger/stack.jsonl line 14 long_prompt.gpu_prefill_s"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 1,
+   "ms": 13.4875,
+   "mode": "1 request(s) decoding steadily in the product job, median step wall time",
+   "commit": "69acc94",
+   "source": "state/gpu_smoke/ds-proofb2-1203-072836.json result.step.regimes (not in git)"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 16,
+   "ms": 42.3943,
+   "mode": "16 request(s) decoding steadily in the product job, median step wall time",
+   "commit": "69acc94",
+   "source": "state/gpu_smoke/ds-proofb2-1203-072836.json result.step.regimes (not in git)"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 1,
+   "ms": 14.374,
+   "mode": "1 request(s) with drafts, 512-token prompt, step time p50 over 40 steps, every rank (profile B-1, frozen-1203)",
+   "commit": "7236083",
+   "source": "runs/profile-dsv41-h200x4-1203/analysis/comm_accounting_B-1-corrected.json D1.step_ms_p50"
+  },
+  {
+   "layout": "CP4 + EP4, chunk 4,096",
+   "phase": "decode",
+   "size": 1,
+   "ms": 14.573,
+   "mode": "1 request(s) with drafts, 100,000-token prompt, step time p50 over 40 steps, every rank (profile B-1, frozen-1203)",
+   "commit": "7236083",
+   "source": "runs/profile-dsv41-h200x4-1203/analysis/comm_accounting_B-1-corrected.json D2.step_ms_p50"
+  }
+ ]
+}

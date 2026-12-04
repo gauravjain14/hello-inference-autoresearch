@@ -1,0 +1,58 @@
+{
+ "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+ "hardware": {
+  "gpu": "H200",
+  "count": 4
+ },
+ "budget_usd": 800,
+ "timeline_h": 48,
+ "stage": "v2",
+ "setting": "frozen-1203",
+ "workload": {
+  "kind": "agentx",
+  "mode": "official",
+  "conc": [
+   16,
+   1,
+   64,
+   2,
+   4,
+   8,
+   32,
+   128
+  ],
+  "duration_s": 3600
+ },
+ "reference": "vllm",
+ "fidelity": {
+  "accuracy_eval": "gsm8k",
+  "accuracy_n": 1319,
+  "accuracy_tol": 0.005
+ },
+ "kernel_loop": {
+  "enabled": true,
+  "profile_from": "/home/gaurav/Work/Compilers/autoresearch-claude-profile/runs/profile-dsv41-h200x4-1203/profile/B-1",
+  "max_open": 1,
+  "agents_per_task": 3,
+  "kar_minutes": 60,
+  "max_rounds": 4,
+  "budget_usd": 400,
+  "step_prompt_tokens": 512
+ },
+ "lanes": {
+  "kernels": false,
+  "step": false,
+  "sched": false,
+  "runtime": false,
+  "specdec": false,
+  "arith": false,
+  "quant": false
+ },
+ "reliability": {
+  "start_extra_min": 45
+ },
+ "note": "Stages v0 then v2 on DeepSeek-V4.1-Flash, 4x H200, frozen-1203 (CP4 x EP4, chunk 4,096). The engine phase first measures v0 metrics at 16 users (AgentX on the fixed benchmark's harness, speculative decoding off, prefix caching on, a fresh server); then the app's kernel loop ranks from stage v1's records (profile phase B-1) against v0.5's bound and optimizes kernels; every kernel test is an engine job with no benchmark load; the fixed benchmark at 16 users runs on stock and on the kept engine after the first kept kernel and at the end. docs/v2_deepseek.md. start_extra_min 45: measured, the hand-run vLLM DeepSeek GSM8K job took 35 min (runs/bench-1203/dsv41-vllm-1203-042004.json, 04:20:14 to 04:55:17) and the product's engine job was ready after 706.6 s (proof B) and 935.5 s (profile B-1).",
+ "v0_loads": [
+  16
+ ]
+}

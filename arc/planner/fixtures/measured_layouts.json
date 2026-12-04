@@ -1,0 +1,288 @@
+{
+ "comment": "Measured on 4x H200 with DeepSeek-V4.1-Flash, 2026-12-02/03. Every row names where it was measured. role: fit = used to set a term; held_out = never used; feature = predicted from single-feature savings measured elsewhere; derived = worked out from another run, not measured. shaped = the closed-loop formula was corrected three times after this number was known, so it is not an unseen test (and the hit-rate curve ALPHA was set from the CP4 run). The roles were chosen after the numbers were known; the fit uses only rows marked fit. was_blind = the model was frozen before the number was read, and predicted 2.87 s, 11.49 s, 15.0 ms and 19.3 ms (errors +8%, +19%, -1%, -7%). The refit after the round 2 miss changed the model, so today's errors for these rows are not blind. refit = the drop shape was fitted to this one run; refit-test = the other c16 runs, used to check that the refit didn't just copy one answer.",
+ "tolerances": {
+  "_why": "set before any fit ran. One prompt and four prompts: 25%, because run-to-run and first-step effects are about 10% and the engine's fixed cost varies by layout. Decode step: 20%. AgentX c16: 40%, because the model has no queueing detail. The order of layouts must be right wherever the measured gap is 1.3x or more.",
+  "prompt_pct": 25,
+  "decode_pct": 20,
+  "agentx_pct": 40,
+  "order_gap_x": 1.3
+ },
+ "engine": {
+  "gpu": "H200",
+  "gpus": 4,
+  "pool_gb_per_gpu": 35.58,
+  "slab_bytes": 3244032,
+  "pool_source": "cache_plan: cache_budget_bytes=35583069388, bytes_per_parent=3244032 (runs/dsv41-h200/ledger/lane_a.jsonl, 2026-12-02T22:50 startup); stack-1203-b names 37 GB"
+ },
+ "entry_mb": [
+  {
+   "chunk": 2048,
+   "measured": 113.5,
+   "source": "docs/hopper_port_scope.md (113 MB per request at chunk 2048)"
+  },
+  {
+   "chunk": 4096,
+   "measured": 221.0,
+   "source": "infra/h200/stack.py comment, stack-1203-b"
+  },
+  {
+   "chunk": 8192,
+   "measured": 428.0,
+   "source": "infra/h200/stack.py comment, stack-1203-b"
+  }
+ ],
+ "prompts": [
+  {
+   "layout": "ADP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "tokens": 100008,
+   "n": 1,
+   "measured_s": 12.5272,
+   "role": "fit",
+   "source": "stack.jsonl layout_bench adp4-lc one[1]"
+  },
+  {
+   "layout": "ADP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "tokens": 100008,
+   "n": 4,
+   "measured_s": 13.953,
+   "role": "fit",
+   "source": "stack.jsonl layout_bench adp4-lc four"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "tokens": 100008,
+   "n": 1,
+   "measured_s": 7.0626,
+   "role": "fit",
+   "source": "stack.jsonl layout_bench cp4-lc one[1]"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "tokens": 100008,
+   "n": 4,
+   "measured_s": 27.0155,
+   "role": "held_out",
+   "source": "stack.jsonl layout_bench cp4-lc four"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 8192,
+   "kernels": "stack",
+   "tokens": 100008,
+   "n": 1,
+   "measured_s": 2.2427,
+   "role": "feature",
+   "source": "stack.jsonl layout_bench cp4-stack-1203-chunk8192 one[1]"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 8192,
+   "kernels": "stack",
+   "tokens": 100008,
+   "n": 4,
+   "measured_s": 8.4247,
+   "role": "feature",
+   "source": "stack.jsonl layout_bench cp4-stack-1203-chunk8192 four"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 4096,
+   "kernels": "stack",
+   "tokens": 100008,
+   "n": 1,
+   "measured_s": 2.6486,
+   "role": "was_blind",
+   "source": "logs/stack_agentx3.log line 139, 2026-12-03T02:32:52 (model frozen before it was read)"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 4096,
+   "kernels": "stack",
+   "tokens": 100008,
+   "n": 4,
+   "measured_s": 9.637,
+   "role": "was_blind",
+   "source": "logs/stack_agentx3.log line 139, 2026-12-03T02:32:52 (model frozen before it was read)"
+  }
+ ],
+ "derived_prompts": [
+  {
+   "layout": "TP4",
+   "engine": "vllm",
+   "tokens": 100008,
+   "n": 1,
+   "measured_s": 4.4,
+   "role": "derived",
+   "source": "decisions.jsonl 2026-12-03T01:16 (from vLLM's 645k run), not measured"
+  }
+ ],
+ "decode": [
+  {
+   "layout": "ADP4",
+   "kernels": "lc",
+   "rows": 1,
+   "measured_ms": 21.8,
+   "role": "fit",
+   "source": "stack.jsonl adp4-lc decode1"
+  },
+  {
+   "layout": "ADP4",
+   "kernels": "lc",
+   "rows": 4,
+   "measured_ms": 23.9,
+   "role": "held_out",
+   "source": "stack.jsonl adp4-lc decode4"
+  },
+  {
+   "layout": "CP4",
+   "kernels": "lc",
+   "rows": 1,
+   "measured_ms": 22.8,
+   "role": "held_out",
+   "source": "stack.jsonl cp4-lc decode1"
+  },
+  {
+   "layout": "CP4",
+   "kernels": "lc",
+   "rows": 4,
+   "measured_ms": 28.0,
+   "role": "fit",
+   "source": "stack.jsonl cp4-lc decode4"
+  },
+  {
+   "layout": "CP4",
+   "kernels": "stack",
+   "rows": 1,
+   "measured_ms": 15.04,
+   "role": "fit",
+   "source": "stack.jsonl cp4-stack decode1"
+  },
+  {
+   "layout": "CP4",
+   "kernels": "stack",
+   "rows": 4,
+   "measured_ms": 20.9,
+   "role": "held_out",
+   "source": "stack.jsonl cp4-stack decode4"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 4096,
+   "kernels": "stack",
+   "rows": 1,
+   "measured_ms": 15.096,
+   "role": "was_blind",
+   "source": "logs/stack_agentx3.log line 139, 2026-12-03T02:32:52 (model frozen before it was read)"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 4096,
+   "kernels": "stack",
+   "rows": 4,
+   "measured_ms": 20.805,
+   "role": "was_blind",
+   "source": "logs/stack_agentx3.log line 139, 2026-12-03T02:32:52 (model frozen before it was read)"
+  }
+ ],
+ "agentx_c16": [
+  {
+   "layout": "ADP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "checkpoint": null,
+   "measured_tok_s_gpu": 11029.1,
+   "thrash": false,
+   "role": "refit-test",
+   "source": "points.jsonl 2026-12-02T22:50 tag 20261202-211450 (replay off)"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 8192,
+   "kernels": "stack",
+   "checkpoint": 8192,
+   "measured_tok_s_gpu": 6320.5,
+   "thrash": true,
+   "measured_hit": 0.427,
+   "evictions": 3058,
+   "entries_held": 88,
+   "role": "refit-test",
+   "source": "points.jsonl 2026-12-03T02:21 tag 20261203-013905 (stack-1203, 99.4% full)",
+   "budget": 4096,
+   "decode_turns": 4
+  },
+  {
+   "layout": "CP4",
+   "chunk": 4096,
+   "kernels": "stack",
+   "checkpoint": 131072,
+   "budget": 4096,
+   "decode_turns": 4,
+   "measured_tok_s_gpu": 12441,
+   "thrash": false,
+   "role": "refit",
+   "drop": 0.0763,
+   "evictions": 459,
+   "dropped_conversations": 42,
+   "requests": 440,
+   "uncached_share": 0.191,
+   "source": "lead, 2026-12-03 ~02:59 (stack round 2, commit bfcf44a); 4.0 of 11.4M prompt tokens read again; tail step 138 ms; decode at 4.2 replies 23.4 ms"
+  }
+ ],
+ "features": {
+  "_why": "what each stack-1203 feature was measured to save on its own, before the stack run existed",
+  "prefill_hc": {
+   "ms_per_2048_rows_saved": 53.0,
+   "source": "infra/h200/stack.py comment: 53 of 253 ms per 2,048-token chunk under ADP4"
+  },
+  "prefill_router_gemm": {
+   "ms_per_2048_rows_saved": 5.0,
+   "source": "infra/h200/stack.py comment: was 5 ms per chunk"
+  },
+  "skip_placeholder": {
+   "launch_share_saved": 0.475,
+   "source": "layers 21-39 of 40 launched on one placeholder row that nothing reads: 19 of 40 layers"
+  }
+ },
+ "agentx_shape": {
+  "tokens_per_request": 137000,
+  "_why": "(tokens per second per GPU x GPUs) / requests per second, for three c16 runs: ADP4 127k, stack v1 147k, stack round 2 136k"
+ },
+ "turns": [
+  {
+   "layout": "ADP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "per_step_s": 0.204,
+   "source": "stack.jsonl adp4-lc turn"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 2048,
+   "kernels": "lc",
+   "per_step_s": 0.151,
+   "source": "stack.jsonl cp4-lc turn"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 8192,
+   "kernels": "stack",
+   "per_step_s": 0.131,
+   "source": "stack.jsonl cp4-stack turn"
+  },
+  {
+   "layout": "CP4",
+   "chunk": 4096,
+   "kernels": "stack",
+   "per_step_s": 0.139,
+   "source": "stack_agentx3.log turn"
+  }
+ ]
+}

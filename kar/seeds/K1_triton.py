@@ -1,0 +1,350 @@
+"""K1 seed: DeepSeek-V4.1 sparse MLA attention over the native FP8 / FP4 cache rows, in Triton.
+
+One CTA per (query row, key split): the 64 heads are the M of every dot. Features are kept as two 256-wide planes,
+even and odd elements, because that is how both cache formats unpack without shuffles (an FP8 row read as uint16
+words: low byte = even element, high byte = odd; an FP4 row: low nibble = even, high nibble = odd), and because the
+RoPE pairs (448 + 2j, 449 + 2j) then sit at the same column (224 + j) of the two planes, so Q-RoPE and the inverse
+RoPE are elementwise. Q.K^T = Qe.Ke^T + Qo.Ko^T, O = [P.Ke | P.Ko].
+
+Per key tile (BK keys): indices -> row addresses (page = i // tokens, slot = i % tokens, any page stride / offset),
+gather the bytes, dequantize exactly to BF16 in registers by bit construction (e4m3 / e2m1 bits placed in an fp32
+then scaled by powers of two: exact, subnormals included; one scale per block broadcast over a [BK, blocks, j]
+view), mask -1 keys (zero row, -inf score), FP32 S, FP32 online softmax (exp2 with scale * log2 e folded in),
+P rounded to BF16, FP32 P.V. Window keys (FP8) then extra keys (FP4, FP8 draft or none: a constexpr), one softmax.
+
+Q-RoPE runs in the prologue (fp32, rounded to BF16) and goes through a per-row workspace: written, then re-loaded,
+so the compiler treats Q as a loaded operand (shared memory on Hopper) instead of a register operand (64 KB of
+registers per warpgroup). All splits of a row write the same bytes there before reading them back (a benign race:
+identical values).
+
+The Q.K^T dots sit in runtime-true branches (UNCHAIN): Triton gives a dot whose result reaches another dot ("chained",
+as in flash attention) all warps along M; with M = 64 heads and 8 warps that makes both warpgroups compute the same S.
+Hidden from that heuristic, the two warpgroups split the keys instead (5x faster on sm_89; on sm_90 it turns 128
+duplicated m64n16 wgmmas per tile into 64 distinct ones).
+
+Split-KV for small row counts: FP32 (m, l, acc) partials and a combine kernel; with one split the epilogue (sink,
+normalization, BF16, inverse RoPE in fp32, BF16) runs in the main kernel. PDL (sm_90+, Triton >= 3.4):
+griddepcontrol.wait before the first read of inputs, launch_dependents after the main loop.
+"""
+import torch
+import triton
+import triton.language as tl
+
+try:  # Triton >= 3.4: programmatic dependent launch primitives
+    from triton.language.extra.cuda import gdc_launch_dependents as _gdc_launch, gdc_wait as _gdc_wait
+    _HAS_PDL = True
+except Exception:  # noqa: BLE001
+    _HAS_PDL = False
+
+    @triton.jit
+    def _gdc_wait():
+        pass
+
+    @triton.jit
+    def _gdc_launch():
+        pass
+
+LOG2E = 1.4426950408889634
+_P120 = tl.constexpr(2.0 ** 120)
+_P126 = tl.constexpr(2.0 ** 126)
+
+
+@triton.jit
+def _e4m3_bits_to_f32(b):
+    """uint32 holding an e4m3 byte -> fp32 value * 2^-120 (exact, subnormals included)."""
+    return (((b & 0x80) << 24) | ((b & 0x7F) << 20)).to(tl.float32, bitcast=True)
+
+
+@triton.jit
+def _e2m1_bits_to_f32(n):
+    """uint32 holding an e2m1 nibble -> fp32 value * 2^-126 (exact)."""
+    return (((n & 8) << 28) | ((n & 7) << 22)).to(tl.float32, bitcast=True)
+
+
+@triton.jit
+def _load_kv(cache, idx, valid, page_stride, row_stride,
+             TOK: tl.constexpr, FP4: tl.constexpr, ALIGN: tl.constexpr, BK: tl.constexpr):
+    """Gather BK cache rows and dequantize them exactly -> (even plane, odd plane), each [BK, 256] BF16.
+    Invalid keys read nothing and come out as zero rows."""
+    safe = tl.where(valid, idx, 0)
+    base = (safe // TOK).to(tl.int64) * page_stride + (safe % TOK).to(tl.int64) * row_stride
+    if ALIGN:
+        base = tl.multiple_of(base, 16)
+    m3 = valid[:, None, None]
+    if FP4:
+        blk = tl.arange(0, 32)                                                   # 32 blocks of 16 values = 8 bytes
+        v3 = (blk * 8)[:, None] + tl.arange(0, 8)[None, :]
+        raw = tl.load(cache + base[:, None, None] + v3[None, :, :], mask=m3, other=0).to(tl.uint32)
+        sb = tl.load(cache + base[:, None] + 256 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
+        scale = (_e4m3_bits_to_f32(sb) * _P120)[:, :, None]                      # exact e4m3 scale
+        ke = tl.reshape(_e2m1_bits_to_f32(raw & 15) * _P126 * scale, (BK, 256))
+        ko = tl.reshape(_e2m1_bits_to_f32(raw >> 4) * _P126 * scale, (BK, 256))
+    else:
+        blk = tl.arange(0, 16)                                                   # 16 blocks of 32 values = 16 words
+        w3 = (blk * 16)[:, None] + tl.arange(0, 16)[None, :]
+        if ALIGN:
+            words = tl.load(cache.to(tl.pointer_type(tl.uint16)) + (base // 2)[:, None, None] + w3[None, :, :],
+                            mask=m3, other=0).to(tl.uint32)
+            lo = words & 0xFF
+            hi = words >> 8
+        else:
+            lo = tl.load(cache + base[:, None, None] + 2 * w3[None, :, :], mask=m3, other=0).to(tl.uint32)
+            hi = tl.load(cache + base[:, None, None] + 2 * w3[None, :, :] + 1, mask=m3, other=0).to(tl.uint32)
+        eb = tl.load(cache + base[:, None] + 512 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
+        scale = (eb << 23).to(tl.float32, bitcast=True)[:, :, None]              # 2^(e - 127)
+        ke = tl.reshape(_e4m3_bits_to_f32(lo) * _P120 * scale, (BK, 256))
+        ko = tl.reshape(_e4m3_bits_to_f32(hi) * _P120 * scale, (BK, 256))
+    return ke.to(tl.bfloat16), ko.to(tl.bfloat16)
+
+
+@triton.jit
+def _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNCHAIN: tl.constexpr):
+    if UNCHAIN:
+        # Each half in its own runtime-true branch (rt_nz != 0 always), summed after: the chained-dot heuristic
+        # sees neither the P.V dot downstream nor a dot feeding a dot (an add of two dots is folded into one chain).
+        s = tl.zeros([64, ke.shape[0]], tl.float32)
+        s2 = tl.zeros([64, ke.shape[0]], tl.float32)
+        if rt_nz != 0:
+            s = tl.dot(qe, tl.trans(ke))
+        if rt_nz != 0:
+            s2 = tl.dot(qo, tl.trans(ko))
+        s = s + s2
+    else:
+        s = tl.dot(qe, tl.trans(ke))
+        s = tl.dot(qo, tl.trans(ko), s)
+    s = tl.where(valid[None, :], s * qk_scale, float("-inf"))
+    m_new = tl.maximum(m, tl.max(s, 1))
+    alpha = tl.exp2(m - m_new)
+    p = tl.exp2(s - m_new[:, None])
+    l = l * alpha + tl.sum(p, 1)
+    pb = p.to(tl.bfloat16)
+    acc_e = tl.dot(pb, ke, acc_e * alpha[:, None])
+    acc_o = tl.dot(pb, ko, acc_o * alpha[:, None])
+    return m_new, l, acc_e, acc_o
+
+
+@triton.jit
+def _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin):
+    """acc / denom -> BF16 -> inverse RoPE (fp32) on the tail -> BF16, stored as interleaved (even, odd) pairs."""
+    oe = (acc_e / denom[:, None]).to(tl.bfloat16).to(tl.float32)
+    oo = (acc_o / denom[:, None]).to(tl.bfloat16).to(tl.float32)
+    tail = c >= 224
+    cs = tl.load(cos_sin + cs_row + (c - 224), mask=tail, other=1.0)[None, :]
+    sn = tl.load(cos_sin + cs_row + 32 + (c - 224), mask=tail, other=0.0)[None, :]
+    re = oe * cs + oo * sn
+    im = oo * cs - oe * sn
+    lo = re.to(tl.bfloat16).to(tl.uint16, bitcast=True).to(tl.uint32)
+    hi = im.to(tl.bfloat16).to(tl.uint16, bitcast=True).to(tl.uint32)
+    tl.store(out + r.to(tl.int64) * (64 * 256) + h[:, None] * 256 + c[None, :], lo | (hi << 16))
+
+
+@triton.jit
+def _k1_main(q, q_s0, q_s1, pos, cos_sin, cs_s0, qr,
+             win, win_ps, win_rs, widx, wi_s0, wi_s1, W,
+             ext, ext_ps, ext_rs, eidx, ei_s0, ei_s1, E,
+             sink, out, part_acc, part_ml,
+             NWT, NT, TPS, n_split, qk_scale, rt_nz,
+             WTOK: tl.constexpr, ETOK: tl.constexpr, EXT: tl.constexpr, WP2: tl.constexpr, EP2: tl.constexpr,
+             WALIGN: tl.constexpr, EALIGN: tl.constexpr,
+             SPLIT: tl.constexpr, BK: tl.constexpr, UNCHAIN: tl.constexpr, PDL: tl.constexpr):
+    r = tl.program_id(0)
+    sp = tl.program_id(1)
+    h = tl.arange(0, 64)
+    c = tl.arange(0, 256)
+    if PDL:
+        _gdc_wait()
+
+    # ---- Q-RoPE (fp32, rounded to BF16) -> per-row workspace (even plane, odd plane) -> reload
+    qb = q + r.to(tl.int64) * q_s0 + h[:, None] * q_s1 + 2 * c[None, :]
+    x_e = tl.load(qb).to(tl.float32)
+    x_o = tl.load(qb + 1).to(tl.float32)
+    p_r = tl.load(pos + r)
+    cs_row = p_r.to(tl.int64) * cs_s0
+    tail = c >= 224
+    cs = tl.load(cos_sin + cs_row + (c - 224), mask=tail, other=1.0)[None, :]
+    sn = tl.load(cos_sin + cs_row + 32 + (c - 224), mask=tail, other=0.0)[None, :]
+    qrow = qr + r.to(tl.int64) * (2 * 64 * 256) + h[:, None] * 256 + c[None, :]
+    tl.store(qrow, (x_e * cs - x_o * sn).to(tl.bfloat16))
+    tl.store(qrow + 64 * 256, (x_e * sn + x_o * cs).to(tl.bfloat16))
+    tl.debug_barrier()
+    qe = tl.load(qrow)
+    qo = tl.load(qrow + 64 * 256)
+
+    m = tl.full([64], -1.0e30, tl.float32)        # finite floor, as the reference's peak: empty rows give 0, not NaN
+    l = tl.zeros([64], tl.float32)
+    acc_e = tl.zeros([64, 256], tl.float32)
+    acc_o = tl.zeros([64, 256], tl.float32)
+    t_lo = sp * TPS
+    t_hi = tl.minimum(t_lo + TPS, NT)
+    kk = tl.arange(0, BK)
+    wrow = widx + r.to(tl.int64) * wi_s0
+    erow = eidx + r.to(tl.int64) * ei_s0
+    # rows with no valid key at all (CUDA-graph padding rows) skip the key loops and output 0
+    wa = tl.arange(0, WP2)
+    n_valid = tl.sum((tl.load(wrow + wa * wi_s1, mask=wa < W, other=-1) >= 0).to(tl.int32), 0)
+    if EXT != 0:
+        ea = tl.arange(0, EP2)
+        n_valid += tl.sum((tl.load(erow + ea * ei_s1, mask=ea < E, other=-1) >= 0).to(tl.int32), 0)
+    t_hi = tl.where(n_valid > 0, t_hi, t_lo)
+    for t in range(t_lo, tl.minimum(t_hi, NWT)):                         # window tiles (FP8)
+        key = t * BK + kk
+        idx = tl.load(wrow + key * wi_s1, mask=key < W, other=-1)
+        valid = idx >= 0
+        ke, ko = _load_kv(win, idx, valid, win_ps, win_rs, WTOK, False, WALIGN, BK)
+        m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNCHAIN)
+    if EXT != 0:                                                         # extra tiles (1: FP4, 2: FP8)
+        for t in range(tl.maximum(t_lo, NWT), t_hi):
+            key = (t - NWT) * BK + kk
+            idx = tl.load(erow + key * ei_s1, mask=key < E, other=-1)
+            valid = idx >= 0
+            ke, ko = _load_kv(ext, idx, valid, ext_ps, ext_rs, ETOK, EXT == 1, EALIGN, BK)
+            m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNCHAIN)
+    if PDL:
+        _gdc_launch()
+
+    if SPLIT:
+        slot = r.to(tl.int64) * n_split + sp
+        pa = part_acc + slot * (2 * 64 * 256) + h[:, None] * 256 + c[None, :]
+        tl.store(pa, acc_e)
+        tl.store(pa + 64 * 256, acc_o)
+        tl.store(part_ml + slot * 128 + h, m)
+        tl.store(part_ml + slot * 128 + 64 + h, l)
+    else:
+        sk = tl.load(sink + h).to(tl.float32) * 1.4426950408889634
+        denom = l + tl.exp2(sk - m)
+        _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin)
+
+
+@triton.jit
+def _k1_combine(pos, cos_sin, cs_s0, sink, out, part_acc, part_ml, n_split,
+                HB: tl.constexpr, SP2: tl.constexpr, PDL: tl.constexpr):
+    """Merge the FP32 split partials of one row (HB heads), add the sink, normalize, BF16, inverse RoPE, store."""
+    r = tl.program_id(0)
+    hb = tl.program_id(1)
+    h = hb * HB + tl.arange(0, HB)
+    c = tl.arange(0, 256)
+    s = tl.arange(0, SP2)
+    if PDL:
+        _gdc_wait()
+    row = r.to(tl.int64) * n_split
+    ml = part_ml + (row + s[:, None]) * 128 + h[None, :]
+    smask = (s < n_split)[:, None]
+    ms = tl.load(ml, mask=smask, other=float("-inf"))
+    ls = tl.load(ml + 64, mask=smask, other=0.0)
+    mx = tl.max(ms, 0)
+    w = tl.exp2(ms - mx[None, :])
+    sk = tl.load(sink + h).to(tl.float32) * 1.4426950408889634
+    denom = tl.sum(w * ls, 0) + tl.exp2(sk - mx)
+    acc_e = tl.zeros([HB, 256], tl.float32)
+    acc_o = tl.zeros([HB, 256], tl.float32)
+    for i in range(0, n_split):
+        wi = tl.exp2(tl.load(part_ml + (row + i) * 128 + h) - mx)[:, None]
+        pa = part_acc + (row + i) * (2 * 64 * 256) + h[:, None] * 256 + c[None, :]
+        acc_e += wi * tl.load(pa)
+        acc_o += wi * tl.load(pa + 64 * 256)
+    if PDL:
+        _gdc_launch()
+    p_r = tl.load(pos + r)
+    _finish_store(acc_e, acc_o, denom, out, r, h, c, p_r.to(tl.int64) * cs_s0, cos_sin)
+
+
+# ---- host side -----------------------------------------------------------------------------------------------------
+NUM_WARPS = 8
+COMBINE_HB = 8
+UNCHAIN = True
+TILE_OVERRIDE = None    # tuning hooks: key tile size, ptxas register cap, split count
+MAXNREG = None
+SPLIT_OVERRIDE = None
+_DEV = {}
+_PLAN = {}
+
+
+def _device_info(device):
+    """(SM count, key tile, PDL). 32-key tiles need ~110 KB of shared memory (Q 64 KB + K/V tile 32 KB + P and
+    conversion scratch): more than the ~99 KB of consumer parts (sm_86/89/120), which get 16-key tiles."""
+    key = device.index if device.index is not None else torch.cuda.current_device()
+    if key not in _DEV:
+        props = torch.cuda.get_device_properties(key)
+        big_smem = (props.major, props.minor) in ((8, 0), (9, 0), (10, 0), (10, 3))
+        _DEV[key] = (props.multi_processor_count, 32 if big_smem else 16, _HAS_PDL and props.major >= 9)
+    sms, bk, pdl = _DEV[key]
+    return sms, (TILE_OVERRIDE or bk), pdl
+
+
+def _plan(rows, n_tiles, sms):
+    """Key splits per row. Cost in tile units: waves x (tiles per CTA + ~1.5 tiles of per-CTA prologue/epilogue),
+    plus, when split, the combine launch and the FP32 partial traffic (128 KB per (row, split))."""
+    k = (rows, n_tiles, sms)
+    if k not in _PLAN:
+        best = None
+        for s in range(1, n_tiles + 1):
+            tps = -(-n_tiles // s)
+            s_eff = -(-n_tiles // tps)
+            waves = -(-(rows * s_eff) // sms)
+            cost = waves * (tps + 1.5) + ((1.0 + 0.03 * rows * s_eff) if s_eff > 1 else 0.0)
+            if best is None or cost < best[0] - 1e-9:
+                best = (cost, s_eff, tps)
+        _PLAN[k] = best[1:]
+    return _PLAN[k]
+
+
+def _aligned16(cache):
+    return cache.data_ptr() % 16 == 0 and cache.stride(0) % 16 == 0 and cache.stride(1) % 16 == 0
+
+
+def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale):
+    rows = q.shape[0]
+    device = q.device
+    out = torch.empty(rows, 64, 512, dtype=torch.bfloat16, device=device)
+    if rows == 0:
+        return out
+    if q.stride(2) != 1:
+        q = q.contiguous()
+    if cos_sin.dtype != torch.float32 or cos_sin.stride(1) != 1:
+        cos_sin = cos_sin.float().contiguous()
+    if positions.dtype != torch.int32 or positions.stride(0) != 1:
+        positions = positions.int().contiguous()
+    if sink.dtype != torch.float32 or sink.stride(0) != 1:
+        sink = sink.float().contiguous()
+    if win_idx.dtype != torch.int32:
+        win_idx = win_idx.int()
+    if ext_idx.dtype != torch.int32:
+        ext_idx = ext_idx.int()
+    if win_cache.stride(3) != 1 or ext_cache.stride(3) != 1:
+        raise ValueError("cache rows must be contiguous bytes")
+    W = win_idx.shape[1]
+    E = ext_idx.shape[1]
+    EXT = 0 if E == 0 else (1 if ext_cache.shape[-1] == 288 else 2)
+    sms, BK, pdl = _device_info(device)
+    nwt = triton.cdiv(W, BK)
+    n_tiles = nwt + (triton.cdiv(E, BK) if EXT else 0)
+    n_split, tps = _plan(rows, max(n_tiles, 1), sms)
+    if SPLIT_OVERRIDE:
+        tps = triton.cdiv(max(n_tiles, 1), SPLIT_OVERRIDE)
+        n_split = triton.cdiv(max(n_tiles, 1), tps)
+    split = n_split > 1
+    qr = torch.empty(rows, 2, 64, 256, dtype=torch.bfloat16, device=device)
+    if split:
+        part_acc = torch.empty(rows * n_split, 2, 64, 256, dtype=torch.float32, device=device)
+        part_ml = torch.empty(rows * n_split, 2, 64, dtype=torch.float32, device=device)
+    else:
+        part_acc = part_ml = qr
+    out32 = out.view(torch.int32)
+    extra = {"maxnreg": MAXNREG} if MAXNREG else {}
+    _k1_main[(rows, n_split)](
+        q, q.stride(0), q.stride(1), positions, cos_sin, cos_sin.stride(0), qr,
+        win_cache, win_cache.stride(0), win_cache.stride(1), win_idx, win_idx.stride(0), win_idx.stride(1), W,
+        ext_cache, ext_cache.stride(0), ext_cache.stride(1), ext_idx, ext_idx.stride(0),
+        ext_idx.stride(1) if E else 1, E,
+        sink, out32, part_acc, part_ml,
+        nwt, n_tiles, tps, n_split, float(scale) * LOG2E,
+        3,  # rt_nz: any nonzero value Triton does not specialize into a constant (it would for 1)
+        WTOK=win_cache.shape[1], ETOK=ext_cache.shape[1], EXT=EXT,
+        WP2=max(16, triton.next_power_of_2(W)), EP2=max(16, triton.next_power_of_2(E)),
+        WALIGN=_aligned16(win_cache), EALIGN=_aligned16(ext_cache),
+        SPLIT=split, BK=BK, UNCHAIN=UNCHAIN, PDL=pdl, num_warps=NUM_WARPS, num_stages=1, **extra)
+    if split:
+        _k1_combine[(rows, 64 // COMBINE_HB)](
+            positions, cos_sin, cos_sin.stride(0), sink, out32, part_acc, part_ml, n_split,
+            HB=COMBINE_HB, SP2=max(2, triton.next_power_of_2(n_split)), PDL=pdl, num_warps=4)
+    return out

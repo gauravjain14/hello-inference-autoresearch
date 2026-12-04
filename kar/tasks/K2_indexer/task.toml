@@ -1,0 +1,40 @@
+# K2: DeepSeek-V4.1-Flash FP4 indexer on the native 68 B index-K pages, scoring fused with its top-512 (and the CED
+# source's top-2048 blocks), dense and CED candidate modes; no logits buffer (Hopper sm_90a, H200).
+name = "dsv41_k2_indexer"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+
+[tolerance]
+# Outputs are sorted top-k logit (and block) values, fp32, O(1-10); sorting is 1-Lipschitz, so a selection that differs
+# only at ties or near-ties moves each value by at most the logit error (indices are not compared). The rules' math is
+# exact up to fp32 summation order (FP4 x FP4 products and their per-32 sums are exact in fp32), so the reference's own
+# error is ~1e-8 relative. Any BF16 rounding in scoring (per-head scores, w x score, logits) is ~1e-3 relative and one
+# FP4 rounding of q that differs from the rule's is ~1e-2: both fail this bound outright. The error ratio then guards
+# the fp32 accumulation itself.
+atol = 1e-4
+rtol = 1e-4
+mean_err_ratio = 1.5
+max_err_ratio = 4.0
+
+[rules]
+precision = "Index query exactly as the checkpoint rounds it: RoPE on dims 64..127 as re = fmaf(x0, cos, -(x1*sin)), im = fmaf(x0, sin, x1*cos) in fp32 (no other contraction or ordering), rounded to BF16 (RNE), then FP4 fake quantization per 32 values with scale 2^ceil(log2(amax/6)) (amax >= 6*2^-126) and e2m1 round-to-nearest-even. Keys dequantized exactly from the FP4 index rows. q.k accumulated in fp32: FP8 MMA on the e2m1 codes with the UE8M0 scales applied at promotion at least every 32 elements, or BF16 MMA on exactly dequantized values, or any rearrangement that stays exact (e.g. power-of-two scales folded into e4m3 operands); relu and the 32-head weighted sum (BF16 weights) in fp32; selections on the fp32 logits: top-512 values sorted descending (and for the source the top-2048 block maxima of 8 keys, the row's last visible block = finfo(float32).max), padded with finfo(float32).min. No quantization beyond this recipe: no BF16/FP16/FP8 rounding of scores, weighted scores, logits or selected values."
+max_source_bytes = 600000
+
+[bench]
+reps = 30
+copies = 2
+
+[limits]
+shape = 900
+smoke = 90
+import = 300
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"

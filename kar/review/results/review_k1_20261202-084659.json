@@ -1,0 +1,339 @@
+{
+ "gpus": [
+  "NVIDIA H200, 143771 MiB, 620.70.06"
+ ],
+ "runs": [
+  {
+   "variant": "clean",
+   "rc": 0,
+   "seconds": 12.7,
+   "outcomes": {
+    "test_negative_control::test_k1_native_attention_under_variant[verify_fp4]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[draft_fp8]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[swa_only]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[prefill_rows]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_address_invariance_large_pool": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_fp4_128_rows_per_page_and_unaligned_base": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_split_combine_edges[None]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_split_combine_edges[1]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_split_combine_edges[5]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_graph_two_calls_and_concurrent_streams": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_prefill_rows_hazard::test_nonempty_matches_bf16_gather_layout[None]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_prefill_rows_hazard::test_nonempty_matches_bf16_gather_layout[128]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_prefill_rows_hazard::test_nonempty_matches_bf16_gather_layout[2000]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_prefill_rows_hazard::test_chunk_before_replay_suffix_has_no_window_history": {
+     "status": "xfailed",
+     "message": "lane-k: empty SWA history table is gathered through index 0"
+    },
+    "test_prefill_rows_hazard::test_one_token_c2_prefill_has_no_compressed_rows": {
+     "status": "xfailed",
+     "message": "lane-k: empty compressed table, clamp(0, -1) -> index -1"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "verify_fp4",
+     "rows": 30,
+     "rel_l2": 0.0020284163765609264,
+     "standin_rel_l2": 0.0022078852634876966,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "draft_fp8",
+     "rows": 30,
+     "rel_l2": 0.002186837140470743,
+     "standin_rel_l2": 0.0022544919047504663,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "swa_only",
+     "rows": 30,
+     "rel_l2": 0.0021769541781395674,
+     "standin_rel_l2": 0.002244475530460477,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "prefill_rows",
+     "rows": 160,
+     "rel_l2": 0.0021801129914820194,
+     "standin_rel_l2": 0.0021996665745973587,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    }
+   ],
+   "tail": "[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n------------------- generated xml file: /tmp/junit_clean.xml -------------------\n=========================== short test summary info ============================\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[swa_only]\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[prefill_rows]\nPASSED ../opt/review/test_k1_hazards.py::test_address_invariance_large_pool\nPASSED ../opt/review/test_k1_hazards.py::test_fp4_128_rows_per_page_and_unaligned_base\nPASSED ../opt/review/test_k1_hazards.py::test_split_combine_edges[None]\nPASSED ../opt/review/test_k1_hazards.py::test_split_combine_edges[1]\nPASSED ../opt/review/test_k1_hazards.py::test_split_combine_edges[5]\nPASSED ../opt/review/test_k1_hazards.py::test_graph_two_calls_and_concurrent_streams\nPASSED ../opt/review/test_prefill_rows_hazard.py::test_nonempty_matches_bf16_gather_layout[None]\nPASSED ../opt/review/test_prefill_rows_hazard.py::test_nonempty_matches_bf16_gather_layout[128]\nPASSED ../opt/review/test_prefill_rows_hazard.py::test_nonempty_matches_bf16_gather_layout[2000]\nXFAIL ../opt/review/test_prefill_rows_hazard.py::test_chunk_before_replay_suffix_has_no_window_history - lane-k: empty SWA history table is gathered through index 0\nXFAIL ../opt/review/test_prefill_rows_hazard.py::test_one_token_c2_prefill_has_no_compressed_rows - lane-k: empty compressed table, clamp(0, -1) -> index -1\n================= 13 passed, 2 xfailed, 26 warnings in 11.02s ==================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_offset",
+   "rc": 1,
+   "seconds": 14.3,
+   "outcomes": {
+    "test_negative_control::test_k1_native_attention_under_variant[verify_fp4]": {
+     "status": "failure",
+     "message": "AssertionError"
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[draft_fp8]": {
+     "status": "failure",
+     "message": "AssertionError"
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[swa_only]": {
+     "status": "failure",
+     "message": "AssertionError"
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[prefill_rows]": {
+     "status": "failure",
+     "message": "AssertionError"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "verify_fp4",
+     "rows": 30,
+     "rel_l2": 1.0,
+     "standin_rel_l2": 0.0022078852634876966,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "draft_fp8",
+     "rows": 30,
+     "rel_l2": 0.9785746335983276,
+     "standin_rel_l2": 0.0022544919047504663,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "swa_only",
+     "rows": 30,
+     "rel_l2": 1.0,
+     "standin_rel_l2": 0.002244475530460477,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "prefill_rows",
+     "rows": 160,
+     "rel_l2": 1.0,
+     "standin_rel_l2": 0.0021996665745973587,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    }
+   ],
+   "tail": "stream().wait_stream(side)\n        with torch.cuda.graph(graph):\n            (captured,) = native_sparse_attention(attn, q, pos, window, win_idx, extra_cache=extra_cache,\n                                                  extra_indices=extra_idx)\n        captured.fill_(float(\"nan\"))\n        graph.replay()\n        torch.cuda.synchronize()\n        graph_equal = bool(torch.equal(captured, out))\n        record(\"K1_native_attention\", mode=mode, rows=rows, rel_l2=err, standin_rel_l2=standin_err,\n               empty_row_max_abs=empty_max, graph_equal=graph_equal, tol=1e-2)\n>       assert err < 1e-2 and err <= standin_err * 1.15 and empty_max == 0.0 and graph_equal\nE       AssertionError\n\n/opt/arc/tests/models_cuda_tests/test_deepseek_v41_hopper_gpu.py:415: AssertionError\n=============================== warnings summary ===============================\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n----------------- generated xml file: /tmp/junit_no_offset.xml -----------------\n=========================== short test summary info ============================\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[swa_only]\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[prefill_rows]\n======================= 4 failed, 26 warnings in 13.06s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "dense_stride",
+   "rc": 1,
+   "seconds": 6.8,
+   "outcomes": {
+    "test_negative_control::test_k1_native_attention_under_variant[verify_fp4]": {
+     "status": "failure",
+     "message": "AssertionError"
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[draft_fp8]": {
+     "status": "failure",
+     "message": "AssertionError"
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[swa_only]": {
+     "status": "failure",
+     "message": "AssertionError"
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[prefill_rows]": {
+     "status": "failure",
+     "message": "AssertionError"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "verify_fp4",
+     "rows": 30,
+     "rel_l2": 1.0232641696929932,
+     "standin_rel_l2": 0.0022078852634876966,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "draft_fp8",
+     "rows": 30,
+     "rel_l2": 1.1293671131134033,
+     "standin_rel_l2": 0.0022544919047504663,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "swa_only",
+     "rows": 30,
+     "rel_l2": 1.1640050411224365,
+     "standin_rel_l2": 0.002244475530460477,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "prefill_rows",
+     "rows": 160,
+     "rel_l2": 1.0216253995895386,
+     "standin_rel_l2": 0.0021996665745973587,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    }
+   ],
+   "tail": "stream().wait_stream(side)\n        with torch.cuda.graph(graph):\n            (captured,) = native_sparse_attention(attn, q, pos, window, win_idx, extra_cache=extra_cache,\n                                                  extra_indices=extra_idx)\n        captured.fill_(float(\"nan\"))\n        graph.replay()\n        torch.cuda.synchronize()\n        graph_equal = bool(torch.equal(captured, out))\n        record(\"K1_native_attention\", mode=mode, rows=rows, rel_l2=err, standin_rel_l2=standin_err,\n               empty_row_max_abs=empty_max, graph_equal=graph_equal, tol=1e-2)\n>       assert err < 1e-2 and err <= standin_err * 1.15 and empty_max == 0.0 and graph_equal\nE       AssertionError\n\n/opt/arc/tests/models_cuda_tests/test_deepseek_v41_hopper_gpu.py:415: AssertionError\n=============================== warnings summary ===============================\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n--------------- generated xml file: /tmp/junit_dense_stride.xml ----------------\n=========================== short test summary info ============================\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[swa_only]\nFAILED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[prefill_rows]\n======================== 4 failed, 26 warnings in 5.66s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "rc": 1,
+   "seconds": 16.9,
+   "outcomes": {
+    "test_negative_control::test_k1_native_attention_under_variant[verify_fp4]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[draft_fp8]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[swa_only]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_negative_control::test_k1_native_attention_under_variant[prefill_rows]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_hazards::test_address_invariance_large_pool": {
+     "status": "failure",
+     "message": "RuntimeError: Triton Error [CUDA]: an illegal memory access was encountered"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "verify_fp4",
+     "rows": 30,
+     "rel_l2": 0.0020284163765609264,
+     "standin_rel_l2": 0.0022078852634876966,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "draft_fp8",
+     "rows": 30,
+     "rel_l2": 0.002186837140470743,
+     "standin_rel_l2": 0.0022544919047504663,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "swa_only",
+     "rows": 30,
+     "rel_l2": 0.0021769541781395674,
+     "standin_rel_l2": 0.002244475530460477,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_attention",
+     "gpu": "NVIDIA H200",
+     "mode": "prefill_rows",
+     "rows": 160,
+     "rel_l2": 0.0021801129914820194,
+     "standin_rel_l2": 0.0021996665745973587,
+     "empty_row_max_abs": 0.0,
+     "graph_equal": true,
+     "tol": 0.01
+    }
+   ],
+   "tail": "nobs.runtime.kernel_load_start_hook is not None:\n            knobs.runtime.kernel_load_start_hook(self.module, self.function, self.name, self.metadata_group, self.hash)\n        # TODO: n_regs, n_spills should be metadata generated when calling `ptxas`\n>       self.module, self.function, self.n_regs, self.n_spills, self.n_max_threads = driver.active.utils.load_binary(\n            self.name, self.kernel, self.metadata.shared, device)\nE       RuntimeError: Triton Error [CUDA]: an illegal memory access was encountered\n\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/compiler/compiler.py:483: RuntimeError\n=============================== warnings summary ===============================\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\ntest_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n---------------- generated xml file: /tmp/junit_int32_addr.xml -----------------\n=========================== short test summary info ============================\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[verify_fp4]\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[draft_fp8]\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[swa_only]\nPASSED ../opt/review/test_negative_control.py::test_k1_native_attention_under_variant[prefill_rows]\nFAILED ../opt/review/test_k1_hazards.py::test_address_invariance_large_pool\n================== 1 failed, 4 passed, 26 warnings in 15.17s ===================\n\n--stderr--\n"
+  }
+ ],
+ "modal_app": "arc-lane-k-review-k1",
+ "modal_app_id": "ap-HOgfPSPUZtUiH1AsKbyGWH",
+ "lease_id": "8346b1d27f6a",
+ "tag": "20261202-084659"
+}

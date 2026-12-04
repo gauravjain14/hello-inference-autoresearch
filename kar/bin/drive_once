@@ -1,0 +1,14 @@
+#!/bin/sh
+# One kar driver per run folder: `kar run` does not refuse a second driver on a run that already has one (two drivers
+# ran K2-r2 at once on 2026-12-02). Holds an exclusive flock on kar/runs/.locks/<run>.lock for the driver's lifetime
+# and refuses to start when it is held or when any `kar run <run>` / `kar start ... --run <run>` process is alive.
+#   drive_once RUN_DIR CMD...    (CMD is the command that drives the run, e.g. kar/bin/lease.py ... karl run RUN)
+RUN=$1; shift
+NAME=$(basename "$RUN")
+LOCKDIR="$(cd "$(dirname "$0")/.." && pwd)/runs/.locks"
+mkdir -p "$LOCKDIR"
+if pgrep -f "kar run $RUN( |$)" > /dev/null || pgrep -f "kar start .*--run $RUN( |$)" > /dev/null; then
+  echo "drive_once: a driver for $RUN is already running; not starting another" >&2
+  exit 3
+fi
+exec flock -n -E 3 "$LOCKDIR/$NAME.lock" "$@"

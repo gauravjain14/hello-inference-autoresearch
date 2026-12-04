@@ -1,0 +1,8595 @@
+{
+ "coeffs": {
+  "bw_eff": {
+   "hopper": 0.6780015580339012,
+   "blackwell": 0.9983548897847828,
+   "cdna3": 0.6461043946823253,
+   "cdna4": 0.9927553432539906
+  },
+  "emulated_x": {
+   "hopper": 4.165476080197613,
+   "cdna3": 4.365460986467038
+  },
+  "flops_eff_decode": 0.30145909391185055,
+  "prefill_eff": {
+   "hopper": 0.371121560808875,
+   "blackwell": 0.33003519058838166,
+   "cdna3": 0.8809025203867216,
+   "cdna4": 0.23164552711756975
+  },
+  "link_eff": 0.7,
+  "coll_latency_us": 24.534769047185588,
+  "scaleout_latency_x": 4.0,
+  "step_overhead_ms": 2.0472918342363693,
+  "framework_x": {
+   "sglang": 1.1174741829738735,
+   "dynamo-vllm": 1.2416044526668233,
+   "dynamo-sglang": 0.5621884621579085,
+   "tilert": 0.07558808711450087,
+   "atom": 1.322194501091857,
+   "resin": 7.553063759008339
+  },
+  "prefill_fw_x": {
+   "sglang": 1.2627441127159675,
+   "dynamo-vllm": 0.774667499029345,
+   "dynamo-sglang": 0.6094615236459122,
+   "tilert": 0.6873513873810218,
+   "atom": 4.227870796692938,
+   "resin": 3.4799298667068546
+  },
+  "ep_imbalance": 1.1279454760661825,
+  "ttft_fixed_s": 0.854853923556289,
+  "tpot_p90_x": 1.1075656151400497,
+  "tpot_p90_busy": 0.3204269438119694,
+  "fallback_attn_x": 0.20574108095998536,
+  "ttft_p90_x": 1.4,
+  "mem_reserve_frac": 0.11683387313697803,
+  "mem_reserve_x": {
+   "sglang": 1.3234123830068865
+  },
+  "thrash_exp": 4.0
+ },
+ "fit": {
+  "params": {
+   "bw:hopper": 0.6780015580339012,
+   "bw:blackwell": 0.9983548897847828,
+   "bw:cdna3": 0.6461043946823253,
+   "bw:cdna4": 0.9927553432539906,
+   "emul:hopper": 4.165476080197613,
+   "emul:cdna3": 4.365460986467038,
+   "prefill:hopper": 0.371121560808875,
+   "prefill:blackwell": 0.33003519058838166,
+   "prefill:cdna3": 0.8809025203867216,
+   "prefill:cdna4": 0.23164552711756975,
+   "flops_eff_decode": 0.30145909391185055,
+   "step_overhead_ms": 2.0472918342363693,
+   "coll_latency_us": 24.534769047185588,
+   "ttft_fixed_s": 0.854853923556289,
+   "mem_reserve_frac": 0.11683387313697803,
+   "ep_imbalance": 1.1279454760661825,
+   "fallback_attn_x": 0.20574108095998536,
+   "tpot_p90_x": 1.1075656151400497,
+   "tpot_p90_busy": 0.3204269438119694,
+   "fw:sglang": 1.1174741829738735,
+   "fw:dynamo-vllm": 1.2416044526668233,
+   "fw:dynamo-sglang": 0.5621884621579085,
+   "fw:tilert": 0.07558808711450087,
+   "fw:atom": 1.322194501091857,
+   "fw:resin": 7.553063759008339,
+   "reserve:sglang": 1.3234123830068865,
+   "pfw:sglang": 1.2627441127159675,
+   "pfw:dynamo-vllm": 0.774667499029345,
+   "pfw:dynamo-sglang": 0.6094615236459122,
+   "pfw:tilert": 0.6873513873810218,
+   "pfw:atom": 4.227870796692938,
+   "pfw:resin": 3.4799298667068546
+  },
+  "cost": 34.21700030916726,
+  "points": 220,
+  "status": "`ftol` termination condition is satisfied."
+ },
+ "summary": {
+  "B200": {
+   "tpot_ms": 14.4,
+   "intvty": 14.6,
+   "ttft": 44.3,
+   "tput_per_gpu": 2.5,
+   "points": 20
+  },
+  "B300": {
+   "tpot_ms": 12.9,
+   "intvty": 16.0,
+   "ttft": 33.5,
+   "tput_per_gpu": 3.7,
+   "points": 30
+  },
+  "GB200-NVL72": {
+   "tpot_ms": 13.4,
+   "intvty": 10.9,
+   "ttft": 37.7,
+   "tput_per_gpu": 0.9,
+   "points": 25
+  },
+  "GB300-NVL72": {
+   "tpot_ms": 22.3,
+   "intvty": 18.6,
+   "ttft": 51.9,
+   "tput_per_gpu": 4.2,
+   "points": 47
+  },
+  "H100": {
+   "tpot_ms": 66.6,
+   "intvty": 38.5,
+   "ttft": 93.7,
+   "tput_per_gpu": 23.6,
+   "points": 13
+  },
+  "H200": {
+   "tpot_ms": 23.0,
+   "intvty": 32.2,
+   "ttft": 86.8,
+   "tput_per_gpu": 9.9,
+   "points": 28
+  },
+  "MI300X": {
+   "tpot_ms": 36.7,
+   "intvty": 52.1,
+   "ttft": 72.0,
+   "tput_per_gpu": 7.5,
+   "points": 12
+  },
+  "MI325X": {
+   "tpot_ms": 46.3,
+   "intvty": 32.7,
+   "ttft": 56.6,
+   "tput_per_gpu": 13.1,
+   "points": 18
+  },
+  "MI355X": {
+   "tpot_ms": 10.7,
+   "intvty": 17.2,
+   "ttft": 64.7,
+   "tput_per_gpu": 4.7,
+   "points": 27
+  },
+  "worst_intvty": [
+   {
+    "source": "infx:443074",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H100",
+    "framework": "sglang",
+    "config": "8x H100 TP8+EP8 (host tables)",
+    "conc": 8,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     31.7,
+     8.11,
+     -74.4
+    ],
+    "intvty": [
+     20.6,
+     109.6,
+     431.9
+    ],
+    "ttft": [
+     12.196,
+     1.371,
+     -88.8
+    ],
+    "tput_per_gpu": [
+     3080,
+     7124,
+     131.3
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:443079",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H100",
+    "framework": "sglang",
+    "config": "8x H100 TP8+EP8 (host tables)",
+    "conc": 20,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     63.43,
+     15.013,
+     -76.3
+    ],
+    "intvty": [
+     11.6,
+     58.5,
+     403.9
+    ],
+    "ttft": [
+     113.229,
+     1.441,
+     -98.7
+    ],
+    "tput_per_gpu": [
+     2341,
+     9703,
+     314.4
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:443078",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H100",
+    "framework": "sglang",
+    "config": "8x H100 TP8+EP8 (host tables)",
+    "conc": 4,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     14.47,
+     3.999,
+     -72.4
+    ],
+    "intvty": [
+     45.1,
+     224.3,
+     397.3
+    ],
+    "ttft": [
+     7.031,
+     1.401,
+     -80.1
+    ],
+    "tput_per_gpu": [
+     2141,
+     3379,
+     57.8
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:443081",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H100",
+    "framework": "sglang",
+    "config": "8x H100 TP8+EP8 (host tables)",
+    "conc": 16,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     55.04,
+     18.389,
+     -66.6
+    ],
+    "intvty": [
+     13.4,
+     47.8,
+     255.5
+    ],
+    "ttft": [
+     68.528,
+     1.453,
+     -97.9
+    ],
+    "tput_per_gpu": [
+     2498,
+     10173,
+     307.3
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:447655",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H200",
+    "framework": "sglang",
+    "config": "8x H200 TP8",
+    "conc": 8,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     6.63,
+     2.822,
+     -57.4
+    ],
+    "intvty": [
+     92.9,
+     317.5,
+     241.9
+    ],
+    "ttft": [
+     1.879,
+     1.306,
+     -30.5
+    ],
+    "tput_per_gpu": [
+     5777,
+     6846,
+     18.5
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:447651",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H200",
+    "framework": "sglang",
+    "config": "8x H200 TP8",
+    "conc": 16,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     16.38,
+     6.281,
+     -61.7
+    ],
+    "intvty": [
+     41.5,
+     141.5,
+     241.4
+    ],
+    "ttft": [
+     9.309,
+     1.321,
+     -85.8
+    ],
+    "tput_per_gpu": [
+     7156,
+     10914,
+     52.5
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:448278",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "MI300X",
+    "framework": "vllm",
+    "config": "8x MI300X TP8",
+    "conc": 8,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     5.53,
+     2.545,
+     -54.0
+    ],
+    "intvty": [
+     137.7,
+     353.6,
+     156.7
+    ],
+    "ttft": [
+     0.451,
+     1.245,
+     176.3
+    ],
+    "tput_per_gpu": [
+     6170,
+     6844,
+     10.9
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:443075",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H100",
+    "framework": "sglang",
+    "config": "8x H100 TP8+EP8 (host tables)",
+    "conc": 1,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     8.46,
+     4.018,
+     -52.5
+    ],
+    "intvty": [
+     90.7,
+     223.0,
+     146.0
+    ],
+    "ttft": [
+     13.592,
+     1.538,
+     -88.7
+    ],
+    "tput_per_gpu": [
+     1240,
+     2698,
+     117.5
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:448379",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "MI325X",
+    "framework": "vllm",
+    "config": "8x MI325X TP8",
+    "conc": 8,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     4.92,
+     2.362,
+     -52.0
+    ],
+    "intvty": [
+     165.8,
+     380.9,
+     129.7
+    ],
+    "ttft": [
+     0.363,
+     1.245,
+     243.2
+    ],
+    "tput_per_gpu": [
+     6722,
+     7346,
+     9.3
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:447654",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H200",
+    "framework": "sglang",
+    "config": "8x H200 TP8",
+    "conc": 4,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     4.49,
+     2.582,
+     -42.5
+    ],
+    "intvty": [
+     155.3,
+     348.2,
+     124.2
+    ],
+    "ttft": [
+     1.549,
+     1.331,
+     -14.1
+    ],
+    "tput_per_gpu": [
+     3337,
+     3700,
+     10.9
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:447782",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "H200",
+    "framework": "vllm",
+    "config": "8x H200 TP8",
+    "conc": 128,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     44.02,
+     24.481,
+     -44.4
+    ],
+    "intvty": [
+     15.2,
+     33.9,
+     122.3
+    ],
+    "ttft": [
+     14.719,
+     1.345,
+     -90.9
+    ],
+    "tput_per_gpu": [
+     35155,
+     65365,
+     85.9
+    ],
+    "binding": "weight reads",
+    "note": ""
+   },
+   {
+    "source": "infx:448277",
+    "model": "DeepSeek-V4.1-Flash",
+    "hw": "MI300X",
+    "framework": "vllm",
+    "config": "8x MI300X TP8",
+    "conc": 4,
+    "healthy": true,
+    "gpus": 8,
+    "decode_tp": 8,
+    "host_kv": false,
+    "disaggregated": false,
+    "tpot_ms": [
+     4.54,
+     2.478,
+     -45.4
+    ],
+    "intvty": [
+     187.6,
+     363.6,
+     93.8
+    ],
+    "ttft": [
+     0.544,
+     1.254,
+     130.6
+    ],
+    "tput_per_gpu": [
+     3728,
+     4007,
+     7.5
+    ],
+    "binding": "weight reads",
+    "note": ""
+   }
+  ]
+ },
+ "points": [
+  {
+   "source": "infx:447784",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.71,
+    2.513,
+    -7.3
+   ],
+   "intvty": [
+    342.5,
+    358.3,
+    4.6
+   ],
+   "ttft": [
+    0.455,
+    1.372,
+    201.2
+   ],
+   "tput_per_gpu": [
+    2940,
+    2871,
+    -2.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447785",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.94,
+    2.501,
+    -14.9
+   ],
+   "intvty": [
+    305.8,
+    360.0,
+    17.7
+   ],
+   "ttft": [
+    0.458,
+    1.313,
+    186.8
+   ],
+   "tput_per_gpu": [
+    3128,
+    3082,
+    -1.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447787",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.08,
+    2.508,
+    -18.6
+   ],
+   "intvty": [
+    277.0,
+    358.7,
+    29.5
+   ],
+   "ttft": [
+    0.475,
+    1.305,
+    174.5
+   ],
+   "tput_per_gpu": [
+    4245,
+    4225,
+    -0.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447789",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.65,
+    2.745,
+    -24.8
+   ],
+   "intvty": [
+    205.3,
+    326.9,
+    59.2
+   ],
+   "ttft": [
+    0.439,
+    1.284,
+    192.2
+   ],
+   "tput_per_gpu": [
+    7405,
+    7453,
+    0.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447783",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.26,
+    5.215,
+    -0.8
+   ],
+   "intvty": [
+    128.9,
+    171.1,
+    32.8
+   ],
+   "ttft": [
+    0.529,
+    1.296,
+    144.9
+   ],
+   "tput_per_gpu": [
+    13550,
+    13003,
+    -4.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447786",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.94,
+    11.271,
+    42.0
+   ],
+   "intvty": [
+    77.9,
+    78.6,
+    0.9
+   ],
+   "ttft": [
+    0.516,
+    1.313,
+    154.3
+   ],
+   "tput_per_gpu": [
+    25881,
+    22152,
+    -14.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447788",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    16.89,
+    17.335,
+    2.6
+   ],
+   "intvty": [
+    45.7,
+    50.1,
+    9.7
+   ],
+   "ttft": [
+    0.72,
+    1.327,
+    84.3
+   ],
+   "tput_per_gpu": [
+    36862,
+    35420,
+    -3.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447782",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "8x H200 TP8",
+   "conc": 128,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    44.02,
+    24.481,
+    -44.4
+   ],
+   "intvty": [
+    15.2,
+    33.9,
+    122.3
+   ],
+   "ttft": [
+    14.719,
+    1.345,
+    -90.9
+   ],
+   "tput_per_gpu": [
+    35155,
+    65365,
+    85.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447901",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.16,
+    1.49,
+    28.5
+   ],
+   "intvty": [
+    847.5,
+    605.2,
+    -28.6
+   ],
+   "ttft": [
+    0.245,
+    1.253,
+    412.1
+   ],
+   "tput_per_gpu": [
+    8183,
+    7095,
+    -13.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447909",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.15,
+    1.49,
+    29.6
+   ],
+   "intvty": [
+    862.1,
+    604.8,
+    -29.8
+   ],
+   "ttft": [
+    1.283,
+    1.245,
+    -3.0
+   ],
+   "tput_per_gpu": [
+    10624,
+    10176,
+    -4.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447897",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 10,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.26,
+    1.498,
+    18.9
+   ],
+   "intvty": [
+    740.7,
+    600.4,
+    -18.9
+   ],
+   "ttft": [
+    1.125,
+    1.239,
+    10.2
+   ],
+   "tput_per_gpu": [
+    21351,
+    20591,
+    -3.6
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447899",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.34,
+    1.557,
+    16.2
+   ],
+   "intvty": [
+    653.6,
+    576.5,
+    -11.8
+   ],
+   "ttft": [
+    0.905,
+    1.241,
+    37.1
+   ],
+   "tput_per_gpu": [
+    30866,
+    29785,
+    -3.5
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447903",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 24,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.5,
+    1.75,
+    16.6
+   ],
+   "intvty": [
+    581.4,
+    511.4,
+    -12.0
+   ],
+   "ttft": [
+    1.829,
+    1.241,
+    -32.2
+   ],
+   "tput_per_gpu": [
+    49477,
+    48301,
+    -2.4
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447906",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.7,
+    1.991,
+    17.1
+   ],
+   "intvty": [
+    483.1,
+    448.5,
+    -7.2
+   ],
+   "ttft": [
+    2.276,
+    1.242,
+    -45.4
+   ],
+   "tput_per_gpu": [
+    65935,
+    64680,
+    -1.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447908",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 48,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.13,
+    2.646,
+    24.2
+   ],
+   "intvty": [
+    396.8,
+    334.8,
+    -15.6
+   ],
+   "ttft": [
+    2.411,
+    1.245,
+    -48.4
+   ],
+   "tput_per_gpu": [
+    93840,
+    91622,
+    -2.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447337",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "4x B200 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.6,
+    1.491,
+    -6.8
+   ],
+   "intvty": [
+    613.5,
+    604.2,
+    -1.5
+   ],
+   "ttft": [
+    2.968,
+    1.25,
+    -57.9
+   ],
+   "tput_per_gpu": [
+    10000,
+    10059,
+    0.6
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447334",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "4x B200 TP4",
+   "conc": 10,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.76,
+    1.499,
+    -14.8
+   ],
+   "intvty": [
+    531.9,
+    599.8,
+    12.8
+   ],
+   "ttft": [
+    1.969,
+    1.243,
+    -36.9
+   ],
+   "tput_per_gpu": [
+    19484,
+    19641,
+    0.8
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447335",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "4x B200 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.04,
+    1.563,
+    -23.4
+   ],
+   "intvty": [
+    416.7,
+    573.9,
+    37.7
+   ],
+   "ttft": [
+    2.505,
+    1.244,
+    -50.4
+   ],
+   "tput_per_gpu": [
+    29244,
+    29939,
+    2.4
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447336",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "4x B200 TP4",
+   "conc": 24,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.34,
+    1.787,
+    -23.6
+   ],
+   "intvty": [
+    381.7,
+    500.3,
+    31.1
+   ],
+   "ttft": [
+    5.227,
+    1.243,
+    -76.2
+   ],
+   "tput_per_gpu": [
+    46318,
+    49605,
+    7.1
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447884",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.19,
+    1.491,
+    25.3
+   ],
+   "intvty": [
+    826.4,
+    604.6,
+    -26.8
+   ],
+   "ttft": [
+    0.495,
+    1.259,
+    154.3
+   ],
+   "tput_per_gpu": [
+    8101,
+    7173,
+    -11.5
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447888",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.19,
+    1.491,
+    25.3
+   ],
+   "intvty": [
+    833.3,
+    604.4,
+    -27.5
+   ],
+   "ttft": [
+    1.093,
+    1.249,
+    14.3
+   ],
+   "tput_per_gpu": [
+    10492,
+    10053,
+    -4.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447882",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 10,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.31,
+    1.499,
+    14.5
+   ],
+   "intvty": [
+    709.2,
+    599.8,
+    -15.4
+   ],
+   "ttft": [
+    1.214,
+    1.242,
+    2.3
+   ],
+   "tput_per_gpu": [
+    20625,
+    20037,
+    -2.9
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447883",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.4,
+    1.561,
+    11.5
+   ],
+   "intvty": [
+    628.9,
+    574.8,
+    -8.6
+   ],
+   "ttft": [
+    1.074,
+    1.244,
+    15.8
+   ],
+   "tput_per_gpu": [
+    30805,
+    29880,
+    -3.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447885",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 24,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.56,
+    1.754,
+    12.4
+   ],
+   "intvty": [
+    561.8,
+    509.9,
+    -9.2
+   ],
+   "ttft": [
+    1.808,
+    1.244,
+    -31.2
+   ],
+   "tput_per_gpu": [
+    49067,
+    48119,
+    -1.9
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447886",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.75,
+    2.0,
+    14.3
+   ],
+   "intvty": [
+    469.5,
+    445.9,
+    -5.0
+   ],
+   "ttft": [
+    2.392,
+    1.245,
+    -48.0
+   ],
+   "tput_per_gpu": [
+    65491,
+    64561,
+    -1.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447887",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "4x B300 TP4",
+   "conc": 48,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.21,
+    2.665,
+    20.6
+   ],
+   "intvty": [
+    389.1,
+    332.0,
+    -14.7
+   ],
+   "ttft": [
+    2.35,
+    1.249,
+    -46.9
+   ],
+   "tput_per_gpu": [
+    93470,
+    91249,
+    -2.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448414",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.59,
+    1.49,
+    -6.3
+   ],
+   "intvty": [
+    613.5,
+    604.9,
+    -1.4
+   ],
+   "ttft": [
+    2.253,
+    1.247,
+    -44.6
+   ],
+   "tput_per_gpu": [
+    9540,
+    9534,
+    -0.1
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448409",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 10,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.73,
+    1.498,
+    -13.4
+   ],
+   "intvty": [
+    543.5,
+    600.6,
+    10.5
+   ],
+   "ttft": [
+    2.024,
+    1.24,
+    -38.8
+   ],
+   "tput_per_gpu": [
+    19457,
+    19587,
+    0.7
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448411",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.95,
+    1.56,
+    -20.0
+   ],
+   "intvty": [
+    444.4,
+    575.2,
+    29.4
+   ],
+   "ttft": [
+    2.074,
+    1.241,
+    -40.2
+   ],
+   "tput_per_gpu": [
+    29429,
+    29865,
+    1.5
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447591",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.85,
+    3.095,
+    8.6
+   ],
+   "intvty": [
+    323.6,
+    291.0,
+    -10.1
+   ],
+   "ttft": [
+    0.71,
+    1.374,
+    93.4
+   ],
+   "tput_per_gpu": [
+    2838,
+    2615,
+    -7.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447595",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.13,
+    3.076,
+    -1.7
+   ],
+   "intvty": [
+    281.7,
+    292.7,
+    3.9
+   ],
+   "ttft": [
+    0.678,
+    1.314,
+    93.7
+   ],
+   "tput_per_gpu": [
+    2936,
+    2781,
+    -5.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447596",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.29,
+    3.086,
+    -6.2
+   ],
+   "intvty": [
+    255.8,
+    291.6,
+    14.0
+   ],
+   "ttft": [
+    0.64,
+    1.304,
+    103.8
+   ],
+   "tput_per_gpu": [
+    4138,
+    4043,
+    -2.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447597",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.05,
+    4.284,
+    5.8
+   ],
+   "intvty": [
+    188.0,
+    209.5,
+    11.5
+   ],
+   "ttft": [
+    0.614,
+    1.288,
+    109.8
+   ],
+   "tput_per_gpu": [
+    7300,
+    6919,
+    -5.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447590",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.25,
+    9.161,
+    74.5
+   ],
+   "intvty": [
+    134.8,
+    97.6,
+    -27.6
+   ],
+   "ttft": [
+    0.61,
+    1.305,
+    113.8
+   ],
+   "tput_per_gpu": [
+    13546,
+    11233,
+    -17.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447592",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 20,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.23,
+    12.385,
+    98.8
+   ],
+   "intvty": [
+    118.2,
+    72.1,
+    -39.0
+   ],
+   "ttft": [
+    0.65,
+    1.314,
+    102.0
+   ],
+   "tput_per_gpu": [
+    16796,
+    12836,
+    -23.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447593",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 24,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.31,
+    14.371,
+    96.6
+   ],
+   "intvty": [
+    100.9,
+    62.0,
+    -38.5
+   ],
+   "ttft": [
+    0.723,
+    1.317,
+    82.3
+   ],
+   "tput_per_gpu": [
+    19820,
+    15019,
+    -24.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447594",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "vllm",
+   "config": "8x H100 TP8 (host tables)",
+   "conc": 28,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    9.82,
+    16.313,
+    66.1
+   ],
+   "intvty": [
+    67.9,
+    54.6,
+    -19.6
+   ],
+   "ttft": [
+    3.132,
+    1.318,
+    -57.9
+   ],
+   "tput_per_gpu": [
+    19849,
+    16048,
+    -19.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448426",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "4x MI355X TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.32,
+    1.508,
+    14.2
+   ],
+   "intvty": [
+    740.7,
+    596.7,
+    -19.4
+   ],
+   "ttft": [
+    0.259,
+    1.371,
+    429.2
+   ],
+   "tput_per_gpu": [
+    8086,
+    7193,
+    -11.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448427",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "4x MI355X TP4",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.32,
+    1.509,
+    14.3
+   ],
+   "intvty": [
+    740.7,
+    595.9,
+    -19.6
+   ],
+   "ttft": [
+    0.597,
+    1.349,
+    126.1
+   ],
+   "tput_per_gpu": [
+    8410,
+    7935,
+    -5.6
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448375",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "8x MI325X TP8",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.88,
+    2.33,
+    -40.0
+   ],
+   "intvty": [
+    249.4,
+    387.1,
+    55.2
+   ],
+   "ttft": [
+    1.03,
+    1.278,
+    24.1
+   ],
+   "tput_per_gpu": [
+    2349,
+    2809,
+    19.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448376",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "8x MI325X TP8",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.04,
+    2.321,
+    -42.5
+   ],
+   "intvty": [
+    224.7,
+    388.4,
+    72.8
+   ],
+   "ttft": [
+    0.787,
+    1.261,
+    60.2
+   ],
+   "tput_per_gpu": [
+    2565,
+    2828,
+    10.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448378",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "8x MI325X TP8",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.2,
+    2.324,
+    -44.7
+   ],
+   "intvty": [
+    218.3,
+    387.8,
+    77.6
+   ],
+   "ttft": [
+    0.47,
+    1.254,
+    167.1
+   ],
+   "tput_per_gpu": [
+    3558,
+    3796,
+    6.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448379",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "8x MI325X TP8",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.92,
+    2.362,
+    -52.0
+   ],
+   "intvty": [
+    165.8,
+    380.9,
+    129.7
+   ],
+   "ttft": [
+    0.363,
+    1.245,
+    243.2
+   ],
+   "tput_per_gpu": [
+    6722,
+    7346,
+    9.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448374",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "8x MI325X TP8",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.63,
+    4.288,
+    -35.3
+   ],
+   "intvty": [
+    114.0,
+    209.2,
+    83.4
+   ],
+   "ttft": [
+    0.375,
+    1.252,
+    234.2
+   ],
+   "tput_per_gpu": [
+    12815,
+    13547,
+    5.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448377",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "8x MI325X TP8",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    10.64,
+    9.207,
+    -13.5
+   ],
+   "intvty": [
+    62.8,
+    97.0,
+    54.6
+   ],
+   "ttft": [
+    0.552,
+    1.265,
+    129.2
+   ],
+   "tput_per_gpu": [
+    22797,
+    22994,
+    0.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443075",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 TP8+EP8 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    8.46,
+    4.018,
+    -52.5
+   ],
+   "intvty": [
+    90.7,
+    223.0,
+    146.0
+   ],
+   "ttft": [
+    13.592,
+    1.538,
+    -88.7
+   ],
+   "tput_per_gpu": [
+    1240,
+    2698,
+    117.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443083",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 TP8+EP8 (host tables)",
+   "conc": 2,
+   "healthy": false,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    11.13,
+    4.004,
+    -64.0
+   ],
+   "intvty": [
+    53.4,
+    224.0,
+    319.1
+   ],
+   "ttft": [
+    36.649,
+    1.569,
+    -95.7
+   ],
+   "tput_per_gpu": [
+    939,
+    2101,
+    123.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443078",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 TP8+EP8 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    14.47,
+    3.999,
+    -72.4
+   ],
+   "intvty": [
+    45.1,
+    224.3,
+    397.3
+   ],
+   "ttft": [
+    7.031,
+    1.401,
+    -80.1
+   ],
+   "tput_per_gpu": [
+    2141,
+    3379,
+    57.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443074",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 TP8+EP8 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    31.7,
+    8.11,
+    -74.4
+   ],
+   "intvty": [
+    20.6,
+    109.6,
+    431.9
+   ],
+   "ttft": [
+    12.196,
+    1.371,
+    -88.8
+   ],
+   "tput_per_gpu": [
+    3080,
+    7124,
+    131.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443081",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 TP8+EP8 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    55.04,
+    18.389,
+    -66.6
+   ],
+   "intvty": [
+    13.4,
+    47.8,
+    255.5
+   ],
+   "ttft": [
+    68.528,
+    1.453,
+    -97.9
+   ],
+   "tput_per_gpu": [
+    2498,
+    10173,
+    307.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443079",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 TP8+EP8 (host tables)",
+   "conc": 20,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    63.43,
+    15.013,
+    -76.3
+   ],
+   "intvty": [
+    11.6,
+    58.5,
+    403.9
+   ],
+   "ttft": [
+    113.229,
+    1.441,
+    -98.7
+   ],
+   "tput_per_gpu": [
+    2341,
+    9703,
+    314.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447764",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 TP4+EP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.8,
+    2.46,
+    36.7
+   ],
+   "intvty": [
+    458.7,
+    362.3,
+    -21.0
+   ],
+   "ttft": [
+    1.596,
+    1.291,
+    -19.1
+   ],
+   "tput_per_gpu": [
+    28833,
+    28420,
+    -1.4
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:447767",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 TP4+EP4",
+   "conc": 24,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.12,
+    2.866,
+    35.2
+   ],
+   "intvty": [
+    380.2,
+    309.1,
+    -18.7
+   ],
+   "ttft": [
+    1.368,
+    1.29,
+    -5.7
+   ],
+   "tput_per_gpu": [
+    45470,
+    46589,
+    2.5
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:447638",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 TP4+EP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.09,
+    2.45,
+    17.2
+   ],
+   "intvty": [
+    409.8,
+    364.0,
+    -11.2
+   ],
+   "ttft": [
+    1.248,
+    1.286,
+    3.0
+   ],
+   "tput_per_gpu": [
+    28652,
+    28564,
+    -0.3
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:448274",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "8x MI300X TP8",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.98,
+    2.484,
+    -37.6
+   ],
+   "intvty": [
+    238.1,
+    362.9,
+    52.4
+   ],
+   "ttft": [
+    1.352,
+    1.278,
+    -5.5
+   ],
+   "tput_per_gpu": [
+    2355,
+    2776,
+    17.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448275",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "8x MI300X TP8",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.12,
+    2.475,
+    -39.9
+   ],
+   "intvty": [
+    220.8,
+    364.3,
+    65.0
+   ],
+   "ttft": [
+    0.857,
+    1.261,
+    47.1
+   ],
+   "tput_per_gpu": [
+    2553,
+    2805,
+    9.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448277",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "8x MI300X TP8",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.54,
+    2.478,
+    -45.4
+   ],
+   "intvty": [
+    187.6,
+    363.6,
+    93.8
+   ],
+   "ttft": [
+    0.544,
+    1.254,
+    130.6
+   ],
+   "tput_per_gpu": [
+    3728,
+    4007,
+    7.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448278",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "8x MI300X TP8",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.53,
+    2.545,
+    -54.0
+   ],
+   "intvty": [
+    137.7,
+    353.6,
+    156.7
+   ],
+   "ttft": [
+    0.451,
+    1.245,
+    176.3
+   ],
+   "tput_per_gpu": [
+    6170,
+    6844,
+    10.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448273",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "8x MI300X TP8",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    8.05,
+    5.173,
+    -35.7
+   ],
+   "intvty": [
+    92.0,
+    173.4,
+    88.5
+   ],
+   "ttft": [
+    0.589,
+    1.255,
+    113.1
+   ],
+   "tput_per_gpu": [
+    11555,
+    12424,
+    7.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448276",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "8x MI300X TP8",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    13.45,
+    10.845,
+    -19.4
+   ],
+   "intvty": [
+    51.0,
+    82.4,
+    61.7
+   ],
+   "ttft": [
+    0.811,
+    1.269,
+    56.4
+   ],
+   "tput_per_gpu": [
+    20859,
+    21714,
+    4.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447776",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.96,
+    3.835,
+    29.6
+   ],
+   "intvty": [
+    312.5,
+    234.5,
+    -24.9
+   ],
+   "ttft": [
+    0.561,
+    1.481,
+    164.1
+   ],
+   "tput_per_gpu": [
+    5635,
+    4702,
+    -16.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447777",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.26,
+    3.833,
+    17.6
+   ],
+   "intvty": [
+    268.1,
+    234.5,
+    -12.5
+   ],
+   "ttft": [
+    0.576,
+    1.402,
+    143.4
+   ],
+   "tput_per_gpu": [
+    5969,
+    5348,
+    -10.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447779",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.43,
+    3.85,
+    12.3
+   ],
+   "intvty": [
+    243.9,
+    233.1,
+    -4.4
+   ],
+   "ttft": [
+    0.567,
+    1.376,
+    142.6
+   ],
+   "tput_per_gpu": [
+    8305,
+    7803,
+    -6.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447781",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.14,
+    7.192,
+    73.7
+   ],
+   "intvty": [
+    182.1,
+    124.5,
+    -31.7
+   ],
+   "ttft": [
+    0.551,
+    1.348,
+    144.6
+   ],
+   "tput_per_gpu": [
+    14510,
+    12057,
+    -16.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447775",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.04,
+    15.366,
+    154.4
+   ],
+   "intvty": [
+    114.3,
+    57.9,
+    -49.3
+   ],
+   "ttft": [
+    0.726,
+    1.377,
+    89.6
+   ],
+   "tput_per_gpu": [
+    26463,
+    18419,
+    -30.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447778",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    8.85,
+    25.509,
+    188.2
+   ],
+   "intvty": [
+    69.9,
+    34.7,
+    -50.4
+   ],
+   "ttft": [
+    0.662,
+    1.406,
+    112.2
+   ],
+   "tput_per_gpu": [
+    49432,
+    29662,
+    -40.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447780",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    19.46,
+    33.264,
+    70.9
+   ],
+   "intvty": [
+    38.9,
+    26.1,
+    -33.0
+   ],
+   "ttft": [
+    1.975,
+    1.42,
+    -28.1
+   ],
+   "tput_per_gpu": [
+    65283,
+    45390,
+    -30.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447774",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 128,
+   "healthy": false,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    34.54,
+    38.118,
+    10.4
+   ],
+   "intvty": [
+    25.6,
+    22.2,
+    -13.1
+   ],
+   "ttft": [
+    731.715,
+    1.433,
+    -99.8
+   ],
+   "tput_per_gpu": [
+    10517,
+    50939,
+    384.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448369",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "4x MI325X TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.19,
+    3.482,
+    59.0
+   ],
+   "intvty": [
+    460.8,
+    258.9,
+    -43.8
+   ],
+   "ttft": [
+    1.075,
+    1.322,
+    23.0
+   ],
+   "tput_per_gpu": [
+    6956,
+    5346,
+    -23.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448370",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "4x MI325X TP4",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.35,
+    3.475,
+    47.9
+   ],
+   "intvty": [
+    375.9,
+    259.3,
+    -31.0
+   ],
+   "ttft": [
+    0.844,
+    1.292,
+    53.0
+   ],
+   "tput_per_gpu": [
+    7193,
+    6102,
+    -15.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448372",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "4x MI325X TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.87,
+    3.479,
+    21.2
+   ],
+   "intvty": [
+    319.5,
+    258.8,
+    -19.0
+   ],
+   "ttft": [
+    0.559,
+    1.276,
+    128.1
+   ],
+   "tput_per_gpu": [
+    9291,
+    8544,
+    -8.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448373",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "4x MI325X TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.12,
+    5.75,
+    84.3
+   ],
+   "intvty": [
+    227.8,
+    156.4,
+    -31.3
+   ],
+   "ttft": [
+    0.382,
+    1.27,
+    232.7
+   ],
+   "tput_per_gpu": [
+    15618,
+    13156,
+    -15.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448368",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "4x MI325X TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.15,
+    12.12,
+    97.1
+   ],
+   "intvty": [
+    102.2,
+    74.0,
+    -27.6
+   ],
+   "ttft": [
+    0.526,
+    1.287,
+    144.7
+   ],
+   "tput_per_gpu": [
+    27288,
+    20449,
+    -25.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448371",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "4x MI325X TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    12.65,
+    21.126,
+    67.0
+   ],
+   "intvty": [
+    53.9,
+    42.3,
+    -21.6
+   ],
+   "ttft": [
+    0.703,
+    1.31,
+    86.4
+   ],
+   "tput_per_gpu": [
+    43146,
+    32114,
+    -25.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448363",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "2x MI325X TP2 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.11,
+    5.77,
+    12.9
+   ],
+   "intvty": [
+    168.6,
+    156.1,
+    -7.4
+   ],
+   "ttft": [
+    1.509,
+    1.387,
+    -8.1
+   ],
+   "tput_per_gpu": [
+    8056,
+    7169,
+    -11.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448364",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "2x MI325X TP2 (host tables)",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.71,
+    5.767,
+    1.0
+   ],
+   "intvty": [
+    141.0,
+    156.2,
+    10.7
+   ],
+   "ttft": [
+    1.197,
+    1.332,
+    11.3
+   ],
+   "tput_per_gpu": [
+    8611,
+    8114,
+    -5.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448366",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "2x MI325X TP2 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.94,
+    6.062,
+    2.1
+   ],
+   "intvty": [
+    137.4,
+    148.5,
+    8.1
+   ],
+   "ttft": [
+    1.052,
+    1.32,
+    25.4
+   ],
+   "tput_per_gpu": [
+    12206,
+    11822,
+    -3.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448367",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "2x MI325X TP2 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    8.79,
+    16.45,
+    87.1
+   ],
+   "intvty": [
+    82.9,
+    54.7,
+    -34.1
+   ],
+   "ttft": [
+    1.016,
+    1.322,
+    30.1
+   ],
+   "tput_per_gpu": [
+    21394,
+    15629,
+    -26.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448362",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "2x MI325X TP2 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    14.98,
+    31.234,
+    108.5
+   ],
+   "intvty": [
+    49.0,
+    28.7,
+    -41.3
+   ],
+   "ttft": [
+    1.241,
+    1.36,
+    9.6
+   ],
+   "tput_per_gpu": [
+    34923,
+    22195,
+    -36.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448365",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI325X",
+   "framework": "vllm",
+   "config": "2x MI325X TP2 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    26.05,
+    44.734,
+    71.7
+   ],
+   "intvty": [
+    26.3,
+    20.0,
+    -24.0
+   ],
+   "ttft": [
+    1.838,
+    1.392,
+    -24.3
+   ],
+   "tput_per_gpu": [
+    55301,
+    37893,
+    -31.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448268",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "4x MI300X TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.41,
+    3.78,
+    -14.3
+   ],
+   "intvty": [
+    199.6,
+    238.5,
+    19.5
+   ],
+   "ttft": [
+    1.397,
+    1.315,
+    -5.8
+   ],
+   "tput_per_gpu": [
+    4351,
+    4503,
+    3.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448269",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "4x MI300X TP4",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.83,
+    3.772,
+    -21.9
+   ],
+   "intvty": [
+    170.1,
+    238.9,
+    40.5
+   ],
+   "ttft": [
+    1.017,
+    1.285,
+    26.4
+   ],
+   "tput_per_gpu": [
+    4668,
+    4794,
+    2.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448271",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "4x MI300X TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.34,
+    3.782,
+    -29.2
+   ],
+   "intvty": [
+    156.7,
+    238.1,
+    51.9
+   ],
+   "ttft": [
+    0.68,
+    1.276,
+    87.6
+   ],
+   "tput_per_gpu": [
+    7381,
+    7718,
+    4.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448272",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "4x MI300X TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.71,
+    6.529,
+    -2.7
+   ],
+   "intvty": [
+    114.2,
+    137.8,
+    20.7
+   ],
+   "ttft": [
+    0.524,
+    1.27,
+    142.4
+   ],
+   "tput_per_gpu": [
+    11794,
+    11365,
+    -3.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448267",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "4x MI300X TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    10.63,
+    14.773,
+    39.0
+   ],
+   "intvty": [
+    68.5,
+    60.7,
+    -11.4
+   ],
+   "ttft": [
+    0.682,
+    1.293,
+    89.8
+   ],
+   "tput_per_gpu": [
+    20545,
+    16989,
+    -17.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448270",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI300X",
+   "framework": "vllm",
+   "config": "4x MI300X TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    16.94,
+    24.257,
+    43.2
+   ],
+   "intvty": [
+    40.8,
+    36.9,
+    -9.8
+   ],
+   "ttft": [
+    0.961,
+    1.316,
+    36.9
+   ],
+   "tput_per_gpu": [
+    37033,
+    29369,
+    -20.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448418",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.66,
+    1.855,
+    11.7
+   ],
+   "intvty": [
+    591.7,
+    483.9,
+    -18.2
+   ],
+   "ttft": [
+    0.376,
+    1.563,
+    315.7
+   ],
+   "tput_per_gpu": [
+    15286,
+    13716,
+    -10.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448420",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.66,
+    1.857,
+    11.8
+   ],
+   "intvty": [
+    588.2,
+    482.7,
+    -17.9
+   ],
+   "ttft": [
+    1.124,
+    1.463,
+    30.2
+   ],
+   "tput_per_gpu": [
+    15555,
+    14753,
+    -5.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448423",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.69,
+    1.865,
+    10.3
+   ],
+   "intvty": [
+    584.8,
+    479.9,
+    -17.9
+   ],
+   "ttft": [
+    3.511,
+    1.42,
+    -59.5
+   ],
+   "tput_per_gpu": [
+    19441,
+    19225,
+    -1.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448425",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.98,
+    1.891,
+    -4.5
+   ],
+   "intvty": [
+    456.6,
+    471.4,
+    3.2
+   ],
+   "ttft": [
+    1.777,
+    1.367,
+    -23.0
+   ],
+   "tput_per_gpu": [
+    32116,
+    31706,
+    -1.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448417",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.67,
+    2.338,
+    -12.4
+   ],
+   "intvty": [
+    308.6,
+    376.5,
+    22.0
+   ],
+   "ttft": [
+    1.861,
+    1.379,
+    -25.9
+   ],
+   "tput_per_gpu": [
+    58264,
+    57764,
+    -0.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448421",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.29,
+    4.34,
+    1.2
+   ],
+   "intvty": [
+    193.8,
+    198.6,
+    2.5
+   ],
+   "ttft": [
+    8.703,
+    1.396,
+    -84.0
+   ],
+   "tput_per_gpu": [
+    113181,
+    118567,
+    4.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448424",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    10.32,
+    9.599,
+    -7.0
+   ],
+   "intvty": [
+    70.9,
+    85.8,
+    21.0
+   ],
+   "ttft": [
+    0.569,
+    1.423,
+    150.1
+   ],
+   "tput_per_gpu": [
+    193085,
+    190345,
+    -1.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447144",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "2x GB300-NVL72 TP2+EP2 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.6,
+    3.336,
+    28.3
+   ],
+   "intvty": [
+    295.0,
+    266.6,
+    -9.6
+   ],
+   "ttft": [
+    1.462,
+    1.311,
+    -10.4
+   ],
+   "tput_per_gpu": [
+    57957,
+    55953,
+    -3.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447145",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "2x GB300-NVL72 TP2+EP2 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.71,
+    5.353,
+    44.3
+   ],
+   "intvty": [
+    211.0,
+    164.4,
+    -22.1
+   ],
+   "ttft": [
+    2.15,
+    1.317,
+    -38.8
+   ],
+   "tput_per_gpu": [
+    118105,
+    111799,
+    -5.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447639",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.6,
+    1.564,
+    -2.3
+   ],
+   "intvty": [
+    613.5,
+    576.7,
+    -6.0
+   ],
+   "ttft": [
+    0.904,
+    1.276,
+    41.2
+   ],
+   "tput_per_gpu": [
+    7346,
+    7217,
+    -1.8
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447642",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.73,
+    1.562,
+    -9.7
+   ],
+   "intvty": [
+    520.8,
+    576.8,
+    10.7
+   ],
+   "ttft": [
+    0.857,
+    1.259,
+    47.0
+   ],
+   "tput_per_gpu": [
+    9736,
+    9606,
+    -1.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447644",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.81,
+    1.568,
+    -13.4
+   ],
+   "intvty": [
+    465.1,
+    573.5,
+    23.3
+   ],
+   "ttft": [
+    0.901,
+    1.248,
+    38.5
+   ],
+   "tput_per_gpu": [
+    16543,
+    16447,
+    -0.6
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447641",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.73,
+    2.131,
+    -22.0
+   ],
+   "intvty": [
+    314.5,
+    417.5,
+    32.8
+   ],
+   "ttft": [
+    1.785,
+    1.252,
+    -29.8
+   ],
+   "tput_per_gpu": [
+    56318,
+    66026,
+    17.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447652",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "8x H200 TP8",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.72,
+    2.583,
+    -30.6
+   ],
+   "intvty": [
+    234.2,
+    348.3,
+    48.7
+   ],
+   "ttft": [
+    1.542,
+    1.403,
+    -9.0
+   ],
+   "tput_per_gpu": [
+    2235,
+    2662,
+    19.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447653",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "8x H200 TP8",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.9,
+    2.575,
+    -34.0
+   ],
+   "intvty": [
+    185.2,
+    349.3,
+    88.6
+   ],
+   "ttft": [
+    1.357,
+    1.345,
+    -0.9
+   ],
+   "tput_per_gpu": [
+    2466,
+    2736,
+    11.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447654",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "8x H200 TP8",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.49,
+    2.582,
+    -42.5
+   ],
+   "intvty": [
+    155.3,
+    348.2,
+    124.2
+   ],
+   "ttft": [
+    1.549,
+    1.331,
+    -14.1
+   ],
+   "tput_per_gpu": [
+    3337,
+    3700,
+    10.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447655",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "8x H200 TP8",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.63,
+    2.822,
+    -57.4
+   ],
+   "intvty": [
+    92.9,
+    317.5,
+    241.9
+   ],
+   "ttft": [
+    1.879,
+    1.306,
+    -30.5
+   ],
+   "tput_per_gpu": [
+    5777,
+    6846,
+    18.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447651",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "8x H200 TP8",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    16.38,
+    6.281,
+    -61.7
+   ],
+   "intvty": [
+    41.5,
+    141.5,
+    241.4
+   ],
+   "ttft": [
+    9.309,
+    1.321,
+    -85.8
+   ],
+   "tput_per_gpu": [
+    7156,
+    10914,
+    52.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447647",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.01,
+    3.917,
+    -2.3
+   ],
+   "intvty": [
+    219.8,
+    229.4,
+    4.4
+   ],
+   "ttft": [
+    1.645,
+    1.553,
+    -5.6
+   ],
+   "tput_per_gpu": [
+    4291,
+    4355,
+    1.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447648",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.14,
+    3.916,
+    -5.4
+   ],
+   "intvty": [
+    185.5,
+    229.2,
+    23.6
+   ],
+   "ttft": [
+    1.587,
+    1.461,
+    -7.9
+   ],
+   "tput_per_gpu": [
+    4631,
+    4670,
+    0.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447649",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.0,
+    3.939,
+    -21.2
+   ],
+   "intvty": [
+    131.4,
+    227.6,
+    73.2
+   ],
+   "ttft": [
+    1.469,
+    1.423,
+    -3.2
+   ],
+   "tput_per_gpu": [
+    6807,
+    7202,
+    5.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447650",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.52,
+    7.102,
+    -5.6
+   ],
+   "intvty": [
+    85.5,
+    125.8,
+    47.1
+   ],
+   "ttft": [
+    2.129,
+    1.376,
+    -35.4
+   ],
+   "tput_per_gpu": [
+    10848,
+    10920,
+    0.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447646",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "sglang",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    17.16,
+    16.493,
+    -3.9
+   ],
+   "intvty": [
+    40.2,
+    53.8,
+    34.0
+   ],
+   "ttft": [
+    11.668,
+    1.42,
+    -87.8
+   ],
+   "tput_per_gpu": [
+    13673,
+    14966,
+    9.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443076",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 DP-attn8+EP8 (host tables)",
+   "conc": 4,
+   "healthy": false,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    15.79,
+    4.45,
+    -71.8
+   ],
+   "intvty": [
+    45.4,
+    202.5,
+    346.1
+   ],
+   "ttft": [
+    261.109,
+    1.507,
+    -99.4
+   ],
+   "tput_per_gpu": [
+    709,
+    2275,
+    220.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443077",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 DP-attn8+EP8 (host tables)",
+   "conc": 8,
+   "healthy": false,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    23.39,
+    5.017,
+    -78.6
+   ],
+   "intvty": [
+    36.5,
+    179.4,
+    391.3
+   ],
+   "ttft": [
+    211.276,
+    1.355,
+    -99.4
+   ],
+   "tput_per_gpu": [
+    973,
+    4531,
+    365.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443082",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 DP-attn8+EP8 (host tables)",
+   "conc": 16,
+   "healthy": false,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    23.75,
+    10.756,
+    -54.7
+   ],
+   "intvty": [
+    32.9,
+    83.1,
+    152.7
+   ],
+   "ttft": [
+    153.621,
+    1.523,
+    -99.0
+   ],
+   "tput_per_gpu": [
+    1876,
+    7763,
+    313.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:443080",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H100",
+   "framework": "sglang",
+   "config": "8x H100 DP-attn8+EP8 (host tables)",
+   "conc": 20,
+   "healthy": false,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    26.74,
+    5.724,
+    -78.6
+   ],
+   "intvty": [
+    30.8,
+    156.7,
+    408.3
+   ],
+   "ttft": [
+    715.876,
+    1.579,
+    -99.8
+   ],
+   "tput_per_gpu": [
+    1103,
+    4779,
+    333.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447148",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.03,
+    1.561,
+    51.6
+   ],
+   "intvty": [
+    952.4,
+    577.5,
+    -39.4
+   ],
+   "ttft": [
+    0.887,
+    1.269,
+    43.0
+   ],
+   "tput_per_gpu": [
+    8105,
+    7048,
+    -13.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447149",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.66,
+    1.56,
+    -6.0
+   ],
+   "intvty": [
+    561.8,
+    577.5,
+    2.8
+   ],
+   "ttft": [
+    0.867,
+    1.255,
+    44.8
+   ],
+   "tput_per_gpu": [
+    9425,
+    9207,
+    -2.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447147",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.83,
+    1.651,
+    -9.8
+   ],
+   "intvty": [
+    454.5,
+    542.5,
+    19.3
+   ],
+   "ttft": [
+    1.801,
+    1.252,
+    -30.5
+   ],
+   "tput_per_gpu": [
+    29242,
+    29611,
+    1.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447338",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "4x B200 DP-attn4+EP4 (host tables)",
+   "conc": 66,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.7,
+    4.145,
+    12.0
+   ],
+   "intvty": [
+    245.1,
+    211.9,
+    -13.6
+   ],
+   "ttft": [
+    3.154,
+    1.29,
+    -59.1
+   ],
+   "tput_per_gpu": [
+    121894,
+    126017,
+    3.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448175",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.63,
+    1.935,
+    18.7
+   ],
+   "intvty": [
+    606.1,
+    463.2,
+    -23.6
+   ],
+   "ttft": [
+    0.621,
+    1.66,
+    167.4
+   ],
+   "tput_per_gpu": [
+    15083,
+    13383,
+    -11.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448176",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.68,
+    1.934,
+    15.1
+   ],
+   "intvty": [
+    485.4,
+    462.8,
+    -4.7
+   ],
+   "ttft": [
+    0.729,
+    1.532,
+    110.2
+   ],
+   "tput_per_gpu": [
+    15059,
+    14040,
+    -6.8
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448179",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.61,
+    1.951,
+    21.2
+   ],
+   "intvty": [
+    606.1,
+    457.8,
+    -24.5
+   ],
+   "ttft": [
+    2.408,
+    1.477,
+    -38.7
+   ],
+   "tput_per_gpu": [
+    19130,
+    18804,
+    -1.7
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448181",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.99,
+    1.987,
+    -0.1
+   ],
+   "intvty": [
+    387.6,
+    447.0,
+    15.3
+   ],
+   "ttft": [
+    1.412,
+    1.412,
+    -0.0
+   ],
+   "tput_per_gpu": [
+    32240,
+    31746,
+    -1.5
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448174",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.44,
+    2.556,
+    4.8
+   ],
+   "intvty": [
+    336.7,
+    342.0,
+    1.6
+   ],
+   "ttft": [
+    4.042,
+    1.429,
+    -64.7
+   ],
+   "tput_per_gpu": [
+    57345,
+    58245,
+    1.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448177",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X TP2 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.16,
+    4.881,
+    17.3
+   ],
+   "intvty": [
+    197.6,
+    174.6,
+    -11.6
+   ],
+   "ttft": [
+    10.165,
+    1.454,
+    -85.7
+   ],
+   "tput_per_gpu": [
+    110904,
+    116749,
+    5.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448183",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "4x MI355X TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.24,
+    1.582,
+    27.6
+   ],
+   "intvty": [
+    775.2,
+    568.1,
+    -26.7
+   ],
+   "ttft": [
+    0.689,
+    1.42,
+    105.9
+   ],
+   "tput_per_gpu": [
+    8014,
+    7153,
+    -10.8
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448184",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "4x MI355X TP4",
+   "conc": 2,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.28,
+    1.583,
+    23.6
+   ],
+   "intvty": [
+    714.3,
+    567.6,
+    -20.5
+   ],
+   "ttft": [
+    0.598,
+    1.384,
+    131.4
+   ],
+   "tput_per_gpu": [
+    8493,
+    7874,
+    -7.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448185",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "4x MI355X TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.33,
+    1.587,
+    19.3
+   ],
+   "intvty": [
+    625,
+    565.3,
+    -9.6
+   ],
+   "ttft": [
+    0.635,
+    1.352,
+    113.0
+   ],
+   "tput_per_gpu": [
+    10343,
+    9855,
+    -4.7
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448186",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "4x MI355X TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.45,
+    1.605,
+    10.7
+   ],
+   "intvty": [
+    540.5,
+    557.2,
+    3.1
+   ],
+   "ttft": [
+    0.953,
+    1.321,
+    38.7
+   ],
+   "tput_per_gpu": [
+    17200,
+    16670,
+    -3.1
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448182",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "4x MI355X TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.73,
+    1.739,
+    0.5
+   ],
+   "intvty": [
+    434.8,
+    509.6,
+    17.2
+   ],
+   "ttft": [
+    0.946,
+    1.328,
+    40.3
+   ],
+   "tput_per_gpu": [
+    29846,
+    29281,
+    -1.9
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448415",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.39,
+    3.998,
+    17.9
+   ],
+   "intvty": [
+    268.8,
+    220.4,
+    -18.0
+   ],
+   "ttft": [
+    2.268,
+    1.283,
+    -43.4
+   ],
+   "tput_per_gpu": [
+    122351,
+    121674,
+    -0.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448408",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host tables)",
+   "conc": 100,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.73,
+    4.729,
+    26.8
+   ],
+   "intvty": [
+    232.0,
+    184.4,
+    -20.5
+   ],
+   "ttft": [
+    1.745,
+    1.286,
+    -26.3
+   ],
+   "tput_per_gpu": [
+    167281,
+    162879,
+    -2.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448410",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host tables)",
+   "conc": 136,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.1,
+    5.238,
+    27.7
+   ],
+   "intvty": [
+    214.1,
+    164.8,
+    -23.0
+   ],
+   "ttft": [
+    2.07,
+    1.289,
+    -37.7
+   ],
+   "tput_per_gpu": [
+    208572,
+    204535,
+    -1.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448412",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host tables)",
+   "conc": 170,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.44,
+    5.593,
+    26.0
+   ],
+   "intvty": [
+    196.9,
+    153.0,
+    -22.3
+   ],
+   "ttft": [
+    2.347,
+    1.29,
+    -45.0
+   ],
+   "tput_per_gpu": [
+    268723,
+    267543,
+    -0.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448413",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "vllm",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host tables)",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.59,
+    6.724,
+    2.0
+   ],
+   "intvty": [
+    121.8,
+    123.5,
+    1.4
+   ],
+   "ttft": [
+    3.416,
+    1.295,
+    -62.1
+   ],
+   "tput_per_gpu": [
+    379188,
+    399298,
+    5.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447769",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 48,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.22,
+    3.396,
+    5.5
+   ],
+   "intvty": [
+    277.8,
+    259.9,
+    -6.4
+   ],
+   "ttft": [
+    1.869,
+    1.31,
+    -29.9
+   ],
+   "tput_per_gpu": [
+    87627,
+    88574,
+    1.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447771",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.69,
+    4.282,
+    16.0
+   ],
+   "intvty": [
+    239.8,
+    204.0,
+    -14.9
+   ],
+   "ttft": [
+    1.745,
+    1.314,
+    -24.7
+   ],
+   "tput_per_gpu": [
+    120400,
+    119197,
+    -1.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447773",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 96,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.27,
+    5.052,
+    18.3
+   ],
+   "intvty": [
+    206.2,
+    170.8,
+    -17.2
+   ],
+   "ttft": [
+    1.484,
+    1.318,
+    -11.2
+   ],
+   "tput_per_gpu": [
+    158955,
+    155333,
+    -2.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447763",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 128,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.91,
+    5.605,
+    14.1
+   ],
+   "intvty": [
+    177.6,
+    152.2,
+    -14.3
+   ],
+   "ttft": [
+    1.395,
+    1.321,
+    -5.3
+   ],
+   "tput_per_gpu": [
+    192549,
+    189162,
+    -1.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447765",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 192,
+   "healthy": false,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.84,
+    6.574,
+    12.6
+   ],
+   "intvty": [
+    151.3,
+    126.7,
+    -16.2
+   ],
+   "ttft": [
+    1.579,
+    1.326,
+    -16.0
+   ],
+   "tput_per_gpu": [
+    288894,
+    287896,
+    -0.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447768",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 256,
+   "healthy": false,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.91,
+    7.915,
+    0.1
+   ],
+   "intvty": [
+    110.4,
+    102.4,
+    -7.2
+   ],
+   "ttft": [
+    1.54,
+    1.333,
+    -13.5
+   ],
+   "tput_per_gpu": [
+    364592,
+    377459,
+    3.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447976",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "2x B300 TP2 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.54,
+    2.266,
+    -10.8
+   ],
+   "intvty": [
+    303.0,
+    393.2,
+    29.8
+   ],
+   "ttft": [
+    1.141,
+    1.291,
+    13.2
+   ],
+   "tput_per_gpu": [
+    57673,
+    57657,
+    -0.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447978",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "2x B300 TP2 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.39,
+    3.814,
+    12.5
+   ],
+   "intvty": [
+    233.6,
+    231.1,
+    -1.1
+   ],
+   "ttft": [
+    1.656,
+    1.298,
+    -21.6
+   ],
+   "tput_per_gpu": [
+    118767,
+    121307,
+    2.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447979",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "2x B300 TP2 (host tables)",
+   "conc": 48,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.56,
+    5.82,
+    27.6
+   ],
+   "intvty": [
+    186.6,
+    149.5,
+    -19.9
+   ],
+   "ttft": [
+    1.727,
+    1.307,
+    -24.3
+   ],
+   "tput_per_gpu": [
+    163102,
+    161089,
+    -1.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447982",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "4x B300 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.4,
+    1.565,
+    11.8
+   ],
+   "intvty": [
+    699.3,
+    576.2,
+    -17.6
+   ],
+   "ttft": [
+    0.782,
+    1.283,
+    64.0
+   ],
+   "tput_per_gpu": [
+    7835,
+    7353,
+    -6.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447984",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "4x B300 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.5,
+    1.563,
+    4.2
+   ],
+   "intvty": [
+    578.0,
+    576.3,
+    -0.3
+   ],
+   "ttft": [
+    0.751,
+    1.262,
+    68.1
+   ],
+   "tput_per_gpu": [
+    10302,
+    9984,
+    -3.1
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447985",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "4x B300 TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.66,
+    1.57,
+    -5.4
+   ],
+   "intvty": [
+    515.5,
+    572.7,
+    11.1
+   ],
+   "ttft": [
+    1.092,
+    1.252,
+    14.7
+   ],
+   "tput_per_gpu": [
+    16709,
+    16492,
+    -1.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447981",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "4x B300 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.81,
+    1.655,
+    -8.5
+   ],
+   "intvty": [
+    452.5,
+    540.8,
+    19.5
+   ],
+   "ttft": [
+    1.164,
+    1.256,
+    7.9
+   ],
+   "tput_per_gpu": [
+    29534,
+    29386,
+    -0.5
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447983",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "4x B300 TP4",
+   "conc": 20,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.04,
+    1.766,
+    -13.4
+   ],
+   "intvty": [
+    400,
+    506.0,
+    26.5
+   ],
+   "ttft": [
+    1.205,
+    1.255,
+    4.1
+   ],
+   "tput_per_gpu": [
+    38336,
+    38674,
+    0.9
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448178",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X DP-attn2 (host tables)",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.59,
+    5.022,
+    -10.2
+   ],
+   "intvty": [
+    131.9,
+    170.2,
+    29.0
+   ],
+   "ttft": [
+    1.696,
+    1.517,
+    -10.6
+   ],
+   "tput_per_gpu": [
+    110744,
+    113553,
+    2.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448180",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "sglang",
+   "config": "2x MI355X DP-attn2 (host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    10.55,
+    10.745,
+    1.8
+   ],
+   "intvty": [
+    73.3,
+    75.5,
+    3.0
+   ],
+   "ttft": [
+    2.447,
+    1.549,
+    -36.7
+   ],
+   "tput_per_gpu": [
+    181052,
+    182581,
+    0.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447146",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "2x GB300-NVL72 DP-attn2+EP2 (host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.92,
+    8.304,
+    40.3
+   ],
+   "intvty": [
+    150.8,
+    103.7,
+    -31.3
+   ],
+   "ttft": [
+    1.347,
+    1.337,
+    -0.7
+   ],
+   "tput_per_gpu": [
+    224816,
+    201651,
+    -10.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447142",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "2x GB300-NVL72 DP-attn2+EP2 (host tables)",
+   "conc": 128,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    8.14,
+    10.79,
+    32.6
+   ],
+   "intvty": [
+    111.4,
+    77.2,
+    -30.7
+   ],
+   "ttft": [
+    1.765,
+    1.35,
+    -23.5
+   ],
+   "tput_per_gpu": [
+    321183,
+    306048,
+    -4.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447143",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "sglang",
+   "config": "2x GB300-NVL72 DP-attn2+EP2 (host tables)",
+   "conc": 160,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    11.67,
+    12.333,
+    5.7
+   ],
+   "intvty": [
+    75.8,
+    66.2,
+    -12.6
+   ],
+   "ttft": [
+    2.311,
+    1.357,
+    -41.3
+   ],
+   "tput_per_gpu": [
+    340890,
+    382451,
+    12.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447643",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.95,
+    4.221,
+    6.9
+   ],
+   "intvty": [
+    226.2,
+    207.4,
+    -8.3
+   ],
+   "ttft": [
+    1.635,
+    1.305,
+    -20.2
+   ],
+   "tput_per_gpu": [
+    118712,
+    118905,
+    0.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447645",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 96,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.48,
+    4.984,
+    11.2
+   ],
+   "intvty": [
+    196.5,
+    173.7,
+    -11.6
+   ],
+   "ttft": [
+    1.523,
+    1.309,
+    -14.1
+   ],
+   "tput_per_gpu": [
+    157731,
+    156467,
+    -0.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447636",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 128,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.01,
+    5.495,
+    9.7
+   ],
+   "intvty": [
+    174.8,
+    155.8,
+    -10.9
+   ],
+   "ttft": [
+    1.509,
+    1.312,
+    -13.1
+   ],
+   "tput_per_gpu": [
+    190507,
+    189812,
+    -0.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447637",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 160,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.66,
+    5.95,
+    5.1
+   ],
+   "intvty": [
+    157.0,
+    142.3,
+    -9.3
+   ],
+   "ttft": [
+    1.522,
+    1.314,
+    -13.7
+   ],
+   "tput_per_gpu": [
+    240523,
+    242592,
+    0.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447640",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "sglang",
+   "config": "4x GB200-NVL72 DP-attn4+EP4 (host KV, host tables)",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    8.24,
+    7.575,
+    -8.1
+   ],
+   "intvty": [
+    108.6,
+    107.7,
+    -0.8
+   ],
+   "ttft": [
+    1.612,
+    1.321,
+    -18.0
+   ],
+   "tput_per_gpu": [
+    355296,
+    381174,
+    7.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448280",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.11,
+    1.63,
+    46.8
+   ],
+   "intvty": [
+    877.2,
+    553.4,
+    -36.9
+   ],
+   "ttft": [
+    0.223,
+    1.242,
+    456.3
+   ],
+   "tput_per_gpu": [
+    8177,
+    6860,
+    -16.1
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448281",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.18,
+    1.629,
+    38.1
+   ],
+   "intvty": [
+    757.6,
+    553.3,
+    -27.0
+   ],
+   "ttft": [
+    0.204,
+    1.235,
+    505.7
+   ],
+   "tput_per_gpu": [
+    10904,
+    10115,
+    -7.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448282",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.26,
+    1.633,
+    29.6
+   ],
+   "intvty": [
+    671.1,
+    551.6,
+    -17.8
+   ],
+   "ttft": [
+    0.167,
+    1.23,
+    636.5
+   ],
+   "tput_per_gpu": [
+    17976,
+    16889,
+    -6.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448285",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.37,
+    1.718,
+    25.4
+   ],
+   "intvty": [
+    613.5,
+    523.2,
+    -14.7
+   ],
+   "ttft": [
+    0.673,
+    1.232,
+    83.0
+   ],
+   "tput_per_gpu": [
+    30869,
+    29511,
+    -4.4
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448306",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 24,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.56,
+    1.916,
+    22.8
+   ],
+   "intvty": [
+    529.1,
+    468.0,
+    -11.5
+   ],
+   "ttft": [
+    0.811,
+    1.232,
+    51.9
+   ],
+   "tput_per_gpu": [
+    49728,
+    47721,
+    -4.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448286",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.72,
+    2.157,
+    25.4
+   ],
+   "intvty": [
+    436.7,
+    415.0,
+    -5.0
+   ],
+   "ttft": [
+    1.01,
+    1.233,
+    22.1
+   ],
+   "tput_per_gpu": [
+    66519,
+    63986,
+    -3.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447766",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.41,
+    1.564,
+    11.0
+   ],
+   "intvty": [
+    699.3,
+    576.2,
+    -17.6
+   ],
+   "ttft": [
+    0.734,
+    1.282,
+    74.7
+   ],
+   "tput_per_gpu": [
+    7839,
+    7352,
+    -6.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447770",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.54,
+    1.563,
+    1.5
+   ],
+   "intvty": [
+    574.7,
+    576.2,
+    0.3
+   ],
+   "ttft": [
+    0.946,
+    1.263,
+    33.5
+   ],
+   "tput_per_gpu": [
+    10261,
+    10058,
+    -2.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447772",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "sglang",
+   "config": "4x B200 TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.63,
+    1.57,
+    -3.7
+   ],
+   "intvty": [
+    512.8,
+    572.8,
+    11.7
+   ],
+   "ttft": [
+    1.114,
+    1.252,
+    12.4
+   ],
+   "tput_per_gpu": [
+    16685,
+    16488,
+    -1.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447980",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "2x B300 DP-attn2+EP2 (host KV, host tables)",
+   "conc": 64,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.02,
+    8.519,
+    41.5
+   ],
+   "intvty": [
+    143.9,
+    100.6,
+    -30.1
+   ],
+   "ttft": [
+    1.676,
+    1.35,
+    -19.5
+   ],
+   "tput_per_gpu": [
+    220251,
+    200934,
+    -8.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447977",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "sglang",
+   "config": "2x B300 DP-attn2+EP2 (host KV, host tables)",
+   "conc": 256,
+   "healthy": false,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    13.79,
+    17.609,
+    27.7
+   ],
+   "intvty": [
+    65.9,
+    44.4,
+    -32.5
+   ],
+   "ttft": [
+    2.067,
+    1.396,
+    -32.5
+   ],
+   "tput_per_gpu": [
+    503971,
+    530673,
+    5.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448719",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.0,
+    1.231,
+    23.1
+   ],
+   "intvty": [
+    961.5,
+    732.9,
+    -23.8
+   ],
+   "ttft": [
+    0.216,
+    1.231,
+    470.7
+   ],
+   "tput_per_gpu": [
+    8315,
+    7302,
+    -12.2
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:448721",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.05,
+    1.23,
+    17.1
+   ],
+   "intvty": [
+    806.5,
+    733.4,
+    -9.1
+   ],
+   "ttft": [
+    0.27,
+    1.227,
+    353.8
+   ],
+   "tput_per_gpu": [
+    10601,
+    10085,
+    -4.9
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:448722",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 8,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.13,
+    1.232,
+    9.0
+   ],
+   "intvty": [
+    769.2,
+    731.6,
+    -4.9
+   ],
+   "ttft": [
+    0.606,
+    1.223,
+    101.8
+   ],
+   "tput_per_gpu": [
+    18190,
+    17643,
+    -3.0
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:448720",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "4x GB300-NVL72 TP4",
+   "conc": 32,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.78,
+    1.614,
+    -9.3
+   ],
+   "intvty": [
+    431.0,
+    555.4,
+    28.8
+   ],
+   "ttft": [
+    2.719,
+    1.225,
+    -54.9
+   ],
+   "tput_per_gpu": [
+    63382,
+    67940,
+    7.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448168",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "4x B300 TP4",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.63,
+    1.634,
+    0.2
+   ],
+   "intvty": [
+    598.8,
+    552.2,
+    -7.8
+   ],
+   "ttft": [
+    0.408,
+    1.25,
+    206.0
+   ],
+   "tput_per_gpu": [
+    7602,
+    7203,
+    -5.2
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448167",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "4x B300 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    2.31,
+    1.721,
+    -25.5
+   ],
+   "intvty": [
+    341.3,
+    522.0,
+    52.9
+   ],
+   "ttft": [
+    0.158,
+    1.235,
+    680.2
+   ],
+   "tput_per_gpu": [
+    29671,
+    29264,
+    -1.4
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448169",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "12x B300 PD 4P[DP-attn2+EP2 x2] : 8D[DP-attn8+EP8] (host KV)",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 12,
+   "decode_tp": 8,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    3.43,
+    3.144,
+    -8.3
+   ],
+   "intvty": [
+    274.7,
+    268.1,
+    -2.4
+   ],
+   "ttft": [
+    0.63,
+    1.291,
+    105.0
+   ],
+   "tput_per_gpu": [
+    154021,
+    151536,
+    -1.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448170",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "12x B300 PD 4P[DP-attn2+EP2 x2] : 8D[DP-attn8+EP8] (host KV)",
+   "conc": 768,
+   "healthy": true,
+   "gpus": 12,
+   "decode_tp": 8,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    4.42,
+    3.366,
+    -23.8
+   ],
+   "intvty": [
+    214.1,
+    220.8,
+    3.1
+   ],
+   "ttft": [
+    1.594,
+    1.366,
+    -14.3
+   ],
+   "tput_per_gpu": [
+    420185,
+    438464,
+    4.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448171",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "14x B300 PD 6P[DP-attn2+EP2 x3] : 8D[DP-attn8+EP8] (host KV)",
+   "conc": 1280,
+   "healthy": true,
+   "gpus": 14,
+   "decode_tp": 8,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    5.23,
+    3.565,
+    -31.8
+   ],
+   "intvty": [
+    175.4,
+    204.5,
+    16.6
+   ],
+   "ttft": [
+    1.988,
+    1.418,
+    -28.7
+   ],
+   "tput_per_gpu": [
+    576607,
+    621198,
+    7.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448172",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "16x B300 PD 8P[DP-attn2+EP2 x4] : 8D[DP-attn8+EP8] (host KV)",
+   "conc": 2048,
+   "healthy": true,
+   "gpus": 16,
+   "decode_tp": 8,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    7.41,
+    3.912,
+    -47.2
+   ],
+   "intvty": [
+    120.5,
+    181.0,
+    50.3
+   ],
+   "ttft": [
+    2.742,
+    3.508,
+    27.9
+   ],
+   "tput_per_gpu": [
+    738119,
+    815121,
+    10.4
+   ],
+   "binding": "weight reads",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448173",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "dynamo-vllm",
+   "config": "18x B300 PD 10P[DP-attn2+EP2 x5] : 8D[DP-attn8+EP8] (host KV)",
+   "conc": 3584,
+   "healthy": true,
+   "gpus": 18,
+   "decode_tp": 8,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    11.18,
+    11.866,
+    6.1
+   ],
+   "intvty": [
+    83.8,
+    59.7,
+    -28.8
+   ],
+   "ttft": [
+    13.246,
+    10.395,
+    -21.5
+   ],
+   "tput_per_gpu": [
+    828209,
+    835444,
+    0.9
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448725",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "32x GB300-NVL72 PD 16P[DP-attn2+EP2 x8] : 16D[DP-attn16+EP16] (host KV)",
+   "conc": 7600,
+   "healthy": true,
+   "gpus": 32,
+   "decode_tp": 16,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    7.89,
+    9.167,
+    16.2
+   ],
+   "intvty": [
+    121.5,
+    77.3,
+    -36.4
+   ],
+   "ttft": [
+    7.438,
+    8.07,
+    8.5
+   ],
+   "tput_per_gpu": [
+    1246160,
+    1101356,
+    -11.6
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448428",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "8x MI355X TP8",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.25,
+    1.337,
+    7.0
+   ],
+   "intvty": [
+    781.2,
+    673.6,
+    -13.8
+   ],
+   "ttft": [
+    0.199,
+    1.3,
+    554.7
+   ],
+   "tput_per_gpu": [
+    4051,
+    3675,
+    -9.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:447339",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "8x B200 DP-attn8+EP8",
+   "conc": 224,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.13,
+    3.615,
+    -12.5
+   ],
+   "intvty": [
+    211.4,
+    238.3,
+    12.7
+   ],
+   "ttft": [
+    2.23,
+    1.284,
+    -42.4
+   ],
+   "tput_per_gpu": [
+    185747,
+    200607,
+    8.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447340",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "8x B200 DP-attn8+EP8",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.28,
+    3.782,
+    -11.6
+   ],
+   "intvty": [
+    201.2,
+    226.0,
+    12.3
+   ],
+   "ttft": [
+    2.388,
+    1.284,
+    -46.2
+   ],
+   "tput_per_gpu": [
+    207915,
+    226839,
+    9.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447341",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "8x B200 DP-attn8+EP8",
+   "conc": 384,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.88,
+    4.367,
+    -10.5
+   ],
+   "intvty": [
+    173.9,
+    191.1,
+    9.9
+   ],
+   "ttft": [
+    2.903,
+    1.287,
+    -55.7
+   ],
+   "tput_per_gpu": [
+    287514,
+    318693,
+    10.8
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447342",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "8x B200 DP-attn8+EP8",
+   "conc": 512,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.42,
+    5.219,
+    -18.7
+   ],
+   "intvty": [
+    125.5,
+    155.8,
+    24.2
+   ],
+   "ttft": [
+    4.004,
+    1.291,
+    -67.8
+   ],
+   "tput_per_gpu": [
+    353274,
+    412391,
+    16.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447343",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "8x B200 DP-attn8+EP8",
+   "conc": 544,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.02,
+    5.46,
+    -22.2
+   ],
+   "intvty": [
+    112.4,
+    148.0,
+    31.8
+   ],
+   "ttft": [
+    4.254,
+    1.29,
+    -69.7
+   ],
+   "tput_per_gpu": [
+    371471,
+    441023,
+    18.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447344",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B200",
+   "framework": "vllm",
+   "config": "8x B200 DP-attn8+EP8",
+   "conc": 576,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.35,
+    5.654,
+    -23.1
+   ],
+   "intvty": [
+    106.7,
+    142.4,
+    33.4
+   ],
+   "ttft": [
+    4.455,
+    1.291,
+    -71.0
+   ],
+   "tput_per_gpu": [
+    388471,
+    463769,
+    19.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448724",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "30x GB300-NVL72 PD 14P[DP-attn2+EP2 x7] : 16D[DP-attn16+EP16] (host KV)",
+   "conc": 6600,
+   "healthy": true,
+   "gpus": 30,
+   "decode_tp": 16,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    6.55,
+    6.412,
+    -2.1
+   ],
+   "intvty": [
+    145.3,
+    110.5,
+    -24.0
+   ],
+   "ttft": [
+    6.737,
+    10.653,
+    58.1
+   ],
+   "tput_per_gpu": [
+    1229976,
+    1045279,
+    -15.0
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:447684",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "tilert",
+   "config": "12x MI355X PD 4P[TP4] : 8D[TP8]",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 12,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": true,
+   "tpot_ms": [
+    0.72,
+    0.786,
+    9.2
+   ],
+   "intvty": [
+    1333.3,
+    1145.3,
+    -14.1
+   ],
+   "ttft": [
+    0.51,
+    1.321,
+    159.1
+   ],
+   "tput_per_gpu": [
+    2829,
+    2582,
+    -8.7
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:447891",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 224,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.91,
+    3.607,
+    -7.7
+   ],
+   "intvty": [
+    226.8,
+    238.8,
+    5.3
+   ],
+   "ttft": [
+    2.005,
+    1.284,
+    -35.9
+   ],
+   "tput_per_gpu": [
+    189246,
+    199685,
+    5.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447892",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.05,
+    3.77,
+    -6.9
+   ],
+   "intvty": [
+    219.3,
+    226.8,
+    3.4
+   ],
+   "ttft": [
+    2.054,
+    1.284,
+    -37.5
+   ],
+   "tput_per_gpu": [
+    212838,
+    225931,
+    6.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447893",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 384,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.51,
+    4.338,
+    -3.8
+   ],
+   "intvty": [
+    194.9,
+    192.5,
+    -1.2
+   ],
+   "ttft": [
+    2.527,
+    1.286,
+    -49.1
+   ],
+   "tput_per_gpu": [
+    297729,
+    317667,
+    6.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447894",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 544,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.76,
+    5.351,
+    -7.1
+   ],
+   "intvty": [
+    145.1,
+    151.5,
+    4.4
+   ],
+   "ttft": [
+    3.331,
+    1.289,
+    -61.3
+   ],
+   "tput_per_gpu": [
+    399913,
+    439394,
+    9.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447895",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 768,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    9.12,
+    7.329,
+    -19.6
+   ],
+   "intvty": [
+    89.9,
+    106.9,
+    18.9
+   ],
+   "ttft": [
+    4.301,
+    1.295,
+    -69.9
+   ],
+   "tput_per_gpu": [
+    510120,
+    579204,
+    13.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447889",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 1024,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    15.07,
+    11.367,
+    -24.6
+   ],
+   "intvty": [
+    50.5,
+    67.0,
+    32.6
+   ],
+   "ttft": [
+    5.771,
+    1.306,
+    -77.4
+   ],
+   "tput_per_gpu": [
+    586571,
+    677535,
+    15.5
+   ],
+   "binding": "compute",
+   "note": ""
+  },
+  {
+   "source": "infx:447890",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "B300",
+   "framework": "vllm",
+   "config": "8x B300 DP-attn8+EP8",
+   "conc": 1280,
+   "healthy": true,
+   "gpus": 8,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    21.47,
+    17.934,
+    -16.5
+   ],
+   "intvty": [
+    35.9,
+    42.1,
+    17.5
+   ],
+   "ttft": [
+    7.059,
+    1.314,
+    -81.4
+   ],
+   "tput_per_gpu": [
+    625966,
+    682888,
+    9.1
+   ],
+   "binding": "compute",
+   "note": ""
+  },
+  {
+   "source": "infx:447898",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 136,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.17,
+    5.244,
+    25.8
+   ],
+   "intvty": [
+    212.8,
+    164.6,
+    -22.7
+   ],
+   "ttft": [
+    1.983,
+    1.289,
+    -35.0
+   ],
+   "tput_per_gpu": [
+    208528,
+    204885,
+    -1.7
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447900",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 170,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.45,
+    5.596,
+    25.7
+   ],
+   "intvty": [
+    199.2,
+    152.9,
+    -23.3
+   ],
+   "ttft": [
+    2.178,
+    1.291,
+    -40.8
+   ],
+   "tput_per_gpu": [
+    269855,
+    267316,
+    -0.9
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447902",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 200,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    4.8,
+    5.975,
+    24.5
+   ],
+   "intvty": [
+    185.9,
+    141.7,
+    -23.8
+   ],
+   "ttft": [
+    2.427,
+    1.293,
+    -46.7
+   ],
+   "tput_per_gpu": [
+    314696,
+    313444,
+    -0.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447904",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    5.44,
+    6.673,
+    22.7
+   ],
+   "intvty": [
+    159.5,
+    124.7,
+    -21.8
+   ],
+   "ttft": [
+    2.798,
+    1.294,
+    -53.8
+   ],
+   "tput_per_gpu": [
+    396184,
+    401399,
+    1.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447905",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 320,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    6.48,
+    7.52,
+    16.1
+   ],
+   "intvty": [
+    127.7,
+    108.7,
+    -14.9
+   ],
+   "ttft": [
+    3.311,
+    1.297,
+    -60.8
+   ],
+   "tput_per_gpu": [
+    457537,
+    469426,
+    2.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447907",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 384,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.96,
+    8.482,
+    6.6
+   ],
+   "intvty": [
+    102.5,
+    94.9,
+    -7.3
+   ],
+   "ttft": [
+    3.768,
+    1.301,
+    -65.5
+   ],
+   "tput_per_gpu": [
+    515305,
+    536788,
+    4.2
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447910",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 512,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    11.54,
+    11.172,
+    -3.2
+   ],
+   "intvty": [
+    71.1,
+    70.1,
+    -1.4
+   ],
+   "ttft": [
+    4.605,
+    1.311,
+    -71.5
+   ],
+   "tput_per_gpu": [
+    622558,
+    656956,
+    5.5
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447911",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 640,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    14.71,
+    14.322,
+    -2.6
+   ],
+   "intvty": [
+    53.9,
+    53.6,
+    -0.4
+   ],
+   "ttft": [
+    5.308,
+    1.32,
+    -75.1
+   ],
+   "tput_per_gpu": [
+    736303,
+    758262,
+    3.0
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:447912",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 768,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    19.15,
+    18.543,
+    -3.2
+   ],
+   "intvty": [
+    41.0,
+    40.9,
+    -0.4
+   ],
+   "ttft": [
+    6.007,
+    1.328,
+    -77.9
+   ],
+   "tput_per_gpu": [
+    791167,
+    801051,
+    1.2
+   ],
+   "binding": "compute",
+   "note": ""
+  },
+  {
+   "source": "infx:447896",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "vllm",
+   "config": "4x GB300-NVL72 DP-attn4+EP4",
+   "conc": 1024,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    29.56,
+    30.992,
+    4.8
+   ],
+   "intvty": [
+    26.1,
+    24.3,
+    -6.8
+   ],
+   "ttft": [
+    7.26,
+    1.343,
+    -81.5
+   ],
+   "tput_per_gpu": [
+    863068,
+    800713,
+    -7.2
+   ],
+   "binding": "compute",
+   "note": ""
+  },
+  {
+   "source": "infx:448460",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "tilert",
+   "config": "28x GB300-NVL72 PD 4P[TP4] : 24D[TP24]",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 28,
+   "decode_tp": 24,
+   "host_kv": false,
+   "disaggregated": true,
+   "tpot_ms": [
+    0.56,
+    0.675,
+    20.5
+   ],
+   "intvty": [
+    1724.1,
+    1336.3,
+    -22.5
+   ],
+   "ttft": [
+    0.752,
+    1.233,
+    64.0
+   ],
+   "tput_per_gpu": [
+    1237,
+    1138,
+    -8.0
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:448461",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "tilert",
+   "config": "12x GB300-NVL72 PD 4P[TP4] : 8D[TP8]",
+   "conc": 1,
+   "healthy": true,
+   "gpus": 12,
+   "decode_tp": 8,
+   "host_kv": false,
+   "disaggregated": true,
+   "tpot_ms": [
+    0.64,
+    0.782,
+    22.3
+   ],
+   "intvty": [
+    1515.2,
+    1152.8,
+    -23.9
+   ],
+   "ttft": [
+    0.744,
+    1.234,
+    65.8
+   ],
+   "tput_per_gpu": [
+    2845,
+    2602,
+    -8.6
+   ],
+   "binding": "communication",
+   "note": ""
+  },
+  {
+   "source": "infx:448723",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "44x GB300-NVL72 PD 12P[DP-attn2+EP2 x6] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 4000,
+   "healthy": true,
+   "gpus": 44,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    2.89,
+    1.825,
+    -36.9
+   ],
+   "intvty": [
+    323.6,
+    388.1,
+    19.9
+   ],
+   "ttft": [
+    3.084,
+    2.363,
+    -23.4
+   ],
+   "tput_per_gpu": [
+    621974,
+    646131,
+    3.9
+   ],
+   "binding": "weight reads",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448124",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.54,
+    1.63,
+    5.8
+   ],
+   "intvty": [
+    636.9,
+    553.2,
+    -13.2
+   ],
+   "ttft": [
+    3.163,
+    1.236,
+    -60.9
+   ],
+   "tput_per_gpu": [
+    10190,
+    10160,
+    -0.3
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448122",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 10,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.71,
+    1.636,
+    -4.3
+   ],
+   "intvty": [
+    543.5,
+    550.4,
+    1.3
+   ],
+   "ttft": [
+    2.06,
+    1.231,
+    -40.2
+   ],
+   "tput_per_gpu": [
+    19465,
+    19464,
+    -0.0
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448123",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "4x GB200-NVL72 TP4",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    1.93,
+    1.72,
+    -10.9
+   ],
+   "intvty": [
+    450.5,
+    522.4,
+    16.0
+   ],
+   "ttft": [
+    2.159,
+    1.232,
+    -42.9
+   ],
+   "tput_per_gpu": [
+    29354,
+    29529,
+    0.6
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "infx:448125",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "28x GB200-NVL72 PD 12P[DP-attn4+EP4 x3] : 16D[DP-attn16+EP16] (host KV)",
+   "conc": 3018,
+   "healthy": true,
+   "gpus": 28,
+   "decode_tp": 16,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    4.05,
+    2.856,
+    -29.5
+   ],
+   "intvty": [
+    229.9,
+    248.0,
+    7.9
+   ],
+   "ttft": [
+    5.254,
+    4.065,
+    -22.6
+   ],
+   "tput_per_gpu": [
+    662528,
+    706872,
+    6.7
+   ],
+   "binding": "weight reads",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448126",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "44x GB200-NVL72 PD 12P[DP-attn4+EP4 x3] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 3018,
+   "healthy": true,
+   "gpus": 44,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    2.93,
+    2.204,
+    -24.8
+   ],
+   "intvty": [
+    327.9,
+    321.3,
+    -2.0
+   ],
+   "ttft": [
+    4.859,
+    4.316,
+    -11.2
+   ],
+   "tput_per_gpu": [
+    444467,
+    456507,
+    2.7
+   ],
+   "binding": "weight reads",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448127",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "32x GB200-NVL72 PD 16P[DP-attn4+EP4 x4] : 16D[DP-attn16+EP16] (host KV)",
+   "conc": 4096,
+   "healthy": true,
+   "gpus": 32,
+   "decode_tp": 16,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    4.94,
+    3.324,
+    -32.7
+   ],
+   "intvty": [
+    191.9,
+    213.1,
+    11.0
+   ],
+   "ttft": [
+    5.31,
+    4.237,
+    -20.2
+   ],
+   "tput_per_gpu": [
+    761086,
+    816671,
+    7.3
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448128",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB200-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "36x GB200-NVL72 PD 20P[DP-attn4+EP4 x5] : 16D[DP-attn16+EP16] (host KV)",
+   "conc": 5600,
+   "healthy": true,
+   "gpus": 36,
+   "decode_tp": 16,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    7.45,
+    5.699,
+    -23.5
+   ],
+   "intvty": [
+    125.6,
+    124.3,
+    -1.1
+   ],
+   "ttft": [
+    6.89,
+    5.399,
+    -21.6
+   ],
+   "tput_per_gpu": [
+    817332,
+    877153,
+    7.3
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448416",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X DP-attn2 (host tables)",
+   "conc": 128,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    15.52,
+    14.32,
+    -7.7
+   ],
+   "intvty": [
+    45.1,
+    55.0,
+    21.9
+   ],
+   "ttft": [
+    1.494,
+    1.515,
+    1.4
+   ],
+   "tput_per_gpu": [
+    271579,
+    278215,
+    2.4
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448419",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X DP-attn2 (host KV, host tables)",
+   "conc": 256,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    29.62,
+    30.218,
+    2.0
+   ],
+   "intvty": [
+    24.6,
+    24.6,
+    0.1
+   ],
+   "ttft": [
+    2.445,
+    1.68,
+    -31.3
+   ],
+   "tput_per_gpu": [
+    408873,
+    403818,
+    -1.2
+   ],
+   "binding": "compute",
+   "note": ""
+  },
+  {
+   "source": "infx:448422",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "MI355X",
+   "framework": "vllm",
+   "config": "2x MI355X DP-attn2 (host KV, host tables)",
+   "conc": 384,
+   "healthy": true,
+   "gpus": 2,
+   "decode_tp": 2,
+   "host_kv": true,
+   "disaggregated": false,
+   "tpot_ms": [
+    49.84,
+    55.781,
+    11.9
+   ],
+   "intvty": [
+    15.8,
+    13.3,
+    -16.0
+   ],
+   "ttft": [
+    3.688,
+    1.692,
+    -54.1
+   ],
+   "tput_per_gpu": [
+    427794,
+    391016,
+    -8.6
+   ],
+   "binding": "compute",
+   "note": ""
+  },
+  {
+   "source": "infx:448279",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "56x GB300-NVL72 PD 24P[DP-attn2+EP2 x12] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 10288,
+   "healthy": true,
+   "gpus": 56,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    4.81,
+    4.624,
+    -3.9
+   ],
+   "intvty": [
+    196.9,
+    153.1,
+    -22.2
+   ],
+   "ttft": [
+    7.112,
+    19.181,
+    169.7
+   ],
+   "tput_per_gpu": [
+    1060646,
+    765341,
+    -27.8
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448283",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "42x GB300-NVL72 PD 10P[DP-attn2+EP2 x5] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 3200,
+   "healthy": true,
+   "gpus": 42,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    2.87,
+    2.21,
+    -23.0
+   ],
+   "intvty": [
+    336.7,
+    320.4,
+    -4.8
+   ],
+   "ttft": [
+    2.408,
+    8.249,
+    242.5
+   ],
+   "tput_per_gpu": [
+    519913,
+    445690,
+    -14.3
+   ],
+   "binding": "weight reads",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448284",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-vllm",
+   "config": "30x GB300-NVL72 PD 14P[DP-attn2+EP2 x7] : 16D[DP-attn16+EP16] (host KV)",
+   "conc": 6600,
+   "healthy": true,
+   "gpus": 30,
+   "decode_tp": 16,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    6.46,
+    7.698,
+    19.2
+   ],
+   "intvty": [
+    141.8,
+    92.0,
+    -35.1
+   ],
+   "ttft": [
+    9.822,
+    21.263,
+    116.5
+   ],
+   "tput_per_gpu": [
+    1165602,
+    814831,
+    -30.1
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "infx:448462",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "tilert",
+   "config": "40x GB300-NVL72 PD 8P[DP-attn2+EP2 x4] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 1200,
+   "healthy": true,
+   "gpus": 40,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    1.76,
+    1.379,
+    -21.7
+   ],
+   "intvty": [
+    546.4,
+    573.1,
+    4.9
+   ],
+   "ttft": [
+    1.075,
+    1.284,
+    19.5
+   ],
+   "tput_per_gpu": [
+    221635,
+    222986,
+    0.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448463",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "tilert",
+   "config": "44x GB300-NVL72 PD 12P[DP-attn2+EP2 x6] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 2000,
+   "healthy": true,
+   "gpus": 44,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    2.01,
+    1.413,
+    -29.7
+   ],
+   "intvty": [
+    465.1,
+    551.5,
+    18.6
+   ],
+   "ttft": [
+    1.165,
+    1.29,
+    10.7
+   ],
+   "tput_per_gpu": [
+    332718,
+    338164,
+    1.6
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448464",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "tilert",
+   "config": "44x GB300-NVL72 PD 12P[DP-attn2+EP2 x6] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 3200,
+   "healthy": true,
+   "gpus": 44,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    2.25,
+    1.468,
+    -34.8
+   ],
+   "intvty": [
+    425.5,
+    490.4,
+    15.3
+   ],
+   "ttft": [
+    1.384,
+    1.433,
+    3.5
+   ],
+   "tput_per_gpu": [
+    522354,
+    538753,
+    3.1
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "infx:448718",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "GB300-NVL72",
+   "framework": "dynamo-sglang",
+   "config": "56x GB300-NVL72 PD 24P[DP-attn2+EP2 x12] : 32D[DP-attn32+EP32] (host KV)",
+   "conc": 10288,
+   "healthy": true,
+   "gpus": 56,
+   "decode_tp": 32,
+   "host_kv": true,
+   "disaggregated": true,
+   "tpot_ms": [
+    4.64,
+    3.644,
+    -21.5
+   ],
+   "intvty": [
+    208.3,
+    194.3,
+    -6.7
+   ],
+   "ttft": [
+    6.526,
+    9.94,
+    52.3
+   ],
+   "tput_per_gpu": [
+    1109052,
+    983212,
+    -11.3
+   ],
+   "binding": "compute",
+   "note": "prefill-bound: requests queue"
+  },
+  {
+   "source": "ours:lane-A vLLM TP4 c16",
+   "model": "DeepSeek-V4.1-Flash",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "4x H200 TP4 (host tables)",
+   "conc": 16,
+   "healthy": true,
+   "gpus": 4,
+   "decode_tp": 4,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    7.18,
+    12.845,
+    78.9
+   ],
+   "intvty": [
+    97.3,
+    69.5,
+    -28.6
+   ],
+   "ttft": [
+    1.215,
+    1.364,
+    12.2
+   ],
+   "tput_per_gpu": [
+    17957,
+    14496,
+    -19.3
+   ],
+   "binding": "weight reads",
+   "note": ""
+  },
+  {
+   "source": "ours:proof vLLM c4",
+   "model": "gpt-oss-20b",
+   "hw": "H200",
+   "framework": "vllm",
+   "config": "1x H200 TP1",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 1,
+   "decode_tp": 1,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    3.405,
+    3.968,
+    16.5
+   ],
+   "intvty": [
+    213.4,
+    225.0,
+    5.4
+   ],
+   "ttft": [
+    1.689,
+    1.386,
+    -17.9
+   ],
+   "tput_per_gpu": [
+    26327,
+    24814,
+    -5.7
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  },
+  {
+   "source": "ours:proof Resin c4",
+   "model": "gpt-oss-20b",
+   "hw": "H200",
+   "framework": "resin",
+   "config": "1x H200 TP1",
+   "conc": 4,
+   "healthy": true,
+   "gpus": 1,
+   "decode_tp": 1,
+   "host_kv": false,
+   "disaggregated": false,
+   "tpot_ms": [
+    18.497,
+    18.323,
+    -0.9
+   ],
+   "intvty": [
+    46.7,
+    48.6,
+    4.1
+   ],
+   "ttft": [
+    1.896,
+    1.914,
+    0.9
+   ],
+   "tput_per_gpu": [
+    8400,
+    8082,
+    -3.8
+   ],
+   "binding": "fixed overhead",
+   "note": ""
+  }
+ ]
+}

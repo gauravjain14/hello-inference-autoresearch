@@ -1,0 +1,200 @@
+{
+ "_source": {
+  "run": "inkling-2-mini-h200x1-1203-183522",
+  "file": "profile/D4-drill/D4@b19.json",
+  "sha256": "369e9da58e62d7da354e0249db451394f2d6a64c91f4dd1d7414105bdfbcd62e",
+  "kept": "the fields arc/overhead_loop.py reads"
+ },
+ "scenario": {
+  "id": "D4@b19",
+  "kind": "decode",
+  "batch": 19,
+  "prompt_tokens": 100000,
+  "planned_batch": 32,
+  "planned_prompt_tokens": 100000,
+  "shape_set_by_job": true,
+  "chunk": 8192
+ },
+ "batch_on_this_replica": {
+  "asked": 19,
+  "ran": 19,
+  "why": null
+ },
+ "windows": [
+  {
+   "k": 0,
+   "what": "decode",
+   "steps": 10,
+   "step_ms": [
+    70.305,
+    70.051,
+    70.353,
+    69.421,
+    71.05,
+    70.107,
+    70.124,
+    70.207,
+    71.812,
+    70.094
+   ],
+   "settle_steps": 1,
+   "recorded": {
+    "ranks": [
+     {
+      "rank": 0,
+      "busy_ms": 50.1238659,
+      "gap_ms": 18.434858600000002,
+      "span_ms": 68.55872450000001,
+      "kernels": 15340,
+      "kernels_per_step": 1534.0,
+      "largest_gaps_ms": [
+       19.283,
+       19.267,
+       19.001,
+       18.314,
+       18.256
+      ],
+      "idle_split": {
+       "min_gap_ms": 0.5,
+       "idle_intervals": 10,
+       "before_launch_ms_per_step": 16.502,
+       "launched_not_started_ms_per_step": 0.019,
+       "not_matched_ms_per_step": 0.0,
+       "before_launch_ended_by": [
+        [
+         "Memcpy HtoD (Pinned -> Device)",
+         16.502
+        ]
+       ],
+       "not_matched_ended_by": []
+      },
+      "host_during_idle": {
+       "hz": 500.0,
+       "min_gap_ms": 0.5,
+       "idle_intervals": 10,
+       "idle_ms_per_step": 16.521,
+       "largest_ms": [
+        19.283,
+        19.267,
+        19.001,
+        18.314,
+        18.256
+       ],
+       "samples": 289,
+       "samples_in_idle": 18,
+       "stacks": [
+        {
+         "frames": [
+          "resin/backend/cuda/staging.py:host",
+          "resin/backend/cuda/staging.py:copy_into",
+          "resin/backend/cuda/staging.py:copy_into",
+          "resin/backend/cuda/graphs.py:run",
+          "resin/backend/cuda/runner.py:_run_cuda_graph",
+          "resin_models_cuda/inkling2/cuda.py:_graph_forward",
+          "resin_models_cuda/inkling2/cuda.py:forward",
+          "resin/backend/cuda/state.py:wrapped"
+         ],
+         "samples": 8,
+         "share_of_idle_samples": 0.4444
+        },
+        {
+         "frames": [
+          "resin/backend/cuda/metrics.py:observed",
+          "arcl/profile_worker.py:step_n",
+          "arcl/profile_worker.py:settled",
+          "arcl/profile_worker.py:<lambda>",
+          "arcl/profile_recorder.py:window",
+          "arcl/profile_worker.py:recorded",
+          "arcl/profile_worker.py:run",
+          "arcl/resin_worker.py:run_rank"
+         ],
+         "samples": 6,
+         "share_of_idle_samples": 0.3333
+        },
+        {
+         "frames": [
+          "resin/backend/cuda/slab.py:graph_plan_inputs",
+          "resin_models_cuda/inkling2/cuda.py:_graph_forward",
+          "resin_models_cuda/inkling2/cuda.py:forward",
+          "resin/backend/cuda/state.py:wrapped",
+          "resin/backend/cuda/metrics.py:observed",
+          "arcl/profile_worker.py:step_n",
+          "arcl/profile_worker.py:settled",
+          "arcl/profile_worker.py:<lambda>"
+         ],
+         "samples": 3,
+         "share_of_idle_samples": 0.1667
+        },
+        {
+         "frames": [
+          "resin/backend/cuda/staging.py:_host_buffer",
+          "resin/backend/cuda/staging.py:host",
+          "resin/backend/cuda/staging.py:device",
+          "resin/backend/cuda/state.py:finish",
+          "resin/backend/cuda/state.py:wrapped",
+          "resin/backend/cuda/metrics.py:observed",
+          "arcl/profile_worker.py:step_n",
+          "arcl/profile_worker.py:settled"
+         ],
+         "samples": 1,
+         "share_of_idle_samples": 0.0556
+        }
+       ]
+      },
+      "host_calls_per_step": {
+       "cudaStreamIsCapturing": [
+        45.1,
+        0.0629808
+       ],
+       "cudaEventRecordWithFlags": [
+        12.1,
+        0.027093899999999997
+       ],
+       "cudaEventQuery": [
+        12.1,
+        0.040016499999999997
+       ],
+       "cudaMemcpyAsync": [
+        35.2,
+        0.2740952
+       ],
+       "cudaGraphLaunch": [
+        1.1,
+        3.3773013
+       ],
+       "cudaLaunchKernel": [
+        5.5,
+        0.0584756
+       ],
+       "cudaMemsetAsync": [
+        1.1,
+        0.0122601
+       ],
+       "cudaEventSynchronize": [
+        1.1,
+        51.8154046
+       ],
+       "cuLaunchKernelEx": [
+        1.1,
+        0.0199078
+       ],
+       "cudaStreamSynchronize": [
+        1.1,
+        0.0061535
+       ],
+       "cudaDeviceSynchronize": [
+        0.3,
+        0.039487100000000004
+       ],
+       "cudaEventElapsedTime": [
+        1.1,
+        0.0015467
+       ]
+      },
+      "steps": 10.0
+     }
+    ]
+   }
+  }
+ ]
+}

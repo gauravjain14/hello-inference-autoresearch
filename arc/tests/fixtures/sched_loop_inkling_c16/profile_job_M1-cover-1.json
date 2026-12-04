@@ -1,0 +1,9 @@
+{
+ "spec": {
+  "model": "thinkingmachines/Inkling-2-Mini",
+  "hardware": {
+   "gpu": "H200",
+   "count": 1
+  }
+ }
+}

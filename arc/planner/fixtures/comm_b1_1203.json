@@ -1,0 +1,189 @@
+{
+ "source": "profile B-1 of runs/profile-dsv41-h200x4-1203 (DeepSeek-V4.1-Flash, 4x H200, named setting frozen-1203: CP4 x EP4, 5 drafts, max batch 32; every rank recorded, 40 decode steps a window)",
+ "files": {
+  "runs/profile-dsv41-h200x4-1203/analysis/comm_accounting_B-1.json": "0c11e9fe8bd121aa7620e0edeb4f708aa343135fd642a83764106f3f2b79fbac",
+  "runs/profile-dsv41-h200x4-1203/profile/B-1/D1.json": "6e3fa8eb31b46c163ac0bf91d2267d4d4934a5a81d72b8d9aae1f70cc2d39f63",
+  "runs/profile-dsv41-h200x4-1203/profile/B-1/D2.json": "17c403ee72a4b49476b366c6bef1797d278d2614f453779e4897c4001cc36c4b",
+  "runs/profile-dsv41-h200x4-1203/profile/B-1/D3.json": "3ca7fee60e60182b8b4b7f3f85c13215615c6cf03080f9b2c0686fc538f1da22",
+  "runs/profile-dsv41-h200x4-1203/profile/B-1/D4.json": "6c126e36d822a12bd39b0d5848a5df62bbe86dffd488f847361cd49bc85d25e6"
+ },
+ "layout": {
+  "attn_dp": 1,
+  "cp": 4,
+  "ep": 4,
+  "attn_tp": 1,
+  "expert_tp": 1,
+  "draft_tokens": 5
+ },
+ "collective_kernel": "ncclDevKernel_AllReduce_Sum_f32_RING_LL",
+ "scenarios": {
+  "D1": {
+   "users": 1,
+   "prompt_tokens": 512,
+   "step_ms_p50": 14.369,
+   "all_reduce": {
+    "calls_per_step": 43.0,
+    "transfer_ms": 0.5193,
+    "skew_ms": 0.8236,
+    "wait_ms_mean": 0.8335,
+    "hidden_ms": 0.0003
+   },
+   "broadcast": {
+    "calls_per_step": 2.0,
+    "transfer_ms": 0.0085,
+    "skew_ms": 0.0105
+   },
+   "skew_ms_step": 0.8341,
+   "experts_ms_by_rank": [
+    2.3349,
+    2.2,
+    2.3368,
+    2.2684
+   ],
+   "groups_ms": {
+    "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 5.2528,
+    "MoE experts (Humming)": 2.285,
+    "sparse attention kernels": 1.766,
+    "messages between GPUs (NCCL)": 1.365,
+    "hyper-connections": 1.2737,
+    "MoE routing and bookkeeping": 1.1499,
+    "other matmuls (nvjet/cublas)": 0.7842,
+    "small glue (casts, fills, elementwise)": 0.7124,
+    "long-history search (indexer)": 0.3125,
+    "sampling and token choice": 0.2726,
+    "norms and KV writes": 0.2555,
+    "copies and fills": 0.0727,
+    "other": 0.045,
+    "engram table reads": 0.0119,
+    "MoE messages between GPUs (all-to-all)": 0.0038,
+    "gaps between kernels": 0.557
+   }
+  },
+  "D2": {
+   "users": 1,
+   "prompt_tokens": 100000,
+   "step_ms_p50": 14.571,
+   "all_reduce": {
+    "calls_per_step": 41.925,
+    "transfer_ms": 0.5067,
+    "skew_ms": 0.7936,
+    "wait_ms_mean": 0.7984,
+    "hidden_ms": 0.0002
+   },
+   "broadcast": {
+    "calls_per_step": 1.95,
+    "transfer_ms": 0.0082,
+    "skew_ms": 0.0114
+   },
+   "skew_ms_step": 0.805,
+   "experts_ms_by_rank": [
+    2.2767,
+    2.2613,
+    2.2916,
+    2.1865
+   ],
+   "groups_ms": {
+    "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 5.1323,
+    "MoE experts (Humming)": 2.254,
+    "sparse attention kernels": 1.7596,
+    "messages between GPUs (NCCL)": 1.3159,
+    "hyper-connections": 1.2421,
+    "MoE routing and bookkeeping": 1.1129,
+    "other matmuls (nvjet/cublas)": 0.7647,
+    "small glue (casts, fills, elementwise)": 0.6922,
+    "long-history search (indexer)": 0.5534,
+    "sampling and token choice": 0.2715,
+    "norms and KV writes": 0.2373,
+    "copies and fills": 0.0666,
+    "other": 0.0437,
+    "engram table reads": 0.0116,
+    "MoE messages between GPUs (all-to-all)": 0.0038,
+    "gaps between kernels": 0.6055
+   }
+  },
+  "D3": {
+   "users": 32,
+   "prompt_tokens": 512,
+   "step_ms_p50": 59.134,
+   "all_reduce": {
+    "calls_per_step": 41.925,
+    "transfer_ms": 1.666,
+    "skew_ms": 2.978,
+    "wait_ms_mean": 2.878,
+    "hidden_ms": 0.0
+   },
+   "broadcast": {
+    "calls_per_step": 1.95,
+    "transfer_ms": 0.0085,
+    "skew_ms": 0.0139
+   },
+   "skew_ms_step": 2.9919,
+   "experts_ms_by_rank": [
+    12.2626,
+    11.6858,
+    12.3736,
+    12.3354
+   ],
+   "groups_ms": {
+    "MoE experts (Humming)": 12.1644,
+    "other matmuls (nvjet/cublas)": 9.6172,
+    "sparse attention kernels": 8.2009,
+    "hyper-connections": 7.9768,
+    "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 6.7978,
+    "MoE routing and bookkeeping": 5.6059,
+    "messages between GPUs (NCCL)": 4.5569,
+    "long-history search (indexer)": 2.7136,
+    "small glue (casts, fills, elementwise)": 1.8688,
+    "sampling and token choice": 0.347,
+    "norms and KV writes": 0.2427,
+    "other": 0.1231,
+    "copies and fills": 0.067,
+    "engram table reads": 0.0172,
+    "MoE messages between GPUs (all-to-all)": 0.001,
+    "gaps between kernels": 0.7037
+   }
+  },
+  "D4": {
+   "users": 32,
+   "prompt_tokens": 100000,
+   "step_ms_p50": 61.206,
+   "all_reduce": {
+    "calls_per_step": 41.925,
+    "transfer_ms": 1.6688,
+    "skew_ms": 3.2582,
+    "wait_ms_mean": 3.1666,
+    "hidden_ms": 0.0
+   },
+   "broadcast": {
+    "calls_per_step": 1.95,
+    "transfer_ms": 0.0085,
+    "skew_ms": 0.0143
+   },
+   "skew_ms_step": 3.2725,
+   "experts_ms_by_rank": [
+    9.6484,
+    9.339,
+    9.8015,
+    9.1036
+   ],
+   "groups_ms": {
+    "other matmuls (nvjet/cublas)": 9.6278,
+    "MoE experts (Humming)": 9.4731,
+    "sparse attention kernels": 8.3794,
+    "hyper-connections": 7.9829,
+    "dense multiplies (FP8 GEMM: Triton _block32_gemm, TileLang fp8_gemm)": 6.8029,
+    "long-history search (indexer)": 6.8027,
+    "MoE routing and bookkeeping": 5.5754,
+    "messages between GPUs (NCCL)": 4.8482,
+    "small glue (casts, fills, elementwise)": 1.8749,
+    "sampling and token choice": 0.3542,
+    "norms and KV writes": 0.2424,
+    "other": 0.1218,
+    "copies and fills": 0.0715,
+    "engram table reads": 0.0172,
+    "MoE messages between GPUs (all-to-all)": 0.0009,
+    "gaps between kernels": 0.9284
+   }
+  }
+ }
+}

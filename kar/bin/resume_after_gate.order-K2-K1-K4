@@ -1,0 +1,10 @@
+#!/bin/sh
+# Lane K's work in the lead's order, on lane K's GPU, yielding it only when a waiting gate cannot fit because of it
+# (kar/gate_wait.py) and resuming after; one driver per run folder (kar/bin/drive_once).
+WT=/home/gaurav/Work/Compilers/autoresearch-claude-lane-k
+PY=/home/gaurav/anaconda3/bin/python
+cd $WT
+set -e
+$PY kar/run_yielding.py kar/runs/K2-r2 lane-k-K2 -- kar/bin/karl run kar/runs/K2-r2 --agent claude --wall-h 9 --agent-usd 60 --gpu-h 5 >> kar/logs/K2-r2-resume.log 2>&1
+$PY kar/run_yielding.py kar/runs/K1-r5 lane-k-K1 -- kar/bin/krun kar/tasks/K1_sparse_mla kar/runs/K1-r5 --lanes 4 --agent-usd 40 --wall-h 5 --gpu-h 3 >> kar/logs/K1-r5.log 2>&1
+$PY kar/run_yielding.py kar/runs/K4-r4 lane-k-K4 -- kar/bin/karl run kar/runs/K4-r4 --agent claude >> kar/logs/K4-r4-resume.log 2>&1

@@ -1,0 +1,25 @@
+{
+ "product": {
+  "launcher": "http://127.0.0.1:8431",
+  "spec": {
+   "model": "openai/gpt-oss-20b",
+   "hardware": {"gpu": "H200", "count": 1},
+   "budget_usd": 10,
+   "timeline_h": 3,
+   "max_rounds": 1,
+   "workload": {"kind": "fixed", "isl": 1024, "osl": 128, "conc": [1], "duration_s": 60},
+   "fidelity": {"accuracy_n": 20},
+   "lanes": {"agents": "mock", "kernels": false, "max_concurrent": 1, "max_iterations": 1},
+   "note": "GPU smoke (infra/launcher/gpu_smoke.py, docs/gpu_smoke.md): a fixed workload, one round"
+  },
+  "wait_h": 3.5,
+  "poll_s": 30
+ },
+ "engine_tests": {
+  "gpu": "H200",
+  "timeout_s": 5400,
+  "file_timeout_s": 600,
+  "globs": ["tests/test_*cuda*.py", "tests/test_*_gpu.py", "models/cuda/tests/test_*.py"],
+  "baseline": "infra/launcher/gpu_smoke_baseline.json"
+ }
+}

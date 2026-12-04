@@ -1,0 +1,143 @@
+{
+ "about": "Inkling-2-Mini weights by layer, bytes, from the checkpoint's own tensor headers. 'experts' is the layer's 128 routed experts; expert_params = parameters of one expert (FP4, two per byte)",
+ "source": {
+  "file": "model-00001-of-00001.safetensors header (read from the HF cache volume by a CPU job on 2026-12-03)",
+  "sha256_of_the_header_copy": "6e704a6962c1a59cebd6cbf4adf75baa7ffb300e375bd26ef3237519f68dbfe8"
+ },
+ "model": "thinkingmachines/Inkling-2-Mini",
+ "revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7",
+ "loop": {
+  "core_start": 6,
+  "core_end": 18,
+  "num_passes": 3,
+  "source": "config.json text_config.loop_config"
+ },
+ "layers": [
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54781184,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59499776,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59195648,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 59499776,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 573309960,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 1051066368,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 1051066368,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54477056,
+   "experts": 1051066368,
+   "expert_params": 7962624
+  },
+  {
+   "dense": 54781184,
+   "experts": 1051066368,
+   "expert_params": 7962624
+  }
+ ],
+ "other": {
+  "embed": 926323200,
+  "unembed": 926318592,
+  "mtp": 635786496,
+  "vision": 637484576
+ }
+}

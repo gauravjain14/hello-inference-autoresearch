@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+
+def _tiny_args():
+    from resin.models.gpt_oss.config import GptOssConfig
+
+    return GptOssConfig(
+        vocab_size=43,
+        hidden_size=8,
+        intermediate_size=6,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        num_local_experts=4,
+        num_experts_per_tok=2,
+        head_dim=4,
+        sliding_window=3,
+        rms_norm_eps=1e-5,
+        rope_theta=10_000.0,
+        initial_context_length=32,
+        rope_scaling_factor=1.0,
+        rope_beta_fast=32.0,
+        rope_beta_slow=1.0,
+        max_position_embeddings=64,
+        swiglu_limit=7.0,
+        attention_bias=True,
+        layer_types=("sliding_attention", "full_attention"),
+    )
+
+
+def _config(args):
+    return {
+        "model_type": "gpt_oss",
+        "vocab_size": args.vocab_size,
+        "hidden_size": args.hidden_size,
+        "intermediate_size": args.intermediate_size,
+        "num_hidden_layers": args.num_hidden_layers,
+        "num_attention_heads": args.num_attention_heads,
+        "num_key_value_heads": args.num_key_value_heads,
+        "num_local_experts": args.num_local_experts,
+        "num_experts_per_tok": args.num_experts_per_tok,
+        "head_dim": args.head_dim,
+        "sliding_window": args.sliding_window,
+        "rms_norm_eps": args.rms_norm_eps,
+        "rope_theta": args.rope_theta,
+        "rope_scaling": {
+            "factor": args.rope_scaling_factor,
+            "beta_fast": args.rope_beta_fast,
+            "beta_slow": args.rope_beta_slow,
+            "original_max_position_embeddings": args.initial_context_length,
+            "rope_type": "yarn",
+        },
+        "max_position_embeddings": args.max_position_embeddings,
+        "swiglu_limit": args.swiglu_limit,
+        "attention_bias": args.attention_bias,
+        "attention_dropout": args.attention_dropout,
+        "layer_types": list(args.layer_types),
+        "tie_word_embeddings": False,
+    }
+
+
+class TestGptOssImport:
+    def test_configs_cover_both_released_model_shapes(self) -> None:
+        from resin.models.gpt_oss.config import GptOssConfig
+
+        base: dict[str, object] = {
+            "model_type": "gpt_oss",
+            "vocab_size": 201_088,
+            "hidden_size": 2_880,
+            "intermediate_size": 2_880,
+            "num_attention_heads": 64,
+            "num_key_value_heads": 8,
+            "num_experts_per_tok": 4,
+            "head_dim": 64,
+            "sliding_window": 128,
+            "rms_norm_eps": 1e-5,
+            "rope_theta": 150_000,
+            "rope_scaling": {
+                "factor": 32.0,
+                "beta_fast": 32.0,
+                "beta_slow": 1.0,
+                "original_max_position_embeddings": 4_096,
+            },
+            "max_position_embeddings": 131_072,
+            "swiglu_limit": 7.0,
+            "attention_bias": True,
+            "attention_dropout": 0.0,
+            "tie_word_embeddings": False,
+        }
+        for layers, experts in ((24, 32), (36, 128)):
+            config = dict(base)
+            config.update(
+                num_hidden_layers=layers,
+                num_local_experts=experts,
+                layer_types=[
+                    "sliding_attention" if index % 2 == 0 else "full_attention"
+                    for index in range(layers)
+                ],
+            )
+            args = GptOssConfig.from_dict(config)
+            assert args.num_hidden_layers == layers
+            assert args.num_local_experts == experts
+            assert args.num_experts_per_tok == 4
+            assert args.head_dim == 64
+
+    def test_args_reject_non_gpt_oss_checkpoint(self) -> None:
+        from resin.models.gpt_oss.config import GptOssConfig
+
+        with pytest.raises(ValueError, match="expected a GPT-OSS"):
+            GptOssConfig.from_dict({"model_type": "llama"})
+
+
+def test_loader_rejects_non_mxfp4_checkpoints(tmp_path: Path) -> None:
+    from resin_models_cuda.gpt_oss.checkpoint import load_model
+
+    (tmp_path / "config.json").write_text(json.dumps(_config(_tiny_args())))
+    with pytest.raises(ValueError, match="requires an MXFP4 checkpoint"):
+        load_model(tmp_path, device="cpu")

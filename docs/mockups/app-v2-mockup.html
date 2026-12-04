@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Arc · app mockup v2 (for the owner's review)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --ink:#111114; --ink2:#55565c; --ink3:#8a8b91; --line:#e7e7ea; --bg:#ffffff; --soft:#f6f6f8;
+    --blue:#2f5bff; --blue-soft:#eaf0ff; --grey:#c9cad0; --red:#c62828; --red-soft:#fdecec; --green:#1b7f3b; --green-soft:#e8f5ec;
+    --amber:#a15c00; --amber-soft:#fff4e0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Helvetica Neue",Arial,sans-serif;color:var(--ink);background:#eceef2;-webkit-font-smoothing:antialiased}
+  .note{max-width:1200px;margin:28px auto 0;padding:18px 24px;background:#fff8e6;border:1px solid #f0dca8;border-radius:14px;font-size:14px;line-height:1.5;color:#4a3b10}
+  .note b{color:#2b2208}
+  .screen-label{max-width:1200px;margin:44px auto 10px;font:600 12px/1 -apple-system,Inter,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#6b6d75}
+  .screen{max-width:1200px;margin:0 auto;background:var(--bg);border-radius:18px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 30px rgba(0,0,0,.06);overflow:hidden}
+  nav{display:flex;align-items:center;gap:28px;padding:16px 32px;border-bottom:1px solid var(--line)}
+  nav .logo{font-weight:700;font-size:18px;letter-spacing:-.02em}
+  nav .logo i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--blue);margin-left:2px;vertical-align:1px}
+  nav a{color:var(--ink2);text-decoration:none;font-size:14px}
+  nav a.on{color:var(--ink);font-weight:600}
+  nav .sp{flex:1}
+  .btn{display:inline-block;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:600;border:1px solid var(--line);background:#fff;color:var(--ink);text-decoration:none}
+  .btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .btn.blue{background:var(--blue);color:#fff;border-color:var(--blue)}
+  .btn.sm{padding:6px 12px;font-size:13px}
+  .wrap{padding:40px 56px 56px}
+  .eyebrow{font:600 12px/1 -apple-system,Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);margin-bottom:12px}
+  h1{font-size:40px;line-height:1.08;letter-spacing:-.03em;margin:0 0 10px}
+  h2{font-size:24px;letter-spacing:-.02em;margin:0 0 6px}
+  h3{font-size:16px;margin:0 0 6px}
+  .lede{font-size:18px;color:var(--ink2);line-height:1.45;max-width:820px;margin:0}
+  .sub{font-size:14px;color:var(--ink2);line-height:1.5}
+  .muted{color:var(--ink3)}
+  section{padding:36px 0;border-top:1px solid var(--line)}
+  section:first-of-type{border-top:0}
+  .stage{display:inline-block;font:700 11px/1 -apple-system,Inter,sans-serif;padding:5px 8px;border-radius:6px;background:var(--soft);color:var(--ink2);margin-right:10px;vertical-align:4px;letter-spacing:.04em}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{border:1px solid var(--line);border-radius:14px;padding:18px 20px;background:#fff}
+  .card.soft{background:var(--soft);border-color:transparent}
+  .pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px}
+  .pill.red{background:var(--red-soft);color:var(--red)}
+  .pill.green{background:var(--green-soft);color:var(--green)}
+  .pill.grey{background:var(--soft);color:var(--ink2)}
+  .pill.amber{background:var(--amber-soft);color:var(--amber)}
+  .pill.blue{background:var(--blue-soft);color:var(--blue)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th{text-align:left;font-weight:600;color:var(--ink3);font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line)}
+  td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+  td.n, th.n{text-align:right;font-variant-numeric:tabular-nums}
+  .neg{color:var(--red);font-weight:600}
+  .pos{color:var(--green);font-weight:600}
+  .details{font-size:13px;color:var(--ink3);margin-top:10px}
+  .details:before{content:"› ";}
+  .bars{display:flex;align-items:flex-end;gap:34px;height:220px;padding:10px 0 0;border-bottom:1px solid var(--line)}
+  .bargrp{display:flex;flex-direction:column;align-items:center;gap:6px;width:90px}
+  .bargrp .pair{display:flex;align-items:flex-end;gap:6px;height:170px}
+  .bar{width:26px;border-radius:6px 6px 0 0}
+  .bar.ours{background:var(--blue)} .bar.vllm{background:var(--grey)} .bar.meas{background:repeating-linear-gradient(45deg,#dfe6ff,#dfe6ff 4px,#fff 4px,#fff 8px);border:1px dashed var(--blue)}
+  .ratio{font:600 13px/1 ui-monospace,SFMono-Regular,Menlo,monospace}
+  .xl{font-size:13px;color:var(--ink2)}
+  .legend{display:flex;gap:18px;font-size:13px;color:var(--ink2);margin-top:12px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+  .stack{display:flex;height:22px;border-radius:8px;overflow:hidden;margin:14px 0 10px}
+  .stack div{height:100%}
+  .kv{display:flex;gap:28px;flex-wrap:wrap;margin-top:14px}
+  .kv div{min-width:150px}
+  .kv b{display:block;font-size:22px;letter-spacing:-.02em}
+  .kv span{font-size:13px;color:var(--ink2)}
+  .log li{list-style:none;display:grid;grid-template-columns:90px 1fr 170px;gap:14px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .log{padding:0;margin:0}
+  .callout{border-radius:14px;padding:18px 20px;background:var(--soft)}
+  .callout.red{background:var(--red-soft)}
+  .ctl{display:flex;gap:10px;flex-wrap:wrap}
+  input,textarea,select{font:inherit;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;background:#fff}
+  .tabs{display:flex;gap:26px;border-bottom:1px solid var(--line);margin-bottom:28px}
+  .tabs a{padding:10px 0;font-size:14px;color:var(--ink2);text-decoration:none}
+  .tabs a.on{color:var(--ink);font-weight:600;border-bottom:2px solid var(--ink)}
+  .ship{border-radius:16px;padding:24px 26px;background:var(--soft)}
+  .chat{border:1px solid var(--line);border-radius:14px;padding:16px;height:220px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;background:#fff}
+  .msg{max-width:70%;padding:10px 14px;border-radius:14px;font-size:14px;line-height:1.45}
+  .msg.u{align-self:flex-end;background:var(--ink);color:#fff}
+  .msg.a{align-self:flex-start;background:var(--soft)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+  pre{background:#0f1115;color:#e8e8ea;border-radius:12px;padding:14px 16px;overflow:auto;margin:0}
+  .ann{font-size:12px;color:#8a5a00;background:#fff6dc;border-radius:8px;padding:6px 10px;display:inline-block;margin-top:8px}
+</style>
+</head>
+<body>
+
+<div class="note">
+  <b>Mockup for review: nothing here is live.</b> This is exactly what the app will show, screen by screen, with today's real numbers (Dec 4, as of 09:45 PST).
+  The structure follows your spec (<code>docs/researcher_spec.md</code>): each model's page is organized by v0, v0.5, v1, v2, v3, v4, then what needs you and whether it can ship.
+  Yellow notes like <span class="ann">this</span> explain a choice and are not part of the app. Numbers marked "measuring" are running now and will fill in when measured.
+</div>
+
+<!-- ============================== SCREEN 1: HOME ============================== -->
+<div class="screen-label">Screen 1 · Home (the landing page)</div>
+<div class="screen">
+  <nav><span class="logo">Arc<i></i></span><a class="on">Home</a><a>Models</a><a>Runs</a><a>Deployments</a><span class="sp"></span><a>Settings</a><a class="btn primary sm">Launch a model</a></nav>
+  <div class="wrap">
+    <div class="eyebrow">Home</div>
+    <h1>2 models in research. None ready to deploy.</h1>
+    <p class="lede">Goal for both: at least vLLM's speed on InferenceX AgentX at 1, 2, 4, 8 and 16 users, on the same GPUs, with quality within 1 point.</p>
+
+    <section>
+      <h2>Needs you</h2>
+      <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:20px;margin-top:14px">
+        <div><h3>Create the operator token so you can steer runs from the app</h3>
+          <div class="sub">Pause, stop, nudge and approve are refused until it exists. Run once: <code>python -m arc.review operator-secret</code></div></div>
+        <a class="btn sm">Copy command</a>
+      </div>
+      <span class="ann">Only actions only you can take appear here. Work in progress never does.</span>
+    </section>
+
+    <section>
+      <h2>Your models</h2>
+      <div class="grid2" style="margin-top:14px">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between"><h3>Inkling-2-Mini · 1× H200</h3><span class="pill red">Behind at 4 of 5 loads</span></div>
+          <p class="sub">0.79–0.86× vLLM at 1–8 users; 1.32× at 16. Those were measured before this morning's cache fix. <b>The fixed engine is being measured now; first result about 10:20.</b></p>
+          <a class="btn sm">Open research</a>
+        </div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between"><h3>DeepSeek-V4.1-Flash · 4× H200</h3><span class="pill red">0.69× at 16 users</span></div>
+          <p class="sub">Against vLLM's published InferenceX results on the same setup. 1–8 users not measured yet. <b>Next: layout test, predicted reply step 40.3 → 26.5 ms.</b></p>
+          <a class="btn sm">Open research</a>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Running now</h2>
+      <table style="margin-top:10px">
+        <tr><th>What</th><th>Model</th><th>Why</th><th class="n">Running for</th><th class="n">Result due</th></tr>
+        <tr><td>AgentX, 1 user, fixed engine</td><td>Inkling</td><td>Does the cache fix close the gap?</td><td class="n">31 min</td><td class="n">~10:20</td></tr>
+        <tr><td>AgentX, 2 / 4 / 8 / 16 users, fixed engine</td><td>Inkling</td><td>Same, every goal load</td><td class="n">starting</td><td class="n">~10:40–11:00</td></tr>
+        <tr><td>Quality checks, fixed engine</td><td>Inkling</td><td>5 benchmarks vs vLLM</td><td class="n">queued</td><td class="n">after the loads</td></tr>
+        <tr><td>Layout test: attention per GPU vs split</td><td>DeepSeek</td><td>Biggest predicted lever</td><td class="n">queued (4 GPUs)</td><td class="n">when 4 GPUs free</td></tr>
+      </table>
+      <div class="details">GPUs: 8 of 8 in use · details in Settings → Operations</div>
+    </section>
+  </div>
+</div>
+
+<!-- ============================== SCREEN 2: INKLING ============================== -->
+<div class="screen-label">Screen 2 · A model's research page: Inkling-2-Mini (one long page, stages v0 → v4)</div>
+<div class="screen">
+  <nav><span class="logo">Arc<i></i></span><a>Home</a><a class="on">Models</a><a>Runs</a><a>Deployments</a><span class="sp"></span><a>Settings</a><a class="btn primary sm">Launch a model</a></nav>
+  <div class="wrap">
+    <div class="tabs"><a class="on">Research</a><a>Deployment</a></div>
+    <div class="eyebrow">Inkling-2-Mini · 1× H200</div>
+    <h1>Behind vLLM at 1, 2, 4 and 8 users. Ahead at 16.</h1>
+    <p class="lede">Measured on Fast attention + CPU cache, before this morning's cache fix. The fixed engine is being measured at every load now.</p>
+
+    <!-- v0 -->
+    <section>
+      <h2><span class="stage">v0</span>Benchmark: AgentX, ours vs vLLM</h2>
+      <p class="sub">Fixed benchmark: InferenceX AgentX v1.0, harness 1.0.14, 393 agent sessions, 1 hour per load, same H200. Total tokens per second per GPU.</p>
+      <div class="bars" style="margin-top:18px">
+        <div class="bargrp"><span class="ratio neg">0.81×</span><div class="pair"><div class="bar ours" style="height:62px"></div><div class="bar vllm" style="height:76px"></div><div class="bar meas" style="height:76px" title="fixed engine: measuring"></div></div><span class="xl">1 user</span></div>
+        <div class="bargrp"><span class="ratio neg">0.86×</span><div class="pair"><div class="bar ours" style="height:70px"></div><div class="bar vllm" style="height:81px"></div><div class="bar meas" style="height:81px"></div></div><span class="xl">2 users</span></div>
+        <div class="bargrp"><span class="ratio neg">0.85×</span><div class="pair"><div class="bar ours" style="height:100px"></div><div class="bar vllm" style="height:118px"></div><div class="bar meas" style="height:118px"></div></div><span class="xl">4 users</span></div>
+        <div class="bargrp"><span class="ratio neg">0.79×</span><div class="pair"><div class="bar ours" style="height:130px"></div><div class="bar vllm" style="height:164px"></div><div class="bar meas" style="height:164px"></div></div><span class="xl">8 users</span></div>
+        <div class="bargrp"><span class="ratio pos">1.32×</span><div class="pair"><div class="bar ours" style="height:65px"></div><div class="bar vllm" style="height:49px"></div><div class="bar meas" style="height:65px"></div></div><span class="xl">16 users</span></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--blue)"></i>Ours, before the fix</span><span><i style="background:var(--grey)"></i>vLLM</span><span><i style="border:1px dashed var(--blue);background:#eef2ff"></i>Ours, fixed engine: measuring</span></div>
+      <table style="margin-top:22px">
+        <tr><th>Users</th><th class="n">Ours tok/s/GPU</th><th class="n">vLLM</th><th class="n">Ratio</th><th class="n">TTFT p50 ours / vLLM</th><th class="n">ITL p50 ours / vLLM</th><th class="n">Acceptance ours / vLLM</th><th>Fixed engine</th></tr>
+        <tr><td>1</td><td class="n">13,338</td><td class="n">16,392</td><td class="n neg">0.81×</td><td class="n">—</td><td class="n">—</td><td class="n">2.47 / —</td><td><span class="pill amber">measuring · ~10:20</span></td></tr>
+        <tr><td>2</td><td class="n">15,141</td><td class="n">17,563</td><td class="n neg">0.86×</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td><span class="pill grey">queued</span></td></tr>
+        <tr><td>4</td><td class="n">21,627</td><td class="n">25,562</td><td class="n neg">0.85×</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td><span class="pill grey">queued</span></td></tr>
+        <tr><td>8</td><td class="n">28,061</td><td class="n">35,333</td><td class="n neg">0.79×</td><td class="n">0.69 / 0.50 s</td><td class="n">16.3 / 7.5 ms</td><td class="n">2.30 / 2.98</td><td><span class="pill grey">queued</span></td></tr>
+        <tr><td>16</td><td class="n">13,930</td><td class="n">10,585</td><td class="n pos">1.32×</td><td class="n">68.7 / 84.6 s</td><td class="n">—</td><td class="n">—</td><td><span class="pill grey">queued</span></td></tr>
+      </table>
+      <p class="sub" style="margin-top:14px"><b>Quality:</b> passes all 5 checks against vLLM (rule: not more than 1 point below). Re-checking on the fixed engine after the loads.</p>
+      <div class="details">Per-load breakdown, quality table, sources (each row opens the exact record, setting and engine)</div>
+      <span class="ann">Every row is the same setting as the headline. Older settings live behind "Other settings" inside Details, never on the page.</span>
+    </section>
+
+    <!-- v0.5 -->
+    <section>
+      <h2><span class="stage">v0.5</span>Speed of light and parallelism</h2>
+      <p class="sub">The fastest each step could possibly be on this GPU (the largest of: reading weights and cache at 4.36 TB/s measured, doing the math, moving data), next to what we measure. Inkling fits on one H200, so there's no parallelism choice to make.</p>
+      <table style="margin-top:14px">
+        <tr><th>Step</th><th class="n">Floor</th><th>Limit</th><th class="n">Measured</th><th class="n">Off by</th></tr>
+        <tr><td>Reply step, 1 user, 8k context</td><td class="n">2.70 ms</td><td>memory</td><td class="n">9.05 ms</td><td class="n neg">3.35×</td></tr>
+        <tr><td>Reply step, 1 user, 227k context</td><td class="n">4.61 ms</td><td>memory (weights + cache)</td><td class="n">12.26 ms</td><td class="n neg">2.66×</td></tr>
+        <tr><td>Reply step, 16 users</td><td class="n">9.6 ms</td><td>memory</td><td class="n">17.65 ms</td><td class="n neg">1.84×</td></tr>
+        <tr><td>Reading an 8,192-token prompt chunk</td><td class="n">64.7 ms</td><td>compute</td><td class="n">336–342 ms</td><td class="n neg">5.2×</td></tr>
+      </table>
+      <div class="details">Assumptions (experts actually touched: ~31 per layer, measured), hardware numbers and sources</div>
+    </section>
+
+    <!-- v1 -->
+    <section>
+      <h2><span class="stage">v1</span>Profiles and gaps, per scenario</h2>
+      <div class="grid3" style="margin-top:14px">
+        <div class="card">
+          <h3>1 user, 227k context</h3>
+          <p class="sub">Reply step 12.26 ms</p>
+          <div class="stack"><div style="width:37%;background:var(--blue)"></div><div style="width:27%;background:#9fb3ff"></div><div style="width:36%;background:#f2a33a"></div></div>
+          <div class="sub">4.61 ms reading at full speed · 3.36 ms reading below it · <b>4.53 ms fixed cost of 1,369 kernels</b></div>
+          <table style="margin-top:10px;font-size:13px">
+            <tr><td>Long-context attention</td><td class="n">3.18 ms</td><td class="n muted">1.9× its floor</td></tr>
+            <tr><td>Experts</td><td class="n">2.99 ms</td><td class="n muted">2.0× its floor</td></tr>
+            <tr><td>Dense matrix multiplies</td><td class="n">1.67 ms</td><td class="n muted">2.7×</td></tr>
+            <tr><td>Small glue kernels</td><td class="n">1.62 ms</td><td class="n muted">all fixed cost</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3>8 users</h3>
+          <p class="sub">0.79× vLLM. Measured causes:</p>
+          <table style="font-size:13px">
+            <tr><td>Drafts accepted per step</td><td class="n">2.30 vs 2.98</td></tr>
+            <tr><td colspan="2" class="muted">Cause found: cache bug corrupted reply tokens. Fixed; measuring.</td></tr>
+            <tr><td>Slowest 10% of token gaps</td><td class="n">35.5 vs 14.2 ms</td></tr>
+            <tr><td colspan="2" class="muted">Each 8,192-token prompt chunk stalls every reply for ~340 ms.</td></tr>
+            <tr><td>Prompt-cache hits</td><td class="n">82% vs 91%</td></tr>
+            <tr><td colspan="2" class="muted">Sliding-window snapshots hold 34% of our cache.</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3>16 users</h3>
+          <p class="sub">1.32× vLLM. Both engines run out of cache:</p>
+          <table style="font-size:13px">
+            <tr><td>Cache needed by live chats</td><td class="n">3.43M tokens</td></tr>
+            <tr><td>Our GPU cache holds</td><td class="n">~2.5M tokens</td></tr>
+            <tr><td>Prompt-cache hits</td><td class="n">29% (vLLM 22%)</td></tr>
+            <tr><td>Work thrown away by evictions</td><td class="n">11.3M tokens/h</td></tr>
+            <tr><td colspan="2" class="muted">24% of all prompt compute: restores loaded too early, then evicted while waiting.</td></tr>
+          </table>
+        </div>
+      </div>
+      <h3 style="margin-top:26px">Gaps, largest first</h3>
+      <table>
+        <tr><th>#</th><th>Gap</th><th>Lever</th><th class="n">Predicted</th><th>State</th></tr>
+        <tr><td>1</td><td>Cache bug: wrong reply tokens, low acceptance</td><td>Fix in the prompt cache</td><td class="n">1 user: 13,338 → 15,300–17,500 tok/s/GPU</td><td><span class="pill amber">verified correct · measuring speed</span></td></tr>
+        <tr><td>2</td><td>Fixed per-kernel cost, 4.5 ms per step</td><td>Megakernel (one launch per layer)</td><td class="n">−2.2 ms per step (stage 1)</td><td><span class="pill blue">building</span></td></tr>
+        <tr><td>3</td><td>Prompt chunks stall replies</td><td>Alternate reply steps with prompt chunks</td><td class="n">p90 token gap 35.5 → 15–22 ms</td><td><span class="pill grey">ready to measure</span></td></tr>
+        <tr><td>4</td><td>Snapshots hold 34% of the cache</td><td>Share only the 8 pages a snapshot needs</td><td class="n">frees ~23% of the cache</td><td><span class="pill blue">building</span></td></tr>
+        <tr><td>5</td><td>Evictions throw away 24% of prompt compute at 16 users</td><td>Restore from CPU cache only when admitted</td><td class="n">up to −24% prompt compute</td><td><span class="pill blue">building</span></td></tr>
+        <tr><td>6</td><td>Experts at 2× their floor</td><td>Expert kernel tuning for ~31 experts</td><td class="n">up to −1 ms per step</td><td><span class="pill grey">queued</span></td></tr>
+      </table>
+    </section>
+
+    <!-- v2 -->
+    <section>
+      <h2><span class="stage">v2</span>Kernel work</h2>
+      <p class="sub">Every experiment: what was tried, what it predicted, what it measured, kept or rejected.</p>
+      <ul class="log" style="margin-top:10px">
+        <li><span class="pill green">Kept</span><span><b>Long-context attention split wider for one user</b><br><span class="muted">411 → 271 µs per call at 227k (−34%); predicted 250–270</span></span><span class="muted">Dec 4 · needs its own quality check</span></li>
+        <li><span class="pill green">Kept</span><span><b>Wider grids for two small reply kernels</b><br><span class="muted">6.7 → 3.3 µs and 25.7 → 4.5 µs; same output bits</span></span><span class="muted">Dec 4</span></li>
+        <li><span class="pill red">Rejected</span><span><b>Fusing the loop controller into one kernel</b><br><span class="muted">Same output, 6× slower (11.8 → 73.3 µs): too few parallel programs</span></span><span class="muted">Dec 4</span></li>
+        <li><span class="pill red">Rejected</span><span><b>One-pass kernel for the attention output projection</b><br><span class="muted">7.27 µs vs cuBLAS 6.79 µs: no gain</span></span><span class="muted">Dec 4</span></li>
+        <li><span class="pill red">Rejected</span><span><b>Overlapping kernel launches (PDL)</b><br><span class="muted">Idle time it could hide: under 0.5% of a step</span></span><span class="muted">Dec 4</span></li>
+        <li><span class="pill green">Kept</span><span><b>Removed register spills in the bias layout</b><br><span class="muted">255 registers + spills → 229, no spills: the 2× attention gap closed</span></span><span class="muted">Dec 3</span></li>
+      </ul>
+      <div class="details">All 62 experiments · the app's own kernel search (attention, re-measuring its recordings)</div>
+    </section>
+
+    <!-- v3 -->
+    <section>
+      <h2><span class="stage">v3</span>Overheads</h2>
+      <div class="kv">
+        <div><b>4.5 ms</b><span>fixed cost per reply step (1,369 kernels × 3.3 µs)</span></div>
+        <div><b>56 → 25 µs</b><span>one layer as a megakernel, predicted; dropped if above 44 µs</span></div>
+        <div><b>~340 ms</b><span>reply stall per prompt chunk</span></div>
+      </div>
+    </section>
+
+    <!-- correctness -->
+    <section>
+      <h2>Correctness</h2>
+      <div class="callout">
+        <h3>Fixed: the prompt cache lost written keys at memory-page boundaries</h3>
+        <table style="margin-top:8px;font-size:13px">
+          <tr><th>Reply generation vs a fresh read of the same text</th><th class="n">Before</th><th class="n">After</th></tr>
+          <tr><td>Mean difference (log-probability)</td><td class="n">up to 0.34</td><td class="n">0.004–0.019</td></tr>
+          <tr><td>Largest difference</td><td class="n">21–38 nats</td><td class="n">under 0.9</td></tr>
+          <tr><td>Agreement on the top token</td><td class="n">down to 88%</td><td class="n">98–99%</td></tr>
+        </table>
+        <div class="details">How it was found, the CPU proof, the permanent test</div>
+      </div>
+    </section>
+
+    <!-- v4 -->
+    <section>
+      <h2><span class="stage">v4</span>Running now</h2>
+      <p class="sub">AgentX on the fixed engine: 1 user (31 min in), 2/4/8/16 users starting. Then the quality checks. Every new result updates this page and the bars above.</p>
+    </section>
+
+    <!-- ship -->
+    <div class="ship" style="margin-top:24px">
+      <h2>Not ready to deploy</h2>
+      <p class="sub">Needs: at least vLLM's speed at 1, 2, 4, 8 and 16 users on the fixed engine, and quality passing. Today: behind at 1, 2, 4, 8 (before the fix); fixed engine measuring.</p>
+      <a class="btn blue" style="opacity:.4">Deploy</a> <span class="muted" style="font-size:13px;margin-left:10px">Unlocks when every goal load is met.</span>
+    </div>
+  </div>
+</div>
+
+<!-- ============================== SCREEN 2b: ROOFLINE ============================== -->
+<div class="screen-label">Screen 2b · v0.5 opened in full: the roofline analysis for Inkling-2-Mini on one H200</div>
+<div class="screen">
+  <nav><span class="logo">Arc<i></i></span><a>Home</a><a class="on">Models</a><a>Runs</a><a>Deployments</a><span class="sp"></span><a>Settings</a><a class="btn primary sm">Launch a model</a></nav>
+  <div class="wrap">
+    <div class="eyebrow">Inkling-2-Mini · 1× H200 · v0.5 Roofline</div>
+    <h1>Every reply-step operation is memory-bound, at 38–54% of the memory roof. Prompt reading runs at 19% of the compute roof.</h1>
+    <p class="lede">Each point is one operation in a reply step (1 user, 227k context, 8 rows verified per step) or one prompt chunk: how much math it does per byte it reads (x), and how fast it actually runs (y), against the H200's limits.</p>
+
+    <section>
+      <svg viewBox="0 0 660 380" width="100%" style="max-width:860px;display:block;margin:6px 0 0">
+        <!-- grid -->
+        <g stroke="#eeeef1" stroke-width="1">
+          <line x1="60" y1="340" x2="600" y2="340"/><line x1="60" y1="249.1" x2="600" y2="249.1"/><line x1="60" y1="158.2" x2="600" y2="158.2"/><line x1="60" y1="67.3" x2="600" y2="67.3"/>
+          <line x1="60" y1="40" x2="60" y2="340"/><line x1="195" y1="40" x2="195" y2="340"/><line x1="330" y1="40" x2="330" y2="340"/><line x1="465" y1="40" x2="465" y2="340"/><line x1="600" y1="40" x2="600" y2="340"/>
+        </g>
+        <!-- roofs -->
+        <polyline points="60,281.9 363.8,77.2 600,77.2" fill="none" stroke="#111114" stroke-width="2.2"/>
+        <polyline points="363.8,77.2 399.1,53.5 600,53.5" fill="none" stroke="#111114" stroke-width="1.2" stroke-dasharray="5 4"/>
+        <text x="420" y="71" font-size="11" fill="#55565c">BF16 compute: 777.7 TFLOP/s (measured)</text>
+        <text x="420" y="47" font-size="11" fill="#55565c">FP8: 1,417 TFLOP/s (measured)</text>
+        <text x="120" y="215" font-size="11" fill="#55565c" transform="rotate(-34 120 215)">memory: 4.36 TB/s (measured)</text>
+        <circle cx="363.8" cy="77.2" r="3" fill="#111114"/><text x="330" y="96" font-size="10.5" fill="#8a8b91">ridge 178 FLOP/byte</text>
+        <!-- points -->
+        <circle cx="181.9" cy="237.5" r="7" fill="#2f5bff"/><text x="194" y="250" font-size="11.5" fill="#111114">Dense matrix multiplies · 38% of roof</text>
+        <circle cx="184.1" cy="225" r="7" fill="#2f5bff" opacity=".75"/><text x="196" y="221" font-size="11.5" fill="#111114">Experts (31 touched) · 51%</text>
+        <circle cx="287" cy="153.7" r="7" fill="#2f5bff" opacity=".55"/><text x="299" y="158" font-size="11.5" fill="#111114">Long-context attention · 54%</text>
+        <circle cx="588.3" cy="143" r="7" fill="#f2a33a"/><text x="470" y="165" font-size="11.5" fill="#111114">Prompt chunk, 8,192 tokens · 19%</text>
+        <!-- axes labels -->
+        <g font-size="11" fill="#8a8b91"><text x="56" y="356">1</text><text x="187" y="356">10</text><text x="319" y="356">100</text><text x="450" y="356">1,000</text><text x="582" y="356">10,000</text>
+        <text x="30" y="344">1</text><text x="24" y="253">10</text><text x="18" y="162">100</text><text x="12" y="71">1,000</text></g>
+        <text x="250" y="376" font-size="12" fill="#55565c">math per byte read (FLOP/byte)</text>
+        <text x="14" y="30" font-size="12" fill="#55565c">achieved TFLOP/s</text>
+      </svg>
+      <div class="sub" style="margin-top:6px">Small glue kernels (1.62 ms per step) read almost nothing and sit off the chart: their cost is fixed launch and latency time, not memory or math. That's v3.</div>
+    </section>
+
+    <section>
+      <h2>Per operation</h2>
+      <table style="margin-top:10px">
+        <tr><th>Operation (per reply step)</th><th class="n">Bytes read</th><th class="n">Math per byte</th><th class="n">Floor</th><th class="n">Measured</th><th class="n">Of the roof</th><th>Limited by</th></tr>
+        <tr><td>Long-context attention (8 layers)</td><td class="n">7.44 GB</td><td class="n">~48</td><td class="n">1.71 ms</td><td class="n">3.18 ms</td><td class="n">54%</td><td>memory</td></tr>
+        <tr><td>Experts (31 of the model's experts touched)</td><td class="n">6.67 GB</td><td class="n">~8</td><td class="n">1.53 ms</td><td class="n">2.99 ms</td><td class="n">51%</td><td>memory</td></tr>
+        <tr><td>Dense matrix multiplies</td><td class="n">2.79 GB</td><td class="n">8</td><td class="n">0.64 ms</td><td class="n">1.67 ms</td><td class="n">38%</td><td>memory</td></tr>
+        <tr><td>Drafter, local-window attention, rest</td><td class="n">3.34 GB</td><td class="n">low</td><td class="n">0.73 ms</td><td class="n">—</td><td class="n">—</td><td>memory</td></tr>
+        <tr><td>Small glue kernels (~1,000 launches)</td><td class="n">~0</td><td class="n">—</td><td class="n">0</td><td class="n">1.62 ms</td><td class="n">—</td><td>launch / latency</td></tr>
+        <tr style="font-weight:600"><td>Whole reply step</td><td class="n">20.24 GB</td><td class="n"></td><td class="n">4.61 ms</td><td class="n">12.26 ms</td><td class="n">38%</td><td>memory + fixed cost</td></tr>
+        <tr><td>Prompt chunk, 8,192 tokens</td><td class="n"></td><td class="n">thousands</td><td class="n">64.7 ms</td><td class="n">336–342 ms</td><td class="n">19%</td><td>compute</td></tr>
+      </table>
+      <span class="ann">Bytes and times are measured (profile D-b1-1); math per byte is calculated from the model's shapes. Each row opens its kernels and sources.</span>
+    </section>
+
+    <section>
+      <h2>What the roofline says to do</h2>
+      <div class="grid3" style="margin-top:12px">
+        <div class="card"><h3>Reply steps: read faster, launch less</h3><p class="sub">All memory-bound at 38–54% of 4.36 TB/s, plus 4.5 ms of fixed per-kernel cost. Levers: megakernel (cuts the fixed cost, overlaps reads), expert and attention kernels toward the roof.</p></div>
+        <div class="card"><h3>Prompt reading: compute at 19%</h3><p class="sub">The 8,192-token chunk does 50 TFLOP of math at 147 TFLOP/s achieved. Levers: prompt-path kernels (attention and GEMMs at large tiles), FP8 matrix multiplies (1.8× the BF16 roof).</p></div>
+        <div class="card"><h3>Batching moves the ridge</h3><p class="sub">At 8 rows per step every operation does ~8–48 FLOP per byte, far below the 178 ridge. More rows per step (more users, or more drafts accepted) raises throughput for free until ~90 rows.</p></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ============================== SCREEN 3: DEEPSEEK ============================== -->
+<div class="screen-label">Screen 3 · DeepSeek-V4.1-Flash research page (same layout; the differences shown)</div>
+<div class="screen">
+  <nav><span class="logo">Arc<i></i></span><a>Home</a><a class="on">Models</a><a>Runs</a><a>Deployments</a><span class="sp"></span><a>Settings</a><a class="btn primary sm">Launch a model</a></nav>
+  <div class="wrap">
+    <div class="tabs"><a class="on">Research</a><a>Deployment</a></div>
+    <div class="eyebrow">DeepSeek-V4.1-Flash · 4× H200</div>
+    <h1>0.69× vLLM at 16 users. 1–8 users not measured yet.</h1>
+    <p class="lede">Reference: vLLM's published InferenceX results on the same setup (vLLM v0.33.0, 4× H200, tensor parallel 4, same image), measured Nov 9.</p>
+
+    <section>
+      <h2><span class="stage">v0</span>Benchmark</h2>
+      <table style="margin-top:12px">
+        <tr><th>Users</th><th class="n">vLLM (published) tok/s/GPU</th><th class="n">Ours</th><th class="n">Ratio</th><th class="n">Per-user speed, p90: ours / vLLM</th><th class="n">TTFT p90: ours / vLLM</th></tr>
+        <tr><td>1</td><td class="n">5,635</td><td class="n muted">not measured</td><td></td><td></td><td></td></tr>
+        <tr><td>2</td><td class="n">5,969</td><td class="n muted">not measured</td><td></td><td></td><td></td></tr>
+        <tr><td>4</td><td class="n">8,305</td><td class="n muted">not measured</td><td></td><td></td><td></td></tr>
+        <tr><td>8</td><td class="n">14,510</td><td class="n muted">not measured</td><td></td><td></td><td></td></tr>
+        <tr><td>16</td><td class="n">26,463</td><td class="n">18,206</td><td class="n neg">0.69×</td><td class="n">42 / 114 tok/s</td><td class="n">1.93 / 0.73 s</td></tr>
+      </table>
+      <p class="sub" style="margin-top:12px"><b>Quality:</b> not checked yet for this setting.</p>
+    </section>
+
+    <section>
+      <h2><span class="stage">v0.5</span>Speed of light, parallelism and communication</h2>
+      <table style="margin-top:12px">
+        <tr><th>Layout across 4 GPUs</th><th class="n">Reply step floor, 16 users</th><th class="n">Measured / predicted</th><th>Runs on our engine</th></tr>
+        <tr><td>Ours: attention split by sequence, experts split</td><td class="n">15.3 ms</td><td class="n">42.4 ms measured (2.76×)</td><td>yes</td></tr>
+        <tr><td>Each GPU's attention serves its own users, experts split</td><td class="n">15.3 ms</td><td class="n">26.5 ms predicted</td><td>yes: <span class="pill amber">testing next</span></td></tr>
+        <tr><td>vLLM's: tensor parallel 4</td><td class="n">13.8 ms</td><td class="n">—</td><td>no</td></tr>
+      </table>
+      <div class="kv">
+        <div><b>148 GB/s</b><span>all-reduce, 44% of the 334.8 GB/s link</span></div>
+        <div><b>3.26 ms</b><span>per step waiting on uneven expert load (32 users)</span></div>
+        <div><b>±3.6%</b><span>model accuracy on steps it never saw</span></div>
+        <div><b>2.53 s vs 0.28 s</b><span>reading a 100k prompt: measured vs floor (9.1×)</span></div>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="stage">v1–v3</span>Gaps and work</h2>
+      <table style="margin-top:12px">
+        <tr><th>#</th><th>Gap</th><th>Lever</th><th class="n">Predicted</th><th>State</th></tr>
+        <tr><td>1</td><td>Reply step 42.4 ms vs vLLM's ~18.6</td><td>Layout: attention per GPU</td><td class="n">40.3 → 26.5 ms (wrong if outside 21.2–31.9)</td><td><span class="pill amber">queued for 4 GPUs</span></td></tr>
+        <tr><td>2</td><td>Prompt reading 9.1× its floor</td><td>Stop waiting on other GPUs at the expert exchange (40–60 ms per chunk)</td><td class="n">not predicted yet</td><td><span class="pill grey">next</span></td></tr>
+        <tr><td>3</td><td>Uneven expert load</td><td>Expert placement / replication</td><td class="n">up to −3.3 ms per step</td><td><span class="pill grey">next</span></td></tr>
+      </table>
+      <p class="sub" style="margin-top:12px">Kernel work: none kept yet for DeepSeek. The app's kernel loop starts after the layout test.</p>
+    </section>
+
+    <div class="ship" style="margin-top:24px"><h2>Not ready to deploy</h2><p class="sub">0.69× at 16 users; 1–8 users not measured; quality not checked.</p></div>
+  </div>
+</div>
+
+<!-- ============================== SCREEN 4: RUN ============================== -->
+<div class="screen-label">Screen 4 · A run, live, with controls (steering needs the operator token)</div>
+<div class="screen">
+  <nav><span class="logo">Arc<i></i></span><a>Home</a><a>Models</a><a class="on">Runs</a><a>Deployments</a><span class="sp"></span><a>Settings</a><a class="btn primary sm">Launch a model</a></nav>
+  <div class="wrap">
+    <div class="eyebrow">Run · DeepSeek-V4.1-Flash · 4× H200 · started Dec 4, 6:06 am</div>
+    <h1>Held: waiting for 4 GPUs to run its layout test.</h1>
+    <p class="lede">Next: measure both layouts at 16 users, same engine and setting. The ratio decides. Then the kernel loop.</p>
+    <div class="ctl" style="margin-top:18px"><a class="btn">Resume</a><a class="btn">Stop</a><a class="btn">Nudge</a><a class="btn primary">Add a measurement</a></div>
+    <section>
+      <h2>Timeline</h2>
+      <ul class="log">
+        <li><span class="muted">06:06</span><span><b>Started</b> · plan: CP4 + EP4, chunk 4,096</span><span class="muted">phase: plan</span></li>
+        <li><span class="muted">06:55</span><span><b>Quality reference</b> · GSM8K 96.89</span><span class="muted">phase: reference</span></li>
+        <li><span class="muted">09:10</span><span><b>Baseline, 16 users, no drafting</b> · 13,257 tok/s/GPU, TTFT p50 0.46 s</span><span class="muted">phase: engine</span></li>
+        <li><span class="muted">09:15</span><span><b>Measurement added by the lead</b> · layout test at 16 users · prediction 26.5 vs 40.3 ms</span><span class="muted">queued</span></li>
+        <li><span class="muted">09:19</span><span><b>Held</b> · GPUs given to Inkling's launch loads</span><span class="muted">operator act</span></li>
+      </ul>
+    </section>
+    <section>
+      <h2>Add a measurement</h2>
+      <div class="grid3" style="margin-top:12px">
+        <div><div class="sub">What</div><select><option>Profile · layout · 16 users · 100k context</option></select></div>
+        <div><div class="sub">Why</div><input value="Test the predicted layout gain"></div>
+        <div><div class="sub">Prediction (wrong if)</div><input value="26.5 ms (outside 21.2–31.9)"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ============================== SCREEN 5: DEPLOYMENT ============================== -->
+<div class="screen-label">Screen 5 · Deployment: the private endpoint, with a playground</div>
+<div class="screen">
+  <nav><span class="logo">Arc<i></i></span><a>Home</a><a>Models</a><a>Runs</a><a class="on">Deployments</a><span class="sp"></span><a>Settings</a><a class="btn primary sm">Launch a model</a></nav>
+  <div class="wrap">
+    <div class="eyebrow">Inkling-2-Mini · private endpoint</div>
+    <h1>Serving privately. Not a launch candidate.</h1>
+    <p class="lede">Version from 9:26 am: same engine as before (cache bug present); the fixed engine replaces it once its loads and quality checks pass.</p>
+    <section class="grid2">
+      <div>
+        <h2>Playground</h2>
+        <div class="chat" style="margin-top:12px">
+          <div class="msg u">Write a function that merges two sorted lists.</div>
+          <div class="msg a">def merge(a, b): …<br><span class="muted" style="font-size:12px">first token 0.41 s · 182 tok/s</span></div>
+        </div>
+        <input style="margin-top:10px" placeholder="Message Inkling-2-Mini">
+      </div>
+      <div>
+        <h2>Call it</h2>
+<pre style="margin-top:12px">curl https://…modal.direct/v1/chat/completions \
+  -H "Authorization: Bearer $ARC_KEY" \
+  -d '{"model":"inkling-2-mini",
+       "messages":[{"role":"user","content":"Hi"}]}'</pre>
+        <h3 style="margin-top:18px">Keys</h3>
+        <table><tr><td>owner</td><td class="muted">60 requests/min · 2M tokens/day</td><td class="n"><a class="btn sm">Limits</a></td></tr><tr><td>smoke</td><td class="muted">no limits</td><td class="n"><a class="btn sm">Limits</a></td></tr></table>
+      </div>
+    </section>
+    <section>
+      <div class="kv">
+        <div><b>28</b><span>requests today</span></div>
+        <div><b>31 ms</b><span>median time to first token</span></div>
+        <div><b>0</b><span>errors</span></div>
+        <div><b>3</b><span>versions · roll back in one click</span></div>
+      </div>
+      <div class="details">Request log · usage export · service targets · versions</div>
+    </section>
+  </div>
+</div>
+
+<div class="screen-label">Removed from the app</div>
+<div class="note" style="margin-top:0;margin-bottom:60px;background:#fff">
+  Cost-per-token cards, "not a price", provider price lists, "settings measured" counts, the per-setting quality wall, the Modal call / GPU lease tables on the home page (moved to Settings → Operations, live problems only), Insights, and any table of a setting other than the one the headline uses.
+</div>
+</body>
+</html>

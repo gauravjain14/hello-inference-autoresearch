@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lead's order (2026-12-02 ~01:50): K1 native op test (re-run after the test fix), then the K2 kar run, then the K1
+# kar run, then resume the paused K4 run. Each step takes its own 1-GPU lease when the previous one ends.
+WT=/home/gaurav/Work/Compilers/autoresearch-claude-lane-k
+PY=/home/gaurav/anaconda3/bin/python
+cd $WT
+# op tests done (lane-k@1074b06)
+# (cd /home/gaurav/Work/Compilers/autoresearch-claude && ARC_ENGINE_ROOT=$WT/engine/resin $PY -m infra.h200.launch optests -k "k1_native or index_q_rope or hopper_attention") > kar/logs/optests_k1_native2.log 2>&1
+set -e
+$PY kar/lease.py lane-k-K2 -- kar/bin/krun kar/tasks/K2_indexer kar/runs/K2-r2 --lanes 4 --agent-usd 40 --wall-h 5 --gpu-h 3 > kar/logs/K2-r2.log 2>&1
+$PY kar/lease.py lane-k-K1 -- kar/bin/krun kar/tasks/K1_sparse_mla kar/runs/K1-r5 --lanes 4 --agent-usd 40 --wall-h 5 --gpu-h 3 > kar/logs/K1-r5.log 2>&1
+$PY kar/lease.py lane-k-K4 -- kar/bin/karl run kar/runs/K4-r4 --agent claude > kar/logs/K4-r4-resume.log 2>&1

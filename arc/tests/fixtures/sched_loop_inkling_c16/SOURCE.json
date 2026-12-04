@@ -1,0 +1,56 @@
+{
+ "what": "Inkling-2-Mini on one H200, AgentX fixed benchmark at 16 users, 2026-12-03: Resin release (scored) and vLLM nightly (reference), trimmed to what arc.sched_loop reads",
+ "files": {
+  "load_done.json": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl",
+   "kept": "the two measured load_done rows at 16 users, verbatim"
+  },
+  "spec.json": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-inkling-2-mini-h200x1-1203/spec.json",
+   "kept": "model"
+  },
+  "release_result.json": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/jobs/fixed-resin-release-c16/result.json",
+   "sha256": "65cb18490577b121bd81e5b34b5f03fd7b60c9362d2f858595615a3fbce521c3",
+   "kept": "app_id, points, cache, named_setting, engine_config"
+  },
+  "vllm_server.log": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/server.log",
+   "sha256": "f1bf5a6289e4771b3890a29939d977ebdec764784f6c69511a551f022be79b16",
+   "kept": "the GPU KV cache size line(s), verbatim"
+  },
+  "release_profile_export.jsonl.gz": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts/profile_export.jsonl",
+   "sha256": "02f6352ce04e407e9ebc81c4286f433c363f95a4bc3c999370e9337fcc0dbccd",
+   "kept": "every request; metadata ['conversation_id', 'turn_index', 'request_start_ns', 'request_end_ns', 'benchmark_phase', 'was_cancelled'], metrics ['input_sequence_length', 'output_sequence_length', 'time_to_first_token', 'inter_token_latency']"
+  },
+  "vllm_profile_export.jsonl.gz": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun/runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16/c16/aiperf_artifacts/profile_export.jsonl",
+   "sha256": "1aa38c8fd8d7a8bfc218a06c54f0fae811456c5a0c0c84c1fcb01f9a51736287",
+   "kept": "every request; metadata ['conversation_id', 'turn_index', 'request_start_ns', 'request_end_ns', 'benchmark_phase', 'was_cancelled'], metrics ['input_sequence_length', 'output_sequence_length', 'time_to_first_token', 'inter_token_latency']"
+  },
+  "accounting.json": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/accounting.jsonl",
+   "sha256": "f74686a5e69b982a3614bb1c6530cea911a91ef9644a5a2d5822d9cfa7cddd3b",
+   "kept": "the traffic_shares row(s), verbatim"
+  },
+  "profile_M1-cover-1.json": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude-m1cover/runs/profile-inkling2-mini-h200x1-1203/profile/M1-cover-1",
+   "sha256": {
+    "M1@b12p106060.json": "cd9614adc75f4df0e267872f1af31711a1faa70e259cc633f41247697ad67376",
+    "M1@b1p666837.json": "bbbfd05b723ab7357ffe2b052afa64e13b32a039fbd992253418624eb765be0f",
+    "M1@b4p298411.json": "7f39f6a2c96a2a831bca824a2f84ffc8cdcb9b47bd3fd8c2626c406b1b766177",
+    "M1@b7p337976.json": "fff1b90887888f2be794aaba9c923ddcb6f094f77784696eb1967ec7167bcf35",
+    "M1@b7p337976r200000.json": "50c0225516de1bd8c42743c193ff39857f9810d9da5a6730624568c8090afb8d",
+    "M1@b9p338353.json": "3c68c58c8a90f16e7210bd3095ad4cf56af49b4bf348bfdccb369b543c32e012",
+    "M1@b9p338353r170000.json": "da8fdae5371ebfc8b93e776092f7e578325ee0cc246f798a845f2abc4511b95e"
+   },
+   "kept": "each mixed shape's scenario and its window's steps, step list and counters, verbatim"
+  },
+  "profile_job_M1-cover-1.json": {
+   "from": "/home/gaurav/Work/Compilers/autoresearch-claude-m1cover/runs/profile-inkling2-mini-h200x1-1203/jobs/M1-cover-1.json",
+   "sha256": "4e504033341b04aac216fbb2cc2e721ce9dd2a57df99a1c145608bf21bb2d4fd",
+   "kept": "spec"
+  }
+ }
+}

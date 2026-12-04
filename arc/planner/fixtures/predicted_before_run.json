@@ -1,0 +1,32 @@
+{
+ "written": "2026-12-03T02:34:34-0800",
+ "what": "stack-1203 round 2 (commit bfcf44a): CP4, 4,096-token chunks, saved points every 131,072 tokens, 4x H200.",
+ "one_prompt_100k_s": 2.87,
+ "four_prompts_100k_s": 11.49,
+ "decode_step_1_user_ms": 15.0,
+ "decode_step_4_users_ms": 19.3,
+ "agentx_c16_tok_s_gpu": 21159,
+ "thrash": false,
+ "conversation_mb": 899,
+ "fit_in_memory": 39.6,
+ "bands_pct": {
+  "prompt": 25,
+  "decode": 20,
+  "agentx": 40
+ },
+ "doubt": [
+  20.126860181455775,
+  [
+   "chunk 4,096 is outside the measured 8,192 to 8,192 with these kernels"
+  ]
+ ],
+ "when_it_was_written": "The model was frozen and this file written at 02:34:34. The prompt and decode times were already in the run's log (printed 02:32:52) but had not been read by the writer. The AgentX c16 score did not exist yet. An earlier version of this file said the engine was still starting: that was wrong.",
+ "measured": {
+  "one_prompt_100k_s": 2.6486,
+  "four_prompts_100k_s": 9.637,
+  "decode_step_1_user_ms": 15.096,
+  "decode_step_4_users_ms": 20.805,
+  "agentx_c16_tok_s_gpu": null,
+  "source": "logs/stack_agentx3.log line 139"
+ }
+}

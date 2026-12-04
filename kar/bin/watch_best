@@ -1,0 +1,5 @@
+#!/bin/sh
+# Wait until RUN's best candidate changes from c0000 (or the driver exits), then print its status.
+RUN=$1
+until /home/gaurav/Work/Compilers/autoresearch-claude-lane-k/kar/bin/karl status $RUN 2>/dev/null | grep -q -E "^best c0*[1-9]" || ! pgrep -f "kar run $RUN" > /dev/null && ! pgrep -f "kar start .*--run $RUN" > /dev/null; do sleep 120; done
+/home/gaurav/Work/Compilers/autoresearch-claude-lane-k/kar/bin/karl status $RUN 2>&1 | head -20

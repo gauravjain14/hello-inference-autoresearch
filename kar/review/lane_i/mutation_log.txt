@@ -1,0 +1,38 @@
+{"heads": 24, "kv": 8, "tokens": 1, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 1, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 1, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 1, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 8, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 8, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 8, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 8, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 136, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 136, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 136, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 136, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 1100, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 1100, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 1100, "window": null, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 6, "kv": 1, "tokens": 1100, "window": null, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true}
+{"heads": 24, "kv": 8, "tokens": 1, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 1, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 1, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": false, "window_plus1": false}
+{"heads": 6, "kv": 1, "tokens": 1, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 8, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 8, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 8, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 8, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 136, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 136, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 136, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 136, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 1100, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 24, "kv": 8, "tokens": 1100, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 1100, "window": 1023, "history": [1151, 1153], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+{"heads": 6, "kv": 1, "tokens": 1100, "window": 1023, "history": [40, 4099, 2000, 97], "no_sink": true, "lse_log2": true, "lse_unscaled": true, "window_minus1": true, "window_plus1": true}
+no_sink 32/32 detected; missed: []
+lse_log2 32/32 detected; missed: []
+lse_unscaled 32/32 detected; missed: []
+window_minus1 15/16 detected; missed: [(6, 1, 1023, [1151, 1153])]
+window_plus1 15/16 detected; missed: [(6, 1, 1023, [1151, 1153])]
+exit=0

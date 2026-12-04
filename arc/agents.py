@@ -1,0 +1,439 @@
+"""Lane agents: headless Claude Code in the run's own git worktrees, on an explicit tool allowlist.
+
+    claude -p <brief> --output-format stream-json --verbose --permission-mode dontAsk --allowedTools ... \
+           --disallowedTools ... --max-budget-usd <lanes.max_agent_usd> --session-id <uuid>
+
+`dontAsk` denies every tool call the allowlist doesn't cover instead of prompting (there is nobody to ask), and
+--dangerously-skip-permissions is never used. The allowlist (checked on claude 2.1.334):
+  Read, Glob, Grep                         read (the operator's state and the anchor repository are denied)
+  Edit(/**), Write(/**)                    inside the agent's own clone, never its .git
+  Bash(<python> <ROOT>/arc/lane_tools.py:*)   the only command: git (a vetted subset) and the gate/kar/negctl
+                                              requests the orchestrator runs under the GPU lease and the budget
+Lanes have no raw git: `git diff --no-index`, `git log --output=` and `git commit -F` read and write arbitrary files.
+
+Every agent (and the reviewer, and the mocks in dry runs) runs inside bubblewrap: the filesystem read-only except
+its own clone and its spool directory, a private /tmp, the operator's state/, the anchor repository and credentials
+it doesn't need masked; the network stays (the model API). Its requests go to its spool, which the orchestrator
+validates into the ledger: the orchestrator is the ledger's only writer. No bubblewrap, no agents.
+
+Each agent's stream-json goes to runs/<rid>/agents/<agent>/stream.jsonl. Dry runs use arc/mock_agent.py instead of
+claude: same clones, same sandbox, same lane tool calls.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import os
+import signal
+import string
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+from arc import sandbox
+from arc.anchor import anchor_home
+from arc.gpu_lease import ROOT
+
+PY = "/home/gaurav/anaconda3/bin/python"
+CLAUDE = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
+WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / "autoresearch-claude-runs")))
+LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
+KAR_REPO = Path("/home/gaurav/Work/Compilers/kernel-autoresearch-public")
+BRIEFS = ROOT / "arc" / "briefs"
+LANES = {
+    "port": "Port the model onto the template engine for this hardware",
+    "winner": "Unanchored winner pass",
+    "kernels": "Kernel rewrites through kar",
+    "step": "Step structure: fusion, PDL, CUDA graphs, megakernel",
+    "sched": "Scheduling, batching and the KV tier",
+    "runtime": "Runtime rewrite: the host path, step driver, scheduler",
+    "specdec": "Speculative decoding ablations under real acceptance",
+    "arith": "Arithmetic optimizations that keep the benchmark score",
+    "quant": "Quantization the owner allowed (FP8 weights, KV cache), judged on task accuracy",
+    "integrate": "Integration: resolve merge conflicts between confirmed levers",
+}
+
+
+def allowed_tools() -> list[str]:
+    """A lane's tools: read, edit its own clone, and the lane tool (which also carries its git)."""
+    return ["Read", "Glob", "Grep", "Edit(/**)", "Write(/**)", f"Bash({LANE_TOOLS}:*)"]
+
+
+def denied_tools(clone: Path | None = None) -> list[str]:
+    """Agents never edit the shared checkout, kar or their clone's .git, never read the operator's state (its secret
+    signs review acceptances) or the anchor repository, and never reach the web."""
+    out = [f"Edit(/{ROOT}/**)", f"Write(/{ROOT}/**)", f"Edit(/{KAR_REPO}/**)", f"Write(/{KAR_REPO}/**)",
+           f"Read(/{ROOT}/state/**)", f"Read(/{anchor_home()}/**)", "WebFetch", "WebSearch"]
+    if clone:
+        out += [f"Edit(/{clone}/.git/**)", f"Write(/{clone}/.git/**)"]
+    return out
+
+
+# ---- the sandbox (arc/sandbox.py) ------------------------------------------------------------------------------
+SandboxUnavailable = sandbox.Unavailable
+
+
+def sandbox_ok() -> tuple[bool, str]:
+    return sandbox.available()
+
+
+# The settings a sandboxed Claude Code agent starts with (written by the orchestrator, read-only to the agent).
+AGENT_SETTINGS = {"includeCoAuthoredBy": False, "cleanupPeriodDays": 30,
+                  "permissions": {"deny": ["WebFetch", "WebSearch"]}}
+AGENT_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
+             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+DRY_RUN_KNOBS = ("ARC_REPLAY", "ARC_MOCK_TAP", "ARC_MOCK_API_LIMIT")  # the mocks' own switches, passed to mock agents only
+
+
+def isolated_home(path: Path) -> Path:
+    """A HOME of the agent's own: generated Claude Code settings (bound read-only) and a minimal ~/.claude.json.
+    No credential is ever here: the model-API proxy adds them outside the sandbox."""
+    (path / ".claude").mkdir(parents=True, exist_ok=True)
+    settings, want = path / ".claude" / "settings.json", json.dumps(AGENT_SETTINGS, indent=1)
+    if not settings.exists() or settings.read_text() != want:  # a resumed agent's HOME: start() made it read-only
+        if settings.exists():
+            settings.chmod(0o644)
+        settings.write_text(want)
+    if not (path / ".claude.json").exists():
+        (path / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}))
+    return path
+
+
+def claude_binary() -> str:
+    """The real Claude Code executable (the sandbox mounts the file, not the symlink chain in $HOME)."""
+    return str(Path(CLAUDE).resolve())
+
+
+def _git(*args: str, cwd: Path | str = ROOT, check: bool = True) -> str:
+    p = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip()[:400]}")
+    return p.stdout.strip()
+
+
+# What a dry run's sparse checkouts hold besides top-level files (cone mode also takes each parent folder's own files):
+# the mock lanes' change files, a port lane's notes, and the Resin registry a port edits and the engine job reads.
+SPARSE = ("arc_levers", "docs/ports", "engine/resin/deploy")
+
+
+def _sparse(path: Path) -> None:
+    """Cone mode, set in its own step: before git 2.35, `set --cone` takes "--cone" for a folder, and the checkout then
+    loses every top-level file, arc_engine.json (the tuned settings) among them."""
+    _git("sparse-checkout", "init", "--cone", cwd=path)
+    _git("sparse-checkout", "set", *SPARSE, cwd=path)
+
+
+def worktree(rid: str, name: str, base: str, sparse: bool = False) -> tuple[Path, str]:
+    """Create (or reuse) the worktree for `name` on branch run/<rid>/<name>, branched from `base`.
+    sparse (dry runs): only top-level files and the SPARSE folders are checked out; commits keep every other file."""
+    path = WT_ROOT / rid / name
+    branch = f"run/{rid}/{name}"
+    if (path / ".git").exists():
+        return path, branch
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exists = subprocess.run(["git", "rev-parse", "--verify", "--quiet", branch], cwd=str(ROOT),
+                            capture_output=True).returncode == 0
+    args = ["worktree", "add"] + (["--no-checkout"] if sparse else [])
+    args += [str(path), branch] if exists else ["-b", branch, str(path), base]
+    _git(*args)
+    if sparse:
+        _sparse(path)
+        _git("checkout", branch, cwd=path)
+    return path, branch
+
+
+def lane_clone(rid: str, name: str, base: str, sparse: bool = False) -> tuple[Path, str]:
+    """A lane agent's own repository: a shared clone of the main repository (it reads the main repository's objects
+    and writes only its own), on branch run/<rid>/<name> at `base`. The orchestrator fetches the branch back."""
+    path = WT_ROOT / rid / name
+    branch = f"run/{rid}/{name}"
+    if (path / ".git").is_dir():
+        return path, branch
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _git("clone", "-q", "--shared", "--no-checkout", str(ROOT), str(path))
+    if sparse:
+        _sparse(path)
+    _git("checkout", "-q", "-b", branch, base, cwd=path)
+    _git("config", "user.name", f"arc lane {name}", cwd=path)
+    _git("config", "user.email", f"{name}@arc.local", cwd=path)
+    return path, branch
+
+
+def blind_clone(rid: str, name: str, source_branch: str) -> tuple[Path, str]:
+    """A blind test's agent repository: a clone of ONE commit (source_branch's, the blind base) with no history, no other
+    branches and no shared objects, on branch run/<rid>/<name>. The orchestrator fetches the branch back as usual."""
+    path = WT_ROOT / rid / name
+    branch = f"run/{rid}/{name}"
+    if (path / ".git").is_dir():
+        return path, branch
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _git("-c", "protocol.file.allow=always", "clone", "-q", "--no-local", "--depth", "1", "--single-branch", "--no-tags",
+         "--branch", source_branch, f"file://{ROOT}", str(path))
+    _git("remote", "remove", "origin", cwd=path)
+    _git("checkout", "-q", "-b", branch, cwd=path)
+    _git("config", "user.name", f"arc lane {name}", cwd=path)
+    _git("config", "user.email", f"{name}@arc.local", cwd=path)
+    return path, branch
+
+
+def git_config_sha(clone: Path | str) -> str:
+    """The clone's .git/config as the orchestrator wrote it: the lane tool refuses to run git if it changes."""
+    return hashlib.sha256((Path(clone) / ".git" / "config").read_bytes()).hexdigest()
+
+
+def fetch(clone: Path | str, branch: str, commit: str) -> bool:
+    """Bring a lane's branch into the main repository; True when `commit` is on it."""
+    p = subprocess.run(["git", "-c", "protocol.file.allow=always", "fetch", "-q", "--no-tags", str(clone),
+                        f"+refs/heads/{branch}:refs/heads/{branch}"], cwd=str(ROOT), capture_output=True, text=True)
+    if p.returncode != 0:
+        return False
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, f"refs/heads/{branch}"], cwd=str(ROOT),
+                          capture_output=True).returncode == 0
+
+
+def main_objects() -> Path:
+    """The main repository's object store (a worktree's common one): the only store a lane clone may borrow from."""
+    common = Path(_git("rev-parse", "--git-common-dir"))
+    return ((ROOT / common) if not common.is_absolute() else common).resolve() / "objects"
+
+
+def head(path: Path | str) -> str:
+    return _git("rev-parse", "HEAD", cwd=path)
+
+
+def dirty(path: Path | str) -> bool:
+    return bool(_git("status", "--porcelain", "--untracked-files=no", cwd=path))
+
+
+def merge(into: Path, branch: str) -> dict:
+    """Merge a lane branch into the integration worktree. On conflict the merge is aborted (nothing is deleted). A commit
+    that was merged and taken back is already in the history, so git would call it up to date and leave its change out:
+    its revert is reverted instead."""
+    undo = _reverted(into, branch)
+    if undo:
+        r = revert_merge(into, undo)
+        return {"ok": True, "commit": r["commit"]} if r["ok"] else {"ok": False, "conflicts": [], "error": r["error"]}
+    p = subprocess.run(["git", "merge", "--no-ff", "--no-edit", "-m", f"integrate {branch}", branch],
+                       cwd=str(into), capture_output=True, text=True)
+    if p.returncode == 0:
+        return {"ok": True, "commit": head(into)}
+    files = _git("diff", "--name-only", "--diff-filter=U", cwd=into, check=False).splitlines()
+    subprocess.run(["git", "merge", "--abort"], cwd=str(into), capture_output=True)
+    return {"ok": False, "conflicts": files, "error": (p.stdout + p.stderr)[-400:]}
+
+
+def _reverted(into: Path, branch: str) -> str | None:
+    """The commit that took an earlier merge of `branch` back out, if its change is out now."""
+    tip = _git("rev-parse", f"{branch}^{{commit}}", cwd=into)
+    if subprocess.run(["git", "merge-base", "--is-ancestor", tip, "HEAD"], cwd=str(into)).returncode != 0:
+        return None
+    last, undo = None, None  # walk the first-parent history forward: in by its merge, out by a revert, in by that one's revert
+    for rec in _git("log", "--first-parent", "--reverse", "--format=%H%x1f%P%x1f%b%x1e", cwd=into).split("\x1e"):
+        sha, parents, body = (rec.strip().split("\x1f") + ["", ""])[:3]
+        if tip in parents.split()[1:]:
+            last, undo = sha, None
+        elif last and f"This reverts commit {last}" in body:
+            last, undo = sha, (sha if undo is None else None)
+    return undo
+
+
+def revert_merge(into: Path, commit: str) -> dict:
+    """Revert a merge, or a revert of one (history kept)."""
+    main = ["-m", "1"] if len(_git("rev-list", "--parents", "-n", "1", commit, cwd=into).split()) > 2 else []
+    p = subprocess.run(["git", "revert", "--no-edit", *main, commit], cwd=str(into), capture_output=True, text=True)
+    return {"ok": p.returncode == 0, "commit": head(into) if p.returncode == 0 else None, "error": p.stderr[-300:]}
+
+
+def render(lane: str, ctx: dict, common: bool = True) -> str:
+    """A lane's brief: its own template, then the run's common context (lane agents only: the reviewer gets its
+    template alone, with no run context and no author conclusions)."""
+    body = string.Template((BRIEFS / f"{lane}.md").read_text()).safe_substitute(ctx)
+    if not common:
+        return body
+    return body + "\n\n" + string.Template((BRIEFS / "_common.md").read_text()).safe_substitute(ctx)
+
+
+# The independent reviewer reads; it never edits, runs commands or reaches the network.
+REVIEW_TOOLS = ["Read", "Glob", "Grep"]
+REVIEW_DENIED = ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
+
+
+def claude_argv(brief: str, budget_usd: float, session: str, model: str | None = None, read_only: bool = False,
+                add_dir: Path | None = None, clone: Path | None = None, resume: bool = False) -> list[str]:
+    """The headless Claude Code command for an agent. read_only (the reviewer): REVIEW_TOOLS, user settings only (no
+    project CLAUDE.md or .claude/ settings load), and the checkout reached through --add-dir. resume: continue the
+    session `session` (its context kept) with `brief` as the next message."""
+    argv = [claude_binary(), "-p", brief, "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
+            "--max-budget-usd", f"{budget_usd:.2f}", "--resume" if resume else "--session-id", session,
+            "--allowedTools", *(REVIEW_TOOLS if read_only else allowed_tools()),
+            "--disallowedTools", *(REVIEW_DENIED + denied_tools() if read_only else denied_tools(clone))]
+    if read_only:
+        argv += ["--setting-sources", "user"] + (["--add-dir", str(add_dir)] if add_dir else [])
+    if model:
+        argv[3:3] = ["--model", model]
+    return argv
+
+
+def spool_dir(rid: str, agent: str) -> Path:
+    """Where an agent's lane tool writes its requests (the only part of the run directory it can write)."""
+    return ROOT / "runs" / rid / "spool" / agent
+
+
+def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool, budget_usd: float,
+          extra: dict | None = None, model: str | None = None, read_only: bool = False,
+          add_dir: Path | None = None, model_socket: Path | None = None, resume_session: str | None = None) -> dict:
+    """Start one agent detached (its own process group) inside the sandbox (arc/sandbox.py). Returns its record.
+    A lane agent works in `cwd`, its own clone: it reads arc/, its run's ledger and spec and the object stores its
+    clone borrows, and writes only the clone, its spool and its isolated HOME. read_only: the reviewer (REVIEW_TOOLS,
+    user settings only), started in an empty `cwd`, with the checkout `add_dir` read-only. A real agent reaches the
+    model API only through `model_socket`, the orchestrator's proxy."""
+    d = ROOT / "runs" / rid / "agents" / agent
+    d.mkdir(parents=True, exist_ok=True)
+    if resume_session:  # the same session continues: its brief stays, the new message is kept beside it
+        (d / f"resume-{len(list(d.glob('resume-*.md'))) + 1}.md").write_text(brief)
+    else:
+        (d / "brief.md").write_text(brief)
+    stream = d / "stream.jsonl"  # appended to: a resumed session's output follows the first part's
+    session = resume_session or str(uuid.uuid4())
+    spool = spool_dir(rid, agent)
+    spool.mkdir(parents=True, exist_ok=True)
+    home = isolated_home(d / "home")
+    run = ROOT / "runs" / rid
+    ro: list[Path | str] = [ROOT / "arc"]
+    rw: list[Path] = [cwd, home]
+    if read_only:
+        ro += [add_dir] if add_dir else []
+    else:
+        results = run / "results" / agent  # its GPU jobs' results (docs/gpu_jobs.md), written by the orchestrator
+        results.mkdir(parents=True, exist_ok=True)
+        (run / "keys").mkdir(parents=True, exist_ok=True)  # the job-verdict public key: a folder, never a file
+        ro += [run / "ledger", run / "spec.json", results, run / "keys"] + \
+            [p for p in sandbox.object_stores(cwd, main_objects()) if p != (cwd / ".git" / "objects").resolve()]
+        if lane == "kernels" and KAR_REPO.is_dir():
+            ro.append(KAR_REPO)  # kar's driver runs inside the sandbox and sends GPU work as job requests
+        rw.append(spool)
+    env = {"HOME": str(home), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent, **AGENT_ENV}
+    if mock:
+        cmd = [PY, str(ROOT / "arc" / "mock_agent.py"), "--run", rid, "--agent", agent, "--lane", lane,
+               "--extra", json.dumps(extra or {})]
+        env.update({k: os.environ[k] for k in DRY_RUN_KNOBS if k in os.environ})
+    else:
+        if not model_socket:
+            raise SandboxUnavailable("no model-API proxy socket: a real agent has no other way to the model")
+        ro.append(claude_binary())
+        cmd = sandbox.through_proxy(claude_argv(brief, budget_usd, session, model, read_only, add_dir,
+                                                None if read_only else cwd, resume=bool(resume_session)))
+    (home / ".claude" / "settings.json").chmod(0o444)
+    git = cwd / ".git"
+    ro_inside = [git / "config", git / "hooks", git / "info", git / "objects" / "info"] if git.is_dir() else []
+    for q in ro_inside + [git, git / "objects"]:  # what the agent could have swapped for a link out of its clone
+        if q.is_symlink() or (q.exists() and cwd.resolve() not in q.resolve().parents):
+            raise SandboxUnavailable(f"{q} is a link or leads out of the clone; the agent's clone is not started")
+    ro_inside.append(home / ".claude" / "settings.json")
+    argv = sandbox.argv(ro, rw, cwd, cmd, env, ro_inside=ro_inside, model_socket=model_socket)
+    with open(stream, "ab") as out, open(d / "stderr.log", "ab") as err:
+        p = subprocess.Popen(argv, cwd=str(cwd), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                             env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
+    (d / "pid").write_text(str(p.pid))
+    return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
+            "mode": "mock" if mock else "claude", "stream_file": str(stream.relative_to(ROOT)),
+            "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "bubblewrap",
+            "spool": None if read_only else str(spool.relative_to(ROOT)),
+            "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
+            "allowed_tools": None if mock else (REVIEW_TOOLS if read_only else allowed_tools())}
+
+
+def kar_driver_argv(rid: str, agent: str, run_dir: Path, cmd: list[str], model_socket: Path | None) -> list[str]:
+    """kar's driver for a lane's `kar` request (docs/launcher.md, "Nested views"): started by the orchestrator, never
+    by the lane agent (which could steer it through its environment), in its own sandbox. It is the one sandbox
+    allowed user namespaces, to give each of kar's coding agents a narrower view (arc/sandbox_nest.py --kar-agent).
+    Writable: the kar run folder and the lane's spool (GPU job requests); read-only: arc, kar, the run's keys, its
+    results, spec and ledger; the model API through the lane agent's proxy."""
+    run = ROOT / "runs" / rid
+    run_dir.mkdir(parents=True, exist_ok=True)
+    spool = spool_dir(rid, agent)
+    spool.mkdir(parents=True, exist_ok=True)
+    for d in (run / "keys", run / "results" / agent):
+        d.mkdir(parents=True, exist_ok=True)
+    ro: list[Path | str] = [ROOT / "arc", KAR_REPO, run / "keys", run / "results" / agent, run / "spec.json",
+                            run / "ledger"]
+    if model_socket:
+        ro.append(claude_binary())
+    env = {"HOME": str(run_dir), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent, "KAR_REPO": str(KAR_REPO),
+           "PYTHONPATH": f"{ROOT}:{KAR_REPO}", "PYTHONDONTWRITEBYTECODE": "1", **AGENT_ENV}
+    return sandbox.argv(ro, [run_dir, spool], run_dir, sandbox.through_proxy(cmd) if model_socket else cmd, env,
+                        model_socket=model_socket, userns=True)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # reap our own zombie children
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    except ChildProcessError:
+        return True
+
+
+def stop(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def outcome(rid: str, agent: str) -> dict:
+    """Parse the agent's stream-json: turns, API cost, denials, its final text."""
+    f = ROOT / "runs" / rid / "agents" / agent / "stream.jsonl"
+    res: dict = {"turns": 0, "cost_usd": 0.0, "denials": 0, "result": None, "subtype": None, "tool_calls": 0}
+    if not f.exists():
+        return res
+    for ln in f.read_text(errors="replace").splitlines():
+        try:
+            e = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if e.get("type") == "assistant":
+            res["turns"] += 1
+            res["tool_calls"] += sum(1 for c in e.get("message", {}).get("content", []) if c.get("type") == "tool_use")
+        elif e.get("type") == "result":  # a resumed agent has one per part: its cost is their sum
+            res.update(cost_usd=res["cost_usd"] + float(e.get("total_cost_usd") or 0), subtype=e.get("subtype"),
+                       result=str(e.get("result") or "")[:2000], denials=len(e.get("permission_denials") or []),
+                       turns=e.get("num_turns") or res["turns"])
+    return res
+
+
+# An agent the model API cut off (rate limit, overload) is resumed, not judged: arc/orchestrator.py _wait.
+API_LIMIT = re.compile(r"API Error[^\n]*?(\b429\b|\b529\b|rate limit|overloaded)", re.I)
+API_RESUMES = 3
+API_BACKOFF_S = (120.0, 300.0, 600.0)
+
+
+def api_limited(out: dict) -> bool:
+    """Whether the agent's last part ended because the model API refused it, not by its own choice."""
+    return bool(API_LIMIT.search(str(out.get("result") or "")))
+
+
+def result_text(rid: str, agent: str) -> str | None:
+    """The agent's final message in full (outcome() keeps 2,000 characters for the ledger)."""
+    f = ROOT / "runs" / rid / "agents" / agent / "stream.jsonl"
+    text = None
+    if f.exists():
+        for ln in f.read_text(errors="replace").splitlines():
+            try:
+                e = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if e.get("type") == "result":
+                text = str(e.get("result") or "")
+    return text
+
+
+if __name__ == "__main__":
+    print(json.dumps({"allowed": allowed_tools(), "denied": denied_tools(), "wt_root": str(WT_ROOT)}, indent=1))
+    sys.exit(0)

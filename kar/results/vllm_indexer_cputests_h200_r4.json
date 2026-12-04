@@ -1,0 +1,8 @@
+{
+ "rc": 0,
+ "tail": "...................                                                      [100%]\n19 passed, 64 deselected in 6.81s\n",
+ "gpus": [
+  "NVIDIA H200, 143771 MiB, 620.70.06"
+ ],
+ "app_id": "ap-F0wjUEgDGeqDnvBqOEpZfg"
+}

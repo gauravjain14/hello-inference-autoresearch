@@ -1,0 +1,16 @@
+{
+ "name": "basetenlabs/deepseek-ultrafast",
+ "url": "https://github.com/basetenlabs/deepseek-ultrafast",
+ "file": "README.md, branch main",
+ "read_at": "2026-12-03 10:14:58",
+ "sha256": "f0d24eac9542f03e3764e5c0e76ff3c624b327775895b57a4d2d0d90173b7eb3",
+ "lines": [
+  "| | 4 x GB300 (TP4) | 8 x B300 (TP8) |",
+  "| **Decode** (coding) | **1,740 tokens/s** | **2,060 tokens/s** |",
+  "| **Step time** | **3.30 ms** | **2.71 ms** |",
+  "| **Acceptance length** | **5.6 tokens/step** |",
+  "| **Prefill** | **1,000,000 tokens in 13.2 s** (76,000 tokens/s) | **1,000,000 tokens in 11.7 s** (85,000 tokens/s) |",
+  "Decode, step time and acceptance length are measured on *\"implement the tetris game. output HTML code directly - no explanation.\"* Each decode step drafts a block of tokens and verifies it; the acceptance length is the average number of tokens a step emits. Instructions for reproducing the results are at the bottom of this page.",
+  "We see 1,700-1,770 tokens/s on 4xGB300 and 1,980-2,170 tokens/s on 8xB300 (`--gpus 0,1,2,3,4,5,6,7`)."
+ ]
+}

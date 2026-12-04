@@ -1,0 +1,144 @@
+{
+ "_source": {
+  "run": "inkling-2-mini-h200x1-1203-151156",
+  "file": "profile/A/D1.json",
+  "sha256": "c95655cfdcf52f082a07401308448e434574dc558856ab420518988e16091f14",
+  "kept": "the fields arc/overhead_loop.py reads"
+ },
+ "scenario": {
+  "id": "D1",
+  "kind": "decode",
+  "batch": 1,
+  "prompt_tokens": 512,
+  "chunk": 8192
+ },
+ "batch_on_this_replica": {
+  "asked": 1,
+  "ran": 1,
+  "why": null
+ },
+ "windows": [
+  {
+   "k": 0,
+   "what": "decode",
+   "steps": 40,
+   "step_ms": [
+    2.962,
+    6.644,
+    8.498,
+    8.434,
+    8.827,
+    8.903,
+    8.736,
+    8.585,
+    8.528,
+    8.398,
+    8.482,
+    8.95,
+    8.75,
+    10.91,
+    6.449,
+    8.39,
+    9.13,
+    9.062,
+    9.025,
+    9.121,
+    8.596,
+    8.592,
+    8.788,
+    9.107,
+    9.091,
+    9.137,
+    11.218,
+    6.126,
+    8.912,
+    9.109,
+    8.907,
+    152.804,
+    3.218,
+    6.687,
+    8.646,
+    9.175,
+    9.234,
+    9.054,
+    9.077,
+    8.793
+   ],
+   "settle_steps": 1,
+   "recorded": {
+    "ranks": [
+     {
+      "rank": 0,
+      "busy_ms": 8.28406705,
+      "gap_ms": 3.9052559000000002,
+      "span_ms": 12.189322950000001,
+      "kernels": 53259,
+      "kernels_per_step": 1331.475,
+      "largest_gaps_ms": [
+       141.615,
+       0.954,
+       0.532,
+       0.402,
+       0.339
+      ],
+      "idle_split": {
+       "min_gap_ms": 0.5,
+       "idle_intervals": 3,
+       "before_launch_ms_per_step": 3.54,
+       "launched_not_started_ms_per_step": 0.013,
+       "not_matched_ms_per_step": 0.024
+      },
+      "host_during_idle": null,
+      "host_calls_per_step": {
+       "cudaStreamIsCapturing": [
+        12.075,
+        0.0196829
+       ],
+       "cudaEventRecordWithFlags": [
+        7.825,
+        0.013136424999999998
+       ],
+       "cudaLaunchKernel": [
+        5.95,
+        0.059150524999999995
+       ],
+       "cudaEventQuery": [
+        11.575,
+        0.019842575
+       ],
+       "cudaMemcpyAsync": [
+        8.4,
+        0.072157025
+       ],
+       "cudaGraphLaunch": [
+        1.0,
+        1.5036069250000001
+       ],
+       "cudaEventSynchronize": [
+        1.0,
+        5.718793225000001
+       ],
+       "cudaDeviceSynchronize": [
+        0.075,
+        0.368465075
+       ],
+       "cudaEventElapsedTime": [
+        1.0,
+        0.0007970750000000001
+       ],
+       "cuLaunchKernelEx": [
+        0.225,
+        0.002371175
+       ],
+       "cudaHostAlloc": [
+        0.125,
+        0.0031916
+       ]
+      },
+      "steps": 40.0
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+# K1: DeepSeek-V4.1-Flash sparse MLA attention on the native V4.1 cache rows (Hopper sm_90a, H200).
+name = "dsv41_k1_sparse_mla"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+
+[tolerance]
+# Elementwise bound on BF16 outputs of O(0.1-5); the precision test is the error ratio against the reference's own
+# error (fp32 math on dequantized rows, BF16 roundings at the checkpoint's points). The ratio limits are set from the
+# Hopper stand-in's measured ratios, never looser: on these inputs (H200, engine image, 3 seeds x 13 shapes) the
+# stand-in (FlashMLA 15f13e5 sm90, BF16 P) measured mean ratio 1.01-1.33 and max ratio 1.00-1.70 (one element; it
+# moves with the seed). Limits: mean 1.35, max 2.0 (kar's default is 1.5 / 4.0).
+# atol 0.03: on the q x 8 (near one-hot) edge the reference itself is 0.021 from exact (BF16 Q rounding, sharp softmax).
+atol = 0.03
+rtol = 0.02
+mean_err_ratio = 1.35
+max_err_ratio = 2.0
+
+[rules]
+precision = "Accumulation: FP32 for Q.K^T, FP32 softmax statistics (max, sum), FP32 for P.V. Operands: BF16 Q (RoPE rounded to BF16), BF16 K/V dequantized exactly from the FP8 (UE8M0/32) and FP4 (E4M3/16) cache rows, P rounded to BF16 for the PV MMA -- exactly the checkpoint's own sparse_attn kernel (inference/kernel.py: q_shared/kv_shared BF16, acc_s/acc_o FP32, acc_s_cast BF16). Output BF16. No other quantization: no FP8 Q or P, no FP16/BF16 accumulation, no BF16 split-KV partials (combine partials in FP32). Project fidelity gate: whole-engine KL < 1e-5 vs vLLM."
+max_source_bytes = 600000
+
+[bench]
+reps = 40
+copies = 2
+
+[limits]
+shape = 600
+smoke = 60
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"

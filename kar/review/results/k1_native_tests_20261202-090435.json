@@ -1,0 +1,1171 @@
+{
+ "gpus": [
+  "NVIDIA H200, 143771 MiB, 620.70.06"
+ ],
+ "nodes": [
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]",
+  "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]"
+ ],
+ "collect_tail": "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n\n10 tests collected in 1.95s\n",
+ "runs": [
+  {
+   "variant": "clean",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py"
+   ],
+   "rc": 0,
+   "seconds": 31.8,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c2_fp4]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_rows_past_2gib[c1_fp4]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_prefill_rows[replay_off_swa_only]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_prefill_rows[replay_off_c2]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_prefill_rows[swa_start_c1]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_prefill_rows[window_table_empty_c1]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_prefill_rows[one_token_c2]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_c1_pages_and_unaligned[unaligned_base]": {
+     "status": "passed",
+     "message": ""
+    },
+    "test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_rows_past_2gib",
+     "gpu": "NVIDIA H200",
+     "extra_tokens_per_page": 64,
+     "pool_gib": 2.0569610595703125,
+     "first_page_byte_past_base": 2165053440,
+     "rel_l2": 0.002009843708947301,
+     "far_rel_l2": 0.002009843708947301,
+     "bit_equal": true,
+     "empty_row_max_abs": 0.0,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_rows_past_2gib",
+     "gpu": "NVIDIA H200",
+     "extra_tokens_per_page": 128,
+     "pool_gib": 2.0569610595703125,
+     "first_page_byte_past_base": 2165053440,
+     "rel_l2": 0.002043851651251316,
+     "far_rel_l2": 0.002043851651251316,
+     "bit_equal": true,
+     "empty_row_max_abs": 0.0,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_swa_only",
+     "ratio": 0,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 0,
+     "ref_max_abs": 1.8046875,
+     "rel_l2": 0.002213921630755067,
+     "gather_rel_l2": 0.0022691439371556044,
+     "native_vs_gather_rel_l2": 0.0016784374602138996,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_c2",
+     "ratio": 2,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 65680,
+     "ref_max_abs": 0.59375,
+     "rel_l2": 0.002170791383832693,
+     "gather_rel_l2": 0.0021862827707082033,
+     "native_vs_gather_rel_l2": 0.0013601506361737847,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "swa_start_c1",
+     "ratio": 1,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": 1950,
+     "window_keys": 4851,
+     "extra_keys": 65562,
+     "ref_max_abs": 0.69140625,
+     "rel_l2": 0.0021984437480568886,
+     "gather_rel_l2": 0.0022142163943499327,
+     "native_vs_gather_rel_l2": 0.0013702475698664784,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "window_table_empty_c1",
+     "ratio": 1,
+     "rows": 1,
+     "capacity": 2048,
+     "swa_start": 7146,
+     "window_keys": 0,
+     "extra_keys": 416,
+     "ref_max_abs": 0.42578125,
+     "rel_l2": 0.0019611180759966373,
+     "gather_rel_l2": 0.002170025138184428,
+     "native_vs_gather_rel_l2": 0.0023907639551907778,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "one_token_c2",
+     "ratio": 2,
+     "rows": 1,
+     "capacity": 1,
+     "swa_start": null,
+     "window_keys": 1,
+     "extra_keys": 0,
+     "ref_max_abs": 2.734375,
+     "rel_l2": 0.0,
+     "gather_rel_l2": 0.0,
+     "native_vs_gather_rel_l2": 0.0,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "c1_128_rows_per_page",
+     "extra_tokens_per_page": 128,
+     "aligned16": [
+      true,
+      true
+     ],
+     "rel_l2": 0.002003571018576622,
+     "aligned_64_row_rel_l2": 0.002003571018576622,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_base",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0020189147908240557,
+     "aligned_64_row_rel_l2": 0.0020189147908240557,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    },
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_page_stride",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0019924959633499384,
+     "aligned_64_row_rel_l2": 0.0019924959633499384,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "ted.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_0.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n======================= 10 passed, 25 warnings in 30.41s =======================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]"
+   ],
+   "rc": 1,
+   "seconds": 14.8,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c2_fp4]": {
+     "status": "failure",
+     "message": "RuntimeError: Triton Error [CUDA]: an illegal memory access was encountered"
+    }
+   },
+   "optest_records": [],
+   "tail": "        self._run = driver.active.launcher_cls(self.src, self.metadata)\n        # not enough shared memory to run the kernel\n        max_shared = max_shared_mem(device)\n        if self.metadata.shared > max_shared:\n            raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n        if hasattr(self.metadata, \"tmem_size\") and self.metadata.tmem_size is not None:\n            # Use blackwell max tmem size for now, this should be moved in device properties\n            max_tmem_size = 512  # tmem size in number of columns\n            if self.metadata.target.arch == 107:\n                max_tmem_size = 576\n            if self.metadata.tmem_size > max_tmem_size:\n                raise_(OutOfResources(self.metadata.tmem_size, max_tmem_size, \"tensor memory\"))\n        if knobs.runtime.kernel_load_start_hook is not None:\n            knobs.runtime.kernel_load_start_hook(self.module, self.function, self.name, self.metadata_group, self.hash)\n        # TODO: n_regs, n_spills should be metadata generated when calling `ptxas`\n>       self.module, self.function, self.n_regs, self.n_spills, self.n_max_threads = driver.active.utils.load_binary(\n            self.name, self.kernel, self.metadata.shared, device)\nE       RuntimeError: Triton Error [CUDA]: an illegal memory access was encountered\n\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/compiler/compiler.py:483: RuntimeError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n--------------------- generated xml file: /tmp/junit_1.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n======================== 1 failed, 9 warnings in 13.60s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]"
+   ],
+   "rc": 1,
+   "seconds": 10.5,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c1_fp4]": {
+     "status": "failure",
+     "message": "RuntimeError: Triton Error [CUDA]: an illegal memory access was encountered"
+    }
+   },
+   "optest_records": [],
+   "tail": "        self._run = driver.active.launcher_cls(self.src, self.metadata)\n        # not enough shared memory to run the kernel\n        max_shared = max_shared_mem(device)\n        if self.metadata.shared > max_shared:\n            raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n        if hasattr(self.metadata, \"tmem_size\") and self.metadata.tmem_size is not None:\n            # Use blackwell max tmem size for now, this should be moved in device properties\n            max_tmem_size = 512  # tmem size in number of columns\n            if self.metadata.target.arch == 107:\n                max_tmem_size = 576\n            if self.metadata.tmem_size > max_tmem_size:\n                raise_(OutOfResources(self.metadata.tmem_size, max_tmem_size, \"tensor memory\"))\n        if knobs.runtime.kernel_load_start_hook is not None:\n            knobs.runtime.kernel_load_start_hook(self.module, self.function, self.name, self.metadata_group, self.hash)\n        # TODO: n_regs, n_spills should be metadata generated when calling `ptxas`\n>       self.module, self.function, self.n_regs, self.n_spills, self.n_max_threads = driver.active.utils.load_binary(\n            self.name, self.kernel, self.metadata.shared, device)\nE       RuntimeError: Triton Error [CUDA]: an illegal memory access was encountered\n\n/opt/resin-deps/.venv/lib/python3.12/site-packages/triton/compiler/compiler.py:483: RuntimeError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n--------------------- generated xml file: /tmp/junit_2.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n======================== 1 failed, 9 warnings in 9.33s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]"
+   ],
+   "rc": 0,
+   "seconds": 10.6,
+   "outcomes": {
+    "test_k1_native_prefill_rows[replay_off_swa_only]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_swa_only",
+     "ratio": 0,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 0,
+     "ref_max_abs": 1.8046875,
+     "rel_l2": 0.002213921630755067,
+     "gather_rel_l2": 0.0022691439371556044,
+     "native_vs_gather_rel_l2": 0.0016784374602138996,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"replay_off_swa_only\", \"ratio\": 0, \"rows\": 160, \"capacity\": 2048, \"swa_start\": null, \"window_keys\": 20480, \"extra_keys\": 0, \"ref_max_abs\": 1.8046875, \"rel_l2\": 0.002213921630755067, \"gather_rel_l2\": 0.0022691439371556044, \"native_vs_gather_rel_l2\": 0.0016784374602138996, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_3.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n======================== 1 passed, 12 warnings in 9.35s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]"
+   ],
+   "rc": 0,
+   "seconds": 12.3,
+   "outcomes": {
+    "test_k1_native_prefill_rows[replay_off_c2]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_c2",
+     "ratio": 2,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 65680,
+     "ref_max_abs": 0.59375,
+     "rel_l2": 0.002170791383832693,
+     "gather_rel_l2": 0.0021862827707082033,
+     "native_vs_gather_rel_l2": 0.0013601506361737847,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"replay_off_c2\", \"ratio\": 2, \"rows\": 160, \"capacity\": 2048, \"swa_start\": null, \"window_keys\": 20480, \"extra_keys\": 65680, \"ref_max_abs\": 0.59375, \"rel_l2\": 0.002170791383832693, \"gather_rel_l2\": 0.0021862827707082033, \"native_vs_gather_rel_l2\": 0.0013601506361737847, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_4.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n======================= 1 passed, 20 warnings in 11.13s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]"
+   ],
+   "rc": 0,
+   "seconds": 7.7,
+   "outcomes": {
+    "test_k1_native_prefill_rows[swa_start_c1]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "swa_start_c1",
+     "ratio": 1,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": 1950,
+     "window_keys": 4851,
+     "extra_keys": 65562,
+     "ref_max_abs": 0.69140625,
+     "rel_l2": 0.0021984437480568886,
+     "gather_rel_l2": 0.0022142163943499327,
+     "native_vs_gather_rel_l2": 0.0013702475698664784,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "k1_native_gpu.py {\"test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"swa_start_c1\", \"ratio\": 1, \"rows\": 160, \"capacity\": 2048, \"swa_start\": 1950, \"window_keys\": 4851, \"extra_keys\": 65562, \"ref_max_abs\": 0.69140625, \"rel_l2\": 0.0021984437480568886, \"gather_rel_l2\": 0.0022142163943499327, \"native_vs_gather_rel_l2\": 0.0013702475698664784, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_5.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n======================== 1 passed, 20 warnings in 6.58s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]"
+   ],
+   "rc": 0,
+   "seconds": 7.8,
+   "outcomes": {
+    "test_k1_native_prefill_rows[window_table_empty_c1]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "window_table_empty_c1",
+     "ratio": 1,
+     "rows": 1,
+     "capacity": 2048,
+     "swa_start": 7146,
+     "window_keys": 0,
+     "extra_keys": 416,
+     "ref_max_abs": 0.42578125,
+     "rel_l2": 0.0019611180759966373,
+     "gather_rel_l2": 0.002170025138184428,
+     "native_vs_gather_rel_l2": 0.0023907639551907778,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"window_table_empty_c1\", \"ratio\": 1, \"rows\": 1, \"capacity\": 2048, \"swa_start\": 7146, \"window_keys\": 0, \"extra_keys\": 416, \"ref_max_abs\": 0.42578125, \"rel_l2\": 0.0019611180759966373, \"gather_rel_l2\": 0.002170025138184428, \"native_vs_gather_rel_l2\": 0.0023907639551907778, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_6.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n======================== 1 passed, 14 warnings in 6.77s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]"
+   ],
+   "rc": 0,
+   "seconds": 7.6,
+   "outcomes": {
+    "test_k1_native_prefill_rows[one_token_c2]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "one_token_c2",
+     "ratio": 2,
+     "rows": 1,
+     "capacity": 1,
+     "swa_start": null,
+     "window_keys": 1,
+     "extra_keys": 0,
+     "ref_max_abs": 2.734375,
+     "rel_l2": 0.0,
+     "gather_rel_l2": 0.0,
+     "native_vs_gather_rel_l2": 0.0,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"one_token_c2\", \"ratio\": 2, \"rows\": 1, \"capacity\": 1, \"swa_start\": null, \"window_keys\": 1, \"extra_keys\": 0, \"ref_max_abs\": 2.734375, \"rel_l2\": 0.0, \"gather_rel_l2\": 0.0, \"native_vs_gather_rel_l2\": 0.0, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_7.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n======================== 1 passed, 15 warnings in 6.35s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]"
+   ],
+   "rc": 0,
+   "seconds": 5.8,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "c1_128_rows_per_page",
+     "extra_tokens_per_page": 128,
+     "aligned16": [
+      true,
+      true
+     ],
+     "rel_l2": 0.002003571018576622,
+     "aligned_64_row_rel_l2": 0.002003571018576622,
+     "bit_equal": true,
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"c1_128_rows_per_page\", \"extra_tokens_per_page\": 128, \"aligned16\": [true, true], \"rel_l2\": 0.002003571018576622, \"aligned_64_row_rel_l2\": 0.002003571018576622, \"bit_equal\": true, \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_8.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n======================== 1 passed, 9 warnings in 4.73s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]"
+   ],
+   "rc": 0,
+   "seconds": 7.6,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[unaligned_base]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_base",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0020189147908240557,
+     "aligned_64_row_rel_l2": 0.0020189147908240557,
+     "bit_equal": true,
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"unaligned_base\", \"extra_tokens_per_page\": 64, \"aligned16\": [false, false], \"rel_l2\": 0.0020189147908240557, \"aligned_64_row_rel_l2\": 0.0020189147908240557, \"bit_equal\": true, \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n--------------------- generated xml file: /tmp/junit_9.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n======================== 1 passed, 9 warnings in 6.53s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "int32_addr",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]"
+   ],
+   "rc": 0,
+   "seconds": 7.6,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_page_stride",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0019924959633499384,
+     "aligned_64_row_rel_l2": 0.0019924959633499384,
+     "bit_equal": true,
+     "kernel": "k1_plant_int32_addr",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"unaligned_page_stride\", \"extra_tokens_per_page\": 64, \"aligned16\": [false, false], \"rel_l2\": 0.0019924959633499384, \"aligned_64_row_rel_l2\": 0.0019924959633499384, \"bit_equal\": true, \"kernel\": \"k1_plant_int32_addr\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_10.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n======================== 1 passed, 9 warnings in 6.54s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]"
+   ],
+   "rc": 0,
+   "seconds": 5.4,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c2_fp4]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_rows_past_2gib",
+     "gpu": "NVIDIA H200",
+     "extra_tokens_per_page": 64,
+     "pool_gib": 2.0569610595703125,
+     "first_page_byte_past_base": 2165053440,
+     "rel_l2": 0.002009843708947301,
+     "far_rel_l2": 0.002009843708947301,
+     "bit_equal": true,
+     "empty_row_max_abs": 0.0,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_rows_past_2gib\", \"gpu\": \"NVIDIA H200\", \"extra_tokens_per_page\": 64, \"pool_gib\": 2.0569610595703125, \"first_page_byte_past_base\": 2165053440, \"rel_l2\": 0.002009843708947301, \"far_rel_l2\": 0.002009843708947301, \"bit_equal\": true, \"empty_row_max_abs\": 0.0, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_11.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n======================== 1 passed, 9 warnings in 4.32s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]"
+   ],
+   "rc": 0,
+   "seconds": 5.6,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c1_fp4]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_rows_past_2gib",
+     "gpu": "NVIDIA H200",
+     "extra_tokens_per_page": 128,
+     "pool_gib": 2.0569610595703125,
+     "first_page_byte_past_base": 2165053440,
+     "rel_l2": 0.002043851651251316,
+     "far_rel_l2": 0.002043851651251316,
+     "bit_equal": true,
+     "empty_row_max_abs": 0.0,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_rows_past_2gib\", \"gpu\": \"NVIDIA H200\", \"extra_tokens_per_page\": 128, \"pool_gib\": 2.0569610595703125, \"first_page_byte_past_base\": 2165053440, \"rel_l2\": 0.002043851651251316, \"far_rel_l2\": 0.002043851651251316, \"bit_equal\": true, \"empty_row_max_abs\": 0.0, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_12.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n======================== 1 passed, 9 warnings in 4.39s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]"
+   ],
+   "rc": 1,
+   "seconds": 5.4,
+   "outcomes": {
+    "test_k1_native_prefill_rows[replay_off_swa_only]": {
+     "status": "failure",
+     "message": "assert (0.12396024912595749 < 0.01)"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_swa_only",
+     "ratio": 0,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 0,
+     "ref_max_abs": 1.8046875,
+     "rel_l2": 0.12396024912595749,
+     "gather_rel_l2": 0.0022691439371556044,
+     "native_vs_gather_rel_l2": 0.12395448982715607,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "_l2(native_out, ref), rel_l2(gather_out, ref), rel_l2(native_out, gather_out)\n        window_keys, ref_window_keys = int((window_rows >= 0).sum()), int((window_ref >= 0).sum())\n        ref_max = float(ref.float().abs().max())  # every case has a visible key, so a zero reference would be vacuous\n        record(\"K1_native_prefill_rows\", case=case, ratio=ratio, rows=count, capacity=capacity, swa_start=swa_start,\n               window_keys=window_keys, extra_keys=0 if extra_rows is None else int((extra_rows >= 0).sum()),\n               ref_max_abs=ref_max, rel_l2=err, gather_rel_l2=gather_err, native_vs_gather_rel_l2=between,\n               gather_backend=\"flashmla_sm90\" if _flash_mla_sm90() is not None else \"torch\",\n               kernel=native.__module__, tol=TOL)\n        assert window_keys == ref_window_keys and ref_max > 0\n        assert (extra_rows is None) == (not ratio)\n>       assert err < TOL and gather_err < TOL and between < TOL\nE       assert (0.12396024912595749 < 0.01)\n\ntest_deepseek_v41_k1_native_gpu.py:344: AssertionError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n-------------------- generated xml file: /tmp/junit_13.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n======================== 1 failed, 12 warnings in 4.27s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]"
+   ],
+   "rc": 1,
+   "seconds": 5.6,
+   "outcomes": {
+    "test_k1_native_prefill_rows[replay_off_c2]": {
+     "status": "failure",
+     "message": "assert (0.04981818050146103 < 0.01)"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_c2",
+     "ratio": 2,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 65680,
+     "ref_max_abs": 0.59375,
+     "rel_l2": 0.04981818050146103,
+     "gather_rel_l2": 0.0021862827707082033,
+     "native_vs_gather_rel_l2": 0.04980522021651268,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "max, rel_l2=err, gather_rel_l2=gather_err, native_vs_gather_rel_l2=between,\n               gather_backend=\"flashmla_sm90\" if _flash_mla_sm90() is not None else \"torch\",\n               kernel=native.__module__, tol=TOL)\n        assert window_keys == ref_window_keys and ref_max > 0\n        assert (extra_rows is None) == (not ratio)\n>       assert err < TOL and gather_err < TOL and between < TOL\nE       assert (0.04981818050146103 < 0.01)\n\ntest_deepseek_v41_k1_native_gpu.py:344: AssertionError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n-------------------- generated xml file: /tmp/junit_14.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n======================== 1 failed, 20 warnings in 4.50s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]"
+   ],
+   "rc": 1,
+   "seconds": 5.4,
+   "outcomes": {
+    "test_k1_native_prefill_rows[swa_start_c1]": {
+     "status": "failure",
+     "message": "assert (0.043097153306007385 < 0.01)"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "swa_start_c1",
+     "ratio": 1,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": 1950,
+     "window_keys": 4851,
+     "extra_keys": 65562,
+     "ref_max_abs": 0.69140625,
+     "rel_l2": 0.043097153306007385,
+     "gather_rel_l2": 0.0022142163943499327,
+     "native_vs_gather_rel_l2": 0.04307534918189049,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "    ref_max_abs=ref_max, rel_l2=err, gather_rel_l2=gather_err, native_vs_gather_rel_l2=between,\n               gather_backend=\"flashmla_sm90\" if _flash_mla_sm90() is not None else \"torch\",\n               kernel=native.__module__, tol=TOL)\n        assert window_keys == ref_window_keys and ref_max > 0\n        assert (extra_rows is None) == (not ratio)\n>       assert err < TOL and gather_err < TOL and between < TOL\nE       assert (0.043097153306007385 < 0.01)\n\ntest_deepseek_v41_k1_native_gpu.py:344: AssertionError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n-------------------- generated xml file: /tmp/junit_15.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n======================== 1 failed, 20 warnings in 4.33s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]"
+   ],
+   "rc": 0,
+   "seconds": 5.4,
+   "outcomes": {
+    "test_k1_native_prefill_rows[window_table_empty_c1]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "window_table_empty_c1",
+     "ratio": 1,
+     "rows": 1,
+     "capacity": 2048,
+     "swa_start": 7146,
+     "window_keys": 0,
+     "extra_keys": 416,
+     "ref_max_abs": 0.42578125,
+     "rel_l2": 0.0019611180759966373,
+     "gather_rel_l2": 0.002170025138184428,
+     "native_vs_gather_rel_l2": 0.0023907639551907778,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"window_table_empty_c1\", \"ratio\": 1, \"rows\": 1, \"capacity\": 2048, \"swa_start\": 7146, \"window_keys\": 0, \"extra_keys\": 416, \"ref_max_abs\": 0.42578125, \"rel_l2\": 0.0019611180759966373, \"gather_rel_l2\": 0.002170025138184428, \"native_vs_gather_rel_l2\": 0.0023907639551907778, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_16.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n======================== 1 passed, 14 warnings in 4.40s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]"
+   ],
+   "rc": 1,
+   "seconds": 5.3,
+   "outcomes": {
+    "test_k1_native_prefill_rows[one_token_c2]": {
+     "status": "failure",
+     "message": "assert (0 == 1)"
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "one_token_c2",
+     "ratio": 2,
+     "rows": 1,
+     "capacity": 1,
+     "swa_start": null,
+     "window_keys": 0,
+     "extra_keys": 0,
+     "ref_max_abs": 2.734375,
+     "rel_l2": 1.0,
+     "gather_rel_l2": 0.0,
+     "native_vs_gather_rel_l2": 1.0,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "ve_out, ref), rel_l2(gather_out, ref), rel_l2(native_out, gather_out)\n        window_keys, ref_window_keys = int((window_rows >= 0).sum()), int((window_ref >= 0).sum())\n        ref_max = float(ref.float().abs().max())  # every case has a visible key, so a zero reference would be vacuous\n        record(\"K1_native_prefill_rows\", case=case, ratio=ratio, rows=count, capacity=capacity, swa_start=swa_start,\n               window_keys=window_keys, extra_keys=0 if extra_rows is None else int((extra_rows >= 0).sum()),\n               ref_max_abs=ref_max, rel_l2=err, gather_rel_l2=gather_err, native_vs_gather_rel_l2=between,\n               gather_backend=\"flashmla_sm90\" if _flash_mla_sm90() is not None else \"torch\",\n               kernel=native.__module__, tol=TOL)\n>       assert window_keys == ref_window_keys and ref_max > 0\nE       assert (0 == 1)\n\ntest_deepseek_v41_k1_native_gpu.py:342: AssertionError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n-------------------- generated xml file: /tmp/junit_17.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n======================== 1 failed, 15 warnings in 4.31s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]"
+   ],
+   "rc": 0,
+   "seconds": 5.4,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "c1_128_rows_per_page",
+     "extra_tokens_per_page": 128,
+     "aligned16": [
+      true,
+      true
+     ],
+     "rel_l2": 0.002003571018576622,
+     "aligned_64_row_rel_l2": 0.002003571018576622,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"c1_128_rows_per_page\", \"extra_tokens_per_page\": 128, \"aligned16\": [true, true], \"rel_l2\": 0.002003571018576622, \"aligned_64_row_rel_l2\": 0.002003571018576622, \"bit_equal\": true, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_18.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n======================== 1 passed, 9 warnings in 4.23s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]"
+   ],
+   "rc": 0,
+   "seconds": 5.5,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[unaligned_base]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_base",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0020189147908240557,
+     "aligned_64_row_rel_l2": 0.0020189147908240557,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"unaligned_base\", \"extra_tokens_per_page\": 64, \"aligned16\": [false, false], \"rel_l2\": 0.0020189147908240557, \"aligned_64_row_rel_l2\": 0.0020189147908240557, \"bit_equal\": true, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_19.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n======================== 1 passed, 9 warnings in 4.43s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "window_off_by_one",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]"
+   ],
+   "rc": 0,
+   "seconds": 5.5,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_page_stride",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0019924959633499384,
+     "aligned_64_row_rel_l2": 0.0019924959633499384,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"unaligned_page_stride\", \"extra_tokens_per_page\": 64, \"aligned16\": [false, false], \"rel_l2\": 0.0019924959633499384, \"aligned_64_row_rel_l2\": 0.0019924959633499384, \"bit_equal\": true, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_20.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n======================== 1 passed, 9 warnings in 4.26s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]"
+   ],
+   "rc": 0,
+   "seconds": 5.6,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c2_fp4]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_rows_past_2gib",
+     "gpu": "NVIDIA H200",
+     "extra_tokens_per_page": 64,
+     "pool_gib": 2.0569610595703125,
+     "first_page_byte_past_base": 2165053440,
+     "rel_l2": 0.002009843708947301,
+     "far_rel_l2": 0.002009843708947301,
+     "bit_equal": true,
+     "empty_row_max_abs": 0.0,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_rows_past_2gib\", \"gpu\": \"NVIDIA H200\", \"extra_tokens_per_page\": 64, \"pool_gib\": 2.0569610595703125, \"first_page_byte_past_base\": 2165053440, \"rel_l2\": 0.002009843708947301, \"far_rel_l2\": 0.002009843708947301, \"bit_equal\": true, \"empty_row_max_abs\": 0.0, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_21.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c2_fp4]\n======================== 1 passed, 9 warnings in 4.48s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]"
+   ],
+   "rc": 0,
+   "seconds": 5.4,
+   "outcomes": {
+    "test_k1_native_rows_past_2gib[c1_fp4]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_rows_past_2gib",
+     "gpu": "NVIDIA H200",
+     "extra_tokens_per_page": 128,
+     "pool_gib": 2.0569610595703125,
+     "first_page_byte_past_base": 2165053440,
+     "rel_l2": 0.002043851651251316,
+     "far_rel_l2": 0.002043851651251316,
+     "bit_equal": true,
+     "empty_row_max_abs": 0.0,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_rows_past_2gib\", \"gpu\": \"NVIDIA H200\", \"extra_tokens_per_page\": 128, \"pool_gib\": 2.0569610595703125, \"first_page_byte_past_base\": 2165053440, \"rel_l2\": 0.002043851651251316, \"far_rel_l2\": 0.002043851651251316, \"bit_equal\": true, \"empty_row_max_abs\": 0.0, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_22.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_rows_past_2gib[c1_fp4]\n======================== 1 passed, 9 warnings in 4.35s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]"
+   ],
+   "rc": 0,
+   "seconds": 5.6,
+   "outcomes": {
+    "test_k1_native_prefill_rows[replay_off_swa_only]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_swa_only",
+     "ratio": 0,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 0,
+     "ref_max_abs": 1.8046875,
+     "rel_l2": 0.002213921630755067,
+     "gather_rel_l2": 0.0022691439371556044,
+     "native_vs_gather_rel_l2": 0.0016784374602138996,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"replay_off_swa_only\", \"ratio\": 0, \"rows\": 160, \"capacity\": 2048, \"swa_start\": null, \"window_keys\": 20480, \"extra_keys\": 0, \"ref_max_abs\": 1.8046875, \"rel_l2\": 0.002213921630755067, \"gather_rel_l2\": 0.0022691439371556044, \"native_vs_gather_rel_l2\": 0.0016784374602138996, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_23.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_swa_only]\n======================== 1 passed, 12 warnings in 4.54s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]"
+   ],
+   "rc": 0,
+   "seconds": 5.8,
+   "outcomes": {
+    "test_k1_native_prefill_rows[replay_off_c2]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "replay_off_c2",
+     "ratio": 2,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": null,
+     "window_keys": 20480,
+     "extra_keys": 65680,
+     "ref_max_abs": 0.59375,
+     "rel_l2": 0.002170791383832693,
+     "gather_rel_l2": 0.0021862827707082033,
+     "native_vs_gather_rel_l2": 0.0013601506361737847,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "\", \"gpu\": \"NVIDIA H200\", \"case\": \"replay_off_c2\", \"ratio\": 2, \"rows\": 160, \"capacity\": 2048, \"swa_start\": null, \"window_keys\": 20480, \"extra_keys\": 65680, \"ref_max_abs\": 0.59375, \"rel_l2\": 0.002170791383832693, \"gather_rel_l2\": 0.0021862827707082033, \"native_vs_gather_rel_l2\": 0.0013601506361737847, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_24.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[replay_off_c2]\n======================== 1 passed, 20 warnings in 4.45s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]"
+   ],
+   "rc": 0,
+   "seconds": 5.6,
+   "outcomes": {
+    "test_k1_native_prefill_rows[swa_start_c1]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_prefill_rows",
+     "gpu": "NVIDIA H200",
+     "case": "swa_start_c1",
+     "ratio": 1,
+     "rows": 160,
+     "capacity": 2048,
+     "swa_start": 1950,
+     "window_keys": 4851,
+     "extra_keys": 65562,
+     "ref_max_abs": 0.69140625,
+     "rel_l2": 0.0021984437480568886,
+     "gather_rel_l2": 0.0022142163943499327,
+     "native_vs_gather_rel_l2": 0.0013702475698664784,
+     "gather_backend": "flashmla_sm90",
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "native_prefill_rows\", \"gpu\": \"NVIDIA H200\", \"case\": \"swa_start_c1\", \"ratio\": 1, \"rows\": 160, \"capacity\": 2048, \"swa_start\": 1950, \"window_keys\": 4851, \"extra_keys\": 65562, \"ref_max_abs\": 0.69140625, \"rel_l2\": 0.0021984437480568886, \"gather_rel_l2\": 0.0022142163943499327, \"native_vs_gather_rel_l2\": 0.0013702475698664784, \"gather_backend\": \"flashmla_sm90\", \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_25.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[swa_start_c1]\n======================== 1 passed, 20 warnings in 4.47s ========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]"
+   ],
+   "rc": 1,
+   "seconds": 4.9,
+   "outcomes": {
+    "test_k1_native_prefill_rows[window_table_empty_c1]": {
+     "status": "failure",
+     "message": "IndexError: index is out of bounds for dimension with size 0"
+    }
+   },
+   "optest_records": [],
+   "tail": "[list(chunk)], dtype=torch.int32, device=DEVICE)\n        count = positions.shape[1]\n        metadata = SimpleNamespace(positions=positions,\n                                   valid_token_mask=torch.ones(count, dtype=torch.bool, device=DEVICE))\n        selected = indexer_selection(positions, ratio, capacity) if ratio else None\n    \n        def runtime():\n            state = {} if selected is None else {\"indices\": selected}\n            if swa_start is not None:\n                state[\"swa_start\"] = swa_start\n            return state\n    \n        query = torch.randn(1, count, 64, 512, device=DEVICE, dtype=torch.bfloat16)\n        # native rows (model.py, Hopper K1 branch)\n>       window_rows, extra_rows = attention.prefill_native_rows(layer, cache, metadata, capacity, runtime())\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\ntest_deepseek_v41_k1_native_gpu.py:318: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n../../models_cuda/resin_models_cuda/deepseek_v41/attention.py:117: in prefill_native_rows\n    layout[\"window_native\"] = _native_rows(rows, indices)\n                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ntable = tensor([], device='cuda:0', dtype=torch.int32)\nindices = tensor([[[-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,\n          -1, -1, -1, -1, -1, -1, -1, -1..., -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,\n          -1, -1, -1, -1, -1, -1, -1, -1, -1]]], device='cuda:0')\n\n>   ???\nE   IndexError: index is out of bounds for dimension with size 0\n\n<plant no_empty_guard: resin_models_cuda.deepseek_v41.attention._native_rows>:11: IndexError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n-------------------- generated xml file: /tmp/junit_26.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[window_table_empty_c1]\n======================== 1 failed, 8 warnings in 3.81s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]"
+   ],
+   "rc": 1,
+   "seconds": 5.1,
+   "outcomes": {
+    "test_k1_native_prefill_rows[one_token_c2]": {
+     "status": "failure",
+     "message": "IndexError: index is out of bounds for dimension with size 0"
+    }
+   },
+   "optest_records": [],
+   "tail": "efill_cache(cache, layer_id, ratio)\n        positions = torch.tensor([list(chunk)], dtype=torch.int32, device=DEVICE)\n        count = positions.shape[1]\n        metadata = SimpleNamespace(positions=positions,\n                                   valid_token_mask=torch.ones(count, dtype=torch.bool, device=DEVICE))\n        selected = indexer_selection(positions, ratio, capacity) if ratio else None\n    \n        def runtime():\n            state = {} if selected is None else {\"indices\": selected}\n            if swa_start is not None:\n                state[\"swa_start\"] = swa_start\n            return state\n    \n        query = torch.randn(1, count, 64, 512, device=DEVICE, dtype=torch.bfloat16)\n        # native rows (model.py, Hopper K1 branch)\n>       window_rows, extra_rows = attention.prefill_native_rows(layer, cache, metadata, capacity, runtime())\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\ntest_deepseek_v41_k1_native_gpu.py:318: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n../../models_cuda/resin_models_cuda/deepseek_v41/attention.py:122: in prefill_native_rows\n    return window, _native_rows(compressed, runtime[\"indices\"])\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ntable = tensor([], device='cuda:0', dtype=torch.int32)\nindices = tensor([[[-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,\n          -1, -1, -1, -1, -1, -1, -1, -1...1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,\n          -1, -1]]], device='cuda:0', dtype=torch.int32)\n\n>   ???\nE   IndexError: index is out of bounds for dimension with size 0\n\n<plant no_empty_guard: resin_models_cuda.deepseek_v41.attention._native_rows>:11: IndexError\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n-------------------- generated xml file: /tmp/junit_27.xml ---------------------\n=========================== short test summary info ============================\nFAILED test_deepseek_v41_k1_native_gpu.py::test_k1_native_prefill_rows[one_token_c2]\n======================== 1 failed, 8 warnings in 4.03s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]"
+   ],
+   "rc": 0,
+   "seconds": 5.5,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "c1_128_rows_per_page",
+     "extra_tokens_per_page": 128,
+     "aligned16": [
+      true,
+      true
+     ],
+     "rel_l2": 0.002003571018576622,
+     "aligned_64_row_rel_l2": 0.002003571018576622,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"c1_128_rows_per_page\", \"extra_tokens_per_page\": 128, \"aligned16\": [true, true], \"rel_l2\": 0.002003571018576622, \"aligned_64_row_rel_l2\": 0.002003571018576622, \"bit_equal\": true, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_28.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[c1_128_rows_per_page]\n======================== 1 passed, 9 warnings in 4.47s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]"
+   ],
+   "rc": 0,
+   "seconds": 5.5,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[unaligned_base]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_base",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0020189147908240557,
+     "aligned_64_row_rel_l2": 0.0020189147908240557,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"unaligned_base\", \"extra_tokens_per_page\": 64, \"aligned16\": [false, false], \"rel_l2\": 0.0020189147908240557, \"aligned_64_row_rel_l2\": 0.0020189147908240557, \"bit_equal\": true, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_29.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_base]\n======================== 1 passed, 9 warnings in 4.39s =========================\n\n--stderr--\n"
+  },
+  {
+   "variant": "no_empty_guard",
+   "targets": [
+    "test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]"
+   ],
+   "rc": 0,
+   "seconds": 5.8,
+   "outcomes": {
+    "test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]": {
+     "status": "passed",
+     "message": ""
+    }
+   },
+   "optest_records": [
+    {
+     "test": "K1_native_c1_pages_and_unaligned",
+     "gpu": "NVIDIA H200",
+     "layout": "unaligned_page_stride",
+     "extra_tokens_per_page": 64,
+     "aligned16": [
+      false,
+      false
+     ],
+     "rel_l2": 0.0019924959633499384,
+     "aligned_64_row_rel_l2": 0.0019924959633499384,
+     "bit_equal": true,
+     "kernel": "resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla",
+     "tol": 0.01
+    }
+   ],
+   "tail": "============================= test session starts ==============================\nplatform linux -- Python 3.12.1, pytest-8.4.2, pluggy-1.7.0\nrootdir: /opt/arc/tests/models_cuda_tests\nplugins: anyio-4.14.2\ncollected 1 item\n\ntest_deepseek_v41_k1_native_gpu.py {\"test\": \"K1_native_c1_pages_and_unaligned\", \"gpu\": \"NVIDIA H200\", \"layout\": \"unaligned_page_stride\", \"extra_tokens_per_page\": 64, \"aligned16\": [false, false], \"rel_l2\": 0.0019924959633499384, \"aligned_64_row_rel_l2\": 0.0019924959633499384, \"bit_equal\": true, \"kernel\": \"resin_models_cuda.deepseek_v41.sm90.k1_sparse_mla\", \"tol\": 0.01}\n.\n\n=============================== warnings summary ===============================\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/utils/deprecated.py:34: DeprecationWarning: T.symbolic(...) is deprecated, use T.dynamic(...) instead and will be removed in v0.1.9\n    deprecated_warning(method_name, new_method_name, phaseout_version)\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/language/tir/op.py:404: DeprecationWarning: T.reinterpret(dtype, value) is deprecated, use reinterpret(value, dtype) instead\n    deprecated_warning(\"T.reinterpret(dtype, value)\", \"reinterpret(value, dtype)\")\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/cache/__init__.py:82: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    return cache.cached(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/tilelang/jit/kernel.py:170: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.\n    instance = cls(\n\ntest_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n  /opt/resin-deps/.venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.\n    warn_once(FP_FUSION_DEFAULT_WARNING)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n==================================== PASSES ====================================\n-------------------- generated xml file: /tmp/junit_30.xml ---------------------\n=========================== short test summary info ============================\nPASSED test_deepseek_v41_k1_native_gpu.py::test_k1_native_c1_pages_and_unaligned[unaligned_page_stride]\n======================== 1 passed, 9 warnings in 4.55s =========================\n\n--stderr--\n"
+  }
+ ],
+ "modal_app": "arc-lane-k-k1-native-tests",
+ "modal_app_id": "ap-u83nf7mKoIJSQ1tu5AluzC",
+ "lease_id": "3851c9b2dbbf",
+ "tag": "20261202-090435",
+ "variants": [
+  "clean",
+  "int32_addr",
+  "window_off_by_one",
+  "no_empty_guard"
+ ]
+}

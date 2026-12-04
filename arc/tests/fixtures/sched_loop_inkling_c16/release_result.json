@@ -1,0 +1,118 @@
+{
+ "app_id": "ap-R28RkXNHSEgTaRc2Asp0OI",
+ "points": [
+  {
+   "engine": "resin",
+   "conc": 16,
+   "gpus": 1,
+   "gpu_names": [
+    "NVIDIA H200"
+   ],
+   "mode": "official",
+   "duration_s": 3600,
+   "p90_intvty": 1.95,
+   "p50_intvty": 11.3,
+   "tput_per_gpu": 4889.6,
+   "output_tput_per_gpu": 35.6,
+   "p90_ttft": 387.433,
+   "p50_ttft": 158.748,
+   "requests": 184,
+   "errors": 1,
+   "error_kinds": {
+    "InvalidInferenceResultError": 1
+   },
+   "context_overflow": 0,
+   "warmup_records": 177,
+   "warmup_errors": 177,
+   "warmup_error_kinds": {
+    "InvalidInferenceResultError": 177
+   },
+   "warmup_s": 9267.2,
+   "input_tokens": 17520317,
+   "output_tokens": 128409,
+   "span_s": 3609.4,
+   "p50_itl_ms": 88.47,
+   "p90_itl_ms": 513.05,
+   "prefix_cache_hit_rate": 0.2177,
+   "p50_itl": 0.08847,
+   "p90_itl": 0.51305,
+   "cache_hit_rate": 0.2084,
+   "cache_hit_source": "resin:cached_tokens / resin:prompt_tokens",
+   "acceptance_length": 2.307,
+   "acceptance_source": "1 + resin:spec_accepted_tokens / resin:spec_verify_rows",
+   "server_metrics": "resin",
+   "requests_scored": 184,
+   "bench_duration_s": 3609.4,
+   "metrics": "arc.agentx_metrics (recomputed on the workstation)",
+   "traces": {
+    "scanned": 393,
+    "rejected_by_maxctx": 0,
+    "max_context_length": "None",
+    "eligible": 393,
+    "loaded": 393
+   },
+   "requests_finished": 184,
+   "requests_failed": 1,
+   "harness_valid": true,
+   "valid": true,
+   "argv": [
+    "profile",
+    "--url",
+    "http://127.0.0.1:18100",
+    "--model",
+    "thinkingmachines/Inkling-2-Mini",
+    "--tokenizer",
+    "/__modal/volumes/vo-lm56CxYet8ncsg71bi2bLv/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/ed40e7da625f594fc9c4990f5f66be24873c22d7",
+    "--concurrency",
+    "16",
+    "--benchmark-duration",
+    "3600",
+    "--tokenizer-trust-remote-code",
+    "--server-metrics",
+    "http://127.0.0.1:18100/metrics",
+    "--output-artifact-dir",
+    "/tmp/resin_job/c16/aiperf_artifacts",
+    "--public-dataset",
+    "semianalysis_cc_traces_weka_062126"
+   ],
+   "harness_rc": 0,
+   "harness_minutes": 219.53,
+   "fresh_server": true,
+   "artifacts": "runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/resin-fixed-resin-release-c16/c16/aiperf_artifacts",
+   "fixed_benchmark": true
+  }
+ ],
+ "cache": "CacheCapacityPlan(total_memory_bytes=150123511808, free_memory_bytes=127133614080, memory_utilization=0.9, protected_free_bytes=15012351181, overhead_bytes=4294967296, cache_budget_bytes=107826295603, bytes_per_parent=41943040, reserved_parent_count=25, parent_capacity=2545, allocation_bytes=107793612800)",
+ "named_setting": {
+  "name": "release",
+  "gate": "passed"
+ },
+ "engine_config": {
+  "context": 1048576,
+  "prefix_cache": true,
+  "enable_overlap": true,
+  "draft_tokens": 7,
+  "request_timeout_s": null,
+  "sigterm_drain_s": null,
+  "max_batch": 32,
+  "chunk": 8192,
+  "gmu": 0.9,
+  "topology": {
+   "world_size": 1,
+   "attn_dp": 1,
+   "attn_tp": 1,
+   "ep": 1,
+   "cp": 1,
+   "copies": 1,
+   "source": "preset",
+   "chosen": null,
+   "label": null
+  },
+  "settings_source": {
+   "max_batch": "arc_engine.json",
+   "chunk": "arc_engine.json",
+   "gmu": "arc_engine.json"
+  },
+  "env": {}
+ }
+}

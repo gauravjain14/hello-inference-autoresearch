@@ -1,0 +1,45 @@
+# K3: DeepSeek-V4.1-Flash block-32 FP8 projections with a fused RMSNorm prologue, dense and grouped O-A (Hopper sm_90a, H200).
+name = "dsv41_k3_fp8_gemm"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+canaries = ["canaries/no_act_quant.py", "canaries/bf16_splitk.py", "canaries/fp32_norm_cast.py"]
+
+[tolerance]
+# BF16 outputs of O(1) (O(100) on the no-norm edge rows). The precision test is the error ratio against the
+# reference's own error vs exact (BF16 output rounding: 1.66e-3 rel. L2, 1.8-2.2e-3 with a norm). atol is 0.1, not
+# 0.02: where an activation's FP8 value is decided by fp32 noise in the norm, exact takes the midpoint (reference.py),
+# so every correct kernel, the reference included, is half an e4m3 step x one weight off there; over 40 seeds the
+# reference's own worst element reached 0.055 (Q-B, K = 1280: a large weight column). Simulated on these inputs
+# (this machine, torch): FP8 MMA with per-32 FP32 promotion (14-bit internal accumulation) and BF16 MMA on the exactly
+# dequantized operands both measure mean 1.00-1.01x, max 1.00-1.02x; 10-bit internal accumulation 1.65-2.2x (rejected),
+# BF16 split-K partials ~2x, no activation cast ~18x, fp32 norm cast without the BF16 rounding ~10x. Correct kernels
+# with differently ordered fp32 norms: 0 false rejects in 30 seeds x 7 norm shapes. The ratio limits are kar's defaults
+# until the stand-in's ratios are measured on an H200 (kar/engine_bench.py K3_fp8_gemm standins_k3:k3_standin).
+atol = 0.1
+rtol = 0.02
+# Stand-in measured on H200 (engine image, 2 seeds x 18 shapes): mean and max ratio 1.00 everywhere (it IS the reference
+# math: TileLang act_quant + fp8_gemm, fp32). Reordered fp32 accumulation simulates at <= 1.00 mean / <= 1.02 max.
+mean_err_ratio = 1.05
+max_err_ratio = 1.5
+
+[rules]
+precision = "Checkpoint numerics: RMSNorm (when given) in FP32 from the BF16 input (any reduction order; accurate to ~1e-6 relative), its output rounded to BF16 (round to nearest even) BEFORE the block-32 cast; activations quantized exactly like the checkpoint's act_quant (per row, per 32 K: UE8M0 scale 2^ceil(log2(max(amax, 1e-4)/448)), e4m3 round to nearest even); e4m3 weights with their UE8M0 32x32 block scales; FP32 accumulation: FP8 WGMMA partial sums promoted into FP32 registers at every K=32 step (block scales change every 32 K and Hopper's FP8 MMA accumulates internally with reduced precision), or BF16 WGMMA on exactly dequantized operands with FP32 accumulation. No other quantization (no FP8 or BF16 intermediate outputs, no split-K reduction in BF16, no BF16 accumulation). BF16 output, rounded once from FP32."
+max_source_bytes = 600000
+
+[bench]
+reps = 40
+copies = 2
+
+[limits]
+shape = 600
+smoke = 60
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"

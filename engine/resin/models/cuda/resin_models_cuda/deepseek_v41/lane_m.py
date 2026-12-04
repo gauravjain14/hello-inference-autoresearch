@@ -1,0 +1,670 @@
+"""Lane M: decode-step structure for the sm90 runner (fused glue kernels, overlap, PDL).
+
+Every change is behind an environment flag so one image can A/B it; the defaults are chosen by measurement and
+recorded in docs/lane_m_notes.md (set a flag's variable to 0 to restore the stage-1 path). Read once per process.
+"""
+
+from __future__ import annotations
+
+import os
+from functools import cache
+
+_FLAGS = {
+    # Fused shifted-HC transition (expand + prenorm mixes + Sinkhorn + collapse + RMSNorm) for decode/verify/draft.
+    "fused_hc": ("RESIN_M_FUSED_HC", "1"),
+    # stack-1203: prompt rows take the fused HC transitions too (default: torch arithmetic, five launches and an FP32
+    # [rows, 4, 4, dim] product per boundary).
+    "prefill_hc": ("RESIN_STACK_PREFILL_HC", "0"),
+    # stack-1203: with one attention replica, a prompt chunk that holds no row of the replay suffix stops at the prefill
+    # boundary instead of running the later layers on one placeholder row nothing reads.
+    "skip_placeholder": ("RESIN_STACK_SKIP_PLACEHOLDER", "0"),
+    # stack-1203: decode rows that every expert rank already holds (one context-parallel replica) run each rank's own
+    # experts in place and add the partial rows with one all-reduce, instead of dispatch, combine and broadcast.
+    "cp_moe_reduce": ("RESIN_STACK_CP_MOE_REDUCE", "0"),
+    # stack-1203: prompt rows' router logits from DeepGEMM's BF16 GEMM with FP32 output (not batch invariant).
+    "prefill_router_gemm": ("RESIN_STACK_PREFILL_ROUTER_GEMM", "0"),
+    # Batch-invariant FP32 router (router.route) for every row: decode, prefill and mixed steps.
+    "fused_gate": ("RESIN_M_FUSED_GATE", "1"),
+    # Shared expert on a side stream (captured fork/join) during decode graphs.
+    "shared_overlap": ("RESIN_M_SHARED_OVERLAP", "1"),
+    # Programmatic dependent launch on lane M's own kernels.
+    "pdl": ("RESIN_M_PDL", "0"),
+    # One launch for the routed-MoE input: clone + fake quant + expert id remap (hopper.w4a16_moe).
+    "fused_moe_prep": ("RESIN_M_FUSED_MOE_PREP", "1"),
+    # Shared expert as one merged W1|W3 projection + fused SwiGLU.
+    "fused_shared": ("RESIN_M_FUSED_SHARED", "1"),
+    # Attention glue around the sm90 sparse-attention stand-in: RoPE copy, inverse RoPE, index build.
+    "fused_attn_glue": ("RESIN_M_FUSED_ATTN_GLUE", "1"),
+    # DSpark commit: the three stages' KV projections of the same hidden as one GEMM.
+    "merged_mtp_kv": ("RESIN_M_MERGED_MTP_KV", "1"),
+    # DSpark Markov loop: fused head GEMV + logit add + split argmax per draft position (lane_m_draft).
+    "fused_markov": ("RESIN_M_FUSED_MARKOV", "0"),
+    # Lane KF: the fused HC transition's kernel B also writes the block-32 E4M3/UE8M0 cast of its output, which the
+    # next TileLang block-32 projection (attention Q-A+KV, shared expert W1|W3) takes instead of running act_quant.
+    "hc_quant": ("RESIN_KF_HC_QUANT", "0"),
+    # Lane KF: a decode MoE block returns its routed and shared-expert rows unsummed (hc.FfnParts); the next fused HC
+    # transition's kernel A adds them, in place of MoE.forward's `y += shared` launch.
+    "moe_epilogue": ("RESIN_KF_MOE_EPILOGUE", "0"),
+}
+
+
+@cache
+def flag(name: str) -> bool:
+    env, default = _FLAGS[name]
+    return os.environ.get(env, default) not in ("0", "", "false", "off")
+
+
+def flags() -> dict[str, bool]:
+    return {name: flag(name) for name in _FLAGS}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# PDL helpers. Lane M kernels call gdc_wait() before touching their predecessor's outputs and
+# gdc_launch_dependents() once their own reads of predecessor data are issued. Launched with launch_pdl=True, stream
+# capture turns their incoming edge into a programmatic edge, so their prologue (weight loads, index math) overlaps
+# the previous kernel's tail. Without PDL both intrinsics are no-ops.
+
+import torch  # noqa: E402
+import triton  # noqa: E402
+import triton.language as tl  # noqa: E402
+
+try:
+    from triton.language.extra.cuda import gdc_launch_dependents, gdc_wait  # noqa: E402
+
+    _HAS_GDC = True
+except Exception:  # noqa: BLE001
+    _HAS_GDC = False
+
+    @triton.jit
+    def gdc_wait():
+        pass
+
+    @triton.jit
+    def gdc_launch_dependents():
+        pass
+
+
+PDL_OVERRIDE: bool | None = None  # tests: force PDL on/off regardless of RESIN_M_PDL
+
+
+def pdl_enabled() -> bool:
+    return _HAS_GDC and (flag("pdl") if PDL_OVERRIDE is None else PDL_OVERRIDE)
+
+
+def _launch(kernel, grid, *args, **kwargs):
+    if pdl_enabled():
+        return kernel[grid](*args, launch_pdl=True, **kwargs)
+    return kernel[grid](*args, **kwargs)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Fused shifted-HC transition (sm90). Same semantics as DeepGEMM's sm100 mega_mhc / Block.forward's non-lazy path:
+#   residual' = post_old * output + sum_i comb_old[i, j] * residual[i]          (skipped for a fresh transition)
+#   mixes     = (flatten(residual') @ fn^T) * rsqrt(mean(residual'^2) + eps)   (FP32, like inference/model.py)
+#   pre, post, comb = split_sinkhorn(mixes)
+#   value     = RMSNorm(bf16(sum_j pre_shift[j] * residual'[j])) * weight
+# Two kernels: A is split over the hidden dimension (each program owns BLOCK_D columns of every stream, for all rows
+# of its row block, so the expand, prenorm partial dot products and the collapse never leave registers); B reduces
+# the per-chunk partials, runs Sinkhorn (column-chunk 0) and normalizes its slice of the collapsed value in place.
+
+
+@triton.jit
+def _hc_stream(j: tl.constexpr, x0, x1, x2, x3, o, fnj, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
+               acc, sq, val, D: tl.constexpr, HAS_POST: tl.constexpr):
+    if HAS_POST:
+        cb = comb_ptr + rows64 * 16 + j
+        c0 = tl.load(cb + 0, mask=rmask, other=0.0)
+        c1 = tl.load(cb + 4, mask=rmask, other=0.0)
+        c2 = tl.load(cb + 8, mask=rmask, other=0.0)
+        c3 = tl.load(cb + 12, mask=rmask, other=0.0)
+        p = tl.load(post_ptr + rows64 * 4 + j, mask=rmask, other=0.0)
+        mixed = c0[:, None] * x0 + c1[:, None] * x1 + c2[:, None] * x2 + c3[:, None] * x3
+        vb = (p[:, None] * o + mixed).to(tl.bfloat16)
+        tl.store(newres_ptr + rows64[:, None] * (4 * D) + j * D + cols[None, :], vb, mask=rmask[:, None])
+        v = vb.to(tl.float32)
+    else:
+        if j == 0:
+            v = x0
+        elif j == 1:
+            v = x1
+        elif j == 2:
+            v = x2
+        else:
+            v = x3
+    sq += tl.sum(v * v, axis=1)
+    acc += tl.dot(v, fnj, input_precision="ieee")
+    pj = tl.load(pre_ptr + rows64 * 4 + j, mask=rmask, other=0.0)
+    val += pj[:, None] * v
+    return acc, sq, val
+
+
+@triton.jit
+def _moe_sum(routed, shared):
+    """Lane KF (RESIN_KF_MOE_EPILOGUE): the MoE block output bf16(bf16(routed) + shared) in FP32, the roundings of
+    MoE.forward's `y = routed.to(bf16); y += shared` (routed FP32 or BF16, shared BF16)."""
+    return (routed.to(tl.bfloat16).to(tl.float32) + shared.to(tl.float32)).to(tl.bfloat16).to(tl.float32)
+
+
+@triton.jit
+def _hc_row_stream(fnj, v, acc, sq):
+    """One stream of one row: FP32 products with the [NMIX_P2, BLOCK_D] weight slice, reduced along BLOCK_D."""
+    return acc + tl.sum(fnj * v[None, :], axis=1), sq + tl.sum(v * v, axis=0)
+
+
+@triton.jit
+def _hc_transition_a_rows(
+    out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr,
+    newres_ptr, val_ptr, pmix_ptr, psq_ptr, pcsq_ptr,
+    R, D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr, BLOCK_D: tl.constexpr,
+    HAS_SHARED: tl.constexpr,
+):
+    """Decode rows (R <= HC_ROWS): per-row broadcast multiply + reduction instead of an FMA dot."""
+    pid_d = tl.program_id(0)
+    cols = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
+    mix = tl.arange(0, NMIX_P2)
+    mmask = mix < NMIX
+    fbase = fn_ptr + mix[:, None] * (4 * D) + cols[None, :]
+    fn0 = tl.load(fbase + 0 * D, mask=mmask[:, None], other=0.0)
+    fn1 = tl.load(fbase + 1 * D, mask=mmask[:, None], other=0.0)
+    fn2 = tl.load(fbase + 2 * D, mask=mmask[:, None], other=0.0)
+    fn3 = tl.load(fbase + 3 * D, mask=mmask[:, None], other=0.0)
+    gdc_wait()
+    pbase = pid_d.to(tl.int64) * R
+    for r in range(R):
+        rb = res_ptr + r.to(tl.int64) * (4 * D) + cols
+        x0 = tl.load(rb + 0 * D).to(tl.float32)
+        x1 = tl.load(rb + 1 * D).to(tl.float32)
+        x2 = tl.load(rb + 2 * D).to(tl.float32)
+        x3 = tl.load(rb + 3 * D).to(tl.float32)
+        if HAS_POST:
+            o = tl.load(out_ptr + r.to(tl.int64) * D + cols).to(tl.float32)
+            if HAS_SHARED:
+                o = _moe_sum(o, tl.load(shared_ptr + r.to(tl.int64) * D + cols))
+            cb = comb_ptr + r * 16
+            pb = post_ptr + r * 4
+            nb = newres_ptr + r.to(tl.int64) * (4 * D) + cols
+            v0 = (tl.load(pb + 0) * o + (tl.load(cb + 0) * x0 + tl.load(cb + 4) * x1 + tl.load(cb + 8) * x2
+                                         + tl.load(cb + 12) * x3)).to(tl.bfloat16)
+            v1 = (tl.load(pb + 1) * o + (tl.load(cb + 1) * x0 + tl.load(cb + 5) * x1 + tl.load(cb + 9) * x2
+                                         + tl.load(cb + 13) * x3)).to(tl.bfloat16)
+            v2 = (tl.load(pb + 2) * o + (tl.load(cb + 2) * x0 + tl.load(cb + 6) * x1 + tl.load(cb + 10) * x2
+                                         + tl.load(cb + 14) * x3)).to(tl.bfloat16)
+            v3 = (tl.load(pb + 3) * o + (tl.load(cb + 3) * x0 + tl.load(cb + 7) * x1 + tl.load(cb + 11) * x2
+                                         + tl.load(cb + 15) * x3)).to(tl.bfloat16)
+            tl.store(nb + 0 * D, v0)
+            tl.store(nb + 1 * D, v1)
+            tl.store(nb + 2 * D, v2)
+            tl.store(nb + 3 * D, v3)
+            x0, x1, x2, x3 = v0.to(tl.float32), v1.to(tl.float32), v2.to(tl.float32), v3.to(tl.float32)
+        acc = tl.zeros((NMIX_P2,), dtype=tl.float32)
+        sq = tl.zeros((), dtype=tl.float32)
+        acc, sq = _hc_row_stream(fn0, x0, acc, sq)
+        acc, sq = _hc_row_stream(fn1, x1, acc, sq)
+        acc, sq = _hc_row_stream(fn2, x2, acc, sq)
+        acc, sq = _hc_row_stream(fn3, x3, acc, sq)
+        prb = pre_ptr + r * 4
+        val = tl.load(prb + 0) * x0 + tl.load(prb + 1) * x1 + tl.load(prb + 2) * x2 + tl.load(prb + 3) * x3
+        vb = val.to(tl.bfloat16)
+        tl.store(val_ptr + r.to(tl.int64) * D + cols, vb)
+        vf = vb.to(tl.float32)
+        tl.store(pmix_ptr + (pbase + r) * NMIX_P2 + mix, acc)
+        tl.store(psq_ptr + pbase + r, sq)
+        tl.store(pcsq_ptr + pbase + r, tl.sum(vf * vf, axis=0))
+    gdc_launch_dependents()
+
+
+@triton.jit
+def _hc_transition_a(
+    out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr,
+    newres_ptr, val_ptr, pmix_ptr, psq_ptr, pcsq_ptr,
+    R, D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr,
+    BLOCK_R: tl.constexpr, BLOCK_D: tl.constexpr, HAS_SHARED: tl.constexpr,
+):
+    pid_d = tl.program_id(0)
+    pid_r = tl.program_id(1)
+    cols = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
+    rows = pid_r * BLOCK_R + tl.arange(0, BLOCK_R)
+    rmask = rows < R
+    mix = tl.arange(0, NMIX_P2)
+    mmask = mix < NMIX
+    rows64 = rows.to(tl.int64)
+    # Prologue: this chunk's prenorm weights (FP32, [NMIX, 4 * D] row-major) do not depend on the predecessor.
+    fbase = fn_ptr + mix[None, :] * (4 * D) + cols[:, None]
+    fn0 = tl.load(fbase + 0 * D, mask=mmask[None, :], other=0.0)
+    fn1 = tl.load(fbase + 1 * D, mask=mmask[None, :], other=0.0)
+    fn2 = tl.load(fbase + 2 * D, mask=mmask[None, :], other=0.0)
+    fn3 = tl.load(fbase + 3 * D, mask=mmask[None, :], other=0.0)
+    gdc_wait()
+    rbase = res_ptr + rows64[:, None] * (4 * D) + cols[None, :]
+    x0 = tl.load(rbase + 0 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
+    x1 = tl.load(rbase + 1 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
+    x2 = tl.load(rbase + 2 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
+    x3 = tl.load(rbase + 3 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
+    if HAS_POST:
+        o = tl.load(out_ptr + rows64[:, None] * D + cols[None, :], mask=rmask[:, None], other=0.0).to(tl.float32)
+        if HAS_SHARED:
+            o = _moe_sum(o, tl.load(shared_ptr + rows64[:, None] * D + cols[None, :], mask=rmask[:, None], other=0.0))
+    else:
+        o = x0
+    gdc_launch_dependents()
+    acc = tl.zeros((BLOCK_R, NMIX_P2), dtype=tl.float32)
+    sq = tl.zeros((BLOCK_R,), dtype=tl.float32)
+    val = tl.zeros((BLOCK_R, BLOCK_D), dtype=tl.float32)
+    acc, sq, val = _hc_stream(0, x0, x1, x2, x3, o, fn0, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
+                              acc, sq, val, D, HAS_POST)
+    acc, sq, val = _hc_stream(1, x0, x1, x2, x3, o, fn1, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
+                              acc, sq, val, D, HAS_POST)
+    acc, sq, val = _hc_stream(2, x0, x1, x2, x3, o, fn2, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
+                              acc, sq, val, D, HAS_POST)
+    acc, sq, val = _hc_stream(3, x0, x1, x2, x3, o, fn3, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
+                              acc, sq, val, D, HAS_POST)
+    vb = val.to(tl.bfloat16)
+    tl.store(val_ptr + rows64[:, None] * D + cols[None, :], vb, mask=rmask[:, None])
+    vf = vb.to(tl.float32)
+    csq = tl.sum(vf * vf, axis=1)
+    pbase = pid_d.to(tl.int64) * R
+    tl.store(pmix_ptr + (pbase + rows64[:, None]) * NMIX_P2 + mix[None, :], acc, mask=rmask[:, None])
+    tl.store(psq_ptr + pbase + rows64, sq, mask=rmask)
+    tl.store(pcsq_ptr + pbase + rows64, csq, mask=rmask)
+
+
+@triton.jit
+def _e4m3_bits(v):
+    """FP32 values already clamped to [-448, 448] -> their E4M3 (fn) codes as uint8, rounded to nearest even like the
+    hardware cast (cvt.rn.satfinite.e4m3x2.f32) on this range. Integer arithmetic, so the Triton interpreter (whose
+    fp8 cast rounds wrongly at binade edges) and the GPU give the same bytes."""
+    bits = v.to(tl.uint32, bitcast=True)
+    sign = (bits >> 24) & 0x80
+    mag = bits & 0x7FFFFFFF
+    # Normal results (|v| >= 2^-6): drop 20 of the 23 mantissa bits with round-half-even; a carry moves into the
+    # exponent field, and rebiasing 127 -> 7 subtracts 120 from it.
+    normal = ((mag + 0x7FFFF + ((mag >> 20) & 1)) >> 20) - (120 << 3)
+    # Subnormal results: multiples of 2^-9 (code 8 is 2^-6, the smallest normal). |v| * 512 is exact and below 8, so
+    # adding and removing 2^23 rounds it to an integer, half to even.
+    scaled = mag.to(tl.float32, bitcast=True) * 512.0
+    sub = ((scaled + 8388608.0) - 8388608.0).to(tl.uint32)
+    code = tl.where(mag >= (121 << 23), normal, sub)
+    return (code | sign).to(tl.uint8)
+
+
+@triton.jit
+def _block32_cast(y, fp8_max_inv):
+    """y [G, 32] FP32 holding BF16 values -> (E4M3 codes [G, 32] uint8, UE8M0 scale bytes [G] uint8): the checkpoint's
+    act_quant(x, 32, "ue8m0") per 32-value block (amax clamped to 1e-4, scale 2^ceil(log2(amax / 448)) by exponent
+    bits, quotient clamped to +-448), the same arithmetic as _moe_prep."""
+    amax = tl.maximum(tl.max(tl.abs(y), axis=1), 1e-4)
+    bits = (amax * fp8_max_inv).to(tl.uint32, bitcast=True)
+    exp = ((bits >> 23) & 0xFF).to(tl.int32) - 127 + tl.where((bits & 0x7FFFFF) != 0, 1, 0)
+    scale = ((exp + 127) << 23).to(tl.float32, bitcast=True)
+    codes = _e4m3_bits(tl.clamp(y / scale[:, None], -448.0, 448.0))
+    return codes, (exp + 127).to(tl.uint8)
+
+
+@triton.jit
+def _hc_transition_b(
+    val_ptr, w_ptr, pmix_ptr, psq_ptr, pcsq_ptr, scale_ptr, base_ptr,
+    pre_out, post_out, comb_out, q_ptr, qs_ptr,
+    R, NCH, eps_norm, hc_eps, fp8_max_inv,
+    D: tl.constexpr, NMIX_P2: tl.constexpr, NCH_P2: tl.constexpr, ITERS: tl.constexpr, BLOCK: tl.constexpr,
+    QUANT: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    pid = tl.program_id(1)
+    cols = pid * BLOCK + tl.arange(0, BLOCK)
+    w = tl.load(w_ptr + cols).to(tl.float32)
+    ch = tl.arange(0, NCH_P2)
+    chm = ch < NCH
+    gdc_wait()
+    csq = tl.sum(tl.load(pcsq_ptr + ch.to(tl.int64) * R + row, mask=chm, other=0.0), axis=0)
+    rstd_c = 1.0 / tl.sqrt_rn(csq / D + eps_norm)
+    x = tl.load(val_ptr + row * D + cols).to(tl.float32)
+    y = ((x * rstd_c) * w).to(tl.bfloat16)
+    tl.store(val_ptr + row * D + cols, y)
+    if QUANT:  # lane KF: the next projection's block-32 activation cast, from the BF16 values just stored
+        codes, exps = _block32_cast(tl.reshape(y.to(tl.float32), (BLOCK // 32, 32)), fp8_max_inv)
+        tl.store(q_ptr + row * D + cols, tl.reshape(codes, (BLOCK,)))
+        tl.store(qs_ptr + row * (D // 32) + pid * (BLOCK // 32) + tl.arange(0, BLOCK // 32), exps)
+    if pid == 0:
+        sq = tl.sum(tl.load(psq_ptr + ch.to(tl.int64) * R + row, mask=chm, other=0.0), axis=0)
+        rstd = 1.0 / tl.sqrt_rn(sq / (4 * D) + eps_norm)
+        j = tl.arange(0, 4)
+        pb = pmix_ptr + (ch.to(tl.int64)[:, None] * R + row) * NMIX_P2
+        m_pre = tl.sum(tl.load(pb + j[None, :], mask=chm[:, None], other=0.0), axis=0) * rstd
+        m_post = tl.sum(tl.load(pb + 4 + j[None, :], mask=chm[:, None], other=0.0), axis=0) * rstd
+        k = tl.arange(0, 16)
+        m_comb = tl.sum(tl.load(pb + 8 + k[None, :], mask=chm[:, None], other=0.0), axis=0) * rstd
+        s0 = tl.load(scale_ptr + 0)
+        s1 = tl.load(scale_ptr + 1)
+        s2 = tl.load(scale_ptr + 2)
+        pre = tl.sigmoid(m_pre * s0 + tl.load(base_ptr + j)) + hc_eps
+        post = 2 * tl.sigmoid(m_post * s1 + tl.load(base_ptr + 4 + j))
+        comb = tl.reshape(m_comb * s2 + tl.load(base_ptr + 8 + k), (4, 4))
+        comb = tl.exp(comb - tl.max(comb, axis=1)[:, None])
+        comb = comb / tl.sum(comb, axis=1)[:, None] + hc_eps
+        comb = comb / (tl.sum(comb, axis=0)[None, :] + hc_eps)
+        for _ in tl.static_range(ITERS - 1):
+            comb = comb / (tl.sum(comb, axis=1)[:, None] + hc_eps)
+            comb = comb / (tl.sum(comb, axis=0)[None, :] + hc_eps)
+        tl.store(pre_out + row * 4 + j, pre)
+        tl.store(post_out + row * 4 + j, post)
+        tl.store(comb_out + row * 16 + k, tl.reshape(comb, (16,)))
+    gdc_launch_dependents()
+
+
+HC_BLOCK_D = 64
+HC_BLOCK_R = 16
+HC_BLOCK_B = 512
+HC_ROWS = 16  # rows up to this use the per-row kernel A
+HC_ROWS_BLOCK_D = 64
+
+
+def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm_weight, *, norm_eps, hc_eps,
+                  iters, quant=False):
+    """Fused transition. output [..., D] bf16, hc.FfnParts, or None (fresh: residual is already materialized); residual
+    [..., 4, D] bf16; post [..., 4], comb [..., 4, 4], pre_shift [..., 4] FP32. Returns (value [..., D] bf16,
+    new residual, pre, post, comb). quant (lane KF): kernel B also writes value's block-32 cast, attached to the
+    returned value (attach_block32), bytes equal to act_quant(value, 32, "ue8m0")."""
+    from resin_models_cuda.deepseek_v41.hc import FfnParts
+
+    hc, dim = residual.shape[-2:]
+    assert hc == 4 and dim % HC_BLOCK_D == 0 and dim % HC_BLOCK_B == 0
+    lead = residual.shape[:-2]
+    # Lane KF (RESIN_KF_MOE_EPILOGUE): an MoE output still in its two parts is summed in kernel A.
+    parts = output if isinstance(output, FfnParts) else None
+    if parts is not None:
+        output = parts.routed
+    rows = residual.numel() // (hc * dim)
+    nmix = fn.shape[0]
+    device = residual.device
+    has_post = output is not None
+    res = residual.reshape(rows, hc, dim)
+    if not res.is_contiguous():
+        res = res.contiguous()
+    new_res = torch.empty_like(res) if has_post else res
+    value = torch.empty((rows, dim), dtype=torch.bfloat16, device=device)
+    chunks = dim // HC_BLOCK_D
+    pmix = torch.empty((chunks, rows, 32), dtype=torch.float32, device=device)
+    psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
+    pcsq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
+    pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
+    post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
+    comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
+    small = 0 < rows <= HC_ROWS
+    shared = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
+    if small:
+        out = output.reshape(rows, dim).contiguous() if has_post else value
+        _launch(
+            _hc_transition_a_rows, (chunks,),
+            out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
+            comb.reshape(rows, 16).contiguous() if has_post else comb_new,
+            pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
+            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_D=HC_BLOCK_D, HAS_SHARED=parts is not None,
+            num_warps=4,
+        )
+    elif rows:
+        out = output.reshape(rows, dim) if has_post else value
+        if parts is not None:
+            out = out.contiguous()
+        _launch(
+            _hc_transition_a, (chunks, triton.cdiv(rows, HC_BLOCK_R)),
+            out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
+            comb.reshape(rows, 16).contiguous() if has_post else comb_new,
+            pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
+            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=HC_BLOCK_R, BLOCK_D=HC_BLOCK_D,
+            HAS_SHARED=parts is not None, num_warps=4,
+        )
+    quant = quant and rows > 0
+    codes = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant else value
+    scales = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant else value
+    if rows:
+        _launch(
+            _hc_transition_b, (rows, dim // HC_BLOCK_B),
+            value, norm_weight, pmix, psq, pcsq, scale, base, pre_new, post_new, comb_new, codes, scales,
+            rows, chunks, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
+            D=dim, NMIX_P2=32, NCH_P2=triton.next_power_of_2(chunks), ITERS=iters, BLOCK=HC_BLOCK_B, QUANT=quant,
+            num_warps=2,
+        )
+    value = value.view(*lead, dim)
+    if quant:
+        attach_block32(value, codes, scales)
+    return (
+        value,
+        new_res.view(*lead, hc, dim),
+        pre_new.view(*lead, 4),
+        post_new.view(*lead, 4),
+        comb_new.view(*lead, 4, 4),
+    )
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Lane KF: block-32 casts attached to the BF16 activation they were computed from. A producer kernel that already
+# holds a row in registers (HC transition B) writes the cast the next TileLang projection needs; that projection
+# (hopper.fp8_block32_linear) looks it up instead of launching act_quant. The record is found again from any
+# contiguous view of the same rows, and only while the producer's tensor is alive and unmodified (same storage
+# address and size, same version counter), so a later tensor at a reused address or an in-place update never
+# matches. Lookups happen while Python runs (eager or during graph capture), never inside a replay.
+
+_BLOCK32: dict[int, tuple] = {}
+
+
+def attach_block32(value: torch.Tensor, codes: torch.Tensor, scales: torch.Tensor) -> None:
+    """Record value's block-32 cast: codes [rows, K] uint8 E4M3 bytes, scales [rows, K / 32] uint8 UE8M0 bytes."""
+    import weakref
+
+    for key in [key for key, entry in _BLOCK32.items() if entry[0]() is None]:
+        del _BLOCK32[key]
+    _BLOCK32[value.data_ptr()] = (weakref.ref(value), value.numel(), value._version, codes, scales)
+
+
+def attached_block32(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """(codes, scales) attached to these exact rows of value ([..., K], contiguous), or None."""
+    entry = _BLOCK32.get(value.data_ptr())
+    if entry is None or not value.is_contiguous():
+        return None
+    source, numel, version, codes, scales = entry
+    if source() is None or numel != value.numel() or version != value._version:
+        return None
+    return codes, scales
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# libdevice: accurate exp for the shared-expert SwiGLU below.
+
+try:
+    from triton.language.extra import libdevice as _libdevice
+except Exception:  # noqa: BLE001
+    from triton.language.extra.cuda import libdevice as _libdevice
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# MoE input preparation (hopper.w4a16_moe): clone + block-32 UE8M0 FP8 fake quantization (bit-identical to the
+# checkpoint's TileLang act_quant(inplace=True): amax clamped to 1e-4, scale = 2^ceil(log2(amax * (1/448))) by
+# exponent bits, RNE e4m3 cast of the clamped quotient) + global->local expert id remap with zeroed foreign weights.
+# One launch instead of ~10.
+
+_FP8_MAX_INV = 1.0 / 448.0
+
+
+@triton.jit
+def _moe_prep(
+    x_ptr, ids_ptr, w_ptr, xq_ptr, lid_ptr, lw_ptr, start, local, fp8_max_inv,
+    D: tl.constexpr, TOPK: tl.constexpr, TOPK_P2: tl.constexpr, QUANT: tl.constexpr, CHUNK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    chunk = tl.program_id(1)
+    gdc_wait()
+    blocks = tl.arange(0, CHUNK // 32)
+    lanes = tl.arange(0, 32)
+    offs = row * D + chunk * CHUNK + blocks[:, None] * 32 + lanes[None, :]
+    x = tl.load(x_ptr + offs).to(tl.float32)
+    if QUANT:
+        amax = tl.maximum(tl.max(tl.abs(x), axis=1), 1e-4)
+        bits = (amax * fp8_max_inv).to(tl.uint32, bitcast=True)
+        exp = ((bits >> 23) & 0xFF).to(tl.int32) - 127 + tl.where((bits & 0x7FFFFF) != 0, 1, 0)
+        scale = ((exp + 127) << 23).to(tl.float32, bitcast=True)
+        q = tl.clamp(x / scale[:, None], -448.0, 448.0).to(tl.float8e4nv).to(tl.float32)
+        x = q * scale[:, None]
+    tl.store(xq_ptr + offs, x.to(tl.bfloat16))
+    if chunk == 0:
+        k = tl.arange(0, TOPK_P2)
+        km = k < TOPK
+        ids = tl.load(ids_ptr + row * TOPK + k, mask=km, other=0).to(tl.int32) - start
+        owned = (ids >= 0) & (ids < local)
+        w = tl.load(w_ptr + row * TOPK + k, mask=km, other=0.0).to(tl.float32)
+        tl.store(lid_ptr + row * TOPK + k, tl.where(owned, ids, local), mask=km)
+        tl.store(lw_ptr + row * TOPK + k, tl.where(owned, w, 0.0), mask=km)
+    gdc_launch_dependents()
+
+
+MOE_PREP_CHUNK = 1024
+
+
+def moe_prep(hidden, indices, weights, *, start, local, quantize=True):
+    """-> (x [rows, D] bf16 fake-quantized, local ids [rows, k] int32 (foreign -> `local`), weights [rows, k] FP32
+    zeroed for foreign experts)."""
+    rows, dim = hidden.shape
+    topk = indices.shape[-1]
+    x = hidden.contiguous()
+    xq = torch.empty((rows, dim), dtype=torch.bfloat16, device=hidden.device)
+    lid = torch.empty((rows, topk), dtype=torch.int32, device=hidden.device)
+    lw = torch.empty((rows, topk), dtype=torch.float32, device=hidden.device)
+    if rows:
+        _launch(_moe_prep, (rows, dim // MOE_PREP_CHUNK), x, indices.contiguous(), weights.contiguous(), xq, lid,
+                lw, int(start), int(local), _FP8_MAX_INV, D=dim, TOPK=topk, TOPK_P2=triton.next_power_of_2(topk),
+                QUANT=quantize, CHUNK=MOE_PREP_CHUNK, num_warps=4)
+    return xq, lid, lw
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Shared expert SwiGLU on the merged [gate | up] projection output: bf16(silu(clamp(g, max=L)) * clamp(u, -L, L)).
+
+
+@triton.jit
+def _swiglu(gu_ptr, out_ptr, limit, stride_in, I: tl.constexpr, BLOCK: tl.constexpr, CLAMP: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    cols = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
+    gdc_wait()
+    g = tl.load(gu_ptr + row * stride_in + cols).to(tl.float32)
+    u = tl.load(gu_ptr + row * stride_in + I + cols).to(tl.float32)
+    gdc_launch_dependents()
+    if CLAMP:
+        g = tl.minimum(g, limit)
+        u = tl.minimum(tl.maximum(u, -limit), limit)
+    silu = g / (1.0 + _libdevice.exp(-g))
+    tl.store(out_ptr + row * I + cols, (silu * u).to(tl.bfloat16))
+
+
+def swiglu(gate_up, limit):
+    shape = gate_up.shape
+    width = shape[-1] // 2
+    flat = gate_up.reshape(-1, shape[-1])
+    rows = flat.shape[0]
+    out = torch.empty((rows, width), dtype=torch.bfloat16, device=gate_up.device)
+    block = 256 if width % 256 == 0 else 128
+    assert width % block == 0 and flat.stride(-1) == 1
+    if rows:
+        _launch(_swiglu, (rows, width // block), flat, out, float(limit or 0.0), flat.stride(0), I=width,
+                BLOCK=block, CLAMP=bool(limit), num_warps=4, enable_fp_fusion=False)
+    return out.view(*shape[:-1], width)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Attention glue around the sm90 sparse-attention stand-in (hopper_fused_attention):
+#   rope_query:   q = contiguous copy of the projected query with RoPE on each head's last 64 features
+#                 (replaces clone + ~12 torch ops of rope_tail);
+#   rope_inverse: in-place inverse RoPE on the attention output tails;
+#   sparse_index: one launch for the window + extra index rows (base offsets, -1 masking, concatenation and the
+#                 128-multiple padding FlashMLA's sm90 kernel needs).
+# Semantics are rope_tail's: (real, imag) adjacent pairs, FP32 complex multiply, rounded back to BF16.
+
+
+@triton.jit
+def _rope_rows(
+    src_ptr, dst_ptr, pos_ptr, cs_ptr, src_stride, dst_stride, INVERSE: tl.constexpr,
+    DIM: tl.constexpr, COPY: tl.constexpr, BLOCK_H: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    heads = tl.program_id(1) * BLOCK_H + tl.arange(0, BLOCK_H)
+    col = tl.arange(0, DIM)
+    t = col - (DIM - 64)
+    tail = t >= 0
+    partner = tl.where(tail, (DIM - 64) + (t ^ 1), col)
+    pair = tl.where(tail, t // 2, 0)
+    odd = (t & 1) == 1
+    gdc_wait()
+    pos = tl.load(pos_ptr + row).to(tl.int64)
+    cos = tl.load(cs_ptr + pos * 64 + pair)
+    sin = tl.load(cs_ptr + pos * 64 + 32 + pair)
+    if INVERSE:
+        sin = -sin
+    src = src_ptr + row * src_stride + heads[:, None] * DIM
+    x = tl.load(src + col[None, :])
+    xp = tl.load(src + partner[None, :]).to(tl.float32)
+    gdc_launch_dependents()
+    xf = x.to(tl.float32)
+    rot = tl.where(odd[None, :], xp * sin[None, :] + xf * cos[None, :], xf * cos[None, :] - xp * sin[None, :])
+    out = tl.where(tail[None, :], rot.to(tl.bfloat16), x)
+    dst = dst_ptr + row * dst_stride + heads[:, None] * DIM + col[None, :]
+    if COPY:
+        tl.store(dst, out)
+    else:
+        tl.store(dst, out, mask=tail[None, :])
+
+
+def rope_query(query, positions, cos_sin, heads, dim):
+    """query [..., heads, dim] or [..., heads*dim] (a view into a wider merged projection is fine) -> new contiguous
+    [rows, heads, dim] with RoPE on each head's last 64 features."""
+    flat = query.reshape(-1, heads * dim)
+    if flat.stride(-1) != 1:
+        flat = flat.contiguous()
+    rows = flat.shape[0]
+    out = torch.empty((rows, heads, dim), dtype=query.dtype, device=query.device)
+    if rows:
+        _launch(_rope_rows, (rows, heads // 8), flat, out, positions.reshape(-1), cos_sin, flat.stride(0),
+                heads * dim, INVERSE=False, DIM=dim, COPY=True, BLOCK_H=8, num_warps=4, enable_fp_fusion=False)
+    return out
+
+
+def rope_inverse_(out, positions, cos_sin):
+    rows, heads, dim = out.shape
+    assert out.is_contiguous()
+    if rows:
+        _launch(_rope_rows, (rows, heads // 8), out, out, positions.reshape(-1), cos_sin, heads * dim, heads * dim,
+                INVERSE=True, DIM=dim, COPY=False, BLOCK_H=8, num_warps=4, enable_fp_fusion=False)
+    return out
+
+
+@triton.jit
+def _sparse_index(
+    win_ptr, extra_ptr, out_ptr, rows, win_stride, extra_stride,
+    WIDTH: tl.constexpr, EXTRA: tl.constexpr, TOTAL: tl.constexpr, BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    col = tl.arange(0, BLOCK)
+    gdc_wait()
+    in_win = col < WIDTH
+    in_extra = (col >= WIDTH) & (col < WIDTH + EXTRA)
+    w = tl.load(win_ptr + row * win_stride + col, mask=in_win, other=-1).to(tl.int32)
+    e = tl.load(extra_ptr + row * extra_stride + (col - WIDTH), mask=in_extra, other=-1).to(tl.int32)
+    base_w = row.to(tl.int32) * WIDTH + col
+    base_e = rows * WIDTH + row.to(tl.int32) * EXTRA + (col - WIDTH)
+    value = tl.where(in_win, tl.where(w >= 0, base_w, -1), tl.where(in_extra & (e >= 0), base_e, -1))
+    gdc_launch_dependents()
+    tl.store(out_ptr + row * TOTAL + col, value, mask=col < TOTAL)
+
+
+def sparse_index(window, extra):
+    """window [rows, W], extra [rows, X] or None (any int dtype, -1 = invalid) -> int32 [rows, pad128(W + X)] indices
+    into cat(window rows, extra rows)."""
+    window = window if window.stride(-1) == 1 else window.contiguous()
+    extra = extra if extra is None or extra.stride(-1) == 1 else extra.contiguous()
+    rows, width = window.shape
+    extra_width = 0 if extra is None else extra.shape[1]
+    total = width + extra_width
+    total += -total % 128
+    out = torch.empty((rows, total), dtype=torch.int32, device=window.device)
+    if rows:
+        src_extra = window if extra is None else extra
+        _launch(_sparse_index, (rows,), window, src_extra, out, rows, window.stride(0), src_extra.stride(0),
+                WIDTH=width, EXTRA=extra_width, TOTAL=total, BLOCK=triton.next_power_of_2(total), num_warps=4)
+    return out

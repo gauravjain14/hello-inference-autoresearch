@@ -1,0 +1,105 @@
+{
+ "_source": {
+  "run": "inkling-2-mini-h200x1-1203-151156",
+  "file": "profile/B/P1.json",
+  "sha256": "f03a2436d40a6f32beba47ec6a97b9cf50710c2f3e868cc667d157769a5207e7",
+  "kept": "the fields arc/overhead_loop.py reads"
+ },
+ "scenario": {
+  "id": "P1",
+  "kind": "prefill",
+  "batch": 1,
+  "prompt_tokens": 512,
+  "chunk": 8192
+ },
+ "batch_on_this_replica": {
+  "asked": 1,
+  "ran": 1,
+  "why": null
+ },
+ "windows": [
+  {
+   "k": 0,
+   "what": "prefill step",
+   "steps": 1,
+   "step_ms": [
+    32.41
+   ],
+   "settle_steps": null,
+   "recorded": {
+    "ranks": [
+     {
+      "rank": 0,
+      "busy_ms": 26.66201,
+      "gap_ms": 4.326929,
+      "span_ms": 30.988939,
+      "kernels": 2653,
+      "kernels_per_step": 2653.0,
+      "largest_gaps_ms": [
+       1.245,
+       0.99,
+       0.421,
+       0.272,
+       0.242
+      ],
+      "idle_split": {
+       "min_gap_ms": 0.5,
+       "idle_intervals": 2,
+       "before_launch_ms_per_step": 0.969,
+       "launched_not_started_ms_per_step": 0.02,
+       "not_matched_ms_per_step": 1.245
+      },
+      "host_during_idle": null,
+      "host_calls_per_step": {
+       "cudaStreamIsCapturing": [
+        33.0,
+        0.439433
+       ],
+       "cudaEventRecordWithFlags": [
+        9.0,
+        0.043684
+       ],
+       "cudaEventQuery": [
+        5.0,
+        0.025262
+       ],
+       "cudaMemcpyAsync": [
+        27.0,
+        22.225796
+       ],
+       "cuLaunchKernelEx": [
+        2.0,
+        0.083505
+       ],
+       "cudaHostAlloc": [
+        3.0,
+        0.148703
+       ],
+       "cudaGraphLaunch": [
+        1.0,
+        4.805801
+       ],
+       "cudaMemsetAsync": [
+        1.0,
+        0.020539
+       ],
+       "cudaLaunchKernel": [
+        1.0,
+        0.017611
+       ],
+       "cudaStreamSynchronize": [
+        2.0,
+        0.017335
+       ],
+       "cudaDeviceSynchronize": [
+        2.0,
+        0.314344
+       ]
+      },
+      "steps": 1.0
+     }
+    ]
+   }
+  }
+ ]
+}

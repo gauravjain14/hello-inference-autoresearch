@@ -1,0 +1,111 @@
+{
+ "scenario": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "gpu": "H200",
+  "count": 4,
+  "workload": "agentx",
+  "mode": "fast",
+  "conc": [
+   16
+  ]
+ },
+ "about": "The lead's DeepSeek-V4.1-Flash run on 4x H200 under AgentX (runs/dsv41-h200, 2026-12-01/02), replayed for the orchestrator's acceptance test (docs/lessons.md). Measured values with their evidence; the dry run's mocks return them in place of simulated ones. Only c16 is replayed: it is the point whose regime was measured (the 4x tap-on diagnostic is still pending).",
+ "reference": {
+  "engine": "vllm-0.33.0 TP4 (InferenceX recipe) on Modal 4x H200",
+  "points": [
+   {
+    "conc": 16,
+    "tput_per_gpu": 17957,
+    "p90_intvty": 97.3,
+    "p90_ttft": 1.215,
+    "mode": "fast"
+   }
+  ],
+  "evidence": [
+   {
+    "kind": "ledger",
+    "run": "dsv41-h200",
+    "stream": "points",
+    "index": 1,
+    "sha": "5f467c4c35572322"
+   }
+  ]
+ },
+ "engine": {
+  "note": "the stage-1 Hopper engine (stand-ins for the Blackwell-only operators), ADP4 x EP4",
+  "points": [
+   {
+    "conc": 16,
+    "tput_per_gpu": 1529.6,
+    "p90_intvty": 0.93,
+    "p90_ttft": 29.963,
+    "mode": "fast"
+   }
+  ],
+  "evidence": [
+   {
+    "kind": "ledger",
+    "run": "dsv41-h200",
+    "stream": "points",
+    "index": 3,
+    "sha": "8897a27a2a8e52c4"
+   },
+   {
+    "kind": "doc",
+    "path": "docs/time_accounting.md",
+    "quote": "Our warmup alone used the whole 1,200 s"
+   }
+  ],
+  "step_mix_by_conc": {
+   "16": {
+    "prefill_time_frac": 0.604,
+    "basis": "measured wall time: cold prefill occupied 725 s of the 1,200 s c16 fast window (docs/time_accounting.md s1); the 4x tap-on diagnostic is still pending (s4)"
+   }
+  }
+ },
+ "levers": {
+  "note": "levers on the table in the real run, by their exact names in runs/dsv41-h200/levers.json (the KB matches levers by exact id), with the phase each targets; every estimate is the same 30% so the order comes from the measured regime and the KB, not from guesses",
+  "items": [
+   {
+    "lever": "Decode megakernel / fused step at low concurrency (bound ~2.5-3 ms/step vs vLLM ~11 ms)",
+    "lane": "step",
+    "phase": "host gap"
+   },
+   {
+    "lever": "K3 block-32 FP8 GEMM on sm90",
+    "lane": "kernels",
+    "phase": "weights (GEMM + MoE)"
+   },
+   {
+    "lever": "Fused low-latency NVLink all-reduce (symmetric memory / multimem) + residual + norm",
+    "lane": "step",
+    "phase": "collectives"
+   },
+   {
+    "lever": "Regime-dependent prefill/decode scheduling (interference control, chunking for 142k contexts)",
+    "lane": "sched",
+    "phase": "prefill"
+   },
+   {
+    "lever": "K4 FP4-weight MoE on sm90 (FP8 activations) + fused routing/combine",
+    "lane": "kernels",
+    "phase": "prefill"
+   },
+   {
+    "lever": "Cap max_batch_tokens at 4,096-8,192 under attention DP (stand-in for vLLM's long-prefill-token-threshold)",
+    "lane": "sched",
+    "phase": "prefill"
+   },
+   {
+    "lever": "DSpark draft length per concurrency (golden AL curve 1-5)",
+    "lane": "specdec",
+    "phase": "host gap"
+   },
+   {
+    "lever": "Host path: incremental tokenization of 142k-token multi-turn prompts, overlapped scheduling, full graphs",
+    "lane": "runtime",
+    "phase": "host gap"
+   }
+  ]
+ }
+}

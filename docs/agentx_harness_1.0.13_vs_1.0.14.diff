@@ -1,0 +1,816 @@
+diff -ru x13/aiperf/_build_info.py x14/aiperf/_build_info.py
+--- x13/aiperf/_build_info.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/_build_info.py	2020-02-02 00:00:00.000000000 -0800
+@@ -1 +1 @@
+-COMMIT_SHA = "60a094f256b42f55fde1efb3d45672e1d9a44566"
++COMMIT_SHA = "18015a2d77a6077bee9750c6929a889d52c7df54"
+diff -ru x13/aiperf/common/environment.py x14/aiperf/common/environment.py
+--- x13/aiperf/common/environment.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/common/environment.py	2020-02-02 00:00:00.000000000 -0800
+@@ -774,12 +774,12 @@
+         description="HTTP connection keepalive timeout in seconds for connection pooling",
+     )
+     SO_RCVBUF: int = Field(
+-        ge=1024,
++        ge=0,
+         default=10485760,  # 10MB
+         description="Socket receive buffer size in bytes (default: 10MB for high-throughput streaming)",
+     )
+     SO_SNDBUF: int = Field(
+-        ge=1024,
++        ge=0,
+         default=10485760,  # 10MB
+         description="Socket send buffer size in bytes (default: 10MB for high-throughput streaming)",
+     )
+@@ -1663,6 +1663,15 @@
+         default=1.0,
+         description="Interval in seconds between worker status checks by WorkerManager",
+     )
++    CONVERSATION_CACHE_MIN_ENTRIES: int = Field(
++        ge=1,
++        default=16,
++        description="Floor on decoded conversations retained per worker (LRU). The "
++        "bound is max(this, live sessions on the worker): entries a live session "
++        "replays are shared with it and cost little, so the cache grows with "
++        "concurrency and a worker with more lanes than traces decodes each trace "
++        "once. A miss costs one decode plus one string-dedup pass.",
++    )
+     CPU_UTILIZATION_FACTOR: float = Field(
+         ge=0.1,
+         le=1.0,
+diff -ru x13/aiperf/common/loop_scheduler.py x14/aiperf/common/loop_scheduler.py
+--- x13/aiperf/common/loop_scheduler.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/common/loop_scheduler.py	2020-02-02 00:00:00.000000000 -0800
+@@ -69,6 +69,13 @@
+         # parallel map so the long-standing ``_handles`` tuple contract remains
+         # stable for tests and diagnostics.
+         self._handle_groups: dict[HandleId, str] = {}
++        # Inverted index over ``_handle_groups``: group → live handle ids in
++        # insertion order. ``_handle_groups`` stays the single source of truth
++        # for membership; this only removes the O(all handles) scan from the
++        # per-group queries. Ordering is preserved (rather than a set) because
++        # ``cap_pending_delay_for_group`` re-schedules in iteration order and
++        # must produce the same order the ``_handles`` scan it replaces did.
++        self._pending_ids_by_group: dict[str, dict[HandleId, None]] = {}
+         self._exception_handler: Callable[[asyncio.Task], None] | None = (
+             exception_handler
+         )
+@@ -121,11 +128,35 @@
+         if handle_container[0] is not None:
+             handle_id = id(handle_container[0])
+             self._handles.pop(handle_id, None)
+-            self._handle_groups.pop(handle_id, None)
++            self._untrack_group_membership(handle_id)
+         task = self._loop.create_task(coro)
+         self._tasks.add(task)
+         task.add_done_callback(self._done_callback)
+ 
++    def _index_pending_handle(self, handle_id: HandleId, group_id: str) -> None:
++        """Record ``handle_id`` as pending under ``group_id``."""
++        self._pending_ids_by_group.setdefault(group_id, {})[handle_id] = None
++
++    def _unindex_pending_handle(self, handle_id: HandleId, group_id: str) -> None:
++        """Drop ``handle_id`` from ``group_id``, pruning the group when empty."""
++        ids = self._pending_ids_by_group.get(group_id)
++        if ids is None:
++            return
++        ids.pop(handle_id, None)
++        if not ids:
++            del self._pending_ids_by_group[group_id]
++
++    def _untrack_group_membership(self, handle_id: HandleId) -> str | None:
++        """Remove ``handle_id`` from both group maps; return its former group.
++
++        Every site that stops tracking a pending timer goes through here so the
++        inverted index cannot drift from ``_handle_groups``.
++        """
++        group_id = self._handle_groups.pop(handle_id, None)
++        if group_id is not None:
++            self._unindex_pending_handle(handle_id, group_id)
++        return group_id
++
+     def _track_handle_and_return_id(
+         self,
+         handle: asyncio.TimerHandle | asyncio.Handle,
+@@ -144,6 +175,7 @@
+         self._handles[handle_id] = (handle, coro)
+         if group_id is not None:
+             self._handle_groups[handle_id] = group_id
++            self._index_pending_handle(handle_id, group_id)
+         return handle_id
+ 
+     def execute_async(self, coro: Coroutine) -> asyncio.Task:
+@@ -291,7 +323,7 @@
+         handle_data = self._handles.pop(handle_id, None)
+         if handle_data is None:
+             return False
+-        self._handle_groups.pop(handle_id, None)
++        self._untrack_group_membership(handle_id)
+         handle, coro = handle_data
+         handle.cancel()
+         coro.close()
+@@ -307,6 +339,7 @@
+         items = list(self._handles.values())
+         self._handles.clear()
+         self._handle_groups.clear()
++        self._pending_ids_by_group.clear()
+ 
+         # Cancel handles first, then close coroutines
+         for handle, coro in items:
+@@ -375,6 +408,7 @@
+         ]
+         self._handles.clear()
+         self._handle_groups.clear()
++        self._pending_ids_by_group.clear()
+         for handle, coro, group_id in items:
+             target = max(now, handle.when() - shift_sec)
+             handle.cancel()
+@@ -404,9 +438,9 @@
+         if max_delay_sec < 0:
+             raise ValueError("max_delay_sec must be non-negative")
+         selected = [
+-            (handle_id, handle, coro)
+-            for handle_id, (handle, coro) in self._handles.items()
+-            if self._handle_groups.get(handle_id) == group_id
++            (handle_id, *self._handles[handle_id])
++            for handle_id in self._pending_ids_by_group.get(group_id, ())
++            if handle_id in self._handles
+         ]
+         if not selected:
+             return 0.0
+@@ -423,7 +457,7 @@
+ 
+         for handle_id, handle, coro in selected:
+             self._handles.pop(handle_id, None)
+-            self._handle_groups.pop(handle_id, None)
++            self._untrack_group_membership(handle_id)
+             target = max(now, handle.when() - shift_sec)
+             handle.cancel()
+             handle_container = [None]
+diff -ru x13/aiperf/dataset/memory_map_utils.py x14/aiperf/dataset/memory_map_utils.py
+--- x13/aiperf/dataset/memory_map_utils.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/dataset/memory_map_utils.py	2020-02-02 00:00:00.000000000 -0800
+@@ -57,6 +57,7 @@
+     MemoryMapClientMetadata,
+     Turn,
+ )
++from aiperf.dataset.string_dedup import dedupe_conversation_strings
+ 
+ _logger = AIPerfLogger(__name__)
+ 
+@@ -795,11 +796,13 @@
+             MemoryMapSerializationError: If deserialization fails
+         """
+         try:
+-            return Conversation.model_validate_json(data)
++            conversation = Conversation.model_validate_json(data)
+         except Exception as e:
+             raise MemoryMapSerializationError(
+                 f"Failed to decode conversation data: {e}"
+             ) from e
++        dedupe_conversation_strings(conversation)
++        return conversation
+ 
+     def get_conversation(self, conversation_id: str) -> Conversation:
+         """Get a conversation by ID. O(1) lookup using byte offset index.
+Only in x14/aiperf/dataset: string_dedup.py
+diff -ru x13/aiperf/timing/branch_orchestrator.py x14/aiperf/timing/branch_orchestrator.py
+--- x13/aiperf/timing/branch_orchestrator.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/timing/branch_orchestrator.py	2020-02-02 00:00:00.000000000 -0800
+@@ -240,6 +240,97 @@
+     prereq_key: str | None
+ 
+ 
++_MISSING: Any = object()
++
++
++class _ChildJoinMap(dict[str, list[ChildJoinEntry]]):
++    """``child_corr -> join entries``, keeping a per-parent entry count in step.
++
++    The orchestrator asks "does this parent still have tracked children?" on
++    every credit that spawns children (``_finalize_failed_dispatches``), so
++    walking every entry of every child is O(total tracked entries) per credit
++    -- the timing_manager hotspot at 50k lanes. Maintaining the index inside
++    the mapping means no mutation path -- including tests that assign into
++    the map directly -- can desynchronize it.
++
++    Invariant: an entry list is treated as immutable once stored. Replace it
++    by assigning a new list (``m[k] = new``); mutating a stored list in place
++    would bypass the index. Every mutating ``dict`` method is overridden;
++    ``copy()`` returns a plain ``dict`` (no index) by design.
++    """
++
++    __slots__ = ("_entry_counts_by_parent",)
++
++    def __init__(self, entry_counts_by_parent: dict[str, int]) -> None:
++        super().__init__()
++        self._entry_counts_by_parent = entry_counts_by_parent
++
++    def _count(self, entries: list[ChildJoinEntry]) -> None:
++        counts = self._entry_counts_by_parent
++        for entry in entries:
++            parent = entry.parent_correlation_id
++            counts[parent] = counts.get(parent, 0) + 1
++
++    def _uncount(self, entries: list[ChildJoinEntry]) -> None:
++        counts = self._entry_counts_by_parent
++        for entry in entries:
++            parent = entry.parent_correlation_id
++            remaining = counts.get(parent, 0) - 1
++            if remaining > 0:
++                counts[parent] = remaining
++            else:
++                # Drop at zero so the index stays sized by live parents.
++                counts.pop(parent, None)
++
++    def __setitem__(self, child_corr: str, entries: list[ChildJoinEntry]) -> None:
++        previous = dict.get(self, child_corr, _MISSING)
++        if previous is not _MISSING:
++            self._uncount(previous)
++        dict.__setitem__(self, child_corr, entries)
++        self._count(entries)
++
++    def __delitem__(self, child_corr: str) -> None:
++        entries = dict.__getitem__(self, child_corr)
++        dict.__delitem__(self, child_corr)
++        self._uncount(entries)
++
++    def pop(self, child_corr: str, default: Any = _MISSING) -> Any:
++        if default is _MISSING:
++            entries = dict.pop(self, child_corr)
++        else:
++            entries = dict.pop(self, child_corr, _MISSING)
++            if entries is _MISSING:
++                return default
++        self._uncount(entries)
++        return entries
++
++    def popitem(self) -> tuple[str, list[ChildJoinEntry]]:
++        child_corr, entries = dict.popitem(self)
++        self._uncount(entries)
++        return child_corr, entries
++
++    def setdefault(
++        self, child_corr: str, default: list[ChildJoinEntry] | None = None
++    ) -> list[ChildJoinEntry]:
++        if child_corr in self:
++            return dict.__getitem__(self, child_corr)
++        entries = [] if default is None else default
++        self[child_corr] = entries
++        return entries
++
++    def update(self, *args: Any, **kwargs: Any) -> None:
++        for child_corr, entries in dict(*args, **kwargs).items():
++            self[child_corr] = entries
++
++    def __ior__(self, other: Any) -> _ChildJoinMap:
++        self.update(other)
++        return self
++
++    def clear(self) -> None:
++        dict.clear(self)
++        self._entry_counts_by_parent.clear()
++
++
+ class BranchOrchestrator:
+     """Handles DAG branch dispatch (FORK and SPAWN modes).
+ 
+@@ -292,7 +383,13 @@
+         # an active join dispatches the gated turn.
+         self._future_joins: dict[str, dict[int, PendingBranchJoin]] = {}
+         self._active_joins: dict[str, PendingBranchJoin] = {}
+-        self._child_to_join: dict[str, list[ChildJoinEntry]] = {}
++        # parent_corr -> number of ChildJoinEntry objects naming it across
++        # every tracked child; maintained by _ChildJoinMap so the "any child
++        # still tracked for this parent?" check is O(1) instead of a full walk.
++        self._tracked_children_by_parent: dict[str, int] = {}
++        self._child_to_join: _ChildJoinMap = _ChildJoinMap(
++            self._tracked_children_by_parent
++        )
+         self._parent_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+         self._descendant_counts: dict[str, int] = {}
+         # Phase 2b: records (conv_id, branch_id) for branches that were
+@@ -302,6 +399,10 @@
+         # turn 0 credit returns.
+         self._pre_dispatched_branches: set[tuple[str, str]] = set()
+         self._overlap_dispatched_branches: set[tuple[str, str]] = set()
++        # Same membership indexed by root. close_replay_root runs every time a
++        # session tree drains; rebuilding a set sized by every live tree is
++        # O(live lanes) per drain, which is O(50k) at the 50k target.
++        self._overlap_by_root: dict[str, set[str]] = {}
+         self._fail_fast = Environment.DAG.FAIL_FAST
+         self._cleaning_up: bool = False
+         # SPAWN children whose recorded first request starts after the branch
+@@ -367,11 +468,8 @@
+ 
+     def close_replay_root(self, root_correlation_id: str) -> None:
+         """Discard per-instance overlap markers after a tree drains."""
+-        self._overlap_dispatched_branches = {
+-            item
+-            for item in self._overlap_dispatched_branches
+-            if item[0] != root_correlation_id
+-        }
++        for branch_id in self._overlap_by_root.pop(root_correlation_id, ()):
++            self._overlap_dispatched_branches.discard((root_correlation_id, branch_id))
+ 
+     def snapshot_annotations(
+         self,
+@@ -485,6 +583,7 @@
+             self._overlap_dispatched_branches.update(
+                 (parent_corr, branch_id) for branch_id in overlapping
+             )
++            self._overlap_by_root.setdefault(parent_corr, set()).update(overlapping)
+ 
+     def _marker_for_root(self, root_correlation_id: str | None) -> str | None:
+         """Resolve the tree-root cache-bust marker for a spawned descendant.
+@@ -1217,7 +1316,7 @@
+         # (does not race / double-decrement registered children).
+         if self._sticky_router is not None:
+             self._sticky_router.evict_unclaimed_sticky(parent_corr)
+-        if not any_child_tracked_for_parent(self._child_to_join, parent_corr):
++        if not self._tracked_children_by_parent.get(parent_corr, 0):
+             self._release_parent_slot_if_drained(parent_corr)
+         # Dispatch each drained gate's gated turn immediately. The gate was
+         # satisfied with zero outstanding children (every child rolled back),
+@@ -1919,16 +2018,19 @@
+         self._parent_locks.clear()
+         self._pre_dispatched_branches.clear()
+         self._overlap_dispatched_branches.clear()
++        self._overlap_by_root.clear()
+ 
+ 
+ def any_child_tracked_for_parent(
+     child_to_join: dict[str, list[ChildJoinEntry]], parent_corr: str
+ ) -> bool:
+-    """Return True if any child in ``child_to_join`` belongs to ``parent_corr``.
++    """Brute-force reference: True if any entry in ``child_to_join`` names ``parent_corr``.
+ 
+-    Module-level helper (rather than method) because it is called from inside
+-    _spawn_children_and_register_gates to decide whether all children rolled
+-    back and no per-parent state should remain reserved.
++    TEST-ONLY. Production code reads ``BranchOrchestrator._tracked_children_by_parent``
++    (maintained by ``_ChildJoinMap``) instead, because this walk is
++    O(total tracked entries) and ran on every child-spawning credit. Kept as
++    the oracle the index is checked against in
++    ``tests/unit/timing/test_branch_orchestrator_child_index.py``.
+     """
+     return any(
+         any(e.parent_correlation_id == parent_corr for e in ents)
+diff -ru x13/aiperf/timing/strategies/agentic_replay.py x14/aiperf/timing/strategies/agentic_replay.py
+--- x13/aiperf/timing/strategies/agentic_replay.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/timing/strategies/agentic_replay.py	2020-02-02 00:00:00.000000000 -0800
+@@ -192,6 +192,7 @@
+             else None
+         )
+         self._cache_warmup_requests_by_lane: Counter[int] = Counter()
++        self._cache_warmup_saturated_lanes = 0
+         self._cache_warmup_request_budget_reached = False
+         self._baseline_warmup_admitted = 0
+         self._quota_handoff_turns: dict[tuple[str, str, int], TurnToSend] = {}
+@@ -485,10 +486,20 @@
+             self._quota_handoff_turns[state_key] = turn
+             return TurnAdmission.DEFER
+         self._cache_warmup_requests_by_lane[lane] += 1
+-        if not self._cache_warmup_request_budget_reached and all(
+-            self._cache_warmup_requests_by_lane[lane_index]
+-            >= self._cache_warmup_requests_per_lane
+-            for lane_index in range(len(self.conversation_source.trajectories))
++        # The early return above guarantees a lane is incremented only while it
++        # is under quota, so `==` fires exactly once per lane. Counting
++        # saturated lanes makes this test O(1) instead of scanning every lane on
++        # every admitted warmup turn -- O(lanes) per admit is 500k admits at
++        # 50,000 lanes for the official 10-requests-per-lane budget.
++        if (
++            self._cache_warmup_requests_by_lane[lane]
++            == self._cache_warmup_requests_per_lane
++        ):
++            self._cache_warmup_saturated_lanes += 1
++        if (
++            not self._cache_warmup_request_budget_reached
++            and self._cache_warmup_saturated_lanes
++            >= len(self.conversation_source.trajectories)
+         ):
+             self._cache_warmup_request_budget_reached = True
+             self.credit_issuer.replay_gate.pause_releases()
+diff -ru x13/aiperf/timing/trajectory_source.py x14/aiperf/timing/trajectory_source.py
+--- x13/aiperf/timing/trajectory_source.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/timing/trajectory_source.py	2020-02-02 00:00:00.000000000 -0800
+@@ -229,6 +229,22 @@
+     state survives the WARMUP -> PROFILING boundary.
+     """
+ 
++    _warmup_counts: tuple[tuple[int, ...], int] | None = None
++    """``(warmup_credit_counts_by_lane, warmup_credit_count)`` for the current
++    ``trajectories`` list; reset whenever the list is assigned."""
++
++    @property
++    def trajectories(self) -> list[Trajectory]:
++        return self._trajectories
++
++    @trajectories.setter
++    def trajectories(self, trajectories: list[Trajectory]) -> None:
++        # The list is only ever replaced wholesale (construction, the warmup
++        # handoff in ``finalize_phase``), so assignment is the one invalidation
++        # point for the warmup counts.
++        self._trajectories = trajectories
++        self._warmup_counts = None
++
+     def __init__(
+         self,
+         *,
+@@ -291,7 +307,7 @@
+         # or a one-pass / in-corpus session budget; see
+         # ``validate_dataset_wrap_policy``.
+         self._target_size = concurrency
+-        self.trajectories: list[Trajectory] = self._build_trajectories()
++        self.trajectories = self._build_trajectories()
+ 
+         if not self.trajectories:
+             raise EmptyTracePoolError(
+@@ -429,6 +445,21 @@
+         send the join turn n, so n-1 is still its warmup turn). Streams whose
+         first request is at/after t* contribute nothing to warm.
+         """
++        return self._warmup_counts_for_list()[0]
++
++    @property
++    def warmup_credit_count(self) -> int:
++        """Total mandatory snapshot primers across all trajectory lanes."""
++        return self._warmup_counts_for_list()[1]
++
++    def _warmup_counts_for_list(self) -> tuple[tuple[int, ...], int]:
++        # Trajectories and their snapshots are frozen, so the counts are a pure
++        # function of the current list. The warmup return path reads the total
++        # on every credit return; recomputing it there is O(lanes) per return,
++        # i.e. quadratic over the phase (at 50k lanes it pinned the
++        # timing-manager thread at a full core and held warmup to ~40 req/s).
++        if self._warmup_counts is not None:
++            return self._warmup_counts
+         counts: list[int] = []
+         for trajectory in self.trajectories:
+             if trajectory.snapshot is None:
+@@ -441,12 +472,9 @@
+                         if state.warmup_turn_index is not None
+                     )
+                 )
+-        return tuple(counts)
+-
+-    @property
+-    def warmup_credit_count(self) -> int:
+-        """Total mandatory snapshot primers across all trajectory lanes."""
+-        return sum(self.warmup_credit_counts_by_lane)
++        by_lane = tuple(counts)
++        self._warmup_counts = (by_lane, sum(by_lane))
++        return self._warmup_counts
+ 
+     def _build_trajectories(self) -> list[Trajectory]:
+         """Sample one trajectory per concurrency lane straight from the sampler.
+diff -ru x13/aiperf/transports/http_defaults.py x14/aiperf/transports/http_defaults.py
+--- x13/aiperf/transports/http_defaults.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/transports/http_defaults.py	2020-02-02 00:00:00.000000000 -0800
+@@ -51,7 +51,18 @@
+     def _set_socket_buffer(
+         cls, sock: socket.socket, option_name: int, value: int
+     ) -> None:
+-        """Set a socket buffer, reducing it if the OS rejects the requested size."""
++        """Set a socket buffer, reducing it if the OS rejects the requested size.
++
++        A ``value`` of 0 or less means "leave this to the kernel" and is not
++        applied at all. That matters: calling ``setsockopt(SO_RCVBUF)``
++        disables Linux TCP autotuning (``tcp_moderate_rcvbuf``) for the socket
++        and pins it to a fixed size, so a multi-megabyte streaming response can
++        no longer grow its receive window towards ``net.ipv4.tcp_rmem``'s
++        maximum. Left alone, the kernel sizes the buffer to the observed
++        bandwidth-delay product.
++        """
++        if value <= 0:
++            return
+         candidate = value
+         while True:
+             try:
+diff -ru x13/aiperf/workers/session_manager.py x14/aiperf/workers/session_manager.py
+--- x13/aiperf/workers/session_manager.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/workers/session_manager.py	2020-02-02 00:00:00.000000000 -0800
+@@ -206,6 +206,10 @@
+         self._cache: dict[str, UserSession] = {}
+         self._default_context_mode: ConversationContextMode | None = None
+ 
++    def __len__(self) -> int:
++        """Number of live sessions on this worker."""
++        return len(self._cache)
++
+     @property
+     def default_context_mode(self) -> ConversationContextMode | None:
+         """The dataset-level default context mode, if one was set by the loader."""
+diff -ru x13/aiperf/workers/worker.py x14/aiperf/workers/worker.py
+--- x13/aiperf/workers/worker.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/workers/worker.py	2020-02-02 00:00:00.000000000 -0800
+@@ -5,6 +5,7 @@
+ import asyncio
+ import time
+ import uuid
++from collections import OrderedDict
+ from typing import TYPE_CHECKING, Any
+ 
+ from aiperf.common.aiperf_logger import AIPerfLogger
+@@ -91,6 +92,19 @@
+     from aiperf.transports.base_transports import FirstTokenCallback
+ 
+ 
++_CONVERSATION_CACHE_MIN_ENTRIES = Environment.WORKER.CONVERSATION_CACHE_MIN_ENTRIES
++"""Floor on decoded conversations retained per worker (LRU), env-tunable.
++
++The live bound is ``max(floor, live sessions on this worker)``. A cached entry
++whose trace some live session is replaying costs almost nothing, because that
++session's clone already shares its payload; only idle entries cost memory. So
++tying the bound to the live-session count keeps idle memory at most one
++conversation per live session, while a worker running more lanes than the
++corpus has traces caches the whole corpus and decodes each trace once. A fixed
++small bound instead misses on almost every session at 50k lanes (~500 lanes per
++worker over 393 traces), and each miss pays decode plus dedup."""
++
++
+ def _phase_needs_first_token_callback(phase) -> bool:
+     if phase.prefill_concurrency is not None:
+         return True
+@@ -366,6 +380,50 @@
+     first.contents[0] = (marker + existing) if is_prefix else (existing + marker)
+ 
+ 
++def _clone_conversation_for_session(conversation: Conversation) -> Conversation:
++    """Give one session private containers over shared, immutable content.
++
++    A session decodes its whole conversation and holds it until the session
++    ends. At 50,000 lanes over 393 traces every trace is decoded and held about
++    127 times, which costs hundreds of GiB; decoding once per worker and
++    cloning per session keeps the message payloads shared.
++
++    Cache-bust and media-uuid suffixing mutate only *containers*: they assign to
++    list slots (``raw_messages[:] = ...``, ``images[:] = ...``,
++    ``contents[0] = ...``, ``turn.texts = ...``) and replace dicts rather than
++    editing them. The message dicts, parts and strings are therefore safe to
++    share, while every list container and ``Turn`` object the mutators can
++    write to must be private to the session.
++    """
++
++    def clone_turn(turn: Turn) -> Turn:
++        return turn.model_copy(
++            update={
++                "raw_messages": None
++                if turn.raw_messages is None
++                else list(turn.raw_messages),
++                "raw_tools": None if turn.raw_tools is None else list(turn.raw_tools),
++                "raw_system": None
++                if turn.raw_system is None
++                else list(turn.raw_system),
++                "texts": [
++                    text.model_copy(update={"contents": list(text.contents)})
++                    for text in turn.texts
++                ],
++                "images": list(turn.images),
++                "audios": list(turn.audios),
++                "videos": list(turn.videos),
++                "raw_payload": None
++                if turn.raw_payload is None
++                else dict(turn.raw_payload),
++            }
++        )
++
++    return conversation.model_copy(
++        update={"turns": [clone_turn(turn) for turn in conversation.turns]}
++    )
++
++
+ def _inject_marker_at_first_user(
+     turn_list: list[Turn], marker: str, *, is_prefix: bool
+ ) -> None:
+@@ -725,6 +783,13 @@
+         self._dataset_client = ClientStoreClass(client_metadata=msg.client_metadata)
+         await self._dataset_client.initialize()
+         self.session_manager.set_default_context_mode(msg.metadata.default_context_mode)
++        # Decoded conversations are cached per worker and cloned per session
++        # (_clone_conversation_for_session). Decoding a multi-MB conversation on
++        # the worker's event loop for every session is both the biggest stall
++        # source and, at 50k lanes, the dominant memory consumer.
++        self._conversation_cache: OrderedDict[tuple[str, int], Conversation] = (
++            OrderedDict()
++        )
+         if isinstance(msg.client_metadata, MemoryMapClientMetadata):
+             self._is_payload_bytes = (
+                 msg.client_metadata.format == MemoryMapFormat.PAYLOAD_BYTES
+@@ -1089,7 +1154,7 @@
+         credit = credit_context.credit
+         session = self.session_manager.get(x_correlation_id)
+         if session is None:
+-            _conversation = await self._retrieve_conversation_for_session(
++            _conversation = await self._borrow_conversation_for_session(
+                 credit_context=credit_context,
+             )
+             session = self.session_manager.create_and_store(
+@@ -1614,6 +1679,38 @@
+             conversation_id, credit_context
+         )
+ 
++    async def _borrow_conversation_for_session(
++        self,
++        *,
++        credit_context: CreditContext,
++    ) -> Conversation:
++        """Return a session-private clone of this conversation.
++
++        The decoded conversation is cached and shared; each session gets its own
++        containers over the shared payload (see
++        :func:`_clone_conversation_for_session`), so a trace replayed by many
++        lanes is decoded once per worker rather than once per lane.
++
++        The key includes ``num_turns`` because the PAYLOAD_BYTES reconstruction
++        loops ``range(num_turns)`` and the cheap-path scan uses the credit's
++        count; keying on the conversation id alone would hand a later credit a
++        reconstruction built for a different turn count.
++        """
++        credit = credit_context.credit
++        key = (credit.conversation_id, credit.num_turns)
++        cached = self._conversation_cache.get(key)
++        if cached is None:
++            cached = await self._retrieve_conversation_for_session(
++                credit_context=credit_context,
++            )
++            self._conversation_cache[key] = cached
++            bound = max(_CONVERSATION_CACHE_MIN_ENTRIES, len(self.session_manager))
++            while len(self._conversation_cache) > bound:
++                self._conversation_cache.popitem(last=False)
++        else:
++            self._conversation_cache.move_to_end(key)
++        return _clone_conversation_for_session(cached)
++
+     async def _retrieve_conversation_for_session(
+         self,
+         *,
+@@ -1707,7 +1804,8 @@
+         Flow:
+         1. Update task statistics (total and success/failure counts)
+         2. Wrap record in InferenceResultsMessage
+-        3. Push to RecordProcessor via PUSH socket (fire-and-forget)
++        3. Push to RecordProcessor via PUSH socket (fire-and-forget). This channel
++           is encoded as msgpack, not JSON: see ``aiperf.zmq.inference_results_wire``.
+ 
+         Note: Uses execute_async() to avoid blocking on network I/O.
+         """
+@@ -1718,7 +1816,14 @@
+             service_id=self.service_id,
+             record=record,
+         )
+-        self.execute_async(self.inference_results_push_client.push(msg))
++        self.execute_async(self._push_inference_result(msg))
++
++    async def _push_inference_result(self, msg: InferenceResultsMessage) -> None:
++        # Fire-and-forget: log a failed push here, since nothing awaits the task.
++        try:
++            await self.inference_results_push_client.push(msg)
++        except Exception as e:
++            self.exception(f"Dropped an inference result: {e!r}")
+ 
+     @on_command(CommandType.PROFILE_CONFIGURE)
+     async def _on_profile_configure_command(self, message: CommandMessage) -> None:
+Only in x14/aiperf/zmq: inference_results_wire.py
+diff -ru x13/aiperf/zmq/pull_client.py x14/aiperf/zmq/pull_client.py
+--- x13/aiperf/zmq/pull_client.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/zmq/pull_client.py	2020-02-02 00:00:00.000000000 -0800
+@@ -54,6 +54,7 @@
+         socket_ops: dict | None = None,
+         max_pull_concurrency: int | None = None,
+         additional_bind_address: str | None = None,
++        decode: Callable[[bytes], Message] | None = None,
+         **kwargs,
+     ) -> None:
+         """
+@@ -66,6 +67,10 @@
+             max_pull_concurrency (int, optional): The maximum number of concurrent requests to allow.
+             additional_bind_address (str, optional): Optional second address to bind to for dual-bind
+                 mode (e.g., IPC + TCP in Kubernetes). Only used when bind=True.
++            decode (callable, optional): Channel wire codec replacing
++                ``Message.from_json``. Injected per channel by
++                ``BaseZMQCommunication.create_client`` (see ``WIRE_CODECS``);
++                None keeps the JSON bus decoding.
+         """
+         super().__init__(
+             zmq.SocketType.PULL,
+@@ -78,6 +83,7 @@
+         self._pull_callbacks: dict[
+             MessageTypeT, Callable[[Message], Coroutine[Any, Any, None]]
+         ] = {}
++        self._decode: Callable[[bytes], Message] = decode or Message.from_json
+ 
+         # `or` (not `is not None`): 0 is not a valid bound here — it would halt
+         # the FD drain entirely (`while self._inflight < self._max_inflight`), so
+@@ -165,17 +171,24 @@
+         self._rearm_pending = False
+         self._on_pull_readable()
+ 
+-    async def _process_message_fd(self, message_json_bytes: bytes) -> None:
++    async def _process_message_fd(self, message_bytes: bytes) -> None:
+         """FD-reader variant of ``_process_message`` using the _inflight counter."""
++        size = len(message_bytes)
+         try:
+-            message = Message.from_json(message_json_bytes)
+-            del message_json_bytes
++            message = self._decode(message_bytes)
++            del message_bytes
+             if message.message_type in self._pull_callbacks:
+                 await self._pull_callbacks[message.message_type](message)
+             else:
+                 self.warning(
+                     f"Pull message received for message type {message.message_type} without callback"
+                 )
++        except Exception as e:
++            # This runs as a fire-and-forget task, so an exception left to
++            # propagate surfaces only as asyncio's "Task exception was never
++            # retrieved", if at all. A wire-codec mismatch between peers (e.g.
++            # image skew) would otherwise drop every record silently.
++            self.exception(f"Dropped a {size}-byte pull message: {e!r}")
+         finally:
+             self._inflight -= 1
+             # A slot freed; resume draining if the reader paused at the cap.
+diff -ru x13/aiperf/zmq/push_client.py x14/aiperf/zmq/push_client.py
+--- x13/aiperf/zmq/push_client.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/zmq/push_client.py	2020-02-02 00:00:00.000000000 -0800
+@@ -2,6 +2,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ 
+ import asyncio
++from collections.abc import Callable
+ 
+ import zmq.asyncio
+ 
+@@ -48,6 +49,8 @@
+         address: str,
+         bind: bool,
+         socket_ops: dict | None = None,
++        *,
++        encode: Callable[[Message], bytes] | None = None,
+         **kwargs,
+     ) -> None:
+         """
+@@ -57,8 +60,13 @@
+             address (str): The address to bind or connect to.
+             bind (bool): Whether to bind or connect the socket.
+             socket_ops (dict, optional): Additional socket options to set.
++            encode (callable, optional): Channel wire codec replacing
++                ``Message.to_json_bytes``. Injected per channel by
++                ``BaseZMQCommunication.create_client`` (see ``WIRE_CODECS``);
++                None keeps the JSON bus encoding.
+         """
+         super().__init__(zmq.SocketType.PUSH, address, bind, socket_ops, **kwargs)
++        self._encode = encode
+ 
+     async def _push_message(
+         self,
+@@ -77,7 +85,11 @@
+             max_retries = Environment.ZMQ.PUSH_MAX_RETRIES
+ 
+         try:
+-            data_json_bytes = message.to_json_bytes()
++            data = (
++                message.to_json_bytes()
++                if self._encode is None
++                else self._encode(message)
++            )
+             # copy=False sends without memcpy'ing the payload into a libzmq frame on
+             # the event loop thread. The PUSH path carries record/result payloads
+             # (e.g. multi-thousand-token inference results) where that copy shows up
+@@ -88,9 +100,9 @@
+             # PUSH is send-only (no recv driver on this socket), so there is no
+             # FD edge-trigger to contend with. With the default SNDHWM=0 it never
+             # blocks; a finite HWM raises zmq.Again and falls to the retry path.
+-            zmq.Socket.send(self.socket, data_json_bytes, flags=zmq.NOBLOCK, copy=False)
++            zmq.Socket.send(self.socket, data, flags=zmq.NOBLOCK, copy=False)
+             if self.is_trace_enabled:
+-                self.trace(f"Pushed json data: {data_json_bytes}")
++                self.trace(f"Pushed data: {data}")
+         except (asyncio.CancelledError, zmq.ContextTerminated):
+             self.debug("Push client cancelled or context terminated")
+             return
+diff -ru x13/aiperf/zmq/zmq_comms.py x14/aiperf/zmq/zmq_comms.py
+--- x13/aiperf/zmq/zmq_comms.py	2020-02-02 00:00:00.000000000 -0800
++++ x14/aiperf/zmq/zmq_comms.py	2020-02-02 00:00:00.000000000 -0800
+@@ -17,6 +17,7 @@
+ from aiperf.config.comm import ZMQDualBindConfig, ZMQIPCConfig, ZMQTCPConfig
+ from aiperf.plugin import plugins
+ from aiperf.plugin.enums import PluginType
++from aiperf.zmq.inference_results_wire import WIRE_CODECS
+ 
+ if TYPE_CHECKING:
+     from aiperf.common.protocols import CommunicationClientProtocol
+@@ -79,6 +80,12 @@
+             max_pull_concurrency: The maximum number of concurrent pull requests to allow. (Only used for pull clients)
+             additional_bind_address: Optional second address to bind to for dual-bind mode (e.g., IPC + TCP).
+         """
++        # A channel's wire codec is a property of the channel, not of the caller:
++        # every PUSH and PULL client on it gets the same codec, so one socket can
++        # never carry two encodings.
++        wire_codec = WIRE_CODECS.get((client_type, address))
++        if wire_codec is not None:
++            kwargs = {**kwargs, **wire_codec}
+         if (client_type, address, bind) in self._clients_cache:
+             return self._clients_cache[(client_type, address, bind)]
+ 

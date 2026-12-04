@@ -1,0 +1,68 @@
+{
+ "source": "the speed agent's decode profile, run 20261203-101626-oneuser (overlap off, 1 user, tetris), arc-results:/oneuser/20261203-101626-oneuser/overlap_off/profile/prof_0_rank{0..3}.json.gz; summary in runs/dsv41-h200/ledger/stack.jsonl line 15",
+ "engine": "8c4b76e (engine as d58e048), setting stack-1203-c, CP4 + EP4, 5 drafts",
+ "code": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/experts.py replicated_experts: each rank runs its experts on all rows, one all-reduce adds the partials (cp_moe_reduce)",
+ "by_rank": {
+  "0": {
+   "steps": 79,
+   "all_reduce_per_step": 43.0,
+   "broadcast_per_step": 2.0,
+   "nccl_ms_per_step": 1.711,
+   "all_reduce_us_median": 24.4,
+   "all_reduce_us_p10": 12.1,
+   "all_reduce_us_p90": 62.7,
+   "overlap_pct": 0.02,
+   "kernel": "ncclDevKernel_AllReduce_Sum_f32_RING_LL(ncclDevKernelArgsStorage<4096ul>)"
+  },
+  "1": {
+   "steps": 725,
+   "all_reduce_per_step": 42.98,
+   "broadcast_per_step": 2.0,
+   "nccl_ms_per_step": 1.443,
+   "all_reduce_us_median": 25.1,
+   "all_reduce_us_p10": 11.9,
+   "all_reduce_us_p90": 59.4,
+   "overlap_pct": 0.04,
+   "kernel": "ncclDevKernel_AllReduce_Sum_f32_RING_LL(ncclDevKernelArgsStorage<4096ul>)"
+  },
+  "2": {
+   "steps": 701,
+   "all_reduce_per_step": 43.0,
+   "broadcast_per_step": 2.0,
+   "nccl_ms_per_step": 1.441,
+   "all_reduce_us_median": 25.1,
+   "all_reduce_us_p10": 11.9,
+   "all_reduce_us_p90": 59.4,
+   "overlap_pct": 0.08,
+   "kernel": "ncclDevKernel_AllReduce_Sum_f32_RING_LL(ncclDevKernelArgsStorage<4096ul>)"
+  },
+  "3": {
+   "steps": 712,
+   "all_reduce_per_step": 42.94,
+   "broadcast_per_step": 2.0,
+   "nccl_ms_per_step": 1.336,
+   "all_reduce_us_median": 23.4,
+   "all_reduce_us_p10": 11.8,
+   "all_reduce_us_p90": 56.7,
+   "overlap_pct": 0.05,
+   "kernel": "ncclDevKernel_AllReduce_Sum_f32_RING_LL(ncclDevKernelArgsStorage<4096ul>)"
+  }
+ },
+ "all_reduce_per_step": 42.98,
+ "broadcast_per_step": 2.0,
+ "ms_per_step_by_rank": [
+  1.711,
+  1.443,
+  1.441,
+  1.336
+ ],
+ "median_us_in_graph": 24.5,
+ "overlap_pct": 0.08,
+ "message_bytes": "6 rows x 5,120 x 4 bytes (FP32) = 122,880 per all-reduce (code: replicated_experts; kernel name AllReduce_Sum_f32)",
+ "first_estimate": {
+  "count": 80,
+  "us_each": 40,
+  "ms": 3.2
+ },
+ "what_was_wrong": "the kind of message (one all-reduce per expert layer, because every GPU already holds every row, not two all-to-alls), the count (43 = 40 layers + 3 draft layers, plus 2 small broadcasts, not 80), and the time per message (the probe's 40 \u00b5s is a call made from Python; inside the CUDA graph the median is about 25 \u00b5s, and the rest of the average is waiting for the slowest GPU)"
+}

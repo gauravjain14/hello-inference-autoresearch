@@ -1,0 +1,238 @@
+{
+ "about": "DeepSeek-V4.1-Flash weights by layer, bytes, from the checkpoint's own tensor headers. experts = all routed experts of the layer; shared = shared expert (dense); dense_other = attention, gate, router, HC, norms, and the engram projection; engram_table = the two big lookup tables, in host memory on H200, not read from GPU memory",
+ "source": {
+  "file": "runs/dsv41-h200/artifacts/lane_a/tensors.json",
+  "sha256": "7facefb545673fd438d06bab2715d11e1f51df23af0a9ebb6a3474f0c42b10a0"
+ },
+ "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+ "revision": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+ "layers": {
+  "layers.0": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.1": {
+   "dense_other": 292153048,
+   "experts": 7219445760,
+   "shared": 35424000,
+   "engram_table": 101377628352
+  },
+  "layers.2": {
+   "dense_other": 150824920,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.3": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.4": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.5": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.6": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.7": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.8": {
+   "dense_other": 150824920,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.9": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.10": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.11": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.12": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.13": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.14": {
+   "dense_other": 308346840,
+   "experts": 7219445760,
+   "shared": 35424000,
+   "engram_table": 101380404048
+  },
+  "layers.15": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.16": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.17": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.18": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.19": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.20": {
+   "dense_other": 145582040,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.21": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.22": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.23": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.24": {
+   "dense_other": 140206808,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.25": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.26": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.27": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.28": {
+   "dense_other": 140206808,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.29": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.30": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.31": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.32": {
+   "dense_other": 140206808,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.33": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.34": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.35": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.36": {
+   "dense_other": 140206808,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.37": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.38": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "layers.39": {
+   "dense_other": 134631128,
+   "experts": 7219445760,
+   "shared": 35424000
+  },
+  "mtp.0": {
+   "dense_other": 210737880,
+   "experts": 2406481920,
+   "shared": 35424000
+  },
+  "mtp.1": {
+   "dense_other": 132007640,
+   "experts": 2406481920,
+   "shared": 35424000
+  },
+  "mtp.2": {
+   "dense_other": 264411352,
+   "experts": 2406481920,
+   "shared": 35424000
+  }
+ },
+ "other": {
+  "aligner": 146821120,
+  "vision": 823685120,
+  "embed": 1323827200,
+  "image_end": 10240,
+  "image_newline": 10240,
+  "image_start": 10240,
+  "head": 1323827200,
+  "norm": 10240
+ }
+}

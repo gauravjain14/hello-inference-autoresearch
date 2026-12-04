@@ -1,0 +1,42 @@
+# K4: DeepSeek-V4.1-Flash routed experts on one EP4 rank, MXFP4 weights x MXFP8 activations (Hopper sm_90a, H200).
+name = "dsv41_k4_moe"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+
+[tolerance]
+# fp32 outputs of O(1-100). The precision test is the error ratio against the checkpoint reference (MXFP8 input and
+# intermediate, BF16 GEMM outputs). 1.5x is tighter than the W4A16 stand-in (BF16 intermediate, 2.7e-2 rel. L2 from
+# this reference): kernels must reproduce the checkpoint's MXFP8 activation path.
+# The reference itself differs from the fp64 evaluation by up to ~1.8-2.9 elementwise (output rms ~6-7): its BF16 rounding
+# of h and a flips some MXFP8 codes of the intermediate, and each flip moves every output a little. The elementwise
+# bound only catches gross errors; precision is enforced by the error-ratio limits below.
+atol = 4.0
+rtol = 0.1
+mean_err_ratio = 1.5
+max_err_ratio = 4.0
+
+[rules]
+precision = "Accumulation: FP32 for both GEMMs (an FP8 WGMMA covers one K=32 scale block: promote every K=32 partial into FP32 registers with its activation x weight scale product, or dequantize to BF16 and run BF16 WGMMA with FP32 accumulation), FP32 SwiGLU, FP32 combine across experts. Operands: MXFP8 activations (block-32 UE8M0, e4m3) into both GEMMs and FP4 e2m1 weights with UE8M0/32 scales (exact in e4m3 and BF16) -- the checkpoint recipe, nothing beyond it. The first GEMM output and the SwiGLU output may stay FP32 instead of the reference's BF16 (more precise is fine). Output FP32. Project fidelity gate: whole-engine KL < 1e-5 vs vLLM; the router (gate, top-k) is not in this kernel and stays FP32 in the engine."
+max_source_bytes = 600000
+# The engine runs this inside one CUDA graph per decode step: no host synchronization or data-dependent host shapes
+# (the graph checks catch most of it; these patterns make the rule explicit at lint time).
+forbidden_patterns = ["\\.item\\(", "\\.tolist\\(", "\\.cpu\\(", "\\.numpy\\(", "nonzero", "synchronize", "torch\\.where\\([^,()]*\\)", "\\bunique\\b", "masked_select", "repeat_interleave\\([^)]*\\)", "cudaStreamSynchronize", "cuStreamSynchronize", "cuCtxSynchronize"]
+
+[bench]
+reps = 30
+copies = 2
+
+[limits]
+shape = 900
+smoke = 90
+import = 300
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"

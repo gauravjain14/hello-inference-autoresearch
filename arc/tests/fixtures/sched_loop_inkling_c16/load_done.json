@@ -1,0 +1,167 @@
+[
+ {
+  "rec": {
+   "t": "2026-12-03T20:20:20-0800",
+   "kind": "load_done",
+   "benchmark": "fixed",
+   "engine": "vllm",
+   "conc": 16,
+   "app_id": "ap-2pFyxM89DL1xxKXGZHf6Ux",
+   "error": null,
+   "points": [
+    {
+     "conc": 16,
+     "tput_per_gpu": 10585.1,
+     "output_tput_per_gpu": 86.4,
+     "p50_ttft": 84.557,
+     "p90_ttft": 203.694,
+     "p50_itl": 0.09795,
+     "p90_itl": 0.26073,
+     "p50_intvty": 10.21,
+     "p90_intvty": 3.84,
+     "cache_hit_rate": 0.2164,
+     "acceptance_length": 3.051,
+     "requests_finished": 350,
+     "requests_failed": 1,
+     "harness_rc": 0,
+     "harness_valid": true,
+     "valid": true,
+     "invalid_reason": null,
+     "fixed_benchmark": true,
+     "not_fixed_because": null,
+     "server_metrics": "vllm",
+     "warmup_errors": 177
+    }
+   ],
+   "ready_s": 180,
+   "serve_args": [
+    "--served-model-name",
+    "thinkingmachines/Inkling-2-Mini",
+    "--port",
+    "8000",
+    "--tensor-parallel-size",
+    "1",
+    "--max-model-len",
+    "1048576",
+    "--max-logprobs",
+    "20",
+    "--gpu-memory-utilization",
+    "0.90",
+    "--disable-uvicorn-access-log",
+    "--max-num-seqs",
+    "32",
+    "--speculative-config",
+    "{\"method\":\"dspark\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"}"
+   ],
+   "image": "vllm/vllm-openai:nightly@sha256:206f242402932fa9b6d1a9f8887a52f0ff591c9764ed6f06177ff211d8b5f02a",
+   "gpus": [
+    "NVIDIA H200"
+   ],
+   "named_setting": null,
+   "engine_config": null,
+   "synthetic_al": null,
+   "resin_src": null,
+   "fresh_starts": null,
+   "timeout_s": 15022,
+   "minutes": 172.97,
+   "wall_minutes": 173.37,
+   "artifacts_dir": "runs/fixedbench-inkling-2-mini-h200x1-1203/artifacts/agentx-fixed-c16",
+   "measured": "measured"
+  },
+  "prev": "ebf08e26fc0484edd0210c5e2e3787a04061bfc30f4e93fcdbd363eaf00fbe68",
+  "sha": "3692d5d30fcd525a4c30a4d94e75f2cd45ac4a793da8d40ae6bcec34a515b522"
+ },
+ {
+  "rec": {
+   "t": "2026-12-03T21:10:32-0800",
+   "kind": "load_done",
+   "benchmark": "fixed",
+   "engine": "resin",
+   "conc": 16,
+   "app_id": "ap-R28RkXNHSEgTaRc2Asp0OI",
+   "error": null,
+   "points": [
+    {
+     "conc": 16,
+     "tput_per_gpu": 4889.6,
+     "output_tput_per_gpu": 35.6,
+     "p50_ttft": 158.748,
+     "p90_ttft": 387.433,
+     "p50_itl": 0.08847,
+     "p90_itl": 0.51305,
+     "p50_intvty": 11.3,
+     "p90_intvty": 1.95,
+     "cache_hit_rate": 0.2084,
+     "acceptance_length": 2.307,
+     "requests_finished": 184,
+     "requests_failed": 1,
+     "harness_rc": 0,
+     "harness_valid": true,
+     "valid": true,
+     "invalid_reason": null,
+     "fixed_benchmark": true,
+     "not_fixed_because": null,
+     "server_metrics": "resin",
+     "warmup_errors": 177
+    }
+   ],
+   "ready_s": 149.5,
+   "serve_args": null,
+   "image": null,
+   "gpus": [
+    "NVIDIA H200"
+   ],
+   "named_setting": {
+    "name": "release",
+    "gate": "passed"
+   },
+   "engine_config": {
+    "context": 1048576,
+    "prefix_cache": true,
+    "enable_overlap": true,
+    "draft_tokens": 7,
+    "request_timeout_s": null,
+    "sigterm_drain_s": null,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.9,
+    "topology": {
+     "world_size": 1,
+     "attn_dp": 1,
+     "attn_tp": 1,
+     "ep": 1,
+     "cp": 1,
+     "copies": 1,
+     "source": "preset",
+     "chosen": null,
+     "label": null
+    },
+    "settings_source": {
+     "max_batch": "arc_engine.json",
+     "chunk": "arc_engine.json",
+     "gmu": "arc_engine.json"
+    },
+    "env": {}
+   },
+   "synthetic_al": null,
+   "resin_src": "/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2",
+   "fresh_starts": [
+    {
+     "restart": "fresh-c16",
+     "ready_s": 51.0,
+     "copies": 1,
+     "caches": [
+      "CacheCapacityPlan(total_memory_bytes=150123511808, free_memory_bytes=127133614080, memory_utilization=0.9, protected_free_bytes=15012351181, overhead_bytes=4294967296, cache_budget_bytes=107826295603, bytes_per_parent=41943040, reserved_parent_count=25, parent_capacity=2545, allocation_bytes=107793612800)"
+     ]
+    }
+   ],
+   "timeout_s": 20527,
+   "minutes": 223.03,
+   "wall_minutes": 223.5,
+   "artifacts_dir": null,
+   "measured": "measured"
+  },
+  "prev": "306588851311e441feb7d0215650bc17e37fe0ce23eef6395b62a6b3dc94479a",
+  "sha": "324b50e7939ced8114e8aa8304892c55d8b113f816928ed6846720d2790a335c"
+ }
+]

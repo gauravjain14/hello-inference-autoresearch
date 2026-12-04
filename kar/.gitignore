@@ -1,0 +1,8 @@
+home/.cache/
+home/.claude
+home/.claude.json
+home/.modal.toml
+runs/
+logs/
+__pycache__/
+runs/.locks/

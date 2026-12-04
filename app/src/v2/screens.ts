@@ -1,0 +1,564 @@
+// The app as the owner approved it (docs/mockups/app-v2-mockup.html, Dec 4): Home, a model's research by stages,
+// the full roofline, a deployment with its playground, and the settings that stay out of the way. Every number comes
+// from the records (GET /api/app/research/<slug> and the app's own routes); a number not in the records reads
+// "not measured", never a placeholder. Visual system: src/v2/v2.css (the mockup's own, scoped to .v2).
+import { PRODUCT } from '../config';
+import { h, s, type Child } from '../dom';
+import { int, num } from '../format';
+import type { Params } from '../router';
+import { link } from '../ui';
+import { clock, tryItPanel } from '../pages/model-page';
+import { homeSteer, setOperatorPrompt, type Steer, type SteerState } from '../steer';
+import { signIn, signOut } from '../operator';
+
+type Any = Record<string, any>;
+const users = (n: number) => `${n} user${n === 1 ? '' : 's'}`;
+const pill = (tone: string, text: string) => h('span', { class: `pill ${tone}` }, text);
+const sect = (tag: string | null, title: string, sub: string | null, ...body: Child[]) =>
+  h('section', { id: tag ? `s-${tag.replace('.', '')}` : undefined }, h('h2', null, tag ? h('span', { class: 'stage' }, tag) : null, title), sub ? h('p', { class: 'sub' }, sub) : null, ...body);
+const det = (label: string, ...body: Child[]) => h('details', { class: 'v2det' }, h('summary', null, label), h('div', { class: 'sub' }, ...body));
+const t2s = (t: string | number | null | undefined) => (t == null ? '' : typeof t === 'number' ? clock(t) : /^\d{4}-\d\d-\d\d$/.test(t) ? new Date(`${t}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : clock(Date.parse(t) / 1000));
+const fmtMs = (v: number | null | undefined) => (v == null ? 'not measured' : v >= 100 ? `${int(v)} ms` : `${num(v)} ms`);
+const page = (root: HTMLElement, ...content: Child[]) => { root.replaceChildren(h('div', { class: 'v2' }, h('div', { class: 'screen' }, h('div', { class: 'wrap' }, ...content)))); };
+const loading = (root: HTMLElement) => page(root, h('p', { class: 'sub' }, 'Loading…'));
+
+async function research(slug: string): Promise<{ r: Any; m: Any; res: Any }> {
+  const [r, m, res] = await Promise.all([fetch(`/api/app/research/${encodeURIComponent(slug)}`).then((x) => (x.ok ? x.json() : null)),
+    fetch(`/api/app/models/${encodeURIComponent(slug)}/research`).then((x) => (x.ok ? x.json() : null)),
+    fetch(`/api/app/models/${encodeURIComponent(slug)}/results`).then((x) => (x.ok ? x.json() : null))]);
+  if (!r && !m) throw new Error('no research');
+  return { r: r ?? {}, m: m ?? {}, res: res ?? {} };
+}
+
+/** The per-load rows the page draws: the sweep's goal loads with ours, the reference and the ratio (the research route's). */
+function goalRows(r: Any, m: Any): Any[] {
+  const mine = m.loads?.rows ?? [];
+  return mine.length ? mine : (r.loads?.rows ?? []).filter((x: Any) => x.in_sweep !== false);
+}
+const refTput = (x: Any) => x.reference?.tok_s_per_gpu ?? x.vllm?.tok_s_per_gpu ?? null;
+const oursTput = (x: Any) => x.ours?.tok_s_per_gpu ?? null;
+
+const LADDER = [1, 2, 4, 8, 16, 32, 64, 128];
+function span(us: number[]): string {
+  const xs = [...us].sort((a, b) => a - b);
+  const contiguous = xs.every((u, i) => i === 0 || LADDER.indexOf(u) === LADDER.indexOf(xs[i - 1]) + 1);
+  return xs.length > 3 && contiguous ? `${xs[0]}\u2013${xs[xs.length - 1]}` : xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : String(xs[0]);
+}
+/** A model's standing in one sentence: the ratio range where behind and where ahead, the loads not measured, the reference. */
+function statusSentence(rows: Any[], published: boolean): string {
+  const m = rows.filter((x) => x.ratio != null), behind = m.filter((x) => x.ratio < 1), ahead = m.filter((x) => x.ratio >= 1);
+  const waiting = rows.filter((x) => x.ratio == null && x.measuring).map((x) => x.users), missing = rows.filter((x) => x.ratio == null && !x.measuring).map((x) => x.users);
+  const range = (xs: Any[]) => { const r = xs.map((x) => x.ratio), lo = Math.min(...r), hi = Math.max(...r); return lo === hi ? `${lo.toFixed(2)}\u00d7` : `${lo.toFixed(2)}\u2013${hi.toFixed(2)}\u00d7`; };
+  const parts = [behind.length ? `${range(behind)} vLLM at ${span(behind.map((x) => x.users))} user${behind.length === 1 && behind[0].users === 1 ? '' : 's'}` : '',
+    ahead.length ? `${range(ahead)}${behind.length ? '' : ' vLLM'} at ${span(ahead.map((x) => x.users))}` : ''].filter(Boolean).join('; ');
+  return `${parts || 'No load measured against the reference yet'}${published && parts ? ' (InferenceX published reference)' : ''}${waiting.length ? `; ${span(waiting)} user${waiting.length === 1 && waiting[0] === 1 ? '' : 's'} measuring` : ''}${missing.length && m.length ? `; ${span(missing)} users not measured` : ''}.`;
+}
+/** A GPU job in plain words, and why it runs, by its kind (the owner, Dec 4: never a raw label, never one sentence for all). */
+function jobWords(a: Any): [string, string] {
+  const on = String(a.on ?? ''), fixed = /fix/i.test(on) || /fix/i.test(String(a.label ?? ''));
+  const load = /benchmark load at (\d+)/.exec(on);
+  if (load) return [`Benchmark, ${users(Number(load[1]))}${fixed ? ', fixed engine' : ''}`, 'Does the fix close the gap at this load?'];
+  if (/http|gsm8k|humaneval|trace|quality|gate/i.test(on)) return [`Quality check${/http/i.test(on) ? ': GSM8K over HTTP' : ''}`, 'The fixed engine must stay within 1 point of vLLM'];
+  if (/kernel|remeasure|kt /i.test(on)) return [`Kernel search: ${/remeasure/i.test(on) ? 're-measure' : on.replace(/^a kernel check: /, '')}`, "The app's own kernel search"];
+  return [on.replace(/\b1 users\b/, '1 user'), 'not recorded'];
+}
+
+/** A record's own words for the reading text: arrows as arrows, no branch names, commit hashes or file paths. */
+function plainRecord(t: unknown): string {
+  return String(t ?? '').replace(/ -> /g, ' \u2192 ').replace(/\b(?:release|gated|frozen)-[a-z0-9][a-z0-9-]*/g, 'its setting').replace(/\s*\((?:lane|gate|mq)[-/][^)]*\)/g, '').replace(/;?\s*\b(?:lane|gate)-[\w-]+(?: [0-9a-f]{7,}(?:\/[0-9a-f]{7,})?)?/g, '')
+    .replace(/\s*\b[0-9a-f]{8,}\b/g, '').replace(/\s*\(?(?:runs|docs)\/\S+\)?/g, '').replace(/\s{2,}/g, ' ').replace(/\s+([;,.)])/g, '$1')
+    .replace(/[;,]?\s*(?:fixed |merged |built )?(?:in|on|at)\s*(?=[;,.)]|$)/g, '').replace(/[;,]\s*$/, '').trim();
+}
+
+function standing(rows: Any[]): string {
+  const m = rows.filter((x) => x.ratio != null), close = m.filter((x) => x.ratio < 1 && x.ratio >= 0.95), behind = m.filter((x) => x.ratio < 0.95), ahead = m.filter((x) => x.ratio >= 1);
+  const waiting = rows.filter((x) => x.ratio == null && x.measuring).map((x) => x.users), missing = rows.filter((x) => x.ratio == null && !x.measuring).map((x) => x.users);
+  if (!m.length) return waiting.length ? `Measuring at ${span(waiting)} users.` : 'No load measured against the reference yet.';
+  const pct = (xs: Any[]) => { const lo = Math.round(100 * (1 - Math.max(...xs.map((x) => x.ratio)))), hi = Math.round(100 * (1 - Math.min(...xs.map((x) => x.ratio)))); return lo === hi ? `${lo}%` : `${lo}\u2013${hi}%`; };
+  const at = (xs: Any[]) => { const us = xs.map((x) => x.users); return `${span(us)} user${us.length === 1 && us[0] === 1 ? '' : 's'}`; };
+  const parts = [close.length ? `Within ${pct(close)} of vLLM at ${at(close)}` : '', behind.length ? `${close.length ? 'behind' : 'Behind vLLM'} at ${at(behind)} (${behind.map((x) => `${x.ratio.toFixed(2)}\u00d7`).join(', ')})` : '',
+    ahead.length ? `${close.length || behind.length ? 'ahead' : 'At or ahead of vLLM'} at ${span(ahead.map((x) => x.users))} (${ahead.map((x) => `${x.ratio.toFixed(2)}\u00d7`).join(', ')})` : ''].filter(Boolean);
+  return `${parts.join('; ')}.${waiting.length ? ` ${span(waiting)} user${waiting.length === 1 && waiting[0] === 1 ? '' : 's'} measuring.` : ''}${missing.length ? ` ${span(missing)} users not measured.` : ''}`;
+}
+
+/** A setting's name in plain words: the registry's label; for a setting without one, the nearest labelled setting it
+ *  extends with the switches it adds; a frozen engine by its date. */
+const SWITCH_WORDS: Record<string, string> = { ringfix: 'the cache fix', admit: 'restore at admission', refresh: 'tier refresh', hint: 'eviction hint', turns1: 'decode turns', turns2: 'decode turns' };
+function plainSetting(id: string | null | undefined, label: string | null | undefined, labels: Record<string, string>): string {
+  if (!id) return 'not recorded';
+  const fz = /^frozen-(\d\d)(\d\d)/.exec(id);
+  if (fz) return `our engine as frozen on ${new Date(2026, Number(fz[1]) - 1, Number(fz[2])).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}${label && label !== id && /\+/.test(label) ? `, ${label.split('+').slice(1).join('+').trim()}` : ''}`;
+  if (label && label !== id) return label;
+  const base = Object.keys(labels).filter((k) => id.startsWith(`${k}-`) && labels[k] && labels[k] !== k).sort((a, b) => b.length - a.length)[0];
+  if (!base) return id;
+  const adds = id.slice(base.length + 1).split('-').map((w) => SWITCH_WORDS[w] ?? w);
+  return `${labels[base]}, with ${adds.length > 1 ? `${adds.slice(0, -1).join(', ')} and ${adds[adds.length - 1]}` : adds[0]}`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Screen 1 · Home
+export function homeV2(root: HTMLElement): () => void {
+  let alive = true;
+  loading(root);
+  (async () => {
+    const { models } = await fetch('/api/app/models').then((x) => x.json());
+    const all = await Promise.all(models.map((x: Any) => research(x.slug).then((d) => ({ x, ...d })).catch(() => null)));
+    const cap = await fetch('/api/app/capacity').then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (!alive) return;
+    document.title = PRODUCT.name;
+    const rs = all.filter(Boolean) as Any[];
+    const ready = rs.filter((d) => d.r.ship?.launchable).length;
+    const seen = new Set<string>();
+    const needs = rs.flatMap((d) => d.m.needs_you?.items ?? []).filter((n: Any) => !seen.has(n.title) && (seen.add(n.title), true));
+    const running = rs.flatMap((d) => (d.m.now_testing?.agents ?? []).map((a: Any) => ({ ...a, model: d.x.model.split('/').pop(), why: d.m.now_testing?.hypotheses?.[0]?.hypothesis })));
+    page(root,
+      h('div', { class: 'eyebrow' }, 'Home'),
+      h('h1', null, `${rs.length} model${rs.length === 1 ? '' : 's'} in research. ${ready ? `${ready} ready to deploy.` : 'None ready to deploy.'}`),
+      h('p', { class: 'lede' }, `Goal for ${rs.length === 2 ? 'both' : 'each'}: at least vLLM's speed on InferenceX AgentX at ${(rs[0]?.m.goal?.loads ?? [1, 2, 4, 8, 16]).join(', ').replace(/, (\d+)$/, ' and $1')} users, on the same GPUs, with quality within 1 point.`),
+      needs.length ? sect(null, 'Needs you', null, ...needs.map((n: Any) => h('div', { class: 'card soft', style: 'margin-top:12px' }, h('h3', null, n.title),
+        h('p', { class: 'sub' }, n.command ? 'Pause, stop, nudge and approve are refused until it exists. Run once:' : n.what_to_do),
+        n.command ? h('div', { class: 'ctl' }, h('code', null, n.command), h('button', { class: 'btn sm', type: 'button', onclick: () => navigator.clipboard?.writeText(n.command) }, 'Copy command')) : null,
+        n.href ? link(n.href, 'Open') : null))) : h('span'),
+      sect(null, 'Your models', null, h('div', { class: 'grid2' }, ...rs.map((d) => {
+        const rows = goalRows(d.r, d.m), meas = rows.filter((x: Any) => x.ratio != null), behind = meas.filter((x: Any) => x.ratio < 1);
+        const published = rows.some((x: Any) => x.reference?.kind === 'published' || x.vllm?.kind === 'published');
+        return h('div', { class: 'card', dataset: { slug: d.x.slug } }, h('h3', null, `${d.x.model.split('/').pop()} \u00b7 ${d.res.count ?? 1}\u00d7 ${d.res.gpu ?? ''}`),
+          meas.length ? pill(behind.length ? 'red' : 'green', meas.length < rows.length ? `${meas.length} of ${rows.length} loads measured` : behind.length ? `Behind at ${behind.length} of ${rows.length} loads` : 'At or ahead at every load') : pill('grey', 'Not compared yet'),
+          h('p', { class: 'sub' }, statusSentence(rows, published)),
+          link(`/models/${d.x.slug}`, 'Open research'));
+      }))),
+      sect(null, 'Running now', null,
+        running.length ? h('table', null, h('thead', null, h('tr', null, ...['What', 'Model', 'Why', 'Running for'].map((x) => h('th', null, x)))),
+          h('tbody', null, ...running.map((a: Any) => { const [what, why] = jobWords(a); return h('tr', null, h('td', null, what), h('td', null, a.model), h('td', null, why),
+            h('td', null, a.held_h != null ? (a.held_h < 1 ? `${Math.round(a.held_h * 60)} min` : `${num(a.held_h)} h`) : 'not recorded')); }))) : h('p', { class: 'sub' }, 'Nothing runs on a GPU for your models now.'),
+        cap?.now ? h('p', { class: 'sub' }, `GPUs: ${cap.now.in_use} of ${cap.now.cap} in use · `, link('/settings', 'details in Settings')) : null));
+  })().catch(() => { if (alive) page(root, h('p', { class: 'lede' }, 'Home could not be loaded. Reload to try again.')); });
+  return () => { alive = false; };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Screens 2 and 3 · a model's research, by stages
+export function researchV2(root: HTMLElement, params: Params): () => void {
+  let alive = true;
+  loading(root);
+  research(params.slug).then(({ r, m, res }) => { if (alive) { document.title = `${(r.model ?? m.model ?? '').split('/').pop()} · ${PRODUCT.name}`; page(root, ...researchBody(params.slug, r, m, res)); } })
+    .catch(() => { if (alive) page(root, h('p', { class: 'lede' }, `No research for ${params.slug}.`)); });
+  return () => { alive = false; };
+}
+
+function tabs(slug: string, on: 'research' | 'deployment'): HTMLElement {
+  const t = h('div', { class: 'tabs' }, link(`/models/${slug}`, 'Research'), link(`/models/${slug}/deployment`, 'Deployment'));
+  (t.children[on === 'research' ? 0 : 1] as HTMLElement).classList.add('on');
+  return t;
+}
+
+function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
+  const name = (r.model ?? m.model).split('/').pop(), hw = `${res.count ?? m.count ?? 1}× ${res.gpu ?? m.gpu ?? ''}`;
+  const rows = goalRows(r, m), published = rows.some((x: Any) => x.reference?.kind === 'published' || x.vllm?.kind === 'published');
+  const labels: Record<string, string> = Object.fromEntries([...(res.candidates ?? []).map((c: Any) => [c.setting, c.label]), ...(m.loads?.other_settings ?? []).map((o: Any) => [o.setting, o.label])]);
+  const label = plainSetting(m.loads?.setting, m.loads?.setting_label, labels);
+  const finding = m.now_testing?.hypotheses?.[0];
+  // every column of a row is its one load record's (the row's metrics: the head setting's load at that many users)
+  const metric = (u: number, key: string, side: 'ours' | 'reference') => { const x = rows.find((y: Any) => y.users === u); return x?.metrics?.[key]?.[side] ?? null; };
+  const pair = (u: number, key: string, unit: string) => { const o = metric(u, key, 'ours'), v = metric(u, key, 'reference'); return o == null && v == null ? '—' : `${o == null ? '—' : num(o)} / ${v == null ? '—' : num(v)}${unit}`; };
+  const max = Math.max(1, ...rows.flatMap((x: Any) => [oursTput(x) ?? 0, refTput(x) ?? 0]));
+  const agents = m.now_testing?.agents ?? [];
+  const state = (u: number) => { const a = agents.find((x: Any) => new RegExp(`\\bat ${u} users?\\b`).test(x.on ?? '')); return a ? (a.state === 'queued' ? 'queued' : 'measuring') : ''; };
+  const roof = (r.roofline?.rows ?? []) as Any[];
+  // a measured value must be a step measurement: an ITL is not one (its bound assumes drafts the load did not run)
+  const isStep = (x: Any) => x.measured_ms != null && !/\bITL\b/.test(String(x.measured_mode ?? ''));
+  const ours = roof.filter((x) => (/\(ours\)/.test(x.layout ?? '') || (r.roofline?.hardware?.count ?? 1) === 1) && isStep(x));
+  const chunk = (x: Any) => (/chunk ([\d,]+)/.exec(x.layout ?? '') ?? [])[1];
+  const stepName = (x: Any) => (x.phase === 'decode' ? `Reply step, ${users(x.size)}${x.context ? `, ${int(x.context)}-token context` : ''}`
+    : chunk(x) && Number(String(chunk(x)).replace(/,/g, '')) === x.size ? `Reading one ${int(x.size)}-token prompt chunk`
+      : `Reading a ${int(x.size)}-token prompt${chunk(x) && (r.roofline?.hardware?.count ?? 1) === 1 ? ` in ${chunk(x)}-token chunks` : ''}`);
+  const q = m.quality;
+  const exps = (m.experiments?.items ?? []) as Any[];
+  const levers = (m.headroom?.levers ?? []) as Any[];
+  const sc = (m.scenarios ?? []) as Any[];
+  const out: Child[] = [
+    tabs(slug, 'research'),
+    h('div', { class: 'eyebrow' }, `${name} · ${hw}`),
+    h('h1', null, standing(rows)),
+    h('p', { class: 'lede' }, `Every load on one setting: ${label}.${rows.some((x: Any) => x.ratio == null && x.measuring) ? ` ${span(rows.filter((x: Any) => x.ratio == null && x.measuring).map((x: Any) => x.users))} users: measuring now.` : ''}`,
+      published ? ` Reference: vLLM's published InferenceX results on the same setup.` : ''),
+    // v0
+    sect('v0', 'Benchmark: AgentX, ours vs vLLM', `InferenceX AgentX, 1 hour per load, the same ${hw}. Total tokens per second per GPU.`,
+      h('div', { class: 'bars' }, ...rows.map((x: Any) => h('div', { class: 'bargrp', dataset: { users: String(x.users) } },
+        h('div', { class: `ratio ${x.ratio == null ? 'muted nm' : x.ratio < 1 ? 'neg' : 'pos'}` }, x.ratio != null ? `${x.ratio.toFixed(2)}\u00d7` : x.measuring && !oursTput(x) ? 'measuring' : 'not measured'),
+        h('div', { class: 'pair' }, h('div', { class: 'bar ours', style: `height:${(170 * (oursTput(x) ?? 0)) / max}px` }), h('div', { class: 'bar vllm', style: `height:${(170 * (refTput(x) ?? 0)) / max}px` })),
+        h('div', { class: 'xl' }, users(x.users))))),
+      h('div', { class: 'legend' }, h('span', null, h('i', { style: 'background:var(--blue)' }), 'Ours'), h('span', null, h('i', { style: 'background:var(--grey)' }), published ? 'vLLM (InferenceX published)' : 'vLLM')),
+      h('table', { style: 'margin-top:20px' }, h('thead', null, h('tr', null, h('th', null, 'Users'), h('th', { class: 'n' }, 'Ours tok/s/GPU'), h('th', { class: 'n' }, 'vLLM'), h('th', { class: 'n' }, 'Ratio'),
+        h('th', null, 'TTFT p50 ours / vLLM'), h('th', null, 'ITL p50 ours / vLLM'), h('th', null, 'Acceptance ours / vLLM'), h('th', null, 'Now'))),
+        h('tbody', null, ...rows.map((x: Any) => h('tr', { dataset: { users: String(x.users) } }, h('td', null, String(x.users)), h('td', { class: 'n' }, oursTput(x) != null ? int(oursTput(x)) : x.measuring ? 'measuring' : 'not measured'),
+          h('td', { class: 'n' }, refTput(x) != null ? int(refTput(x)) : 'not measured'), h('td', { class: `n ${x.ratio == null ? '' : x.ratio < 1 ? 'neg' : 'pos'}` }, x.ratio != null ? `${x.ratio.toFixed(2)}×` : '—'),
+          ...([['p50_ttft', ' s'], ['p50_itl', ' ms'], ['acceptance_length', '']] as const).map(([k, u]) => h('td', { dataset: { k, ours: String(metric(x.users, k, 'ours') ?? ''), ref: String(metric(x.users, k, 'reference') ?? '') } }, pair(x.users, k, u))), h('td', null, state(x.users)))))),
+      (m.loads?.other_settings ?? []).length ? det(`Other settings (${m.loads.other_settings.length})`, h('table', { id: 'other-settings' }, h('thead', null, h('tr', null, h('th', null, 'Setting'), ...rows.map((x: Any) => h('th', { class: 'n' }, users(x.users))))),
+        h('tbody', null, ...(m.loads.other_settings as Any[]).map((o) => h('tr', { dataset: { setting: o.setting } }, h('td', null, plainSetting(o.setting, o.label, labels), o.superseded ? h('div', { class: 'muted' }, `replaced by ${plainSetting(o.superseded.by, labels[o.superseded.by], labels)}${o.superseded.why ? `: ${plainRecord(o.superseded.why)}` : ''}`) : null),
+          ...rows.map((x: Any) => { const y = (o.rows ?? []).find((z: Any) => z.users === x.users); return h('td', { class: 'n' }, y?.ratio != null ? `${y.ratio.toFixed(2)}\u00d7${y.before_fix ? ' (before the fix)' : ''}` : '\u2014'); })))))) : null,
+      h('p', { class: 'sub', style: 'margin-top:14px' }, q?.line ?? 'Quality: not checked yet for this setting.'),
+      det('Per-load records and sources', ...(r.loads?.sources ?? []).map((s_: Any) => h('div', null, `${s_.label}: ${s_.path}`)))),
+    // v0.5
+    sect('v0.5', 'Speed of light and parallelism', 'The fastest each step could be on this hardware (the largest of reading weights and cache at the measured memory rate, doing the math, moving data), next to what we measure.',
+      ours.length ? h('table', null, h('thead', null, h('tr', null, ...['Step', 'Floor', 'Limit', 'Measured', 'Off by'].map((x, i) => h('th', { class: i && i !== 2 ? 'n' : '' }, x)))),
+        h('tbody', null, ...ours.map((x) => h('tr', null, h('td', null, `${stepName(x)}${/\(ours\)/.test(x.layout) ? '' : ''}`), h('td', { class: 'n' }, fmtMs(x.bound_ms)), h('td', null, x.binds ?? ''),
+          h('td', { class: 'n' }, fmtMs(x.measured_ms)), h('td', { class: 'n' }, x.gap_x != null ? `${num(x.gap_x)}×` : '—'))))) : h('p', { class: 'sub' }, 'No roofline recorded for this model yet.'),
+      roof.length > ours.length ? det(`Other layouts (${[...new Set(roof.filter((x) => !ours.includes(x)).map((x) => x.layout))].length})`, h('table', null, h('tbody', null, ...roof.filter((x) => !ours.includes(x)).map((x) =>
+        h('tr', null, h('td', null, x.layout), h('td', null, stepName(x)), h('td', { class: 'n' }, fmtMs(x.bound_ms)), h('td', { class: 'n' }, fmtMs(x.measured_ms))))))) : null,
+      r.headroom?.comm ? det('Communication between GPUs', ...(r.headroom.comm.scenarios ?? []).map((c: Any) => h('div', null, `${c.scenario}: exposed ${fmtMs(c.comm_exposed_ms)} against a ${fmtMs(c.comm_floor_ms)} floor; waiting on the slowest GPU ${fmtMs(c.skew_ms)}`))) : null,
+      h('p', null, link(`/models/${slug}/roofline`, 'Open the full roofline'))),
+    // v1
+    sect('v1', 'Profiles and gaps, per scenario', null,
+      ...(sc.length ? sc.map((c) => h('div', { class: 'card', style: 'margin-top:12px' }, h('h3', null, `${users(c.users ?? 1)}, ${int(c.context)}-token context: reply step ${num(c.kernel_ms)} ms`),
+        h('div', { class: 'stack' }, ...c.by_cause.map((b: Any, i: number) => h('div', { style: `width:${(100 * b.ms) / c.kernel_ms}%;background:${['var(--blue)', '#9db2ff', '#ffb547'][i] ?? 'var(--grey)'}`, title: `${b.cause}: ${num(b.ms)} ms` }))),
+        h('p', { class: 'sub' }, c.by_cause.map((b: Any) => `${num(b.ms)} ms ${b.cause}`).join(' · ')),
+        h('table', null, h('tbody', null, ...c.sites.slice(0, 5).map((x: Any) => h('tr', null, h('td', null, x.site), h('td', { class: 'n' }, fmtMs(x.ms)))))))) : [h('p', { class: 'sub' }, 'No profile of this model and hardware is recorded yet.')]),
+      m.falloff ? h('div', { class: 'grid2', style: 'margin-top:12px' }, ...['8', '16'].filter((u) => m.falloff.loads[u]).map((u) => { const f = m.falloff.loads[u], rr = rows.find((x: Any) => x.users === Number(u));
+        const pct = (v: number | null) => (v == null ? 'not measured' : `${Math.round(v * 100)}%`), sec = (v: number | null) => (v == null ? 'not measured' : `${num(v)} s`);
+        return h('div', { class: 'card' }, h('h3', null, `${users(Number(u))}${rr?.ratio != null ? `: ${rr.ratio.toFixed(2)}\u00d7 vLLM` : ''}`),
+          h('table', null, h('tbody', null,
+            h('tr', null, h('td', null, 'Prompt-cache hits, ours / vLLM'), h('td', { class: 'n' }, `${pct(f.hit[0])} / ${pct(f.hit[1])}`)),
+            h('tr', null, h('td', null, 'Cache needed by live chats (median)'), h('td', { class: 'n' }, f.cache_needed_tokens != null ? `${num(f.cache_needed_tokens / 1e6)}M tokens` : 'not measured')),
+            h('tr', null, h('td', null, 'Cache our GPU held (peak)'), h('td', { class: 'n' }, f.cache_held_tokens != null ? `${num(f.cache_held_tokens / 1e6)}M tokens` : 'not measured')),
+            h('tr', null, h('td', null, 'Queue wait, ours / vLLM'), h('td', { class: 'n' }, `${sec(f.queue_s[0])} / ${sec(f.queue_s[1])}`)),
+            h('tr', null, h('td', null, 'Between tokens (mean), ours / vLLM'), h('td', { class: 'n' }, `${f.itl_s[0] != null ? `${num(f.itl_s[0] * 1000)} ms` : '\u2014'} / ${f.itl_s[1] != null ? `${num(f.itl_s[1] * 1000)} ms` : '\u2014'}`)),
+            f.tokens_dropped ? h('tr', null, h('td', null, 'Work thrown away by evictions'), h('td', { class: 'n' }, `${num(f.tokens_dropped / 1e6)}M tokens in ${f.retractions} retractions`)) : null)));
+      })) : null,
+      (() => {
+        // the ranked levers the lanes recorded for this model (levers.jsonl with a family); else the knowledge base's scoped levers
+        const plan = (m.plan?.levers ?? []) as Any[];
+        const statePill = (st: string | null | undefined) => pill(st === 'testing' ? 'blue' : st === 'rejected' ? 'red' : st === 'kept' || st === 'merged' ? 'green' : 'grey',
+          ({ testing: 'Measuring', built: 'Built', queued: 'Queued', paused: 'Paused', proposed: 'Proposed', rejected: 'Rejected', kept: 'Kept', merged: 'Kept', rethink: 'Rethink', parked: 'Parked' } as Any)[st ?? ''] ?? (st || 'Proposed'));
+        if (plan.length) return h('div', { style: 'margin-top:22px' }, h('h3', null, 'Gaps and levers, ranked'),
+          h('table', null, h('thead', null, h('tr', null, ...['#', 'Lever', 'Gap it answers', 'Predicted', 'State'].map((x) => h('th', null, x)))),
+            h('tbody', null, ...plan.map((l: Any, i: number) => { const [name, ...rest] = String(l.lever).split(': ');
+              return h('tr', null, h('td', null, String(l.rank ?? i + 1)), h('td', null, h('b', null, name), rest.length ? h('div', { class: 'sub' }, rest.join(': ')) : null),
+                h('td', { class: 'sub' }, l.rule ?? 'not recorded'), h('td', { class: 'sub' }, l.prediction ? plainRecord(l.prediction) : 'not predicted yet'),
+                h('td', null, statePill(l.status), (l.now ?? l.state) ? h('div', { class: 'sub' }, plainRecord(l.now ?? l.state)) : null)); }))),
+          det('Evidence for each lever', ...plan.map((l: Any) => h('div', { style: 'margin-top:8px' }, h('b', null, l.lever), h('div', null, l.evidence ?? 'not recorded'), l.status_evidence ? h('div', null, l.status_evidence) : null))));
+        return levers.length ? h('div', { style: 'margin-top:22px' }, h('h3', null, 'Gaps, largest first'), h('table', null, h('thead', null, h('tr', null, ...['#', 'Lever', 'Predicted', 'State'].map((x) => h('th', null, x)))),
+          h('tbody', null, ...levers.map((l, i) => h('tr', null, h('td', null, String(i + 1)), h('td', null, l.lever), h('td', null, l.gain_words ?? 'not predicted yet'), h('td', null, pill('grey', l.status ?? ''))))))) : null;
+      })()),
+    // v2
+    sect('v2', 'Kernel work', 'Every experiment: what was tried, what it measured, kept or rejected.',
+      h('ul', { class: 'log' }, ...exps.slice(0, 8).map((x) => h('li', null, pill(x.verdict === 'kept' ? 'green' : x.verdict === 'rejected' ? 'red' : 'grey', ({ kept: 'Kept', rejected: 'Rejected', open: 'Open', measured: 'Measured' } as Any)[x.verdict] ?? x.verdict),
+        h('div', null, h('b', null, x.title), x.effect_words ? h('div', { class: 'sub' }, x.effect_words) : null), h('span', { class: 'muted' }, t2s(x.when))))),
+      exps.length > 8 ? det(`All ${r.experiments?.count ?? exps.length} experiments`, h('ul', { class: 'log' }, ...exps.slice(8).map((x) => h('li', null, pill(x.verdict === 'kept' ? 'green' : x.verdict === 'rejected' ? 'red' : 'grey', x.verdict), h('div', null, x.title, x.effect_words ? h('div', { class: 'sub' }, x.effect_words) : null), h('span', { class: 'muted' }, t2s(x.when)))))) : null),
+    // v3
+    sect('v3', 'Overheads', null, (() => {
+      // each small operation's own latency, which only overlapping the operations removes (a boundary itself is cheap: measured)
+      const deep = sc[sc.length - 1], fixed = deep?.by_cause?.find((b: Any) => /small-operation latency|fixed cost per kernel/.test(b.cause));
+      const bnd = m.plan?.kernel_boundary_us as number | null | undefined;
+      const mk = ((m.plan?.levers ?? []) as Any[]).find((l) => /megakernel/i.test(l.lever)) ?? levers.find((l) => /megakernel/i.test(l.lever));
+      return h('div', null, h('div', { class: 'kv' },
+          fixed ? h('div', null, h('b', null, `${num(fixed.ms)} ms`), h('span', null, `of small-operation latency per reply step (${int(deep.kernels)} kernels${bnd != null ? `; the boundaries themselves are ${num(bnd)} \u00b5s each, measured` : ''})`))
+            : h('div', null, h('b', null, 'not measured'), h('span', null, 'small-operation latency per step'))),
+        mk ? h('div', { class: 'card soft', style: 'margin-top:12px' }, h('div', { style: 'display:flex;gap:10px;align-items:center' }, pill(mk.status === 'rethink' ? 'amber' : 'grey', ({ rethink: 'Rethink', paused: 'Paused', testing: 'Measuring', built: 'Built', rejected: 'Rejected' } as Any)[mk.status] ?? (mk.status ?? 'Proposed')), h('b', null, String(mk.lever).split(': ')[0])),
+          h('p', { class: 'sub' }, plainRecord(mk.now ?? mk.state ?? mk.gain_words ?? 'not recorded')), mk.prediction ? h('p', { class: 'sub' }, `Predicted: ${plainRecord(mk.prediction)}`) : null) : null);
+    })()),
+    // correctness
+    sect(null, 'Correctness', 'Does our engine produce the same replies as a fresh read of the same text?', ...(() => {
+      const c = m.correctness as Any;
+      if (!c) return [h('p', { class: 'sub' }, finding ? `${finding.hypothesis} (open since ${t2s(finding.since)}).` : 'No correctness record for this model yet.')];
+      const verified = c.kind === 'quality_resolved' || /verified|fixed|passes/i.test(c.title ?? '');
+      return [h('div', { class: 'card soft' }, h('div', { style: 'display:flex;gap:10px;align-items:center' }, pill(verified ? 'green' : 'amber', verified ? 'Verified' : 'Open'), h('h3', { style: 'margin:0' }, c.title ?? 'A correctness record')),
+          c.summary ? h('p', { class: 'sub' }, c.summary) : null,
+          c.before_after?.length ? h('table', { style: 'margin-top:12px' }, h('thead', null, h('tr', null, h('th', null, 'Replies vs a fresh read of the same text'), h('th', null, 'Before the fix'), h('th', null, 'After the fix'))),
+            h('tbody', null, ...c.before_after.map((x: Any) => h('tr', null, h('td', null, x.measure), h('td', null, String(x.before ?? 'not measured')), h('td', null, String(x.after ?? 'not measured')))))) : h('p', { class: 'sub' }, 'Before and after: not recorded.'),
+          h('p', { class: 'muted', style: 'margin-top:8px' }, `Recorded ${t2s(c.t)}.`)),
+        det('Details', h('div', null, `Record: ${c.source}`), h('div', null, `Before: ${(c.runs?.before ?? []).join(', ') || 'not recorded'}`), h('div', null, `After: ${(c.runs?.after ?? []).join(', ') || 'not recorded'}`))];
+    })()),
+    // v4
+    sect('v4', 'Running now', null, agents.length ? h('ul', { class: 'log' }, ...agents.map((a: Any) => h('li', null, pill('blue', a.state === 'queued' ? 'Queued' : 'Running'), h('div', null, `${a.who} · ${a.on}`),
+      h('span', { class: 'muted' }, a.held_h != null ? (a.held_h < 1 ? `${Math.round(a.held_h * 60)} min` : `${num(a.held_h)} h`) : '')))) : h('p', { class: 'sub' }, 'Nothing runs on a GPU for this model now.')),
+    // ship
+    h('section', { id: 's-ship' }, h('div', { class: 'ship' }, h('h2', null, r.ship?.launchable ? 'Ready to deploy' : 'Not ready to deploy'),
+      h('p', { class: 'sub' }, `Needs: at least vLLM's speed at ${(m.goal?.loads ?? [1, 2, 4, 8, 16]).join(', ')} users, and quality passing.`),
+      h('ul', { class: 'sub' }, ...(m.ship?.blockers ?? r.ship?.blockers ?? []).map((b: Any) => h('li', null, b.what))),
+      r.ship?.launchable ? link(`/models/${slug}/deployment`, 'Deploy') : h('p', { class: 'muted' }, 'Deploy unlocks when every goal load is met.'))),
+  ];
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Screen 2b · the full roofline
+export function rooflineV2(root: HTMLElement, params: Params): () => void {
+  let alive = true;
+  loading(root);
+  research(params.slug).then(({ r, m, res }) => {
+    if (!alive) return;
+    const rf = r.roofline ?? {}, q = rf.hardware?.quantities ?? {}, bw = (q.hbm_read_tbs ?? q.hbm_tbs)?.value ?? 4.36, bf16 = q.bf16_tflops?.value ?? null, fp8 = q.fp8_tflops?.value ?? null;
+    const steps = ((rf.ops?.steps ?? []) as Any[]).filter((st) => st.flops && st.bytes);
+    // a whole step's point: its calculated math and bytes over its measured time
+    const stepPt = (st: Any) => (st.step_ms ? { ai: st.flops / st.bytes, tf: st.flops / (st.step_ms / 1000) / 1e12 } : null);
+    const stepName = (st: Any) => (st.kind === 'decode' ? `Reply step, ${users(st.users)}, ${int(st.context)} tokens of context` : `Prompt chunk of ${int(st.chunk)} tokens at ${int(st.context)}`);
+    const dec = steps.filter((st) => st.kind === 'decode' && st.step_ms), pre = steps.filter((st) => st.kind !== 'decode' && st.step_ms);
+    const memShare = (st: Any) => Math.round(100 * (st.bytes / (bw * 1e12)) * 1000 / st.step_ms);   // of the memory roof: the bytes' read time over the step's time
+    const cmpShare = (st: Any) => (bf16 ? Math.round(100 * (st.achieved_tflops ?? stepPt(st)!.tf) / bf16) : null);
+    const measuredOps = (st: Any) => (st.ops ?? []).filter((o: Any) => o.ms != null).length;
+    let sel = [...dec].sort((a, b) => measuredOps(b) - measuredOps(a) || b.context - a.context)[0] ?? steps[0] ?? null;
+    const W = 720, H = 380, X0 = 64, Y0 = H - 40, X1 = W - 20, Y1 = 20;
+    const lx = (v: number) => X0 + (Math.log10(Math.min(Math.max(v, 1), 10000)) / 4) * (X1 - X0), ly = (v: number) => Y0 - (Math.log10(Math.min(Math.max(v, 1), 1000)) / 3) * (Y0 - Y1);
+    const ridge = bf16 ? bf16 / bw : null;
+    const short = (o: Any) => String(o.op).replace(/\s*\((target|drafter)\)/, (_x, w) => (w === 'drafter' ? ' (drafter)' : '')).replace(/^attention, /, 'attention ');
+    const chart = (st: Any | null) => {
+      if (!bf16) return h('p', { class: 'sub' }, 'No measured compute roof is recorded for this GPU yet.');
+      const ops = ((st?.ops ?? []) as Any[]).filter((o) => o.ms != null && o.bytes && o.flops && !o.above_roof && o.achieved_tflops);
+      // labels are placed after the dots, nudged apart where they would overlap
+      const labels: { x: number; y: number; t: string; c: string }[] = [];
+      const lab = (x: number, y: number, t: string, c = '#55565c') => { labels.push({ x, y, t, c }); return null; };
+      const placed = () => { const out: { x: number; y: number; t: string; c: string }[] = [];
+        for (const l of [...labels].sort((a, b) => a.y - b.y)) { const near = out.filter((o) => Math.abs(o.x - l.x) < 170); const last = near[near.length - 1];
+          out.push({ ...l, y: last && l.y - last.y < 14 ? last.y + 14 : l.y }); }
+        return out.map((l) => s('text', { x: l.x > X1 - 200 ? l.x - 9 : l.x + 9, y: l.y + 4, 'font-size': 11, fill: l.c, 'text-anchor': l.x > X1 - 200 ? 'end' : 'start' }, l.t)); };
+      const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', style: 'max-width:820px;margin-top:18px', role: 'img', 'aria-label': 'Roofline: math per byte read against achieved TFLOP/s, log scales', id: 'roofline-chart' },
+        ...[1, 10, 100, 1000, 10000].flatMap((v) => [s('line', { x1: lx(v), x2: lx(v), y1: Y1, y2: Y0, stroke: '#e7e7ea' }), s('text', { x: lx(v), y: Y0 + 16, 'font-size': 11, fill: '#8a8b91', 'text-anchor': 'middle' }, int(v))]),
+        ...[1, 10, 100, 1000].flatMap((v) => [s('line', { x1: X0, x2: X1, y1: ly(v), y2: ly(v), stroke: '#e7e7ea' }), s('text', { x: X0 - 8, y: ly(v) + 4, 'font-size': 11, fill: '#8a8b91', 'text-anchor': 'end' }, int(v))]),
+        s('polyline', { points: [[1, Math.max(1, bw)], [bf16 / bw, bf16], [10000, bf16]].map(([x, y]) => `${lx(x)},${ly(y)}`).join(' '), fill: 'none', stroke: '#111114', 'stroke-width': 1.5 }),
+        fp8 ? s('polyline', { points: [[bf16 / bw, bf16], [fp8 / bw, fp8], [10000, fp8]].map(([x, y]) => `${lx(x)},${ly(y)}`).join(' '), fill: 'none', stroke: '#8a8b91', 'stroke-dasharray': '4 4' }) : null,
+        // the memory roof's label sits in the top-left corner, where no step can be (above the slope)
+        s('text', { x: X0 + 10, y: Y1 + 16, 'font-size': 11, fill: '#55565c' }, `sloped roof: memory, ${num(bw)} TB/s (measured)`),
+        s('text', { x: X1, y: ly(bf16) + 14, 'font-size': 11, fill: '#55565c', 'text-anchor': 'end' }, `BF16: ${int(bf16)} TFLOP/s`),
+        fp8 ? s('text', { x: X1, y: ly(fp8) - 6, 'font-size': 11, fill: '#8a8b91', 'text-anchor': 'end' }, `FP8: ${int(fp8)} TFLOP/s`) : null,
+        ridge ? s('line', { x1: lx(ridge), x2: lx(ridge), y1: ly(bf16), y2: Y0, stroke: '#8a8b91', 'stroke-dasharray': '2 4' }) : null,
+        ridge ? s('text', { x: lx(ridge) + 4, y: Y0 - 6, 'font-size': 11, fill: '#8a8b91' }, `ridge ${int(ridge)} FLOP/byte`) : null,
+        // every step as a ring (its whole time), the chosen step's operations as dots
+        ...steps.flatMap((x) => { const p = stepPt(x); if (!p) return [];
+          return [s('circle', { cx: lx(p.ai), cy: ly(p.tf), r: 5, fill: 'none', stroke: x.kind === 'decode' ? '#2f5bff' : '#a15c00', 'stroke-width': 1.5, 'data-step': x.id }, s('title', null, `${stepName(x)}: ${num(p.tf)} TFLOP/s`)),
+            x.kind !== 'decode' ? lab(lx(p.ai), ly(p.tf), `prompt chunk at ${int(x.context)}`, '#a15c00') : null]; }),
+        ...ops.flatMap((o) => { const big = st?.step_ms && o.ms / st.step_ms >= 0.08;
+          return [s('circle', { cx: lx(o.intensity_flop_per_byte), cy: ly(o.achieved_tflops), r: 5, fill: '#2f5bff', 'data-op': o.op }, s('title', null, `${o.op}: ${num(o.achieved_tflops)} TFLOP/s, ${int(o.pct_of_roof)}% of its roof`)),
+            big ? lab(lx(o.intensity_flop_per_byte), ly(o.achieved_tflops), `${short(o)} · ${int(o.pct_of_roof)}%`) : null]; }),
+        s('text', { x: (X0 + X1) / 2, y: H - 6, 'font-size': 11, fill: '#8a8b91', 'text-anchor': 'middle' }, 'math per byte read (FLOP/byte), calculated from the model’s shapes'),
+        s('text', { x: 14, y: (Y0 + Y1) / 2, 'font-size': 11, fill: '#8a8b91', transform: `rotate(-90 14 ${(Y0 + Y1) / 2})`, 'text-anchor': 'middle' }, 'achieved TFLOP/s (calculated math over measured time)'));
+      svg.append(...placed());
+      return svg;
+    };
+    const gb = (b: number | null | undefined) => (b == null ? '—' : b >= 1e9 ? `${num(b / 1e9)} GB` : `${num(b / 1e6)} MB`);
+    const gf = (f: number | null | undefined) => (!f ? '—' : f >= 1e12 ? `${num(f / 1e12)} TFLOP` : `${num(f / 1e9)} GFLOP`);
+    const table = (st: Any | null) => {
+      if (!st) return h('p', { class: 'sub' }, 'No per-operation profile recorded yet.');
+      const ops = (st.ops ?? []) as Any[];
+      const limit = (o: Any) => (o.net_bytes ? 'network' : !o.flops && !o.bytes ? 'launch / latency' : !o.bytes ? 'bytes not calculated' : o.intensity_flop_per_byte * bw < (o.precision === 'fp8' && fp8 ? fp8 : bf16 ?? Infinity) ? 'memory' : 'compute');
+      return h('div', null,
+        h('table', { id: 'ops-table' }, h('thead', null, h('tr', null, ...['Operation', 'Math', 'Bytes read', 'FLOP/byte', 'Measured', 'Achieved', 'Of its roof', 'Limited by'].map((x, i) => h('th', { class: i ? 'n' : '' }, x)))),
+          h('tbody', null, ...ops.map((o) => h('tr', { dataset: { op: o.op, above: o.above_roof ? '1' : '' } }, h('td', null, o.op), h('td', { class: 'n' }, gf(o.flops)), h('td', { class: 'n' }, o.net_bytes ? `${gb(o.net_bytes)} over NVLink` : gb(o.bytes)),
+            h('td', { class: 'n' }, o.intensity_flop_per_byte != null ? num(o.intensity_flop_per_byte) : '—'),
+            h('td', { class: 'n' }, o.ms != null ? fmtMs(o.ms) : 'not measured'),
+            h('td', { class: 'n' }, o.achieved_net_GBps != null ? `${int(o.achieved_net_GBps)} GB/s` : o.achieved_tflops && o.flops ? `${num(o.achieved_tflops)} TFLOP/s` : '—'),
+            h('td', { class: 'n' }, o.above_roof ? pill('amber', `${int(o.pct_of_roof)}%: above the roof`) : o.pct_of_roof != null ? `${int(o.pct_of_roof)}%` : '—'),
+            h('td', null, limit(o)))))),
+        ops.some((o) => o.above_roof) ? h('p', { class: 'sub', style: 'margin-top:8px' }, `Above the roof is not physically possible: ${ops.filter((o) => o.above_roof).map((o) => o.op).join(', ')} ${ops.filter((o) => o.above_roof).length === 1 ? 'has' : 'have'} time or bytes attributed to the wrong operation in the profile, so ${ops.filter((o) => o.above_roof).length === 1 ? 'it is' : 'they are'} left off the chart.`) : null,
+        ...['verify_rows_note', 'context_note', 'ops_note'].filter((k) => st[k]).map((k) => h('p', { class: 'sub' }, st[k])),
+        det('How each number is calculated', ...ops.filter((o) => o.flops_how || o.bytes_how).map((o) => h('div', { style: 'margin-top:6px' }, h('b', null, o.op), h('div', null, `Math: ${o.flops_how ?? 'none'}`), h('div', null, `Bytes: ${o.bytes_how ?? 'none'}`), o.ms_source ? h('div', null, `Time: ${o.ms_label}, ${o.ms_source}`) : null)),
+          st.source ? h('div', { style: 'margin-top:6px' }, `Step: ${st.source.label}: ${st.source.path}`) : null));
+    };
+    const chartBox = h('div', null), tableBox = h('div', null), picker = h('div', { class: 'ctl', style: 'margin-top:12px', id: 'step-picker' });
+    const show = () => {
+      chartBox.replaceChildren(chart(sel));
+      tableBox.replaceChildren(table(sel));
+      picker.replaceChildren(...steps.filter((x) => (x.ops ?? []).length).map((x) => h('button', { class: `btn sm${x === sel ? ' primary' : ''}`, type: 'button', dataset: { step: x.id }, onclick: () => { sel = x; show(); } }, stepName(x))));
+    };
+    show();
+    const dRange = dec.length ? `${Math.min(...dec.map(memShare))}–${Math.max(...dec.map(memShare))}%` : null, pRange = pre.length && bf16 ? `${Math.min(...pre.map((x) => cmpShare(x)!))}–${Math.max(...pre.map((x) => cmpShare(x)!))}%` : null;
+    const worst = sel ? [...(sel.ops ?? [])].filter((o: Any) => o.ms != null && o.pct_of_roof != null && !o.above_roof && o.flops).sort((a: Any, b: Any) => (b.ms - (b.ms * b.pct_of_roof) / 100) - (a.ms - (a.ms * a.pct_of_roof) / 100)).slice(0, 2) : [];
+    const says = h('div', { class: 'grid3', style: 'margin-top:16px' },
+      h('div', { class: 'card soft' }, h('h3', null, 'Reply steps: read faster, overlap the small operations'),
+        h('p', { class: 'sub' }, dec.length ? `A reply step reads its weights and cache in ${dRange} of its measured time at ${num(bw)} TB/s.${worst.length ? ` The most time above its floor: ${worst.map((o: Any) => `${short(o)} (${int(o.pct_of_roof)}% of its roof)`).join(', ')}.` : ''} Levers: overlapping the small operations (their own latency, not the kernel boundaries), expert and attention kernels toward the roof.` : 'No reply step measured against its roof yet.')),
+      h('div', { class: 'card soft' }, h('h3', null, pRange ? `Prompt reading: ${pRange} of compute` : 'Prompt reading: not measured'),
+        h('p', { class: 'sub' }, pre.length && bf16 ? `A ${int(pre[0].chunk)}-token chunk runs at ${num(pre[0].achieved_tflops ?? stepPt(pre[0])!.tf)}–${num(pre[pre.length - 1].achieved_tflops ?? stepPt(pre[pre.length - 1])!.tf)} TFLOP/s against ${int(bf16)}. Levers: prompt-path kernels at large tiles${fp8 ? `, FP8 matrix multiplies (${num(fp8 / bf16)}× the BF16 roof)` : ''}.` : 'No prompt chunk measured against its roof yet.')),
+      h('div', { class: 'card soft' }, h('h3', null, 'Batching moves the ridge'),
+        h('p', { class: 'sub' }, ridge && dec.length ? `Reply steps do ${int(Math.min(...dec.map((x) => x.flops / x.bytes)))}–${int(Math.max(...dec.map((x) => x.flops / x.bytes)))} FLOP per byte, below the ${int(ridge)} ridge: more rows per step (more users, or more drafts accepted) add math nearly for free until the ridge.` : 'Not enough measured steps to place the ridge.')));
+    page(root, tabs(params.slug, 'research'),
+      h('div', { class: 'eyebrow' }, `${(r.model ?? m.model).split('/').pop()} · ${res.count ?? 1}× ${res.gpu ?? ''} · v0.5 Roofline`),
+      h('h1', null, dRange ? `Reply steps read memory at ${dRange} of the roof.${pRange ? ` Prompt reading runs at ${pRange} of the compute roof.` : ''}` : 'Where each step sits against the hardware’s limits'),
+      h('p', { class: 'lede' }, 'Each dot is one operation of the chosen step; each ring is a whole step. Math and bytes are calculated from the model’s shapes, times are measured, and the roofs are this GPU’s measured limits.'),
+      rf.ops?.note ? h('p', { class: 'sub' }, rf.ops.note) : null,
+      picker, chartBox,
+      h('p', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '\u25cf an operation of the chosen step \u00a0 \u25cb a whole step (blue: a reply step, brown: a prompt chunk) \u00a0 dashed: the FP8 roof'),
+      sect(null, 'Per operation', sel ? `${stepName(sel)}: ${fmtMs(sel.step_ms)} measured${sel.gpu ? `, ${sel.gpu}` : ''}.` : null, tableBox),
+      sect(null, 'What the roofline says to do', null, says),
+      det('Assumptions and sources', ...(rf.assumptions ?? []).map((a: string) => h('div', null, a)), ...(rf.sources ?? []).map((s_: Any) => h('div', null, `${s_.label}: ${s_.path}`)), ...(rf.ops?.sources ?? []).map((s_: Any) => h('div', null, `${s_.label}: ${s_.path}`))));
+    // the section's sub names the chosen step: redraw it with the step
+    picker.addEventListener('click', () => { const sub = root.querySelector('#ops-table')?.closest('section')?.querySelector('.sub'); if (sub && sel) sub.textContent = `${stepName(sel)}: ${fmtMs(sel.step_ms)} measured${sel.gpu ? `, ${sel.gpu}` : ''}.`; });
+  }).catch(() => { if (alive) page(root, h('p', { class: 'lede' }, 'The roofline could not be loaded.')); });
+  return () => { alive = false; };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Screen 5 · a model's deployment: playground, API, keys and limits, traffic, versions
+export function deploymentV2(root: HTMLElement, params: Params): () => void {
+  let alive = true;
+  loading(root);
+  const slug = params.slug;
+  Promise.all([fetch(`/api/app/models/${encodeURIComponent(slug)}/deployments`).then((x) => (x.ok ? x.json() : null)), fetch(`/api/app/models/${encodeURIComponent(slug)}/results`).then((x) => x.json()),
+    fetch('/api/app/insights').then((x) => (x.ok ? x.json() : null)).catch(() => null)]).then(([d, res, ins]) => {
+    if (!alive) return;
+    const name = res.model.split('/').pop(), cur = d?.versions?.find((v: Any) => v.version === d.current), live = res.live ?? {};
+    const lbl = (st: string | null) => res.settings?.find((x: Any) => x.name === st)?.label ?? 'a setting';
+    const url = (live.endpoint?.url ?? live.url ?? '').replace(/\/$/, '');
+    const tot = ins?.traffic?.total;
+    page(root, tabs(slug, 'deployment'),
+      h('div', { class: 'eyebrow' }, `${name} · private endpoint`),
+      h('h1', null, !cur ? 'Not deployed yet.' : live.live ? 'Live, private.' : 'Serving privately. Not a launch candidate.'),
+      cur ? h('p', { class: 'lede' }, `${lbl(cur.setting)}, serving since ${cur.current_since ? clock(cur.current_since) : 'an unrecorded time'}.${(d.findings ?? []).some((f: Any) => f.version === cur.version) ? ' This version has the open correctness finding.' : ''}`) : null,
+      cur && (live.serving || live.live) ? h('div', { class: 'grid2', style: 'margin-top:28px' },
+        h('div', null, h('h2', null, 'Playground'), tryItPanel(slug, name)),
+        h('div', null, h('h2', null, 'Call it'), h('pre', { style: 'white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,monospace;margin-top:12px' },
+          `curl ${url || 'https://…'}/v1/chat/completions \\\n  -H "Authorization: Bearer $ARC_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${slug}","messages":[{"role":"user","content":"Hi"}]}'`))) : null,
+      sect(null, 'Keys', null, ...(d?.keys ?? []).filter((k: Any) => !k.revoked).map((k: Any) => h('div', { class: 'card', style: 'margin-top:10px;display:flex;justify-content:space-between;gap:12px' },
+        h('div', null, h('b', null, k.name ?? k.id), h('div', { class: 'sub' }, k.limits?.limits && Object.keys(k.limits.limits).length ? Object.entries(k.limits.limits).map(([a, b]) => `${a.replace(/_/g, ' ')} ${b}`).join(' · ') : 'no limits')),
+        link(`/models/${slug}/deployments#keys`, 'Limits')))),
+      sect(null, 'Traffic, last 24 hours', null, h('div', { class: 'kv' },
+        h('div', null, h('b', null, tot ? int(tot.requests) : 'not measured'), h('span', null, 'requests')),
+        h('div', null, h('b', null, tot?.ttft_p50_s != null ? `${int(tot.ttft_p50_s * 1000)} ms` : 'not measured'), h('span', null, 'median time to first token')),
+        h('div', null, h('b', null, tot ? int(tot.errors) : 'not measured'), h('span', null, 'errors')),
+        h('div', null, h('b', null, String(d?.versions?.length ?? 0)), h('span', null, `versions${d?.rollback_to ? ' · roll back from Deployments' : ''}`)))),
+      det('Request log, usage export, service targets, versions', link(`/models/${slug}/deployments`, 'Open the full deployment')));
+  }).catch(() => { if (alive) page(root, h('p', { class: 'lede' }, 'The deployment could not be loaded.')); });
+  return () => { alive = false; };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Deployments (every model's endpoint) and Settings (out of the way)
+export function deploymentsV2(root: HTMLElement): () => void {
+  let alive = true;
+  loading(root);
+  fetch('/api/app/models').then((x) => x.json()).then(({ models }) => {
+    if (!alive) return;
+    page(root, h('div', { class: 'eyebrow' }, 'Deployments'), h('h1', null, 'Your endpoints'),
+      h('div', { class: 'grid2', style: 'margin-top:24px' }, ...models.map((x: Any) => h('div', { class: 'card' }, h('h3', null, x.model.split('/').pop()), link(`/models/${x.slug}/deployment`, 'Open the deployment')))));
+  });
+  return () => { alive = false; };
+}
+
+export function settingsV2(root: HTMLElement): () => void {
+  page(root, h('div', { class: 'eyebrow' }, 'Settings'), h('h1', null, 'Settings'),
+    h('div', { class: 'grid3', style: 'margin-top:24px' },
+      ...[['/operations', 'Operations', 'GPUs in use, the queue, anything costing GPUs'], ['/alerts', 'Alerts', 'What fires, the rules, where alerts go'], ['/insights', 'Traffic', 'Requests and latency on the endpoints']]
+        .map(([href, t, sub]) => h('div', { class: 'card' }, h('h3', null, link(href, t)), h('p', { class: 'sub' }, sub)))));
+  return () => {};
+}
+
+// ---- Screen 4: a run, live, with its controls ------------------------------------------------------------------------
+// Data: GET /api/app/runs/<id>/timeline (arc/run_timeline.py). Pause, resume and a note go through the run's steering
+// client (src/steer.ts), stop through the launcher, and Add a measurement through POST /api/v1/runs/<id>/jobs; every
+// write asks for the operator first (src/operator.ts) and carries the token and the name.
+const hhmm = (t: string | null | undefined) => (t ? new Date(Date.parse(t)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+const day = (t: string | null | undefined) => (t ? new Date(Date.parse(t)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+
+function timelineList(entries: Any[]): HTMLElement {
+  let prevDay = '';
+  const li = (e: Any, nested = false) => {   // a line inside the closed 'Earlier' list keeps its record's words as a tooltip, not a second toggle
+    const d = day(e.t), when = `${d !== prevDay ? `${d} ` : ''}${hhmm(e.t)}${e.until ? `–${hhmm(e.until)}` : ''}`;
+    prevDay = d;
+    return h('li', { dataset: { kind: e.kind ?? '' }, title: nested && e.note ? e.note : undefined }, h('span', { class: 'muted' }, when),
+      h('div', null, h('b', null, e.title), e.detail ? ` · ${e.detail}` : '', e.by && !/ by /.test(e.title) ? h('span', { class: 'muted' }, ` · ${e.by}`) : null,
+        e.note && !nested ? h('details', { class: 'v2det', style: 'margin-top:4px' }, h('summary', null, 'What the record says'), h('div', { class: 'sub' }, e.note)) : null),
+      h('span', { class: 'muted' }, e.tag ?? ''));
+  };
+  const recent = entries.slice(-14), earlier = entries.slice(0, -14);
+  const items = recent.map((e) => li(e));   // the newest lines, in order; the earlier ones one tap away
+  prevDay = '';
+  return h('div', null, earlier.length ? det(`Earlier (${earlier.length})`, h('ul', { class: 'log' }, ...earlier.map((e) => li(e, true)))) : null, h('ul', { class: 'log', id: 'timeline' }, ...items));
+}
+
+function measurementForm(rid: string, d: Any, say: (t: string) => void): HTMLElement {
+  // the run's earlier requests, newest first, one per kind of measurement; a withdrawn one only when nothing newer says the same
+  const templates = ([...(d.operator_jobs ?? [])] as Any[]).filter((j) => j.params).sort((a, b) => (a.state === 'withdrawn' ? 1 : 0) - (b.state === 'withdrawn' ? 1 : 0) || String(b.asked).localeCompare(String(a.asked)))
+    .filter((j, i, xs) => xs.findIndex((y) => y.what === j.what) === i);
+  const what = h('select', { 'aria-label': 'What to measure' }, ...templates.map((j, i) => h('option', { value: String(i) }, `${({ profile: 'Profile' } as Any)[j.job] ?? j.job} · ${j.what}`))) as HTMLSelectElement;
+  const why = h('input', { type: 'text', 'aria-label': 'Why', placeholder: 'What this measurement decides' }) as HTMLInputElement;
+  const pred = h('input', { type: 'number', step: 'any', 'aria-label': 'Predicted ms per step', placeholder: 'ms per step' }) as HTMLInputElement;
+  const lo = h('input', { type: 'number', step: 'any', 'aria-label': 'Wrong if below', placeholder: 'low' }) as HTMLInputElement;
+  const hi = h('input', { type: 'number', step: 'any', 'aria-label': 'Wrong if above', placeholder: 'high' }) as HTMLInputElement;
+  const fill = () => { const j = templates[Number(what.value)]; const p = j?.prediction; pred.value = p?.predicted != null ? String(p.predicted) : ''; lo.value = p?.band?.[0] != null ? String(p.band[0]) : ''; hi.value = p?.band?.[1] != null ? String(p.band[1]) : ''; };
+  what.addEventListener('change', fill); fill();
+  const send = async () => {
+    const j = templates[Number(what.value)];
+    if (!j) { say('Choose what to measure.'); return; }
+    if (!why.value.trim()) { say('Say why: what this measurement decides.'); return; }
+    const nums = [pred.value, lo.value, hi.value].map((v) => (v.trim() === '' ? null : Number(v)));
+    if (nums.some((v) => v != null) && (nums.some((v) => v == null || Number.isNaN(v)) || nums[1]! > nums[2]!)) { say('A prediction needs the value and the range that would prove it wrong, low first.'); return; }
+    const o = await signIn();
+    if (!o) return;
+    const scenario = j.prediction?.scenario ?? j.params?.only?.[0];
+    const body = { job: j.job, params: j.params, why: why.value.trim(), by: o.by,
+      prediction: nums[0] != null ? { scenario, metric: 'step_ms_p50', predicted: nums[0], band: [nums[1], nums[2]] } : null };
+    const r = await fetch(`/api/v1/runs/${encodeURIComponent(rid)}/jobs`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Arc-Operator-Token': o.token }, body: JSON.stringify(body) });
+    const x = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 403) signOut();
+    say(r.ok ? `Added. The run starts it at its next step boundary${x.orchestrator_alive === false ? ', once it is resumed' : ''}.` : `Not added: ${x.detail ?? `the server answered ${r.status}`}`);
+    if (r.ok) why.value = '';
+  };
+  return h('section', { id: 'add-measurement' }, h('h2', null, 'Add a measurement'),
+    templates.length ? h('div', null,
+      h('div', { class: 'grid3', style: 'margin-top:12px' },
+        h('div', null, h('div', { class: 'sub' }, 'What'), what),
+        h('div', null, h('div', { class: 'sub' }, 'Why'), why),
+        h('div', null, h('div', { class: 'sub' }, 'Prediction, and the range that would prove it wrong'), h('div', { style: 'display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px' }, pred, lo, hi))),
+      h('div', { class: 'ctl', style: 'margin-top:12px' }, h('button', { class: 'btn primary', type: 'button', onclick: () => { send().catch((e) => say(String(e))); } }, 'Add measurement')))
+      : h('p', { class: 'sub' }, 'This run has no measurement recorded to start from yet.'));
+}
+
+export function runV2(root: HTMLElement, params: Params): () => void {
+  let alive = true, timer = 0, steer: Steer | null = null, shell: HTMLElement | null = null;
+  const rid = params.id;
+  setOperatorPrompt(signIn);
+  const msg = h('p', { class: 'sub', role: 'status', id: 'run-msg' });
+  const say = (t: string) => { msg.textContent = t; };
+  const act = async (f: (s: Steer) => Promise<SteerState>, done: string) => {
+    try { steer ??= await homeSteer(rid); await f(steer); say(done); } catch (e) { say((e as Error).message); }
+  };
+  const nudge = h('div', { class: 'ctl', style: 'margin-top:10px;display:none', id: 'nudge' },
+    h('input', { type: 'text', 'aria-label': 'Note to the run', placeholder: 'A note to the run’s agents' }),
+    h('button', { class: 'btn', type: 'button', onclick: () => { const t = (nudge.querySelector('input') as HTMLInputElement).value.trim(); if (!t) { say('Write the note first.'); return; }
+      act((s) => s.nudge(t, null), 'Note sent. The agents read it at their next turn.').then(() => { (nudge.querySelector('input') as HTMLInputElement).value = ''; }); } }, 'Send'));
+  const stop = async () => {
+    if (!window.confirm('Stop this run? Its GPU jobs end and it holds until someone resumes it.')) return;
+    const o = await signIn();
+    if (!o) return;
+    const r = await fetch(`/api/v1/runs/${encodeURIComponent(rid)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Arc-Operator-Token': o.token }, body: JSON.stringify({ by: o.by }) });
+    say(r.ok ? 'Stop sent. The run ends its GPU jobs and records the stop.' : `Not stopped: the server answered ${r.status}.`);
+  };
+  const draw = (d: Any, paused: boolean | null) => {
+    const model = String(d.model ?? '').split('/').pop(), hw = d.hardware ? `${d.hardware.count}× ${d.hardware.gpu}` : '';
+    const ctl = !d.steerable ? h('p', { class: 'sub', id: 'controls' }, 'A results record, not a run the app launched: there is nothing to steer.') : h('div', { class: 'ctl', style: 'margin-top:18px', id: 'controls' },
+      paused || d.held ? h('button', { class: 'btn', type: 'button', onclick: () => act((s) => s.resume(), 'Resume sent. The run applies it at its next checkpoint.') }, 'Resume')
+        : h('button', { class: 'btn', type: 'button', onclick: () => act((s) => s.pause(), 'Pause sent. The run applies it at its next checkpoint.') }, 'Pause'),
+      h('button', { class: 'btn', type: 'button', onclick: () => { stop().catch((e) => say(String(e))); } }, 'Stop'),
+      h('button', { class: 'btn', type: 'button', onclick: () => { nudge.style.display = nudge.style.display === 'none' ? 'flex' : 'none'; } }, 'Nudge'),
+      h('a', { class: 'btn primary', href: '#add-measurement' }, 'Add a measurement'));
+    const tl = h('section', { id: 's-timeline' }, h('h2', null, 'Timeline'), d.entries?.length ? timelineList(d.entries) : h('p', { class: 'sub' }, 'Nothing recorded for this run yet.'));
+    if (!shell) {
+      shell = h('div', null);
+      page(root, h('div', { class: 'eyebrow' }, ['Run', model, hw, d.started ? `started ${t2s(d.started)}` : null].filter(Boolean).join(' · ')),
+        h('h1', { id: 'run-state' }, d.state), d.next ? h('p', { class: 'lede', id: 'run-next' }, d.next) : null,
+        d.why ? det('Why it is held', d.why) : null, ctl, nudge, msg, shell, d.steerable ? measurementForm(rid, d, say) : null,
+        h('section', null, h('h2', null, 'More'), h('p', { class: 'sub' }, link(`/run/${encodeURIComponent(rid)}/v1`, 'Stages, agents and communication'))),
+        det('Details', ...(d.sources ?? []).map((x: Any) => h('div', null, `${x.label}: ${x.path}`))));
+    } else {
+      root.querySelector('#run-state')!.textContent = d.state;
+      const n = root.querySelector('#run-next'); if (n) n.textContent = d.next ?? '';
+      root.querySelector('#controls')?.replaceWith(ctl);
+    }
+    shell.replaceChildren(tl);
+  };
+  const load = async () => {
+    try {
+      const r = await fetch(`/api/app/runs/${encodeURIComponent(rid)}/timeline`);
+      if (!r.ok) { if (alive && !shell) page(root, h('h1', null, r.status === 404 ? `No run called ${rid}.` : 'This run could not be loaded.'), h('p', { class: 'sub' }, 'It is retried every half minute.')); }
+      else {
+        const d = await r.json();
+        // a results folder (no run the app launched) has nothing to steer: its controls are not offered
+        const st = d.steerable ? await (steer ??= await homeSteer(rid).catch(() => null as unknown as Steer))?.state().catch(() => null) : null;
+        if (alive) { document.title = `${String(d.model ?? '').split('/').pop()} run · ${PRODUCT.name}`; draw(d, st?.paused ?? null); }
+      }
+    } catch { /* retried below */ }
+    if (alive) timer = window.setTimeout(load, 30_000);
+  };
+  loading(root);
+  load();
+  return () => { alive = false; clearTimeout(timer); document.title = PRODUCT.name; };
+}

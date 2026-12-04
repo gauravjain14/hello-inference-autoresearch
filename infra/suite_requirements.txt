@@ -1,0 +1,25 @@
+# The packages the arc and infra/h200 tests import, pinned to the workstation's test environment
+# (/home/gaurav/anaconda3, Python 3.11) as of 2026-12-03. infra/suite_modal.py installs these on its CPU image, after
+# torch==2.5.0 from the CPU wheel index. GPU-only packages (vllm, triton, deep_gemm, cuda-python) are left out.
+pytest==7.4.0
+fastapi==0.115.3
+starlette==0.41.0
+pydantic==2.10.6
+uvicorn==0.30.6
+httpx==0.28.1
+anyio==4.2.0
+requests==2.32.3
+numpy==1.26.4
+scipy==1.11.4
+pyarrow==17.0.0
+transformers==4.48.2
+tokenizers==0.21.0
+safetensors==0.4.4
+huggingface_hub==0.27.0
+jsonschema==4.19.2
+cryptography==44.0.0
+PyYAML==6.0.1
+psutil==5.9.0
+modal==1.5.3
+opentelemetry-proto==1.26.0
+protobuf==4.25.4
