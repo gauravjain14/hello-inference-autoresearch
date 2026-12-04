@@ -103,19 +103,10 @@ def test_k1_16head_tp4_accuracy_and_speed():
 
             us64 = _bench_us(lambda: k1.kernel_fn(q64, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink64, scale))
             us16 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
-            k1.TILE_OVERRIDE = 64
-            try:
-                out16_bk64 = k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale)
-                bk64_diff = float((out16_bk64.float() - out64[:, :16].float()).abs().max())
-                us16_bk64 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
-            finally:
-                k1.TILE_OVERRIDE = None
             results.append({
-                "rows": rows, "h64_us": us64, "h16_bk32_us": us16, "h16_bk64_us": us16_bk64,
-                "speedup_bk32": round(us64 / max(us16, 1e-3), 2),
-                "speedup_bk64": round(us64 / max(us16_bk64, 1e-3), 2),
-                "max_diff": round(max_diff, 5), "rms_rel": round(rms_rel, 6),
-                "bk64_max_diff": round(bk64_diff, 5), "graph_eq": graph_eq,
+                "rows": rows, "h64_us": us64, "h16_us": us16,
+                "speedup": round(us64 / max(us16, 1e-3), 2),
+                "max_diff": round(max_diff, 5), "rms_rel": round(rms_rel, 6), "graph_eq": graph_eq,
             })
     finally:
         k1.PLAN_MODE = old_mode
