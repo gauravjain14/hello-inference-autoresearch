@@ -93,6 +93,17 @@ def main() -> int:
         do_profile = True
         step_decode = [[int(p.split(":")[0]), int(p.split(":")[1])] for p in args.decode.split(",") if p.strip()]
         step_prefill_depths = [int(x) for x in args.prefill_depths.split(",") if x.strip()]
+        ref_gsm = ledger.ROOT / "runs" / "fixedbench-deepseek-v4-1-flash-h200x4-1203" / "artifacts" / "reference" / "gsm8k.json"
+        if ref_gsm.exists():
+            raw_gsm = json.loads(ref_gsm.read_text())
+            # 128 diverse real prompts (1 output token each, ~1 s) so text_pool has realistic MoE routing diversity
+            n_seed = min(128, len(raw_gsm["prompt_ids"]))
+            gsm = {
+                "n": n_seed,
+                "max_tokens": 1,
+                "prompt_ids": raw_gsm["prompt_ids"][:n_seed],
+                "golds": raw_gsm["golds"][:n_seed],
+            }
     elif args.mode == "agentx":
         conc = [int(x) for x in args.conc.split(",") if x.strip()]
         overrides["synthetic_al"] = FORCED_AL
@@ -196,13 +207,14 @@ def main() -> int:
         "step": {
             "decode": [
                 {k: r.get(k) for k in ("batch", "context_tokens", "wall_ms", "gpu_busy_ms", "host_gap_ms", "tokens_per_step", "error")}
-                for r in ((res.get("step") or {}).get("decode") or [])
+                for r in ((res.get("step") or {}).get("regimes") or [])
             ],
             "prefill": [
                 {k: r.get(k) for k in ("name", "tokens", "depth", "wall_ms", "gpu_busy_ms", "error")}
-                for r in ([res.get("step", {}).get("prefill")] + list((res.get("step") or {}).get("prefill_deep") or []))
+                for r in ([res.get("step", {}).get("prefill")] + list((res.get("step") or {}).get("prefills") or []))
                 if isinstance(r, dict)
             ],
+            "prefill_errors": (res.get("step") or {}).get("prefill_errors"),
         },
         "out": str(out_json),
     }
