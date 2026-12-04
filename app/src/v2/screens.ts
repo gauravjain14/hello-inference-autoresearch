@@ -242,6 +242,30 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
       })()),
     // v2
     sect('v2', 'Kernel work', 'Every experiment: what was tried, what it measured, kept or rejected.',
+      (() => {
+        const allSettings = [{ setting: m.loads?.setting, label: label, rows }, ...(m.loads?.other_settings ?? []).map((o: Any) => ({ setting: o.setting, label: plainSetting(o.setting, o.label, labels), rows: o.rows ?? [] }))]
+          .filter((s_) => s_.setting && (s_.rows ?? []).some((x: Any) => x.ratio != null))
+          .reverse();
+        if (allSettings.length < 2) return null;
+        const W = 680, H = 160, X0 = 48, Y0 = H - 30, X1 = W - 20, Y1 = 18;
+        const bestRatio = (rs_: Any[]) => { const xs = rs_.filter((x) => x.ratio != null); return xs.length ? Math.max(...xs.map((x) => x.ratio)) : null; };
+        const pts = allSettings.map((s_, i) => ({ i, label: s_.label, ratio: bestRatio(s_.rows) })).filter((p) => p.ratio != null) as { i: number; label: string; ratio: number }[];
+        if (pts.length < 2) return null;
+        const yMax = Math.max(1.15, ...pts.map((p) => p.ratio + 0.1));
+        const px = (i: number) => X0 + (i / Math.max(1, pts.length - 1)) * (X1 - X0);
+        const py = (v: number) => Y0 - (Math.min(Math.max(v, 0), yMax) / yMax) * (Y0 - Y1);
+        return h('div', { class: 'card', style: 'margin-bottom:16px' },
+          h('h3', null, 'Inflection points: peak throughput vs vLLM across settings'),
+          s('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', style: 'max-width:720px;margin-top:6px', role: 'img', 'aria-label': 'Throughput progression across engine settings' },
+            s('line', { x1: X0, x2: X1, y1: py(1.0), y2: py(1.0), stroke: '#1b7f3b', 'stroke-dasharray': '4 4', 'stroke-width': 1.2 }),
+            s('text', { x: X1, y: py(1.0) - 5, 'font-size': 11, fill: '#1b7f3b', 'text-anchor': 'end' }, '1.00× vLLM target'),
+            s('polyline', { points: pts.map((p, idx) => `${px(idx)},${py(p.ratio)}`).join(' '), fill: 'none', stroke: '#2f5bff', 'stroke-width': 2 }),
+            ...pts.flatMap((p, idx) => [
+              s('circle', { cx: px(idx), cy: py(p.ratio), r: 5, fill: p.ratio >= 1 ? '#1b7f3b' : '#2f5bff' }),
+              s('text', { x: px(idx), y: py(p.ratio) - 9, 'font-size': 11, fill: '#111114', 'text-anchor': 'middle', 'font-weight': 600 }, `${p.ratio.toFixed(2)}×`),
+              s('text', { x: px(idx), y: Y0 + 16, 'font-size': 10, fill: '#55565c', 'text-anchor': 'middle' }, p.label.slice(0, 22)),
+            ])));
+      })(),
       h('ul', { class: 'log' }, ...exps.slice(0, 8).map((x) => h('li', null, pill(x.verdict === 'kept' ? 'green' : x.verdict === 'rejected' ? 'red' : 'grey', ({ kept: 'Kept', rejected: 'Rejected', open: 'Open', measured: 'Measured' } as Any)[x.verdict] ?? x.verdict),
         h('div', null, h('b', null, x.title), x.effect_words ? h('div', { class: 'sub' }, x.effect_words) : null), h('span', { class: 'muted' }, t2s(x.when))))),
       exps.length > 8 ? det(`All ${r.experiments?.count ?? exps.length} experiments`, h('ul', { class: 'log' }, ...exps.slice(8).map((x) => h('li', null, pill(x.verdict === 'kept' ? 'green' : x.verdict === 'rejected' ? 'red' : 'grey', x.verdict), h('div', null, x.title, x.effect_words ? h('div', { class: 'sub' }, x.effect_words) : null), h('span', { class: 'muted' }, t2s(x.when)))))) : null),
@@ -249,11 +273,18 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
     sect('v3', 'Overheads', null, (() => {
       // each small operation's own latency, which only overlapping the operations removes (a boundary itself is cheap: measured)
       const deep = sc[sc.length - 1], fixed = deep?.by_cause?.find((b: Any) => /small-operation latency|fixed cost per kernel/.test(b.cause));
+      const smallSites = (deep?.sites ?? []).filter((x: Any) => /other small|norms|sampling/i.test(String(x.site ?? '')));
+      const smallMs = smallSites.length ? smallSites.reduce((a: number, x: Any) => a + (Number(x.ms) || 0), 0) : null;
+      const skew = deep?.by_cause?.find((b: Any) => /slowest GPU/i.test(b.cause));
+      const xfer = deep?.by_cause?.find((b: Any) => /moving data/i.test(b.cause));
       const bnd = m.plan?.kernel_boundary_us as number | null | undefined;
       const mk = ((m.plan?.levers ?? []) as Any[]).find((l) => /megakernel/i.test(l.lever)) ?? levers.find((l) => /megakernel/i.test(l.lever));
       return h('div', null, h('div', { class: 'kv' },
           fixed ? h('div', null, h('b', null, `${num(fixed.ms)} ms`), h('span', null, `of small-operation latency per reply step (${int(deep.kernels)} kernels${bnd != null ? `; the boundaries themselves are ${num(bnd)} \u00b5s each, measured` : ''})`))
-            : h('div', null, h('b', null, 'not measured'), h('span', null, 'small-operation latency per step'))),
+            : smallMs != null ? h('div', null, h('b', null, `${num(smallMs)} ms`), h('span', null, `small kernels, norms & sampling (${int(deep.kernels)} kernel launches/step)`))
+              : h('div', null, h('b', null, 'not measured'), h('span', null, 'small-operation latency per step')),
+          skew ? h('div', null, h('b', null, `${num(skew.ms)} ms`), h('span', null, 'waiting for the slowest GPU (EP routing skew)')) : null,
+          xfer ? h('div', null, h('b', null, `${num(xfer.ms)} ms`), h('span', null, 'exposed NVLink collective transfer')) : null),
         mk ? h('div', { class: 'card soft', style: 'margin-top:12px' }, h('div', { style: 'display:flex;gap:10px;align-items:center' }, pill(mk.status === 'rethink' ? 'amber' : 'grey', ({ rethink: 'Rethink', paused: 'Paused', testing: 'Measuring', built: 'Built', rejected: 'Rejected' } as Any)[mk.status] ?? (mk.status ?? 'Proposed')), h('b', null, String(mk.lever).split(': ')[0])),
           h('p', { class: 'sub' }, plainRecord(mk.now ?? mk.state ?? mk.gain_words ?? 'not recorded')), mk.prediction ? h('p', { class: 'sub' }, `Predicted: ${plainRecord(mk.prediction)}`) : null) : null);
     })()),
@@ -270,8 +301,8 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
         det('Details', h('div', null, `Record: ${c.source}`), h('div', null, `Before: ${(c.runs?.before ?? []).join(', ') || 'not recorded'}`), h('div', null, `After: ${(c.runs?.after ?? []).join(', ') || 'not recorded'}`))];
     })()),
     // v4
-    sect('v4', 'Running now', null, agents.length ? h('ul', { class: 'log' }, ...agents.map((a: Any) => h('li', null, pill('blue', a.state === 'queued' ? 'Queued' : 'Running'), h('div', null, `${a.who} · ${a.on}`),
-      h('span', { class: 'muted' }, a.held_h != null ? (a.held_h < 1 ? `${Math.round(a.held_h * 60)} min` : `${num(a.held_h)} h`) : '')))) : h('p', { class: 'sub' }, 'Nothing runs on a GPU for this model now.')),
+    sect('v4', 'Running now', null, agents.length ? h('ul', { class: 'log' }, ...agents.map((a: Any) => { const [what, why] = jobWords(a); return h('li', null, pill('blue', a.state === 'queued' ? 'Queued' : 'Running'), h('div', null, h('b', null, what), why && why !== 'not recorded' ? h('div', { class: 'sub' }, why) : null),
+      h('span', { class: 'muted' }, a.held_h != null ? (a.held_h < 1 ? `${Math.round(a.held_h * 60)} min` : `${num(a.held_h)} h`) : '')); })) : h('p', { class: 'sub' }, 'Nothing runs on a GPU for this model now.')),
     // ship
     h('section', { id: 's-ship' }, h('div', { class: 'ship' }, h('h2', null, r.ship?.launchable ? 'Ready to deploy' : 'Not ready to deploy'),
       h('p', { class: 'sub' }, `Needs: at least vLLM's speed at ${(m.goal?.loads ?? [1, 2, 4, 8, 16]).join(', ')} users, and quality passing.`),
@@ -347,9 +378,11 @@ export function rooflineV2(root: HTMLElement, params: Params): () => void {
             h('td', { class: 'n' }, o.intensity_flop_per_byte != null ? num(o.intensity_flop_per_byte) : '—'),
             h('td', { class: 'n' }, o.ms != null ? fmtMs(o.ms) : 'not measured'),
             h('td', { class: 'n' }, o.achieved_net_GBps != null ? `${int(o.achieved_net_GBps)} GB/s` : o.achieved_tflops && o.flops ? `${num(o.achieved_tflops)} TFLOP/s` : '—'),
-            h('td', { class: 'n' }, o.above_roof ? pill('amber', `${int(o.pct_of_roof)}%: above the roof`) : o.pct_of_roof != null ? `${int(o.pct_of_roof)}%` : '—'),
+            h('td', { class: 'n' }, o.above_roof ? pill('amber', o.uniform_routing_bound ? `${int(o.pct_of_roof)}% (uniform est.)` : `${int(o.pct_of_roof)}%: above the roof`) : o.pct_of_roof != null ? `${int(o.pct_of_roof)}%` : '—'),
             h('td', null, limit(o)))))),
-        ops.some((o) => o.above_roof) ? h('p', { class: 'sub', style: 'margin-top:8px' }, `Above the roof is not physically possible: ${ops.filter((o) => o.above_roof).map((o) => o.op).join(', ')} ${ops.filter((o) => o.above_roof).length === 1 ? 'has' : 'have'} time or bytes attributed to the wrong operation in the profile, so ${ops.filter((o) => o.above_roof).length === 1 ? 'it is' : 'they are'} left off the chart.`) : null,
+        ops.some((o) => o.above_roof) ? h('p', { class: 'sub', style: 'margin-top:8px' }, ops.some((o) => o.above_roof && o.uniform_routing_bound)
+          ? `Note on ${ops.filter((o) => o.above_roof && o.uniform_routing_bound).map((o) => o.op).join(', ')}: bytes are estimated assuming uniform routing across all 384 experts. Real text routes to fewer distinct experts (skewed routing + L2 reuse), so actual HBM bytes are lower than the uniform estimate.`
+          : `Above the roof is not physically possible: ${ops.filter((o) => o.above_roof).map((o) => o.op).join(', ')} ${ops.filter((o) => o.above_roof).length === 1 ? 'has' : 'have'} time or bytes attributed to the wrong operation in the profile, so ${ops.filter((o) => o.above_roof).length === 1 ? 'it is' : 'they are'} left off the chart.`) : null,
         ...['verify_rows_note', 'context_note', 'ops_note'].filter((k) => st[k]).map((k) => h('p', { class: 'sub' }, st[k])),
         det('How each number is calculated', ...ops.filter((o) => o.flops_how || o.bytes_how).map((o) => h('div', { style: 'margin-top:6px' }, h('b', null, o.op), h('div', null, `Math: ${o.flops_how ?? 'none'}`), h('div', null, `Bytes: ${o.bytes_how ?? 'none'}`), o.ms_source ? h('div', null, `Time: ${o.ms_label}, ${o.ms_source}`) : null)),
           st.source ? h('div', { style: 'margin-top:6px' }, `Step: ${st.source.label}: ${st.source.path}`) : null));

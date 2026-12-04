@@ -11,6 +11,10 @@ from resin.backend.safetensors import SafetensorReader, indexed_tensor_files
 def tensor_parallel_axis(name: str) -> int | None:
     """Return the axis used by DeepSeek's published TP=4 conversion."""
 
+    # Keep the 32-head sparse indexer replicated across attn_tp ranks so DeepGEMM/shared_k_logits
+    # run all 32 heads locally with zero index-logit all-reduce.
+    if ".indexer." in name:
+        return None
     if name in {"embed.weight", "head.weight"} or name.endswith(".attn_sink"):
         return 0
     if any(
@@ -18,7 +22,9 @@ def tensor_parallel_axis(name: str) -> int | None:
         for component in ("wq_b", "wo_a", "weights_proj", "markov_w1", "markov_w2")
     ):
         return 0
-    if ".wo_b." in name:
+    if ".shared_experts.w1." in name or ".shared_experts.w3." in name:
+        return 0
+    if ".wo_b." in name or ".shared_experts.w2." in name:
         return 1
     return None
 

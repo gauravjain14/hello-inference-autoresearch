@@ -486,6 +486,8 @@ def _chunk_layout(attention, cache, metadata, capacity, runtime):
 def prefill_attention(attention, query, cache, metadata, capacity, runtime):
     """Resin's Attention.forward prefill on vLLM's path; returns the 1-tuple hopper_fused_attention returns
     (BF16 [rows, groups, heads // groups * 512])."""
+    import os
+
     lay = _chunk_layout(attention, cache, metadata, capacity, runtime)
     heads, dim = attention.n_local_heads, attention.head_dim
     q = query.reshape(-1, heads, dim)
@@ -496,11 +498,29 @@ def prefill_attention(attention, query, cache, metadata, capacity, runtime):
         compressed_len, compressed_table = lay["compressed"][ratio]
         compressed_cache = cache.compressed_cache(attention.layer_id)
         topk = runtime["indices"].reshape(rows, -1).int()
-    out = sparse_prefill_attention(
-        q, metadata.positions.reshape(-1), attention.cos_sin, attention.attn_sink, attention.softmax_scale,
-        window_cache=cache.window_cache(attention.layer_id), window_table=lay["window_table"],
-        seq_len=lay["seq_len"], gather_len=lay["gather_len"], window_size=attention.window_size,
-        compressed_cache=compressed_cache, compressed_table=compressed_table, compressed_len=compressed_len,
-        ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"], step=lay["step"])
+    # RESIN_M_PREFILL_KV_CACHE=1: layers sharing a YOCO compressed KV source (`owner`) reuse one
+    # dequantized compressed prefix buffer and only overwrite the trailing window slice per layer.
+    if ratio and os.environ.get("RESIN_M_PREFILL_KV_CACHE", "0") == "1":
+        owner = cache.geometry.compressed_offsets[attention.layer_id]
+        shared_bufs = runtime.setdefault("vllm_prefill_kv_bufs", {})
+        kv = shared_bufs.get(owner)
+        step = lay["step"]
+        if kv is None:
+            kv = torch.empty(1, compressed_len + lay["gather_len"], 512, dtype=torch.bfloat16, device=q.device)
+            dequantize_and_gather_k_cache(kv, compressed_cache, step["compressed_lens"][ratio], None,
+                                          compressed_table, PAGE_TOKENS // ratio, 0)
+            shared_bufs[owner] = kv
+        dequantize_and_gather_k_cache(kv, cache.window_cache(attention.layer_id), step["seq_lens"],
+                                      step["gather_lens"], lay["window_table"], PAGE_TOKENS, compressed_len)
+        out = attend(q, metadata.positions.reshape(-1), attention.cos_sin, attention.attn_sink,
+                     attention.softmax_scale, kv, window_size=attention.window_size, compressed_len=compressed_len,
+                     ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"], step=step)
+    else:
+        out = sparse_prefill_attention(
+            q, metadata.positions.reshape(-1), attention.cos_sin, attention.attn_sink, attention.softmax_scale,
+            window_cache=cache.window_cache(attention.layer_id), window_table=lay["window_table"],
+            seq_len=lay["seq_len"], gather_len=lay["gather_len"], window_size=attention.window_size,
+            compressed_cache=compressed_cache, compressed_table=compressed_table, compressed_len=compressed_len,
+            ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"], step=lay["step"])
     groups = attention.n_local_groups
     return (out.reshape(rows, groups, heads // groups * dim),)

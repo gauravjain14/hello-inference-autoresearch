@@ -695,6 +695,33 @@ def _ds_ops(m: dict, hw: dict, out: dict) -> dict:
                              "step_ms": sites.get("_span_ms_per_step"), "step_ms_label": "measured",
                              "flops": RO.total(got, "flops"), "bytes": RO.total(got, "bytes"), "ops": got,
                              "sites_not_mapped": other, "source": _src(f, label=f"B-1 per-site split, {label}")})
+    # Also surface measured DeepSeek prompt chunks from roofline.json so the roofline chart and Prompt reading card show them.
+    rf_file = _root() / "runs" / m["roofline"] / "analysis" / "roofline.json"
+    if rf_file.exists():
+        try:
+            rf_doc = json.loads(rf_file.read_text())
+            for r in rf_doc.get("rows") or []:
+                if r.get("phase") != "prefill" or "(ours)" not in str(r.get("layout") or ""):
+                    continue
+                meas = (r.get("measured_ms") or {}).get("value")
+                if not meas:
+                    continue
+                toks = int(str(r.get("id") or "").rsplit("/", 1)[-1]) if str(r.get("id") or "").rsplit("/", 1)[-1].isdigit() else 0
+                if not toks:
+                    continue
+                chunk = 4096
+                n_chunks = max(1.0, toks / chunk)
+                chunk_ms = round(float(meas) / n_chunks, 2)
+                pgot = [RO.with_time(o, None, None, hw) for o in RO.ds_prefill_ops(chunk, toks // 2)]
+                fl = RO.total(pgot, "flops")
+                out["steps"].append({"id": f"prefill-chunk{chunk}-at{toks}", "kind": "prefill", "users": 1, "chunk": chunk,
+                                     "context": toks, "step_ms": chunk_ms, "step_ms_label": "measured",
+                                     "flops": fl, "bytes": RO.total(pgot, "bytes"),
+                                     "achieved_tflops": round(fl / (chunk_ms / 1e3) / 1e12, 2) if fl and chunk_ms else None,
+                                     "ops_note": f"mean chunk time ({chunk_ms} ms = {meas} ms / {n_chunks:.1f} chunks for a {toks:,}-token prompt)",
+                                     "ops": pgot, "source": _src(rf_file, label=f"roofline prefill {toks:,} tok")})
+        except (OSError, ValueError):
+            pass
     missing = [u for u in (1, 16) if u not in sizes]  # the goal's smallest and largest loads
     out["note"] = (f"profiled at {', '.join(str(u) for u in sorted(sizes))} user{'' if sizes == [1] else 's'} only" +
                    (f"; no {' or '.join(str(u) for u in missing)}-user window exists" if missing else ""))

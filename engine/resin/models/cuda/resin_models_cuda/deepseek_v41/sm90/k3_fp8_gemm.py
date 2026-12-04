@@ -538,6 +538,12 @@ HUMMING_CAP_K = 2048
 HUMMING_NO_CAP = "0"
 
 
+def humming_min_nk() -> int:
+    import os
+
+    return int(os.environ.get("RESIN_M_FP8_HUMMING_MIN_NK", str(HUMMING_MIN_NK)) or HUMMING_MIN_NK)
+
+
 def humming_max_rows() -> int:
     import os
 
@@ -682,7 +688,7 @@ class Fp8Block32Gemm:
         self.humming_max_rows = None
         from resin_models_cuda.deepseek_v41.lane_m import flag
 
-        if flag("fp8_humming") and groups == 1 and not invariant and n * k >= HUMMING_MIN_NK:
+        if flag("fp8_humming") and groups == 1 and not invariant and n * k >= humming_min_nk() and k % 128 == 0:
             cap = humming_max_rows()
             self.humming_max_rows = cap if cap and k < HUMMING_CAP_K else None
             self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=self.humming_max_rows is not None)

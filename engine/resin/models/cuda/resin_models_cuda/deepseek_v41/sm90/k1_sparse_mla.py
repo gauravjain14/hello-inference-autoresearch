@@ -104,12 +104,13 @@ def _load_kv(cache, idx, valid, page_stride, row_stride,
 
 
 @triton.jit
-def _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNCHAIN: tl.constexpr):
+def _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz,
+                 H: tl.constexpr, UNCHAIN: tl.constexpr):
     if UNCHAIN:
         # Each half in its own runtime-true branch (rt_nz != 0 always), summed after: the chained-dot heuristic
         # sees neither the P.V dot downstream nor a dot feeding a dot (an add of two dots is folded into one chain).
-        s = tl.zeros([64, ke.shape[0]], tl.float32)
-        s2 = tl.zeros([64, ke.shape[0]], tl.float32)
+        s = tl.zeros([H, ke.shape[0]], tl.float32)
+        s2 = tl.zeros([H, ke.shape[0]], tl.float32)
         if rt_nz != 0:
             s = tl.dot(qe, tl.trans(ke))
         if rt_nz != 0:
@@ -130,7 +131,7 @@ def _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNC
 
 
 @triton.jit
-def _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin):
+def _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin, H: tl.constexpr):
     """acc / denom -> BF16 -> inverse RoPE (fp32) on the tail -> BF16, stored as interleaved (even, odd) pairs."""
     oe = (acc_e / denom[:, None]).to(tl.bfloat16).to(tl.float32)
     oo = (acc_o / denom[:, None]).to(tl.bfloat16).to(tl.float32)
@@ -141,7 +142,7 @@ def _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin):
     im = oo * cs - oe * sn
     lo = re.to(tl.bfloat16).to(tl.uint16, bitcast=True).to(tl.uint32)
     hi = im.to(tl.bfloat16).to(tl.uint16, bitcast=True).to(tl.uint32)
-    tl.store(out + r.to(tl.int64) * (64 * 256) + h[:, None] * 256 + c[None, :], lo | (hi << 16))
+    tl.store(out + r.to(tl.int64) * (H * 256) + h[:, None] * 256 + c[None, :], lo | (hi << 16))
 
 
 @triton.jit
@@ -150,17 +151,18 @@ def _k1_main(q, q_s0, q_s1, pos, cos_sin, cs_s0, qr,
              ext, ext_ps, ext_rs, eidx, ei_s0, ei_s1, E,
              sink, out, part_acc, part_ml,
              NWT, NT, TPS, n_split, qk_scale, rt_nz,
+             H: tl.constexpr, USE_QR: tl.constexpr,
              WTOK: tl.constexpr, ETOK: tl.constexpr, EXT: tl.constexpr, WP2: tl.constexpr, EP2: tl.constexpr,
              WALIGN: tl.constexpr, EALIGN: tl.constexpr,
              SPLIT: tl.constexpr, BK: tl.constexpr, UNCHAIN: tl.constexpr, PDL: tl.constexpr):
     r = tl.program_id(0)
     sp = tl.program_id(1)
-    h = tl.arange(0, 64)
+    h = tl.arange(0, H)
     c = tl.arange(0, 256)
     if PDL:
         _gdc_wait()
 
-    # ---- Q-RoPE (fp32, rounded to BF16) -> per-row workspace (even plane, odd plane) -> reload
+    # ---- Q-RoPE (fp32, rounded to BF16)
     qb = q + r.to(tl.int64) * q_s0 + h[:, None] * q_s1 + 2 * c[None, :]
     x_e = tl.load(qb).to(tl.float32)
     x_o = tl.load(qb + 1).to(tl.float32)
@@ -169,17 +171,23 @@ def _k1_main(q, q_s0, q_s1, pos, cos_sin, cs_s0, qr,
     tail = c >= 224
     cs = tl.load(cos_sin + cs_row + (c - 224), mask=tail, other=1.0)[None, :]
     sn = tl.load(cos_sin + cs_row + 32 + (c - 224), mask=tail, other=0.0)[None, :]
-    qrow = qr + r.to(tl.int64) * (2 * 64 * 256) + h[:, None] * 256 + c[None, :]
-    tl.store(qrow, (x_e * cs - x_o * sn).to(tl.bfloat16))
-    tl.store(qrow + 64 * 256, (x_e * sn + x_o * cs).to(tl.bfloat16))
-    tl.debug_barrier()
-    qe = tl.load(qrow)
-    qo = tl.load(qrow + 64 * 256)
+    if USE_QR:
+        # For H=64, store/reload via workspace so Triton keeps Q in SMEM instead of 64 KB of registers.
+        qrow = qr + r.to(tl.int64) * (2 * H * 256) + h[:, None] * 256 + c[None, :]
+        tl.store(qrow, (x_e * cs - x_o * sn).to(tl.bfloat16))
+        tl.store(qrow + H * 256, (x_e * sn + x_o * cs).to(tl.bfloat16))
+        tl.debug_barrier()
+        qe = tl.load(qrow)
+        qo = tl.load(qrow + H * 256)
+    else:
+        # For TP4 (H=16) or TP2 (H=32), Q is only 16-32 KB and stays in registers/SMEM with zero global round-trip.
+        qe = (x_e * cs - x_o * sn).to(tl.bfloat16)
+        qo = (x_e * sn + x_o * cs).to(tl.bfloat16)
 
-    m = tl.full([64], -1.0e30, tl.float32)        # finite floor, as the reference's peak: empty rows give 0, not NaN
-    l = tl.zeros([64], tl.float32)
-    acc_e = tl.zeros([64, 256], tl.float32)
-    acc_o = tl.zeros([64, 256], tl.float32)
+    m = tl.full([H], -1.0e30, tl.float32)        # finite floor, as the reference's peak: empty rows give 0, not NaN
+    l = tl.zeros([H], tl.float32)
+    acc_e = tl.zeros([H, 256], tl.float32)
+    acc_o = tl.zeros([H, 256], tl.float32)
     t_lo = sp * TPS
     t_hi = tl.minimum(t_lo + TPS, NT)
     kk = tl.arange(0, BK)
@@ -197,33 +205,33 @@ def _k1_main(q, q_s0, q_s1, pos, cos_sin, cs_s0, qr,
         idx = tl.load(wrow + key * wi_s1, mask=key < W, other=-1)
         valid = idx >= 0
         ke, ko = _load_kv(win, idx, valid, win_ps, win_rs, WTOK, False, WALIGN, BK)
-        m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNCHAIN)
+        m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, H, UNCHAIN)
     if EXT != 0:                                                         # extra tiles (1: FP4, 2: FP8)
         for t in range(tl.maximum(t_lo, NWT), t_hi):
             key = (t - NWT) * BK + kk
             idx = tl.load(erow + key * ei_s1, mask=key < E, other=-1)
             valid = idx >= 0
             ke, ko = _load_kv(ext, idx, valid, ext_ps, ext_rs, ETOK, EXT == 1, EALIGN, BK)
-            m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, UNCHAIN)
+            m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, H, UNCHAIN)
     if PDL:
         _gdc_launch()
 
     if SPLIT:
         slot = r.to(tl.int64) * n_split + sp
-        pa = part_acc + slot * (2 * 64 * 256) + h[:, None] * 256 + c[None, :]
+        pa = part_acc + slot * (2 * H * 256) + h[:, None] * 256 + c[None, :]
         tl.store(pa, acc_e)
-        tl.store(pa + 64 * 256, acc_o)
-        tl.store(part_ml + slot * 128 + h, m)
-        tl.store(part_ml + slot * 128 + 64 + h, l)
+        tl.store(pa + H * 256, acc_o)
+        tl.store(part_ml + slot * (2 * H) + h, m)
+        tl.store(part_ml + slot * (2 * H) + H + h, l)
     else:
         sk = tl.load(sink + h).to(tl.float32) * 1.4426950408889634
         denom = l + tl.exp2(sk - m)
-        _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin)
+        _finish_store(acc_e, acc_o, denom, out, r, h, c, cs_row, cos_sin, H)
 
 
 @triton.jit
 def _k1_combine(pos, cos_sin, cs_s0, sink, out, part_acc, part_ml, n_split,
-                HB: tl.constexpr, SP2: tl.constexpr, PDL: tl.constexpr):
+                H: tl.constexpr, HB: tl.constexpr, SP2: tl.constexpr, PDL: tl.constexpr):
     """Merge the FP32 split partials of one row (HB heads), add the sink, normalize, BF16, inverse RoPE, store."""
     r = tl.program_id(0)
     hb = tl.program_id(1)
@@ -233,10 +241,10 @@ def _k1_combine(pos, cos_sin, cs_s0, sink, out, part_acc, part_ml, n_split,
     if PDL:
         _gdc_wait()
     row = r.to(tl.int64) * n_split
-    ml = part_ml + (row + s[:, None]) * 128 + h[None, :]
+    ml = part_ml + (row + s[:, None]) * (2 * H) + h[None, :]
     smask = (s < n_split)[:, None]
     ms = tl.load(ml, mask=smask, other=float("-inf"))
-    ls = tl.load(ml + 64, mask=smask, other=0.0)
+    ls = tl.load(ml + H, mask=smask, other=0.0)
     mx = tl.max(ms, 0)
     w = tl.exp2(ms - mx[None, :])
     sk = tl.load(sink + h).to(tl.float32) * 1.4426950408889634
@@ -244,14 +252,14 @@ def _k1_combine(pos, cos_sin, cs_s0, sink, out, part_acc, part_ml, n_split,
     acc_e = tl.zeros([HB, 256], tl.float32)
     acc_o = tl.zeros([HB, 256], tl.float32)
     for i in range(0, n_split):
-        wi = tl.exp2(tl.load(part_ml + (row + i) * 128 + h) - mx)[:, None]
-        pa = part_acc + (row + i) * (2 * 64 * 256) + h[:, None] * 256 + c[None, :]
+        wi = tl.exp2(tl.load(part_ml + (row + i) * (2 * H) + h) - mx)[:, None]
+        pa = part_acc + (row + i) * (2 * H * 256) + h[:, None] * 256 + c[None, :]
         acc_e += wi * tl.load(pa)
-        acc_o += wi * tl.load(pa + 64 * 256)
+        acc_o += wi * tl.load(pa + H * 256)
     if PDL:
         _gdc_launch()
     p_r = tl.load(pos + r)
-    _finish_store(acc_e, acc_o, denom, out, r, h, c, p_r.to(tl.int64) * cs_s0, cos_sin)
+    _finish_store(acc_e, acc_o, denom, out, r, h, c, p_r.to(tl.int64) * cs_s0, cos_sin, H)
 
 
 # ---- host side -----------------------------------------------------------------------------------------------------
@@ -393,8 +401,9 @@ def _aligned16(cache):
 def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale):
     global _PLANNED
     rows = q.shape[0]
+    heads = int(q.shape[1]) if q.dim() == 3 else 64
     device = q.device
-    out = torch.empty(rows, 64, 512, dtype=torch.bfloat16, device=device)
+    out = torch.empty(rows, heads, 512, dtype=torch.bfloat16, device=device)
     if rows == 0:
         return out
     if q.stride(2) != 1:
@@ -412,8 +421,8 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
     if win_cache.stride(3) != 1 or ext_cache.stride(3) != 1:
         raise ValueError("cache rows must be contiguous bytes")
     # Host-side contract checks (cheap: shapes and dtypes only, no device sync).
-    if q.dim() != 3 or tuple(q.shape[1:]) != (64, 512) or q.dtype != torch.bfloat16:
-        raise ValueError(f"q must be BF16 [rows, 64, 512], got {q.dtype} {tuple(q.shape)}")
+    if q.dim() != 3 or heads not in (16, 32, 64) or q.shape[2] != 512 or q.dtype != torch.bfloat16:
+        raise ValueError(f"q must be BF16 [rows, 16|32|64, 512], got {q.dtype} {tuple(q.shape)}")
     if win_cache.dtype != torch.uint8 or win_cache.dim() != 4 or win_cache.shape[-1] != 528:
         raise ValueError(f"win_cache must be uint8 [pages, tokens, 1, 528], got {win_cache.dtype} {tuple(win_cache.shape)}")
     if ext_cache.dtype != torch.uint8 or ext_cache.dim() != 4 or ext_cache.shape[-1] not in (288, 528):
@@ -421,8 +430,8 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
                          f"{tuple(ext_cache.shape)}")
     if win_idx.dim() != 2 or win_idx.shape[0] != rows or ext_idx.dim() != 2 or ext_idx.shape[0] != rows:
         raise ValueError("win_idx and ext_idx must be [rows, width]")
-    if positions.numel() != rows or sink.numel() != 64 or cos_sin.dim() != 2 or cos_sin.shape[1] != 64:
-        raise ValueError("positions must have one entry per row, sink 64 entries, cos_sin [P, 64]")
+    if positions.numel() != rows or sink.numel() != heads or cos_sin.dim() != 2 or cos_sin.shape[1] != 64:
+        raise ValueError(f"positions must have one entry per row, sink {heads} entries, cos_sin [P, 64]")
     W = win_idx.shape[1]
     E = ext_idx.shape[1]
     EXT = 0 if E == 0 else (1 if ext_cache.shape[-1] == 288 else 2)
@@ -432,14 +441,18 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
     _PLANNED = True
     n_split, tps = _select_plan(rows, max(n_tiles, 1), sms)
     split = n_split > 1
-    qr = torch.empty(rows, 2, 64, 256, dtype=torch.bfloat16, device=device)
+    use_qr = heads >= 64
+    qr = torch.empty(rows, 2, heads, 256, dtype=torch.bfloat16, device=device) if use_qr else q
     if split:
-        part_acc = torch.empty(rows * n_split, 2, 64, 256, dtype=torch.float32, device=device)
-        part_ml = torch.empty(rows * n_split, 2, 64, dtype=torch.float32, device=device)
+        part_acc = torch.empty(rows * n_split, 2, heads, 256, dtype=torch.float32, device=device)
+        part_ml = torch.empty(rows * n_split, 2, heads, dtype=torch.float32, device=device)
     else:
         part_acc = part_ml = qr
     out32 = out.view(torch.int32)
     extra = {"maxnreg": MAXNREG} if MAXNREG else {}
+    num_warps = NUM_WARPS if heads >= 64 else 4
+    num_stages = int(os.environ.get("RESIN_M_K1_STAGES", "1" if heads >= 64 else "2"))
+    unchain = UNCHAIN if heads >= 64 else False
     _k1_main[(rows, n_split)](
         q, q.stride(0), q.stride(1), positions, cos_sin, cos_sin.stride(0), qr,
         win_cache, win_cache.stride(0), win_cache.stride(1), win_idx, win_idx.stride(0), win_idx.stride(1), W,
@@ -448,12 +461,14 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
         sink, out32, part_acc, part_ml,
         nwt, n_tiles, tps, n_split, float(scale) * LOG2E,
         3,  # rt_nz: any nonzero value Triton does not specialize into a constant (it would for 1)
+        H=heads, USE_QR=use_qr,
         WTOK=win_cache.shape[1], ETOK=ext_cache.shape[1], EXT=EXT,
         WP2=max(16, triton.next_power_of_2(W)), EP2=max(16, triton.next_power_of_2(E)),
         WALIGN=_aligned16(win_cache), EALIGN=_aligned16(ext_cache),
-        SPLIT=split, BK=BK, UNCHAIN=UNCHAIN, PDL=pdl, num_warps=NUM_WARPS, num_stages=1, **extra)
+        SPLIT=split, BK=BK, UNCHAIN=unchain, PDL=pdl, num_warps=num_warps, num_stages=num_stages, **extra)
     if split:
-        _k1_combine[(rows, 64 // COMBINE_HB)](
+        hb = min(COMBINE_HB, heads)
+        _k1_combine[(rows, heads // hb)](
             positions, cos_sin, cos_sin.stride(0), sink, out32, part_acc, part_ml, n_split,
-            HB=COMBINE_HB, SP2=max(2, triton.next_power_of_2(n_split)), PDL=pdl, num_warps=4)
+            H=heads, HB=hb, SP2=max(2, triton.next_power_of_2(n_split)), PDL=pdl, num_warps=4)
     return out

@@ -237,6 +237,19 @@ class MoE(nn.Module):
         self.shared_experts = source.shared_experts
         self.routed = routed
         self.decode_overlap_stream = source.decode_overlap_stream
+        # Under TP4+EP4 on the same rank group, routed_experts (EP4 partial) and shared_experts.w2
+        # (TP4 partial) sum locally before ONE single NVLink all-reduce per layer.
+        w2 = getattr(self.shared_experts, "w2", None)
+        w2_tp = getattr(w2, "tensor_parallel", None)
+        self.fuse_shared_reduce = bool(
+            getattr(routed, "replicated_group", None) is not None
+            and getattr(w2, "axis", None) == 1
+            and w2_tp is not None
+            and w2_tp.enabled
+            and w2_tp.process_group == routed.replicated_group
+        )
+        if self.fuse_shared_reduce:
+            w2.allreduce = lambda tensor: tensor
 
     def forward_empty(self):
         # The same layout as routed rows (Gate returns FP32 weights): an eager
@@ -250,9 +263,40 @@ class MoE(nn.Module):
 
     def forward(self, x: torch.Tensor, input_ids: torch.Tensor | None) -> torch.Tensor:
         shape = x.size()
+        if self.fuse_shared_reduce and not rows_are_distinct():
+            y = self._routed_and_shared_fused(x.view(-1, self.dim), input_ids)
+            return y.type_as(x).view(shape)
         y, shared = self._routed_and_shared(x.view(-1, self.dim), input_ids)
         y += shared
         return y.type_as(x).view(shape)
+
+    def _routed_and_shared_fused(
+        self, x: torch.Tensor, input_ids: torch.Tensor | None
+    ) -> torch.Tensor:
+        """TP4+EP4: run routed local partial and shared local partial (overlapped in decode), sum locally,
+        and execute ONE single collective all-reduce."""
+        main_stream = None
+        shared = None
+        if self.decode_overlap_stream is not None and input_ids is None:
+            main_stream = torch.cuda.current_stream(x.device)
+            self.decode_overlap_stream.wait_stream(main_stream)
+            with torch.cuda.stream(self.decode_overlap_stream):
+                shared = self.shared_experts(x)
+
+        weights, indices = self.gate(
+            x, None if input_ids is None else input_ids.flatten()
+        )
+        partial = self.routed.local_replicated(x, indices, weights)
+        if main_stream is None:
+            shared = self.shared_experts(x)
+        else:
+            assert self.decode_overlap_stream is not None
+            main_stream.wait_stream(self.decode_overlap_stream)
+        assert shared is not None
+        if x.shape[0]:
+            partial = partial + shared
+            return self.routed.reduce_replicated(partial, x.dtype)
+        return partial.to(x.dtype)
 
     def forward_parts(self, x: torch.Tensor) -> FfnParts:
         """Decode rows (lane KF, RESIN_KF_MOE_EPILOGUE): forward(x, None) without its final add. The parts' total()
@@ -294,6 +338,12 @@ class MoE(nn.Module):
 
         Without rows only the routed call (its expert exchange) runs.
         """
+        if self.fuse_shared_reduce and not rows_are_distinct():
+            partial = self.routed.local_replicated(x, indices, weights)
+            if x.shape[0]:
+                partial = partial + self.shared_experts(x)
+                return self.routed.reduce_replicated(partial, x.dtype)
+            return partial.to(x.dtype)
         y = self.routed(x, indices, weights)
         if x.shape[0]:
             y += self.shared_experts(x)
@@ -454,7 +504,7 @@ class RoutedExperts(nn.Module):
 
         if (
             groups is not None
-            and distinct_cp_rows
+            and (distinct_cp_rows or groups.attn_tp.size > 1)
             and vllm_moe
             and flag("cp_moe_reduce")
             and groups.device_replica.size == groups.device_domain.size > 1
@@ -556,6 +606,24 @@ class RoutedExperts(nn.Module):
                 cast("Expert", expert)
                 for expert in source.experts[self.start : self.stop]
             )
+
+    def local_replicated(self, hidden: Tensor, indices: Tensor, weights: Tensor) -> Tensor:
+        """Run local experts for replicated rows (masking padding rows past valid_rows) without all-reduce."""
+        rows = hidden.shape[0]
+        valid_rows = self.dispatch._valid_rows if self.dispatch is not None else None
+        if valid_rows is not None and rows:
+            active = torch.arange(rows, device=indices.device) < valid_rows
+            indices = torch.where(active[:, None], indices, self.num_experts)
+        return self.local(hidden, indices, weights)
+
+    def reduce_replicated(self, partial: Tensor, out_dtype: torch.dtype) -> Tensor:
+        """All-reduce a local partial sum across replicated_group using NVLink reducer or NCCL."""
+        partial = partial.contiguous()
+        if self.replicated_reducer is not None:
+            partial = self.replicated_reducer(partial)
+        else:
+            torch.distributed.all_reduce(partial, group=self.replicated_group)
+        return partial if partial.dtype == out_dtype else partial.to(out_dtype)
 
     def forward(self, hidden: Tensor, indices: Tensor, weights: Tensor) -> Tensor:
         if self.row_dispatch is not None and rows_are_distinct():

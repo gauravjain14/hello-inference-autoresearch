@@ -184,10 +184,10 @@ def ds_decode_ops(users: int, context: int, cp: int = 4, ep: int = 4) -> list[di
         _op("indexer", rows * a.flops_per_query_per_ctx * context / cp,
             f"{rows} rows x {a.flops_per_query_per_ctx:,.0f} x {context:,} tokens / CP {cp} (32 index heads x 128 over C2-compressed keys, 8 layers)",
             None, "in the attention's KV read", "fp8", ["indexer (mqa logits, mask, top-k)"]),
-        _op("experts", (DS_LAYERS * rows * DS_ROUTES + DS_MTP * drafts * DS_MTP_ROUTES) * 2 * m.expert_params / ep,
-            f"({DS_LAYERS} x {rows} rows x {DS_ROUTES} routes + {DS_MTP} x {drafts} draft rows x {DS_MTP_ROUTES}) x 2 x {m.expert_params:,} params / EP {ep}",
-            experts_b, f"expected different experts (uniform routing: {n_e:.1f} of 384 a layer, {n_d:.1f} of 128 a drafter layer) x their bytes / EP {ep}",
-            "fp8", ["experts (Humming)"]),
+        {**_op("experts", (DS_LAYERS * rows * DS_ROUTES + DS_MTP * drafts * DS_MTP_ROUTES) * 2 * m.expert_params / ep,
+               f"({DS_LAYERS} x {rows} rows x {DS_ROUTES} routes + {DS_MTP} x {drafts} draft rows x {DS_MTP_ROUTES}) x 2 x {m.expert_params:,} params / EP {ep}",
+               experts_b, f"uniform-routing upper bound ({n_e:.1f} of 384 a layer, {n_d:.1f} of 128 a drafter layer) x their bytes / EP {ep}; skewed real text touches fewer distinct experts",
+               "fp8", ["experts (Humming)"]), "uniform_routing_bound": True},
         _op("router", (DS_LAYERS * rows * DS_EXPERTS + DS_MTP * drafts * DS_MTP_EXPERTS) * 2 * DS_HIDDEN,
             f"2 x {DS_HIDDEN} x ({DS_LAYERS} x {rows} rows x 384 + {DS_MTP} x {drafts} x 128) experts scored",
             None, "in the dense weights", "bf16", ["router + routing bookkeeping"]),
@@ -200,3 +200,35 @@ def ds_decode_ops(users: int, context: int, cp: int = 4, ep: int = 4) -> list[di
           for s in ("hyper-connections", "norms, KV writes, rope", "sampling and token choice", "other small kernels")],
     ]
     return ops
+
+
+def ds_prefill_ops(chunk: int, context: int, cp: int = 4, ep: int = 4) -> list[dict]:
+    """The operations of one DeepSeek prompt chunk (`chunk` tokens at `context` history) on one GPU under CP x EP.
+    Bounded replay runs layers 0..20 on all `chunk` tokens and layers 21..39 on the last 140 rows (roofline.FULL_LAYERS)."""
+    from arc.planner import model as PM
+    m = R.Model()
+    a = PM.from_fixture("DeepSeek-V4.1-Flash").attention
+    f = m.flops_per_row()
+    proj = f["attn"] + f["shared"]
+    local_chunk = chunk / cp
+    tail = R.TAIL_ROWS / cp
+    full_l, tail_l = R.FULL_LAYERS, DS_LAYERS - R.FULL_LAYERS
+    dense_b = sum(m.dense_full)
+    n_e_full = R.distinct(chunk * DS_ROUTES, DS_EXPERTS)
+    n_e_tail = R.distinct(R.TAIL_ROWS * DS_ROUTES, DS_EXPERTS)
+    experts_b = (full_l * n_e_full + tail_l * n_e_tail) * m.expert_bytes / ep
+    kv_b = a.read_bytes_per_token * max(context, chunk) + a.read_fixed_per_seq
+    return [
+        _op("dense projections", (full_l * local_chunk + tail_l * tail) * proj,
+            f"({full_l} full layers x {local_chunk:.0f} rows + {tail_l} tail layers x {tail:.0f} rows) x 2 x (attn + shared) params",
+            dense_b, "40 layers' non-expert weights read once per chunk", "fp8", None),
+        _op("experts", (full_l * chunk + tail_l * R.TAIL_ROWS) * DS_ROUTES * 2 * m.expert_params / ep,
+            f"({full_l} x {chunk:,} + {tail_l} x {R.TAIL_ROWS}) rows x {DS_ROUTES} routes x 2 x {m.expert_params:,} params / EP {ep}",
+            experts_b, f"distinct experts across {full_l} full + {tail_l} tail layers / EP {ep}", "fp8", None),
+        _op("attention (sparse: top-k and window)", (full_l * local_chunk + tail_l * tail) * (a.flops_per_query_fixed / DS_LAYERS),
+            f"sparse attention over 128 window + 512 top-k keys per query row ({cp}-way CP)",
+            kv_b, f"KV history read for {max(context, chunk):,} tokens", "bf16", None),
+        _op("indexer", local_chunk * a.flops_per_query_per_ctx * max(context, chunk),
+            f"{local_chunk:.0f} rows x index FLOPs over {max(context, chunk):,} keys",
+            None, "in the KV read", "fp8", None),
+    ]

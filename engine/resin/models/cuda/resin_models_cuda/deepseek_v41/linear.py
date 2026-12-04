@@ -116,7 +116,10 @@ class PreparedLinear(Linear):
         if any(
             item.weight.shape[-1] != self.in_features
             or item.weight.dtype != source.weight.dtype
-            or getattr(item, "axis", None) != self.axis
+            or (
+                getattr(item, "axis", None) != self.axis
+                and not (self.axis in (None, 0) and getattr(item, "axis", None) in (None, 0))
+            )
             for item in sources
         ):
             raise ValueError("merged projections must share input, dtype and TP axis")
@@ -223,8 +226,6 @@ class PreparedVocabHead(PreparedLinear):
     """BF16 vocabulary weights with FP32 logits, as in DeepInfer's get_logits."""
 
     def __init__(self, source):
-        if source.tensor_parallel.size != 1:
-            raise ValueError("DeepSeek-V4.1 vocabulary heads require attention TP1")
         super().__init__(
             SimpleNamespace(weight=source.weight.detach().bfloat16(), scale=None),
             use_fp32_output=True,
@@ -234,15 +235,26 @@ class PreparedVocabHead(PreparedLinear):
     def forward(self, value, *, full_logits=False):
         if not full_logits:
             value = value[:, -1]
-        return super().forward(value.bfloat16())
+        logits = super().forward(value.bfloat16())
+        if self.tensor_parallel.enabled:
+            import torch.distributed as dist
+
+            all_logits = [
+                torch.empty_like(logits) for _ in range(self.tensor_parallel.size)
+            ]
+            dist.all_gather(
+                all_logits, logits.contiguous(), group=self.tensor_parallel.process_group
+            )
+            logits = torch.cat(all_logits, dim=-1)
+        return logits
 
 
 class SharedExpert(nn.Module):
-    def __init__(self, args):
+    def __init__(self, args, *, tensor_parallel=None):
         super().__init__()
-        self.w1 = Linear(args.dim, args.moe_inter_dim)
-        self.w2 = Linear(args.moe_inter_dim, args.dim)
-        self.w3 = Linear(args.dim, args.moe_inter_dim)
+        self.w1 = Linear(args.dim, args.moe_inter_dim, tensor_parallel=tensor_parallel, axis=0)
+        self.w2 = Linear(args.moe_inter_dim, args.dim, tensor_parallel=tensor_parallel, axis=1)
+        self.w3 = Linear(args.dim, args.moe_inter_dim, tensor_parallel=tensor_parallel, axis=0)
         self.limit = args.swiglu_limit
         self.w13 = None  # lane M (sm90): merged [W1 | W3] projection, see Transformer.prepare_weights
 

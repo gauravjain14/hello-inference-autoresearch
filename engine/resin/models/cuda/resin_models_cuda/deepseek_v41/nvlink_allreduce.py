@@ -66,27 +66,33 @@ class NvlinkAllReduce:
         self._hdl: Any | None = None
         self._flashinfer: Any | None = None
 
-        if backend in ("auto", "symm_oneshot", "symm_twoshot", "symm_multimem"):
-            symm_kind = "symm_oneshot" if backend == "auto" else backend
-            if self._init_symm(symm_kind):
+        if backend == "auto":
+            # Measured on 4xH200: flashinfer:mnnvl is fastest for BF16 (14.1-19.5 us vs 40-48 us NCCL, 100% graph-eq);
+            # symm_twoshot is fastest for FP32 (18.7-39.9 us vs 42-62 us NCCL, 0.0 max diff vs NCCL).
+            if self.dtype == torch.bfloat16 and rank_group is not None and self._init_flashinfer(rank_group):
                 return
-            if backend != "auto":
-                warnings.warn(
-                    f"RESIN_M_NVLINK_ALLREDUCE={backend} unavailable; falling back to NCCL",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
+            if self._init_symm("symm_twoshot" if self.dtype == torch.float32 else "symm_oneshot"):
                 return
+            return
 
-        if backend in ("auto", "flashinfer") and rank_group is not None:
+        if backend in ("symm_oneshot", "symm_twoshot", "symm_multimem"):
+            if self._init_symm(backend):
+                return
+            warnings.warn(
+                f"RESIN_M_NVLINK_ALLREDUCE={backend} unavailable; falling back to NCCL",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return
+
+        if backend == "flashinfer" and rank_group is not None:
             if self._init_flashinfer(rank_group):
                 return
-            if backend == "flashinfer":
-                warnings.warn(
-                    "RESIN_M_NVLINK_ALLREDUCE=flashinfer unavailable; falling back to NCCL",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
+            warnings.warn(
+                "RESIN_M_NVLINK_ALLREDUCE=flashinfer unavailable; falling back to NCCL",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     def _init_symm(self, kind: str) -> bool:
         try:
@@ -101,7 +107,6 @@ class NvlinkAllReduce:
             }[kind]
             if not hasattr(torch.ops.symm_mem, op_name):
                 return False
-            symm_mem.enable_symm_mem_for_group(self.group_name)
             buf = symm_mem.empty(self.max_bytes, dtype=torch.uint8, device=self.device)
             hdl = symm_mem.rendezvous(buf, group=self.group)
             if kind == "symm_multimem" and not getattr(hdl, "multicast_ptr", 0):

@@ -320,7 +320,7 @@ class DeepSeekV41CudaRunner(CudaRunner):
     """V4.1 Flash with paged KV, CED, Engram, DSpark and image embeddings."""
 
     parallelism_capabilities = ParallelismCapabilities(
-        attn_tp=False, attn_dp=True, cp=True, ep=True, expert_tp=True
+        attn_tp=True, attn_dp=True, cp=True, ep=True, expert_tp=True
     )
     # Routed-expert backend on Hopper, agreed across ranks before weight
     # preparation.

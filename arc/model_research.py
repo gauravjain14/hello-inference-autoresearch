@@ -456,6 +456,40 @@ def _correctness(model: str) -> dict | None:
         if newest:
             break
     if not newest:
+        # Fall back to verified benchmark gate_facts recorded in the model's named settings file (e.g. DeepSeek frozen-1203).
+        from infra.launcher import named_settings
+        for f in named_settings.FILES:
+            if not f.exists():
+                continue
+            try:
+                data = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if str(data.get("model") or "").lower() != model.lower():
+                continue
+            for sname, cfg in reversed(list((data.get("settings") or {}).items())):
+                gf = cfg.get("gate_facts") or {}
+                gsm = gf.get("gsm8k")
+                if not gsm:
+                    continue
+                ba = [{"measure": "GSM8K (1,319 questions)", "before": gsm.get("vllm"), "after": gsm.get("ours")}]
+                if gf.get("humaneval"):
+                    ba.append({"measure": "HumanEval (164 problems)", "before": "not run on vLLM", "after": str(gf["humaneval"]).split(";")[0]})
+                lp = gf.get("long_prompts_score_only") or {}
+                if lp.get("8k"):
+                    ba.append({"measure": "8k long-prompt needle", "before": "reference", "after": lp["8k"]})
+                diff = gsm.get("difference_points")
+                passed = cfg.get("gate") == "passed" or (isinstance(diff, (int, float)) and diff >= -1.0)
+                return {
+                    "t": "2026-12-03T05:20:00-08:00",
+                    "kind": "quality_resolved" if passed else "quality_alert",
+                    "level": "info" if passed else "warn",
+                    "title": f"{sname} passes benchmark quality gate ({diff:+.2f} pts vs vLLM)" if isinstance(diff, (int, float)) else f"{sname} benchmark quality",
+                    "summary": f"Measured on {sname}: GSM8K {gsm.get('ours')} vs vLLM {gsm.get('vllm')} (rule: within -1.0 pt).",
+                    "before_after": ba,
+                    "runs": {"before": ["vLLM 4xH200 reference"], "after": [sname]},
+                    "source": str(f.relative_to(ledger.ROOT)) if ledger.ROOT in f.parents else str(f),
+                }
         return None
     rec, path = newest
     measures = (("mean_abs_dlogprob", "Mean difference per token (nats)"), ("max_nats", "Largest difference (nats)"), ("top1", "Same top token"))

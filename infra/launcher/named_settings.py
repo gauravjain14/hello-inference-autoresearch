@@ -35,8 +35,8 @@ def _only(what: str, got: dict, allowed: set) -> None:
 def check(data: dict) -> dict:
     """The file's content, checked: every setting, not only the one in use."""
     _only("settings file", data, {"about", "model", "gpu", "count", "layouts", "must_stay_off", "default", "settings"})
-    if not data["layouts"] or any(set(x) != {"attn_dp", "cp", "ep"} for x in data["layouts"]):
-        raise SettingError("layouts: each one is {attn_dp, cp, ep}")
+    if not data["layouts"] or any(not ({"attn_dp", "cp", "ep"} <= set(x) <= {"attn_dp", "attn_tp", "cp", "ep"}) for x in data["layouts"]):
+        raise SettingError("layouts: each one is {attn_dp, cp, ep[, attn_tp]}")
     if data["default"] not in data["settings"]:
         raise SettingError(f"the default setting {data['default']!r} is not in the file")
     for name, s in data["settings"].items():
@@ -99,12 +99,12 @@ def refusal(model: str, gpu: str, gpus: int, per_engine: int, topology: dict, na
         return f"setting {name!r} has not passed its gate (gate: {gate!r})"
     if gpus != per_engine:
         return f"{gpus // per_engine} engine copies: {d['model']} was only ever run as one copy on {d['count']} GPUs"
-    got = {k: int(topology.get(k) or 1) for k in ("attn_dp", "cp", "ep")}
+    got = {k: int(topology.get(k) or 1) for k in ("attn_dp", "attn_tp", "cp", "ep")}
     own = d["settings"][name].get("layout")
-    allowed = [own] if own else d["layouts"]  # a setting gated on one split runs on that split only
+    allowed = [{**{"attn_tp": 1}, **x} for x in ([own] if own else d["layouts"])]  # a setting gated on one split runs on that split only
     if got not in allowed:
-        ok = "; ".join(f"attn_dp {x['attn_dp']}, cp {x['cp']}, ep {x['ep']}" for x in allowed)
-        return f"the split attn_dp {got['attn_dp']}, cp {got['cp']}, ep {got['ep']} is not one of this model's ({ok})"
+        ok = "; ".join(f"attn_dp {x['attn_dp']}, attn_tp {x['attn_tp']}, cp {x['cp']}, ep {x['ep']}" for x in allowed)
+        return f"the split attn_dp {got['attn_dp']}, attn_tp {got['attn_tp']}, cp {got['cp']}, ep {got['ep']} is not one of this model's ({ok})"
     return None
 
 
@@ -122,7 +122,7 @@ def topology(model: str, gpu: str, count: int, preset: dict, name: str | None = 
     preset's."""
     d = find(model, gpu, count)
     own = (d["settings"][name or d["default"]].get("layout") if d and (name or d["default"]) in d["settings"] else None) or {}
-    return {**preset, **own, **({"attn_tp": 1} if own else {})}
+    return {**preset, **({"attn_tp": 1} if own else {}), **own}
 
 
 def launch(model: str, gpu: str, count: int, topology: dict | None = None, name: str | None = None,

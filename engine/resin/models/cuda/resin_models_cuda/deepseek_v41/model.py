@@ -479,8 +479,6 @@ class Attention(nn.Module):
 
     def __init__(self, layer, args, tp):
         super().__init__()
-        if tp.size != 1:
-            raise ValueError("DeepSeek-V4.1 MLA has one KV head and requires attn_tp=1")
         self.layer_id, self.dim, self.head_dim = layer, args.dim, args.head_dim
         self.q_lora_rank, self.rope_head_dim = args.q_lora_rank, args.rope_head_dim
         self.n_local_heads, self.n_local_groups = (
@@ -515,7 +513,9 @@ class Attention(nn.Module):
         if layer in args.kv_source_layers:
             self.compressor = Compressor(args, layer)
         if layer in args.index_source_layers:
-            self.indexer = Indexer(args, layer, tp)
+            # Keep the 32-head sparse indexer replicated across attn_tp ranks so every rank
+            # produces identical top-k indices with zero index-logit all-reduce.
+            self.indexer = Indexer(args, layer, TensorParallelContext())
         self.register_buffer(
             "freqs_cis",
             precompute_freqs_cis(
@@ -810,7 +810,7 @@ class Block(nn.Module):
             layer,
             moe_args,
             Gate(moe_args),
-            SharedExpert(args),
+            SharedExpert(args, tensor_parallel=tp),
             expert_parallel=ep,
             expert_tensor_parallel=etp,
         )
@@ -964,7 +964,11 @@ class Block(nn.Module):
         if request.path is FfnPath.FUSED_DECODE:
             from resin_models_cuda.deepseek_v41.lane_m import flag
 
-            if flag("moe_epilogue") and isinstance(self.ffn, MoE):
+            if (
+                flag("moe_epilogue")
+                and isinstance(self.ffn, MoE)
+                and not getattr(self.ffn, "fuse_shared_reduce", False)
+            ):
                 # Lane KF: the next fused HC transition (or materialize) adds the two parts.
                 return self.ffn.forward_parts(request.value)
             return self.ffn(request.value, None)
@@ -1061,10 +1065,8 @@ class Transformer(nn.Module):
         self.cp_partition = cp_partition
         self.cp_min_rows_per_rank = cp_min_rows_per_rank
         tp = tensor_parallel or TensorParallelContext()
-        if tp.size != 1 or (
-            parallel_groups is not None and parallel_groups.attn_tp.size != 1
-        ):
-            raise ValueError("DeepSeek-V4.1 MLA has one KV head and requires attn_tp=1")
+        if tp.size > 1 and (args.n_heads % tp.size or args.o_groups % tp.size):
+            raise ValueError(f"DeepSeek-V4.1 attn_tp={tp.size} must divide n_heads={args.n_heads} and o_groups={args.o_groups}")
         ep = (
             TensorParallelLayout(
                 rank=parallel_groups.ep.local_rank, size=parallel_groups.ep.size
@@ -1290,6 +1292,22 @@ class Transformer(nn.Module):
             self,
             lower,
         )
+        # Bind fast NVLink all-reduce to TP4 row-parallel projections (wo_b, embed) when enabled.
+        if self.tp.enabled and self.embed.weight.is_cuda:
+            from resin_models_cuda.deepseek_v41 import nvlink_allreduce
+
+            tp_reducer = nvlink_allreduce.get_reducer(
+                self.tp.process_group,
+                device=self.embed.weight.device,
+                dtype=torch.bfloat16,
+                hidden_dim=self.args.dim,
+                rank_group=self.parallel_groups.attn_tp if self.parallel_groups is not None else None,
+            )
+            if tp_reducer is not None:
+                self.embed.allreduce = tp_reducer
+                for block in (*self.layers, *self.mtp):
+                    if getattr(block.attn.wo_b, "axis", None) == 1:
+                        block.attn.wo_b.allreduce = tp_reducer
         self.mtp_wkv = None
         # Like the lowering above, this prepares only the modules present: a
         # partially built model may have no draft stages at all.

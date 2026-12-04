@@ -602,7 +602,7 @@ def swiglu(gate_up, limit):
     flat = gate_up.reshape(-1, shape[-1])
     rows = flat.shape[0]
     out = torch.empty((rows, width), dtype=torch.bfloat16, device=gate_up.device)
-    block = 256 if width % 256 == 0 else 128
+    block = 256 if width % 256 == 0 else (128 if width % 128 == 0 else 64)
     assert width % block == 0 and flat.stride(-1) == 1
     if rows:
         _launch(_swiglu, (rows, width // block), flat, out, float(limit or 0.0), flat.stride(0), I=width,
