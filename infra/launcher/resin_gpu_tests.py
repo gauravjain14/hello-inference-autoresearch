@@ -31,7 +31,7 @@ from infra.launcher import detached  # noqa: E402
 
 
 def run(paths: list[str], label: str, gpu: str = "H200", timeout: int = 3600, src: Path = ROOT,
-        selector: str = "", file_s: int = 0, on: str = "gpu", record: Path | None = None) -> dict:
+        selector: str = "", file_s: int = 0, on: str = "gpu", record: Path | None = None, gpus: int = 1) -> dict:
     """pytest `paths` (relative to engine/resin of `src`) on 1x `gpu` under a GPU lease labelled `label`: the Modal
     function's result, plus the app's name and id and the lease's id. With `file_s`, each file runs in its own process,
     killed after `file_s` seconds, and no file starts unless its timeout fits in the function's `timeout`. `on` "cpu"
@@ -42,7 +42,10 @@ def run(paths: list[str], label: str, gpu: str = "H200", timeout: int = 3600, sr
     src = Path(src).resolve()
     app = f"arc-{label}"
     # resin_app reads these at import
-    os.environ.update(ARC_RESIN_SRC=str(src), ARC_JOB_GPU=f"{gpu}:1", ARC_JOB_TIMEOUT=str(timeout), ARC_JOB_APP=app)
+    if gpus < 1:
+        raise ValueError(f"gpus must be at least 1, not {gpus}")
+    # `gpus`: one container with that many GPUs (multi-GPU tests spawn their own ranks); the lease holds them all
+    os.environ.update(ARC_RESIN_SRC=str(src), ARC_JOB_GPU=f"{gpu}:{gpus}", ARC_JOB_TIMEOUT=str(timeout), ARC_JOB_APP=app)
     tests = importlib.import_module("infra.launcher.resin_gpu_tests_app")
     from arc import gpu_lease as leases
 
@@ -52,8 +55,8 @@ def run(paths: list[str], label: str, gpu: str = "H200", timeout: int = 3600, sr
     # scope) holds the GPU until Modal shows the app ended
     if on == "gpu":
         # the queue's order (arc/gpu_lease.decide), no hold of its own: a run's reservation never holds a lane test
-        with leases.gpu_lease(1, label, wait_s=6 * 3600) as lease_id:
-            remote_end.keep(lease_id, 1, label, app, record, None)
+        with leases.gpu_lease(gpus, label, wait_s=6 * 3600) as lease_id:
+            remote_end.keep(lease_id, gpus, label, app, record, None)
             res = detached.call(tests.app, tests.pytest_gpu,
                                 (paths, selector, file_s, max(0, timeout - 180) if file_s else 0), {}, record)
     else:
@@ -70,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-k", dest="selector", default="")
     ap.add_argument("--label", required=True, help="the lease label, e.g. lane-i-attn")
     ap.add_argument("--gpu", default="H200")
+    ap.add_argument("--gpus", type=int, default=1, help="GPUs in the one container (a multi-GPU test spawns its ranks)")
     ap.add_argument("--timeout", type=int, default=3600, help="the Modal function's timeout, seconds")
     ap.add_argument("--src", default=str(ROOT), help="the worktree whose engine/resin is tested")
     ap.add_argument("--file-timeout", type=int, default=0,
@@ -81,7 +85,8 @@ def main(argv: list[str] | None = None) -> int:
 
     out = HOME / "state" / "resin_gpu_tests" / f"{a.label}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    res = run(a.paths, a.label, a.gpu, a.timeout, Path(a.src), a.selector, a.file_timeout, a.on, record_of(out))
+    res = run(a.paths, a.label, a.gpu, a.timeout, Path(a.src), a.selector, a.file_timeout, a.on, record_of(out),
+              gpus=a.gpus)
     out.write_text(json.dumps(res, indent=1))
     print(json.dumps({k: v for k, v in res.items() if k != "tail"}, indent=1))
     print(f"[resin_gpu_tests] {out}")
