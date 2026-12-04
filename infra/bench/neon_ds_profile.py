@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 
 REPO = "deepseek-ai/DeepSeek-V4.1-Flash"
 REV = "314113f8a7dadb388215396ba5fbee2c610a04d6"
-MODEL_KEY = "deepseek-v41"
+MODEL_KEY = "deepseek-v41-hopper"
 FORCED_AL = 3.51  # InferenceX published DeepSeek-V4.1-Flash 4x H200 AgentX acceptance length
 
 
