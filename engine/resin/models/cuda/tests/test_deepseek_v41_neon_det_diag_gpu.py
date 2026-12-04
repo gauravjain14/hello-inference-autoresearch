@@ -1,4 +1,5 @@
-"""Fast 4xH200 determinism diagnostic for every Neon TP4+EP4 kernel at exact batch=32 (160 draft / 192 verify rows)."""
+"""Targeted 4xH200 determinism diagnostic #2: test remaining TP4+EP4 batch=32 suspects AND exact 4-GPU batch=32
+draft -> verify -> commit CUDA graph replay loop (mimicking graphs.py 3 warmups + capture + replay)."""
 
 from __future__ import annotations
 
@@ -13,19 +14,14 @@ import torch.distributed as dist
 import torch.multiprocessing as mp
 
 
-def _check_det(name: str, fn, *, n_eager: int = 5, n_replay: int = 5) -> dict:
-    """Exactly mimic graphs.py: 3 eager warmups on side stream, capture on side stream, replay, check torch.equal."""
-    ref = fn()
-    torch.cuda.synchronize()
-    eager_eq = True
-    eager_max_diff = 0.0
-    for _ in range(n_eager):
-        cur = fn()
-        torch.cuda.synchronize()
-        if not torch.equal(cur, ref):
-            eager_eq = False
-            eager_max_diff = max(eager_max_diff, float((cur.float() - ref.float()).abs().max()))
+def _report(rec: dict) -> None:
+    if rep := os.environ.get("ARC_OPTEST_REPORT"):
+        with open(rep, "a") as fh:
+            fh.write(json.dumps(rec) + "\n")
+    print("DET_DIAG2", json.dumps(rec), flush=True)
 
+
+def _check_det(name: str, fn, *, n_replay: int = 5) -> dict:
     graph = torch.cuda.CUDAGraph()
     side = torch.cuda.Stream()
     side.wait_stream(torch.cuda.current_stream())
@@ -34,52 +30,37 @@ def _check_det(name: str, fn, *, n_eager: int = 5, n_replay: int = 5) -> dict:
             expected = fn().clone()
     torch.cuda.current_stream().wait_stream(side)
     torch.cuda.synchronize()
-
     with torch.cuda.graph(graph, stream=side), torch.inference_mode():
         cap = fn()
     torch.cuda.current_stream().wait_stream(side)
     torch.cuda.synchronize()
-
     graph_eq = True
-    graph_max_diff = 0.0
-    replay_self_eq = True
-    first_replay = None
+    max_diff = 0.0
+    self_eq = True
+    first = None
     for _ in range(n_replay):
         with torch.inference_mode():
-            cap.fill_(float("nan"))
+            cap.fill_(float("nan") if cap.is_floating_point() else -999)
         with torch.cuda.stream(side):
             graph.replay()
         torch.cuda.current_stream().wait_stream(side)
         torch.cuda.synchronize()
-        if first_replay is None:
-            first_replay = cap.clone()
-        elif not torch.equal(cap, first_replay):
-            replay_self_eq = False
+        if first is None:
+            first = cap.clone()
+        elif not torch.equal(cap, first):
+            self_eq = False
         if not torch.equal(cap, expected):
             graph_eq = False
-            graph_max_diff = max(graph_max_diff, float((cap.float() - expected.float()).abs().max()))
-
-    rec = {
-        "name": name,
-        "eager_eq": eager_eq,
-        "eager_max_diff": round(eager_max_diff, 6),
-        "graph_eq": graph_eq,
-        "graph_max_diff": round(graph_max_diff, 6),
-        "replay_self_eq": replay_self_eq,
-    }
-    if rep := os.environ.get("ARC_OPTEST_REPORT"):
-        with open(rep, "a") as fh:
-            fh.write(json.dumps(rec) + "\n")
-    print("DET_DIAG", json.dumps(rec), flush=True)
+            max_diff = max(max_diff, float((cap.float() - expected.float()).abs().max()))
+    rec = {"name": name, "graph_eq": graph_eq, "self_eq": self_eq, "max_diff": round(max_diff, 6)}
+    _report(rec)
     return rec
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
-def test_single_gpu_tp4_shapes_determinism(monkeypatch):
-    """Test every single-GPU kernel used in draft (160 rows) and verify (192 rows) under exact TP4 shapes."""
+def test_remaining_single_gpu_kernels(monkeypatch):
+    """Test the remaining single-GPU shapes/kernels not covered in diag #1."""
     for k, v in {
-        "ARC_HOPPER_MOE": "vllm",
-        "ARC_HOPPER_MOE_DETERMINISTIC": "1",
         "ARC_HOPPER_FP8_GEMM": "native",
         "RESIN_M_FP8_HUMMING": "1",
         "RESIN_M_FP8_HUMMING_INVARIANT": "0",
@@ -88,110 +69,140 @@ def test_single_gpu_tp4_shapes_determinism(monkeypatch):
         "RESIN_M_FP8_HUMMING_MIN_NK": "10000000",
         "RESIN_M_HC_TF32": "1",
         "RESIN_M_ROUTER_TC": "1",
-        "RESIN_M_FUSED_ALIGN": "1",
-        "RESIN_M_MOE_ORDERED": "1",
-        "RESIN_M_MOE_REDUCE_BF16": "1",
-        "ARC_K1_PLAN": "rows",
     }.items():
         monkeypatch.setenv(k, v)
 
-    from resin_models_cuda.deepseek_v41 import lane_m, vllm_moe
-    from resin_models_cuda.deepseek_v41.sm90 import k1_sparse_mla as k1
+    import deep_gemm
+    from resin_models_cuda.deepseek_v41 import lane_m, router
     from resin_models_cuda.deepseek_v41.sm90 import k3_fp8_gemm as k3
 
     lane_m.flag.cache_clear()
     device = torch.device("cuda:0")
-    g = torch.Generator(device=device).manual_seed(123)
+    g = torch.Generator(device=device).manual_seed(77)
     results = []
 
-    # 1. _HummingDense on exact TP4 shapes at M=160 (draft) and M=192 (verify)
-    for m, n, k_dim in [(160, 8192, 1280), (160, 5120, 2048), (192, 8192, 1280), (192, 5120, 2048)]:
+    # 1. Remaining _HummingDense shapes (merged wq_b+indexer 12288x1280, mtp main_proj 5120x15360, engram 25600x6144)
+    for m, n, k_dim in [(192, 12288, 1280), (192, 5120, 15360), (192, 25600, 6144), (160, 12288, 1280)]:
         w = (torch.randn(n, k_dim, device=device, generator=g) * 0.1).clamp(-1, 1).to(torch.float8_e4m3fn)
         s = torch.full((n // 32, k_dim // 32), 126, dtype=torch.uint8, device=device).view(torch.float8_e8m0fnu)
         x = torch.randn(m, k_dim, dtype=torch.bfloat16, device=device, generator=g) * 0.2
         gemm = k3.Fp8Block32Gemm(w, s)
         results.append(_check_det(f"humming_dense_{m}x{n}x{k_dim}", lambda gemm=gemm, x=x: gemm(x)))
 
-    # 2. VllmHummingExperts on EXACT MTP (128 exp, 32 local, topk=3, M=160) & Main (384 exp, 96 local, topk=6, M=192)
-    for label, m, n_exp, local, topk in [
-        ("moe_mtp_160_fused_align", 160, 128, 32, 3),
-        ("moe_main_192_fused_align", 192, 384, 96, 6),
-    ]:
-        inter, hidden = 2304, 5120
-        w13 = torch.randint(0, 256, (local, 2 * inter, hidden // 2), dtype=torch.uint8, device=device, generator=g).view(torch.float4_e2m1fn_x2)
-        s13 = torch.full((local, 2 * inter, hidden // 32), 125, dtype=torch.uint8, device=device).view(torch.float8_e8m0fnu)
-        w2 = torch.randint(0, 256, (local, hidden, inter // 2), dtype=torch.uint8, device=device, generator=g).view(torch.float4_e2m1fn_x2)
-        s2 = torch.full((local, hidden, inter // 32), 125, dtype=torch.uint8, device=device).view(torch.float8_e8m0fnu)
-        exp = vllm_moe.VllmHummingExperts(w13, s13, w2, s2, start=0, num_experts=n_exp, swiglu_limit=7.0, deterministic=True)
-        h = torch.randn(m, hidden, dtype=torch.bfloat16, device=device, generator=g) * 0.2
-        idx = torch.randint(0, n_exp, (m, topk), dtype=torch.int32, device=device, generator=g)
-        wts = torch.softmax(torch.randn(m, topk, dtype=torch.float32, device=device, generator=g), dim=-1)
-        results.append(_check_det(label, lambda exp=exp, h=h, idx=idx, wts=wts: exp(h, idx, wts, out_dtype=torch.bfloat16)))
-        # Also test with RESIN_M_FUSED_ALIGN=0
-        monkeypatch.setenv("RESIN_M_FUSED_ALIGN", "0")
-        lane_m.flag.cache_clear()
-        results.append(_check_det(label.replace("fused_align", "std_align"), lambda exp=exp, h=h, idx=idx, wts=wts: exp(h, idx, wts, out_dtype=torch.bfloat16)))
-        monkeypatch.setenv("RESIN_M_FUSED_ALIGN", "1")
-        lane_m.flag.cache_clear()
+    # 2. RESIN_M_ROUTER_TC=1 (torch.mm -> FP32) at M=160 (128 exp) and M=192 (384 exp)
+    for m, exp in [(160, 128), (192, 384)]:
+        h = torch.randn(m, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.2
+        w = torch.randn(exp, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.1
+        b = torch.randn(exp, dtype=torch.float32, device=device, generator=g) * 0.1
+        results.append(_check_det(
+            f"router_tc_{m}x{exp}",
+            lambda h=h, w=w, b=b: router.route(h, w, b, topk=6 if exp == 384 else 3, temperature=1.0, route_scale=1.0, normalize=True)[0],
+        ))
 
-    # 3. K1 H=16 draft (EXT=2, M=160) & verify (EXT=1, M=192)
-    pages = 16
-    win = torch.empty((pages, 128, 1, 528), dtype=torch.uint8, device=device)
-    win[..., :512] = (torch.randn((pages, 128, 1, 512), device=device, generator=g) * 0.5).clamp(-4, 4).to(torch.float8_e4m3fn).view(torch.uint8)
-    win[..., 512:] = 126
-    ext_fp8 = win.clone()
-    cs = torch.randn(256, 64, dtype=torch.float32, device=device, generator=g) * 0.5
-    sink = torch.randn(16, dtype=torch.float32, device=device, generator=g) * 0.1
-    q160 = torch.randn(160, 16, 512, dtype=torch.bfloat16, device=device, generator=g) * 0.2
-    pos160 = torch.randint(0, 256, (160,), dtype=torch.int32, device=device, generator=g)
-    widx160 = torch.randint(0, pages * 128, (160, 128), dtype=torch.int32, device=device, generator=g)
-    didx160 = torch.randint(0, pages * 128, (160, 5), dtype=torch.int32, device=device, generator=g)
-    old_mode = k1.PLAN_MODE
-    k1.PLAN_MODE = "rows"
-    try:
-        results.append(_check_det("k1_h16_draft_160", lambda: k1.kernel_fn(q160, pos160, cs, win, widx160, ext_fp8, didx160, sink, 512 ** -0.5)))
-    finally:
-        k1.PLAN_MODE = old_mode
+    # 3. RESIN_M_HC_TF32=1 (hc_transition) at M=160 and M=192
+    for m in (160, 192):
+        out = torch.randn(m, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.2
+        res = torch.randn(m, 4, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.2
+        post = torch.randn(m, 4, dtype=torch.float32, device=device, generator=g) * 0.2
+        comb = torch.randn(m, 4, 4, dtype=torch.float32, device=device, generator=g) * 0.2
+        pre = torch.randn(m, 4, dtype=torch.float32, device=device, generator=g) * 0.2
+        fn_w = torch.randn(24, 20480, dtype=torch.float32, device=device, generator=g) * 0.05
+        sc = torch.ones(3, dtype=torch.float32, device=device)
+        bs = torch.zeros(24, dtype=torch.float32, device=device)
+        nw = torch.ones(5120, dtype=torch.bfloat16, device=device)
+        results.append(_check_det(
+            f"hc_tf32_{m}",
+            lambda out=out, res=res, post=post, comb=comb, pre=pre, fn_w=fn_w, sc=sc, bs=bs, nw=nw:
+                lane_m.hc_transition(out, res, post, comb, pre, fn_w, sc, bs, nw, norm_eps=1e-6, hc_eps=1e-6, iters=4)[0],
+        ))
 
-    # 4. Also test Fp8Block32Gemm (non-humming) on wq_a+wkv (1792x5120) & shared w13 (1152x5120) & wo_a (2x1024x4096) at M=160
-    for m, grp, n, k_dim in [(160, 1, 1792, 5120), (160, 1, 1152, 5120), (160, 1, 5120, 576), (160, 2, 1024, 4096)]:
-        w = (torch.randn(grp, n, k_dim, device=device, generator=g) * 0.1).clamp(-1, 1).to(torch.float8_e4m3fn)
-        s = torch.full((grp, n // 32, k_dim // 32), 126, dtype=torch.uint8, device=device).view(torch.float8_e8m0fnu)
-        x = torch.randn(m, grp, k_dim, dtype=torch.bfloat16, device=device, generator=g) * 0.2
-        if grp == 1:
-            w, s, x = w[0], s[0], x[:, 0]
-        gemm = k3.Fp8Block32Gemm(w, s)
-        results.append(_check_det(f"block32_{m}x{grp}x{n}x{k_dim}", lambda gemm=gemm, x=x: gemm(x)))
+    # 4. PreparedVocabHead deep_gemm.bf16_gemm_nt (160x32320x5120 -> FP32)
+    hx = torch.randn(160, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.2
+    hw = torch.randn(32320, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.05
+    def _vocab():
+        o = torch.empty(160, 32320, dtype=torch.float32, device=device)
+        deep_gemm.bf16_gemm_nt(hx, hw, o)
+        return o
+    results.append(_check_det("vocab_head_160x32320", _vocab))
 
-    bad = [r for r in results if not (r["eager_eq"] and r["graph_eq"] and r["replay_self_eq"])]
-    assert not bad, f"Non-deterministic single-GPU kernels: {bad}"
+    bad = [r for r in results if not (r["graph_eq"] and r["self_eq"])]
+    assert not bad, f"Non-deterministic kernels: {bad}"
 
 
-def _mnnvl_multi_worker(rank: int, rendezvous: str, out_dir: str) -> None:
-    os.environ["RESIN_M_NVLINK_ALLREDUCE"] = "auto"
+def _b32_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> None:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    os.environ.update(
+        ARC_HOPPER_MOE="vllm",
+        ARC_HOPPER_MOE_DETERMINISTIC="1",
+        ARC_HOPPER_INDEXER="vllm",
+        ARC_HOPPER_FP8_GEMM="native",
+        RESIN_STACK_PREFILL_HC="1",
+        RESIN_STACK_CP_MOE_REDUCE="1",
+        RESIN_M_FP8_HUMMING="1",
+        RESIN_M_FP8_HUMMING_INVARIANT="0",
+        RESIN_M_FP8_HUMMING_ORDERED="1",
+        RESIN_M_FP8_HUMMING_MAX_ROWS="512",
+        RESIN_M_FP8_HUMMING_MIN_NK="10000000",
+        RESIN_M_HC_TF32="1",
+        RESIN_M_ROUTER_TC="1",
+        RESIN_M_FUSED_ALIGN="1",
+        RESIN_M_SHARED_K_LOGITS="1",
+        RESIN_M_MASK_TO_LENGTH="1",
+        RESIN_M_SOURCE_TO_LENGTH="1",
+        RESIN_M_MOE_ORDERED="1",
+        RESIN_M_MOE_REDUCE_BF16="1",
+        RESIN_M_NVLINK_ALLREDUCE="auto",
+        ARC_K1_PLAN="rows",
+    )
     from resin import Parallelism
+    from resin.backend.cuda.parallel import TensorParallelContext
     from resin.backend.topology import ParallelGroups
-    from resin_models_cuda.deepseek_v41 import nvlink_allreduce
+    from resin_models_cuda.deepseek_v41 import lane_m, nvlink_allreduce
+    from resin_models_cuda.deepseek_v41.model import Transformer
+    from test_deepseek_v41_tp4_gpu import _build_cache, _load_sharded_state, _tiny_v41_args
 
+    lane_m.flag.cache_clear()
     torch.cuda.set_device(rank)
     device = torch.device(f"cuda:{rank}")
     dist.init_process_group("nccl", init_method=rendezvous, rank=rank, world_size=4, timeout=timedelta(minutes=5), device_id=device)
     groups = ParallelGroups.create(Parallelism(world_size=4, attn_tp=4, ep=4))
-    red = nvlink_allreduce.get_reducer(groups.attn_tp.handle, device=device, dtype=torch.bfloat16, hidden_dim=5120, rank_group=groups.attn_tp)
-    assert red is not None
+    tp = TensorParallelContext.from_group(groups.attn_tp)
+    args = _tiny_v41_args()
+    full_sd = torch.load(state_path, map_location="cpu", weights_only=True)
 
-    g = torch.Generator(device=device).manual_seed(999 + rank)
-    xs = [torch.randn(160, 5120, dtype=torch.bfloat16, device=device, generator=g) * 0.05 for _ in range(12)]
+    prev = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        model = Transformer(args, tensor_parallel=tp, parallel_groups=groups).to(device)
+    finally:
+        torch.set_default_dtype(prev)
+    _load_sharded_state(model, full_sd, rank, 4)
+    model.prepare_weights(tp.sum, vllm_moe=True, vllm_moe_deterministic=True)
 
-    def run_chain():
-        acc = red(xs[0])
-        for t in xs[1:]:
-            acc = red((acc * 0.25 + t).contiguous())
-        return acc
+    cache = _build_cache(args, device, batch=32, ctx=256)
+    token_ids = torch.zeros((32, 1), dtype=torch.long, device=device)
+    positions = torch.ones((32,), dtype=torch.long, device=device)
 
-    rec = _check_det(f"mnnvl_chain12_160_r{rank}", run_chain, n_eager=3, n_replay=5)
+    # Mimic exact cuda.py _new_dspark_graph_step (draft -> verify -> commit) with overlap stream ON!
+    def step_fn():
+        drafts = model.draft(token_ids, positions, cache=cache, block_size=5)
+        verify_ids = torch.cat((token_ids, drafts), dim=1)
+        v_logits, v_hidden = model.forward_verify(verify_ids, positions, 64, cache=cache)
+        model.commit_dspark_main_block(v_hidden, positions, cache=cache)
+        return torch.cat((drafts, v_logits.argmax(-1)), dim=1)
+
+    rec_on = _check_det(f"tp4_b32_full_overlap_on_r{rank}", step_fn, n_replay=3)
+
+    # Also test with decode_overlap_stream disabled!
+    for blk in (*model.layers, *model.mtp):
+        blk.ffn.decode_overlap_stream = None
+    rec_off = _check_det(f"tp4_b32_full_overlap_off_r{rank}", step_fn, n_replay=3)
+
     if rank == 0:
-        Path(out_dir, "mnnvl.json").write_text(json.dumps({"backend": red.backend, **rec}))
+        Path(out_dir, "b32.json").write_text(json.dumps({"overlap_on": rec_on, "overlap_off": rec_off}))
+
+    del model
     nvlink_allreduce._CACHE.clear()
     torch.cuda.synchronize()
     dist.barrier()
@@ -200,8 +211,15 @@ def _mnnvl_multi_worker(rank: int, rendezvous: str, out_dir: str) -> None:
 
 
 @pytest.mark.skipif(not dist.is_nccl_available() or torch.cuda.device_count() < 4, reason="needs 4 GPUs")
-def test_mnnvl_chain_160_determinism(tmp_path):
-    """Test 12 chained FlashInferAllReduce (mnnvl) calls inside 1 CUDA graph at rows=160 on 4 GPUs."""
-    mp.spawn(_mnnvl_multi_worker, args=(f"file://{tmp_path}/rv", str(tmp_path)), nprocs=4, join=True)
-    rec = json.loads((tmp_path / "mnnvl.json").read_text())
-    assert rec["eager_eq"] and rec["graph_eq"] and rec["replay_self_eq"], f"MNNVL chain non-deterministic: {rec}"
+def test_tp4_b32_dspark_graph_replay(tmp_path):
+    """Exact 4-GPU batch=32 draft -> verify -> commit graph replay check with overlap stream ON vs OFF."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_deepseek_v41_tp4_gpu import _init_deterministic_state, _tiny_v41_args
+
+    sd = _init_deterministic_state(_tiny_v41_args())
+    sp = tmp_path / "sd.pt"
+    torch.save(sd, sp)
+    mp.spawn(_b32_worker, args=(f"file://{tmp_path}/rv", str(sp), str(tmp_path)), nprocs=4, join=True)
+    res = json.loads((tmp_path / "b32.json").read_text())
+    assert res["overlap_on"]["graph_eq"] and res["overlap_off"]["graph_eq"], f"b32 replay mismatch: {res}"
