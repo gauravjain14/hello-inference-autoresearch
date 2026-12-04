@@ -398,6 +398,20 @@ def gather_workspace(window_cache, window_table, gather_len, compressed_cache, c
     return kv
 
 
+_PADDED_Q_CACHE: dict[tuple[torch.device, torch.dtype, int, int, int], torch.Tensor] = {}
+
+
+def _padded_q_buffer(rows: int, padded: int, heads: int, dim: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """Reusable [cap, padded, dim] buffer whose tail [:, heads:] stays zeroed permanently (no 2.8 ms zero_ per prefill)."""
+    key = (device, dtype, padded, heads, dim)
+    buf = _PADDED_Q_CACHE.get(key)
+    if buf is None or buf.shape[0] < rows:
+        cap = max(rows, 4096 if rows <= 4096 else rows)
+        buf = torch.zeros(cap, padded, dim, dtype=dtype, device=device)
+        _PADDED_Q_CACHE[key] = buf
+    return buf[:rows]
+
+
 def attend(query, positions, cos_sin, attn_sink, softmax_scale, kv, *, window_size, compressed_len, ratio,
            topk_indices, valid_rows, step, swa_lower=0):
     """Steps 3-4 on a gathered workspace, with Q-RoPE before and the inverse RoPE after."""
@@ -412,12 +426,14 @@ def attend(query, positions, cos_sin, attn_sink, softmax_scale, kv, *, window_si
     if valid_rows is not None:
         lengths = lengths.masked_fill_(~valid_rows, 0)
     padded = prefill_num_heads(heads)
-    q = query.new_empty(rows, padded, dim)
-    rope_rows(query, positions, cos_sin, out=q[:, :heads])
     sink = attn_sink.float()
     if padded != heads:
-        q[:, heads:].zero_()
+        q = _padded_q_buffer(rows, padded, heads, dim, query.device, query.dtype)
+        rope_rows(query, positions, cos_sin, out=q[:, :heads])
         sink = torch.nn.functional.pad(sink, (0, padded - heads))
+    else:
+        q = query.new_empty(rows, padded, dim)
+        rope_rows(query, positions, cos_sin, out=q)
     out, _, _ = _flash_mla_sm90().flash_mla_sparse_fwd(q, kv.view(-1, 1, dim), indices.unsqueeze(1), softmax_scale,
                                                        512, sink.contiguous(), lengths)
     out = out[:, :heads]
