@@ -232,8 +232,7 @@ def _build_cache(args, device: torch.device, batch: int = 1, ctx: int = 256):
 
 
 def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> None:
-    import faulthandler, sys, time
-    faulthandler.dump_traceback_later(120, repeat=False)
+    import sys, time
     t0 = time.monotonic()
     def _log(msg: str) -> None:
         dt = round(time.monotonic() - t0, 2)
@@ -249,6 +248,7 @@ def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> No
         ARC_HOPPER_MOE_DETERMINISTIC="1",
         ARC_HOPPER_INDEXER="vllm",
         ARC_HOPPER_FP8_GEMM="native",
+        RESIN_STACK_PREFILL_HC="1",
         RESIN_STACK_CP_MOE_REDUCE="1",
         RESIN_M_FP8_HUMMING="1",
         RESIN_M_FP8_HUMMING_INVARIANT="0",
@@ -361,7 +361,6 @@ def _tp4_worker(rank: int, rendezvous: str, state_path: str, out_dir: str) -> No
     groups.close()
     dist.destroy_process_group()
     _log("worker_exit")
-    os._exit(0)
 
 
 @pytest.mark.skipif(not dist.is_nccl_available() or torch.cuda.device_count() < 4, reason="needs 4 CUDA devices")
@@ -382,6 +381,7 @@ def test_tp4_ep4_matches_single_gpu_reference(tmp_path, monkeypatch):
         "ARC_HOPPER_MOE": "native",
         "ARC_HOPPER_INDEXER": "vllm",
         "ARC_HOPPER_FP8_GEMM": "native",
+        "RESIN_STACK_PREFILL_HC": "1",
         "RESIN_M_FP8_HUMMING": "0",
         "RESIN_M_HC_TF32": "0",
         "RESIN_M_ROUTER_TC": "0",
