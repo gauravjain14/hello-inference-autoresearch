@@ -102,10 +102,20 @@ def test_k1_16head_tp4_accuracy_and_speed():
             assert graph_eq, f"H=16 K1 not graph-deterministic at rows={rows}"
 
             us64 = _bench_us(lambda: k1.kernel_fn(q64, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink64, scale))
-            us16 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
+            us16_w4 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
+            os.environ["RESIN_M_K1_WARPS"] = "8"
+            os.environ["RESIN_M_K1_STAGES"] = "1"
+            try:
+                us16_w8s1 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
+                os.environ["RESIN_M_K1_STAGES"] = "2"
+                us16_w8s2 = _bench_us(lambda: k1.kernel_fn(q16, pos, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink16, scale))
+            finally:
+                os.environ.pop("RESIN_M_K1_WARPS", None)
+                os.environ.pop("RESIN_M_K1_STAGES", None)
             results.append({
-                "rows": rows, "h64_us": us64, "h16_us": us16,
-                "speedup": round(us64 / max(us16, 1e-3), 2),
+                "rows": rows, "h64_us": us64, "h16_w4s2_us": us16_w4,
+                "h16_w8s1_us": us16_w8s1, "h16_w8s2_us": us16_w8s2,
+                "best_speedup": round(us64 / max(min(us16_w4, us16_w8s1, us16_w8s2), 1e-3), 2),
                 "max_diff": round(max_diff, 5), "rms_rel": round(rms_rel, 6), "graph_eq": graph_eq,
             })
     finally:
@@ -359,22 +369,17 @@ def test_tp4_ep4_matches_single_gpu_reference(tmp_path, monkeypatch):
     mp.spawn(_tp4_worker, args=(rendezvous, str(state_path), str(tmp_path)), nprocs=4, join=True)
     tp4 = torch.load(tmp_path / "tp4_out.pt", map_location="cpu", weights_only=True)
 
-    # 2. Run 1-GPU TP1+EP1 reference on cuda:0 with exact same flags
+    # 2. Run 1-GPU TP1+EP1 clean native reference on cuda:0 (avoids 3-min Humming TP1 JIT)
     for k, v in {
-        "ARC_HOPPER_MOE": "vllm",
-        "ARC_HOPPER_MOE_DETERMINISTIC": "1",
+        "ARC_HOPPER_MOE": "native",
         "ARC_HOPPER_INDEXER": "vllm",
         "ARC_HOPPER_FP8_GEMM": "native",
-        "RESIN_M_FP8_HUMMING": "1",
-        "RESIN_M_FP8_HUMMING_INVARIANT": "0",
-        "RESIN_M_FP8_HUMMING_ORDERED": "1",
-        "RESIN_M_FP8_HUMMING_MAX_ROWS": "512",
-        "RESIN_M_FP8_HUMMING_MIN_NK": "10000000",
-        "RESIN_M_HC_TF32": "1",
-        "RESIN_M_ROUTER_TC": "1",
-        "RESIN_M_FUSED_ALIGN": "1",
-        "RESIN_M_MOE_ORDERED": "1",
-        "RESIN_M_PREFILL_KV_CACHE": "1",
+        "RESIN_M_FP8_HUMMING": "0",
+        "RESIN_M_HC_TF32": "0",
+        "RESIN_M_ROUTER_TC": "0",
+        "RESIN_M_FUSED_ALIGN": "0",
+        "RESIN_M_MOE_ORDERED": "0",
+        "RESIN_M_PREFILL_KV_CACHE": "0",
         "ARC_K1_PLAN": "rows",
     }.items():
         monkeypatch.setenv(k, v)
@@ -391,7 +396,7 @@ def test_tp4_ep4_matches_single_gpu_reference(tmp_path, monkeypatch):
     finally:
         torch.set_default_dtype(prev)
     _load_sharded_state(ref, full_sd, 0, 1)
-    ref.prepare_weights(lambda x: x, vllm_moe=True, vllm_moe_deterministic=True)
+    ref.prepare_weights(lambda x: x, vllm_moe=False, vllm_moe_deterministic=False)
 
     cache = _build_cache(args, device, batch=1, ctx=256)
     prompt = torch.arange(10, 10 + 32, dtype=torch.int64, device=device)[None]
