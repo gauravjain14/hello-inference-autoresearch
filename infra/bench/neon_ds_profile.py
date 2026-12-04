@@ -41,8 +41,9 @@ def main() -> int:
     ap.add_argument("--fresh", action="store_true", help="fresh server per load (official InferenceX rule)")
     ap.add_argument("--decode", default="1:100000,2:100000,4:100000,8:100000,16:100000",
                     help="comma-separated users:context pairs for profile mode")
-    ap.add_argument("--prefill-depths", default="0,100000", help="comma-separated depths for prefill chunk profiling")
+    ap.add_argument("--prefill-depths", default="32768,98304", help="comma-separated depths for prefill chunk profiling")
     ap.add_argument("--comm-windows", action="store_true", help="record per-GPU comm accounting in profile mode")
+    ap.add_argument("--route-counts", action="store_true", help="attach rank-0 route counter (adds ~1.5ms rank-0 overhead)")
     ap.add_argument("--gsm-n", type=int, default=1319, help="number of GSM8K questions in gsm8k mode (default: full 1319)")
     ap.add_argument("--oracle", action="store_true", help="also run vLLM logprob oracle fidelity in gsm8k mode")
     ap.add_argument("--chunk", type=int, default=0, help="override preset prefill chunk size (0 = default 4096)")
@@ -170,7 +171,7 @@ def main() -> int:
         "step_decode": step_decode,
         "step_prefill_depths": step_prefill_depths,
         "comm_windows": bool(args.comm_windows and args.mode == "profile"),
-        "route_counts": args.mode == "profile",
+        "route_counts": bool(args.route_counts and args.mode == "profile"),
     }
 
     def started(app_id: str, call_id: str) -> None:

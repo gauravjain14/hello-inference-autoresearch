@@ -23,7 +23,8 @@ import torch
 import torch.distributed as dist
 from torch import Tensor
 
-DEFAULT_MAX_BYTES = 16 * 1024 * 1024  # 16 MB: covers up to 1,638 BF16 or 819 FP32 rows of width 5120
+# 48 MB default: covers up to 4,915 BF16 rows of width 5120 (including 4,096-token prefill chunks)
+DEFAULT_MAX_BYTES = int(os.environ.get("RESIN_M_NVLINK_AR_MAX_BYTES", str(48 * 1024 * 1024)))
 
 _CACHE: dict[tuple, NvlinkAllReduce] = {}
 

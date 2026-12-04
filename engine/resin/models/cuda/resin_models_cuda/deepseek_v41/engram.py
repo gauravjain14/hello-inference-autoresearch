@@ -362,9 +362,12 @@ class EngramRuntime:
         self.lookup = self.layers[0][1].embed.lookup if self.layers else None
         if any(layer.embed.lookup is not self.lookup for _, layer in self.layers):
             raise ValueError("Engram layers must share one lookup transport")
+        self._prefetch_streams: dict[torch.device, torch.cuda.Stream] = {}
 
     def fetch(self, hashes):
         """All ranks issue the same table order, including empty participants."""
+        import os
+
         requests = [
             (
                 layer.embed.weight.new_empty((0, layer.hash_columns), dtype=torch.int64)
@@ -374,14 +377,43 @@ class EngramRuntime:
             )
             for _, layer in self.layers
         ]
-        hooks = (
-            self.lookup.prefetch(requests)
-            if self.lookup is not None
-            else [
+        if self.lookup is not None:
+            hooks = self.lookup.prefetch(requests)
+        elif (
+            self.overlap
+            and hashes is not None
+            and hashes.is_cuda
+            and os.environ.get("RESIN_M_ENGRAM_PREFETCH", "1") != "0"
+        ):
+            # Host-resident UVA Engram: launch all layers' PCIe gathers on a side stream right after
+            # engram_hash so they overlap with preceding transformer layers (100% CUDA-graph safe).
+            device = hashes.device
+            stream = self._prefetch_streams.get(device)
+            if stream is None:
+                stream = torch.cuda.Stream(device=device)
+                self._prefetch_streams[device] = stream
+            main = torch.cuda.current_stream(device)
+            capturing = torch.cuda.is_current_stream_capturing()
+            stream.wait_stream(main)
+            hooks = []
+            with torch.cuda.stream(stream):
+                for indices, local in requests:
+                    buf = local(indices)
+                    ev = torch.cuda.Event()
+                    ev.record(stream)
+                    if not capturing:
+                        buf.record_stream(main)
+
+                    def _wait(buf=buf, ev=ev, device=device):
+                        torch.cuda.current_stream(device).wait_event(ev)
+                        return buf
+
+                    hooks.append(_wait)
+        else:
+            hooks = [
                 lambda indices=indices, local=local: local(indices)
                 for indices, local in requests
             ]
-        )
         if not self.overlap:
             # These hooks add device-stream dependencies, without a host sync.
             values = [hook() for hook in hooks]

@@ -63,5 +63,6 @@ def fp8_embedding(
                 stop,
                 weight.shape[1],
                 triton.next_power_of_2(weight.shape[1]),
+                num_warps=2,
             )
     return output

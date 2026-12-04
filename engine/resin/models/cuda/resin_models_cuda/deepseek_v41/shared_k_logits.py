@@ -43,14 +43,13 @@ def row_groups(next_n: int) -> tuple[int, int, int]:
 
 
 @triton.jit
-def _group(q, w, k, scale, lengths_ptr, out_ptr, out_stride, row0, cols, ROWS: tl.constexpr, HEADS: tl.constexpr,
+def _group(q, w, k, scale, lens, out_ptr, out_stride, row0, cols, ROWS: tl.constexpr, HEADS: tl.constexpr,
            BLOCK: tl.constexpr):
     s = tl.dot(q, tl.trans(k))  # [ROWS * HEADS, BLOCK]: FP8 products, FP32 accumulation
     s = tl.maximum(s, 0.0) * scale[None, :]
     s = tl.reshape(s, (ROWS, HEADS, BLOCK)) * tl.reshape(w, (ROWS, HEADS, 1))
     logits = tl.sum(s, axis=1)
     rows = row0 + tl.arange(0, ROWS)
-    lens = tl.load(lengths_ptr + rows)
     tl.store(out_ptr + rows.to(tl.int64)[:, None] * out_stride + cols[None, :], logits,
              mask=cols[None, :] < lens[:, None])
 
@@ -71,14 +70,17 @@ def _shared_k_logits_kernel(q_ptr, w_ptr, kv8_ptr, kvs_ptr, table_ptr, table_str
     m0 = tl.arange(0, G0 * HEADS)
     q0 = tl.load(q_ptr + (r0 * HEADS + m0).to(tl.int64)[:, None] * DIM + d[None, :])
     w0 = tl.load(w_ptr + r0 * HEADS + m0)
+    lens0 = tl.load(lengths_ptr + r0 + tl.arange(0, G0))
     if G1 > 0:
         m1 = tl.arange(0, G1 * HEADS)
         q1 = tl.load(q_ptr + ((r0 + G0) * HEADS + m1).to(tl.int64)[:, None] * DIM + d[None, :])
         w1 = tl.load(w_ptr + (r0 + G0) * HEADS + m1)
+        lens1 = tl.load(lengths_ptr + r0 + G0 + tl.arange(0, G1))
     if G2 > 0:
         m2 = tl.arange(0, G2 * HEADS)
         q2 = tl.load(q_ptr + ((r0 + G0 + G1) * HEADS + m2).to(tl.int64)[:, None] * DIM + d[None, :])
         w2 = tl.load(w_ptr + (r0 + G0 + G1) * HEADS + m2)
+        lens2 = tl.load(lengths_ptr + r0 + G0 + G1 + tl.arange(0, G2))
     key = tl.arange(0, BLOCK)
     table_row = table_ptr + r0.to(tl.int64) * table_stride
     for t in range(part, tiles, parts):
@@ -86,16 +88,23 @@ def _shared_k_logits_kernel(q_ptr, w_ptr, kv8_ptr, kvs_ptr, table_ptr, table_str
         k = tl.load(kv8_ptr + block * BLOCK_BYTES + key[:, None] * DIM + d[None, :])
         scale = tl.load(kvs_ptr + block * (BLOCK_BYTES // 4) + BLOCK * DIM // 4 + key)
         cols = t * BLOCK + key
-        _group(q0, w0, k, scale, lengths_ptr, out_ptr, out_stride, r0, cols, G0, HEADS, BLOCK)
+        _group(q0, w0, k, scale, lens0, out_ptr, out_stride, r0, cols, G0, HEADS, BLOCK)
         if G1 > 0:
-            _group(q1, w1, k, scale, lengths_ptr, out_ptr, out_stride, r0 + G0, cols, G1, HEADS, BLOCK)
+            _group(q1, w1, k, scale, lens1, out_ptr, out_stride, r0 + G0, cols, G1, HEADS, BLOCK)
         if G2 > 0:
-            _group(q2, w2, k, scale, lengths_ptr, out_ptr, out_stride, r0 + G0 + G1, cols, G2, HEADS, BLOCK)
+            _group(q2, w2, k, scale, lens2, out_ptr, out_stride, r0 + G0 + G1, cols, G2, HEADS, BLOCK)
 
 
 def splits(sequences: int, num_sms: int) -> int:
-    """Key splits per sequence: about two programs per SM in all (scheduling only, never a result)."""
-    return max(1, min(64, triton.cdiv(2 * num_sms, max(1, sequences))))
+    """Key splits per sequence: pack clean full-SM waves (zero tiny tail wave)."""
+    seq = max(1, sequences)
+    if seq == 1:
+        return min(128, num_sms)
+    # Aim for 1 clean wave (<= num_sms CTAs) for high occupancy without tail wave quantization.
+    per_wave = num_sms // seq
+    if per_wave >= 4:
+        return min(64, per_wave)
+    return max(1, min(64, (2 * num_sms) // seq))
 
 
 def shared_k_scores(q_fp8: torch.Tensor, weights: torch.Tensor, blocks: torch.Tensor, table: torch.Tensor,

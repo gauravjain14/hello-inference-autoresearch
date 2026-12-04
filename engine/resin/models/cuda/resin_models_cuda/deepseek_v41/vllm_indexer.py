@@ -601,19 +601,21 @@ def decode_select(q_fp8, weights, blocks, table, lengths, schedule, width, topk,
 
 def prefill_select(q_fp8, weights, k, k_scale, starts, lengths, keys, topk, *, candidates=None, candidate_out=None,
                    block_size=8, budget_bytes=None):
-    """Prefill rows against gathered keys: compressed FP32 logits [rows, keys] (column j = key starts[row] + j) in
-    row chunks that fit vLLM's logits budget, candidate mask/selection and the top-k per chunk."""
+    """Prefill rows against gathered keys: compressed FP32 logits [rows, width] (column j = key starts[row] + j) in
+    row chunks that fit vLLM's logits budget, candidate mask/selection and the top-k per chunk. Width is padded to a
+    256-column multiple so DeepSelect's 1024-byte row stride alignment always holds."""
     import deep_gemm
 
     rows = q_fp8.shape[0]
+    width = max(256, triton.cdiv(keys, 256) * 256)
     budget = logits_budget_bytes() if budget_bytes is None else budget_bytes
-    step = max(1, budget // 4 // max(1, k.shape[0]))
+    step = max(1, budget // 4 // max(1, width))
     ends = starts + lengths
     selected = []
     for r0 in range(0, rows, step):
         r1 = min(rows, r0 + step)
         logits = deep_gemm.fp8_fp4_mqa_logits((q_fp8[r0:r1], None), (k, k_scale), weights[r0:r1], starts[r0:r1],
-                                              ends[r0:r1], keys)
+                                              ends[r0:r1], width)
         selected.append(_select_rows(
             logits, lengths[r0:r1], topk, None if candidates is None else candidates[r0:r1],
             None if candidate_out is None else candidate_out[r0:r1], block_size))

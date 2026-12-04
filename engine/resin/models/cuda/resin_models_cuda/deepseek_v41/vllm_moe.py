@@ -193,28 +193,37 @@ def per_token_group_quant_fp8(x: torch.Tensor, eps: float = 1e-10):
 
 
 @triton.jit
-def _count_local_routes(topk_ids_ptr, expert_map_ptr, counts_ptr, route_expert_ptr, scatter_idx_ptr, numel,
-                        num_experts, HAS_SCATTER: tl.constexpr, CHUNK: tl.constexpr):
+def _count_local_routes(topk_ids_ptr, expert_map_ptr, counts_ptr, route_key_ptr, scatter_idx_ptr, numel,
+                        num_experts, num_local, HAS_SCATTER: tl.constexpr, DET: tl.constexpr, CHUNK: tl.constexpr):
     routes = tl.program_id(0) * CHUNK + tl.arange(0, CHUNK)
     in_range = routes < numel
     ids = tl.load(topk_ids_ptr + routes, mask=in_range, other=-1)
     local = tl.load(expert_map_ptr + ids, mask=in_range & (ids >= 0) & (ids < num_experts), other=-1)
     valid = local >= 0
     tl.atomic_add(counts_ptr + local, 1, mask=valid)
-    tl.store(route_expert_ptr + routes, local, mask=in_range)
+    if DET:
+        key = tl.where(valid, (local << 20) | routes, (num_local << 20) | routes)
+        tl.store(route_key_ptr + routes, key, mask=in_range)
+    else:
+        tl.store(route_key_ptr + routes, local, mask=in_range)
     if HAS_SCATTER:
         tl.store(scatter_idx_ptr + routes, tl.where(valid, routes, -1), mask=in_range)
 
 
 @triton.jit
 def _plan_expert_blocks(counts_ptr, cursor_ptr, expert_ids_ptr, num_padded_ptr,
-                        NUM_LOCAL: tl.constexpr, LOCAL_PAD: tl.constexpr, BLOCK_SIZE: tl.constexpr):
+                        NUM_LOCAL: tl.constexpr, LOCAL_PAD: tl.constexpr, BLOCK_SIZE: tl.constexpr,
+                        DET: tl.constexpr):
     experts = tl.arange(0, LOCAL_PAD)
     owned = experts < NUM_LOCAL
     counts = tl.load(counts_ptr + experts, mask=owned, other=0)
     padded = (counts + BLOCK_SIZE - 1) // BLOCK_SIZE * BLOCK_SIZE
     starts = tl.cumsum(padded, 0) - padded
-    tl.store(cursor_ptr + experts, starts, mask=owned)
+    if DET:
+        excl = tl.cumsum(counts, 0) - counts
+        tl.store(cursor_ptr + experts, starts - excl, mask=owned)
+    else:
+        tl.store(cursor_ptr + experts, starts, mask=owned)
     tl.store(num_padded_ptr, tl.sum(padded, 0))
     first_block = starts // BLOCK_SIZE
     blocks = padded // BLOCK_SIZE
@@ -233,12 +242,24 @@ def _scatter_local_routes(route_expert_ptr, cursor_ptr, sorted_ids_ptr, numel, C
 
 
 @triton.jit
+def _scatter_sorted_routes(skeys_ptr, offset_ptr, sorted_ids_ptr, numel, num_local, CHUNK: tl.constexpr):
+    pos = tl.program_id(0) * CHUNK + tl.arange(0, CHUNK)
+    in_range = pos < numel
+    key = tl.load(skeys_ptr + pos, mask=in_range, other=(num_local << 20))
+    s_local = key >> 20
+    s_route = key & 0xFFFFF
+    valid = in_range & (s_local < num_local)
+    base = tl.load(offset_ptr + s_local, mask=valid, other=0)
+    tl.store(sorted_ids_ptr + base + pos, s_route, mask=valid)
+
+
+@triton.jit
 def _align_small(Ids, Map, Counts, Cursor, Sorted, Blocks, Total, Scatter, numel, num_experts, max_padded, max_blocks,
                  NUM_LOCAL: tl.constexpr, LOCAL_PAD: tl.constexpr, BLOCK_SIZE: tl.constexpr, ROUTE_PAD: tl.constexpr,
                  SORT_PAD: tl.constexpr, HAS_SCATTER: tl.constexpr):
     """RESIN_M_FUSED_ALIGN: the three kernels above and the buffer fills in one program whose threads meet at
-    barriers (humming_moe._align_small, Inkling's, plus the scatter index): one launch instead of six. Same outputs;
-    the order of routes inside an expert's segment follows atomic arrival, as in the three-kernel path."""
+    barriers. Deterministic: bitonic-sorts (local_expert, route_index) so routes inside each expert's segment appear in
+    strictly ascending route order (zero atomic scatter jitter, required for ordered stream-K Humming CUDA graphs)."""
     expert = tl.arange(0, LOCAL_PAD)
     owned = expert < NUM_LOCAL
     tl.store(Counts + expert, tl.zeros((LOCAL_PAD,), tl.int32), mask=owned)
@@ -258,14 +279,20 @@ def _align_small(Ids, Map, Counts, Cursor, Sorted, Blocks, Total, Scatter, numel
     counts = tl.load(Counts + expert, mask=owned, other=0)
     padded = (counts + BLOCK_SIZE - 1) // BLOCK_SIZE * BLOCK_SIZE
     starts = tl.cumsum(padded, 0) - padded
-    tl.store(Cursor + expert, starts, mask=owned)
+    excl = tl.cumsum(counts, 0) - counts
+    tl.store(Cursor + expert, starts - excl, mask=owned)
     tl.store(Total, tl.sum(padded, 0))
     first, blocks = starts // BLOCK_SIZE, padded // BLOCK_SIZE
     for j in range(0, tl.max(blocks, 0)):
         tl.store(Blocks + first + j, expert, mask=owned & (j < blocks))
     tl.debug_barrier()
-    slot = tl.atomic_add(Cursor + local, 1, mask=valid)
-    tl.store(Sorted + slot, routes, mask=valid)
+    keys = tl.where(valid, (local << 16) | routes, (NUM_LOCAL << 16) | routes)
+    skeys = tl.sort(keys)
+    s_local = skeys >> 16
+    s_route = skeys & 0xFFFF
+    s_valid = s_local < NUM_LOCAL
+    base = tl.load(Cursor + s_local, mask=s_valid, other=0)
+    tl.store(Sorted + base + routes, s_route, mask=s_valid)
 
 
 FUSED_ALIGN_ROUTES = 2048  # RESIN_M_FUSED_ALIGN: the most routes the one-program alignment takes
@@ -294,8 +321,9 @@ def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_loca
         scatter_idx = torch.empty(numel, 1, dtype=torch.int32, device=device) if return_scatter_idx else None
         _align_small[(1,)](topk_ids, expert_map, counts, cursor, sorted_ids, expert_ids, num_padded, scatter_idx,
                            numel, num_experts, max_padded, max_blocks, NUM_LOCAL=num_local,
-                           LOCAL_PAD=triton.next_power_of_2(num_local), BLOCK_SIZE=block_size,
-                           ROUTE_PAD=triton.next_power_of_2(numel), SORT_PAD=triton.next_power_of_2(max_padded),
+                           LOCAL_PAD=max(2, triton.next_power_of_2(num_local)), BLOCK_SIZE=block_size,
+                           ROUTE_PAD=max(2, triton.next_power_of_2(numel)),
+                           SORT_PAD=max(2, triton.next_power_of_2(max_padded)),
                            HAS_SCATTER=return_scatter_idx, num_warps=8)
         if return_scatter_idx:
             return sorted_ids, expert_ids, num_padded, scatter_idx
@@ -306,14 +334,20 @@ def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_loca
     scatter_idx = torch.empty(numel, 1, dtype=torch.int32, device=device) if return_scatter_idx else None
     counts = torch.zeros(num_local, dtype=torch.int32, device=device)
     cursor = torch.empty(num_local, dtype=torch.int32, device=device)
-    route_expert = torch.empty(numel, dtype=torch.int32, device=device)
+    route_key = torch.empty(numel, dtype=torch.int32, device=device)
+    det_large = numel < (1 << 20) and num_local < 1024
     chunk = 1024
     grid = (triton.cdiv(numel, chunk),)
-    _count_local_routes[grid](topk_ids, expert_map, counts, route_expert, scatter_idx, numel, num_experts,
-                              HAS_SCATTER=return_scatter_idx, CHUNK=chunk, num_warps=4)
+    _count_local_routes[grid](topk_ids, expert_map, counts, route_key, scatter_idx, numel, num_experts, num_local,
+                              HAS_SCATTER=return_scatter_idx, DET=det_large, CHUNK=chunk, num_warps=4)
     _plan_expert_blocks[(1,)](counts, cursor, expert_ids, num_padded, NUM_LOCAL=num_local,
-                              LOCAL_PAD=triton.next_power_of_2(num_local), BLOCK_SIZE=block_size, num_warps=4)
-    _scatter_local_routes[grid](route_expert, cursor, sorted_ids, numel, CHUNK=chunk, num_warps=4)
+                              LOCAL_PAD=max(2, triton.next_power_of_2(num_local)), BLOCK_SIZE=block_size,
+                              DET=det_large, num_warps=4)
+    if det_large:
+        skeys, _ = torch.sort(route_key)
+        _scatter_sorted_routes[grid](skeys, cursor, sorted_ids, numel, num_local, CHUNK=chunk, num_warps=4)
+    else:
+        _scatter_local_routes[grid](route_key, cursor, sorted_ids, numel, CHUNK=chunk, num_warps=4)
     if return_scatter_idx:
         return sorted_ids, expert_ids, num_padded, scatter_idx
     return sorted_ids, expert_ids, num_padded
