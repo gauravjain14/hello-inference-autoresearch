@@ -74,6 +74,8 @@ _FLAGS = {
     # W8A16 GEMM on the e4m3 weights with per-row per-32 UE8M0 scales, at every row count, the weights converted once
     # at load into the checkpoint buffer. Not the checkpoint's activation cast: a quality gate, not bits.
     "fp8_humming": ("RESIN_M_FP8_HUMMING", "0"),
+    # Neon: routed-expert partial sums stored in BF16 (16-warp BLOCK_K=4096 combine + half all-reduce bytes).
+    "moe_reduce_bf16": ("RESIN_M_MOE_REDUCE_BF16", "0"),
 }
 
 

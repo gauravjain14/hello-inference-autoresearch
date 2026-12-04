@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import torch
@@ -89,6 +90,13 @@ def deterministic() -> bool:
     (cuda.rank_invariant_settings, its single agreement). VllmHummingExperts itself defaults to vLLM's kernels; the
     engine passes this value."""
     return os.environ.get("ARC_HOPPER_MOE_DETERMINISTIC", "1") != "0"
+
+
+def ordered() -> bool:
+    """RESIN_M_MOE_ORDERED=1: run Humming's fast stream-K indexed GEMM tiles (use_batch_invariant=False) with
+    slice-ordered epilogue reduction (sm90/k3_fp8_gemm.humming_ordered_include), so outputs are deterministic and
+    bit-identical across runs and CUDA graph replays while keeping stream-K speed."""
+    return os.environ.get("RESIN_M_MOE_ORDERED", "0") == "1"
 
 
 TILE_ROWS_SETTING = "ARC_MOE_TILE_ROWS"
@@ -503,9 +511,17 @@ class VllmHummingExperts(nn.Module):
         self.register_buffer("locks", torch.zeros(sms * 8, dtype=torch.int32, device=device), persistent=False)
         self.num_sms = sms
         # HummingExpertsBase.init_humming_moe with VLLM_HUMMING_USE_F16_ACCUM=0 and the indexed GEMM;
-        # VLLM_BATCH_INVARIANT is `deterministic` (vLLM's default is off).
+        # VLLM_BATCH_INVARIANT is `deterministic` (vLLM's default is off). RESIN_M_MOE_ORDERED=1 unlocks stream-K
+        # tiles (use_batch_invariant=False) while keeping bit-exact determinism via ordered slice reduction.
         self.deterministic = bool(deterministic)
-        self.compute_config = json.dumps({"use_batch_invariant": self.deterministic, "use_f16_accum": False,
+        self.ordered = ordered()
+        self.use_batch_invariant = self.deterministic and not self.ordered
+        self.include = None
+        if self.ordered:
+            from resin_models_cuda.deepseek_v41.sm90.k3_fp8_gemm import humming_ordered_include
+
+            self.include = humming_ordered_include()
+        self.compute_config = json.dumps({"use_batch_invariant": self.use_batch_invariant, "use_f16_accum": False,
                                           "gemm_type": "indexed"})
         self.w13_tuning, self.w2_tuning = self._tunings(torch.cuda.get_device_name(device))
         self.tile_rows = tile_rows()
@@ -513,6 +529,20 @@ class VllmHummingExperts(nn.Module):
         self.w2_tuning_json = json.dumps(self.w2_tuning)
         self._compile_gemms(device)
         self.activation = humming_activation(swiglu_limit)
+
+    @contextmanager
+    def _ordered_headers(self):
+        if self.include is None:
+            yield
+            return
+        from humming.jit.compiler import Compiler
+
+        own = Compiler.__dict__["humming_include_dir"]
+        Compiler.humming_include_dir = staticmethod(lambda: self.include)
+        try:
+            yield
+        finally:
+            Compiler.humming_include_dir = own
 
     def _tunings(self, device_name: str) -> tuple[list, list]:
         """The w13 and w2 tuning lists: Humming's heuristics as vLLM calls them, with the measured entries of the
@@ -528,10 +558,10 @@ class VllmHummingExperts(nn.Module):
         tunings = []
         for gemm, config in (("w13", self.w13_config), ("w2", self.w2_config)):
             heuristic = get_heuristics_config(layer_config=config, use_f16_accum=False,
-                                              use_batch_invariant=self.deterministic, gemm_type="indexed")
+                                              use_batch_invariant=self.use_batch_invariant, gemm_type="indexed")
             tunings.append(moe_tuning.measured_tuning(
-                heuristic, gemm=gemm, layer=config.to_str(), batch_invariant=self.deterministic, device=device_name,
-                humming=version, table=table, applied=self.tuning_applied))
+                heuristic, gemm=gemm, layer=config.to_str(), batch_invariant=self.use_batch_invariant,
+                device=device_name, humming=version, table=table, applied=self.tuning_applied))
         moe_tuning.warn_if_unused(table, self.tuning_applied, device=device_name, humming=version)
         return tunings[0], tunings[1]
 
@@ -541,8 +571,9 @@ class VllmHummingExperts(nn.Module):
         same strings humming_forward passes, so later calls find them cached (HUMMING_CACHE_DIR keeps the cubins)."""
         from humming.kernel.humming import HummingKernel
 
-        for config, tuning in ((self.w13_config, self.w13_tuning_json), (self.w2_config, self.w2_tuning_json)):
-            HummingKernel.prepare_kernels(config.to_str(), self.compute_config, tuning, device)
+        with self._ordered_headers():
+            for config, tuning in ((self.w13_config, self.w13_tuning_json), (self.w2_config, self.w2_tuning_json)):
+                HummingKernel.prepare_kernels(config.to_str(), self.compute_config, tuning, device)
 
     @staticmethod
     def _block_size(tuning, valid_shape_m):
@@ -592,11 +623,12 @@ class VllmHummingExperts(nn.Module):
         rows, top_k = plan.topk_ids.shape
         gate_up = torch.empty(rows * top_k, 2 * self.inter, dtype=torch.bfloat16, device=hidden.device)
         sorted_ids, expert_ids, num_padded = plan.w13
-        humming_forward(self.w13_config, inputs=x_q, weight=self.w13_weight, weight_scale=self.w13_scale,
-                        weight_scale_2=self.w13_scale_2, input_scale=x_scale, outputs=gate_up, locks=self.locks,
-                        sorted_ids=sorted_ids, expert_ids=expert_ids, num_tokens_padded=num_padded, top_k=top_k,
-                        valid_shape_m=plan.valid_shape_m, compute_config=self.compute_config,
-                        tuning_config=self.w13_tuning_json)
+        with self._ordered_headers():
+            humming_forward(self.w13_config, inputs=x_q, weight=self.w13_weight, weight_scale=self.w13_scale,
+                            weight_scale_2=self.w13_scale_2, input_scale=x_scale, outputs=gate_up, locks=self.locks,
+                            sorted_ids=sorted_ids, expert_ids=expert_ids, num_tokens_padded=num_padded, top_k=top_k,
+                            valid_shape_m=plan.valid_shape_m, compute_config=self.compute_config,
+                            tuning_config=self.w13_tuning_json)
         return x_q, x_scale, gate_up
 
     def activate(self, gate_up: torch.Tensor, plan: RoutePlan):
@@ -617,11 +649,12 @@ class VllmHummingExperts(nn.Module):
 
         down = torch.empty(act.shape[0], self.hidden, dtype=torch.bfloat16, device=act.device)
         sorted_ids, expert_ids, num_padded = plan.w2
-        humming_forward(self.w2_config, inputs=act, weight=self.w2_weight, weight_scale=self.w2_scale,
-                        weight_scale_2=self.w2_scale_2, input_scale=act_scale, outputs=down, locks=self.locks,
-                        sorted_ids=sorted_ids, expert_ids=expert_ids, num_tokens_padded=num_padded, top_k=1,
-                        valid_shape_m=plan.valid_shape_m, compute_config=self.compute_config,
-                        tuning_config=self.w2_tuning_json)
+        with self._ordered_headers():
+            humming_forward(self.w2_config, inputs=act, weight=self.w2_weight, weight_scale=self.w2_scale,
+                            weight_scale_2=self.w2_scale_2, input_scale=act_scale, outputs=down, locks=self.locks,
+                            sorted_ids=sorted_ids, expert_ids=expert_ids, num_tokens_padded=num_padded, top_k=1,
+                            valid_shape_m=plan.valid_shape_m, compute_config=self.compute_config,
+                            tuning_config=self.w2_tuning_json)
         return down
 
     def combine(self, down: torch.Tensor, weights: torch.Tensor, plan: RoutePlan, out_dtype) -> torch.Tensor:

@@ -345,7 +345,17 @@ class MoE(nn.Module):
         ]
 
 
-def replicated_experts(local, hidden, indices, weights, *, num_experts, valid_rows, group):
+def replicated_experts(
+    local,
+    hidden,
+    indices,
+    weights,
+    *,
+    num_experts,
+    valid_rows,
+    group,
+    reducer=None,
+):
     """The routed sum of rows that every expert rank of ``group`` already holds.
 
     Each rank runs only its own experts on all rows (``local`` ignores ids it does
@@ -361,8 +371,11 @@ def replicated_experts(local, hidden, indices, weights, *, num_experts, valid_ro
     partial = local(hidden, indices, weights)
     if rows:
         partial = partial.contiguous()
-        torch.distributed.all_reduce(partial, group=group)
-    return partial.to(hidden.dtype)
+        if reducer is not None:
+            partial = reducer(partial)
+        else:
+            torch.distributed.all_reduce(partial, group=group)
+    return partial if partial.dtype == hidden.dtype else partial.to(hidden.dtype)
 
 
 class RoutedExperts(nn.Module):
@@ -386,6 +399,8 @@ class RoutedExperts(nn.Module):
     use_vllm = False
     row_dispatch = None
     replicated_group = None  # replicated_experts' group, else None (dispatch)
+    replicated_reducer = None  # optional low-latency NVLink all-reduce for replicated_experts
+    replicated_bf16 = False
 
     def __init__(
         self,
@@ -447,6 +462,17 @@ class RoutedExperts(nn.Module):
             and groups.expert_tp.size == 1
         ):
             self.replicated_group = groups.device_domain.handle
+            self.replicated_bf16 = flag("moe_reduce_bf16")
+            from resin_models_cuda.deepseek_v41.nvlink_allreduce import get_reducer
+
+            reduce_dtype = torch.bfloat16 if self.replicated_bf16 else torch.float32
+            self.replicated_reducer = get_reducer(
+                self.replicated_group,
+                device=source.gate.weight.device,
+                dtype=reduce_dtype,
+                hidden_dim=source.dim,
+                rank_group=groups.device_domain,
+            )
         self.hopper = self.fused and is_hopper(source._fused_w13_weight.device)
         self.native = False
         if self.hopper:
@@ -543,6 +569,7 @@ class RoutedExperts(nn.Module):
                 num_experts=self.num_experts,
                 valid_rows=self.dispatch._valid_rows,
                 group=self.replicated_group,
+                reducer=self.replicated_reducer,
             )
         if self.dispatch is not None:
             return self.dispatch(hidden, indices, weights)
@@ -554,11 +581,17 @@ class RoutedExperts(nn.Module):
                 hidden, dtype=torch.float32 if self.dispatch else hidden.dtype
             )
         if self.use_vllm:
+            out_dtype = (
+                hidden.dtype
+                if (self.replicated_bf16 and self.replicated_group is not None and not rows_are_distinct())
+                or not self.dispatch
+                else torch.float32
+            )
             return self.vllm_experts(
                 hidden,
                 indices,
                 weights,
-                out_dtype=torch.float32 if self.dispatch else hidden.dtype,
+                out_dtype=out_dtype,
             )
         if self.native:
             from resin_models_cuda.deepseek_v41.hopper import native_moe
