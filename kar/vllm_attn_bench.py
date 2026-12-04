@@ -33,7 +33,8 @@ image = (modal.Image.from_registry(
     VLLM_IMAGE, setup_dockerfile_commands=["RUN ln -sf \"$(command -v python3)\" /usr/local/bin/python"])
     .entrypoint([])
     .env({"PYTHONUNBUFFERED": "1"})
-    .add_local_dir(HERE / "tasks" / "K1_sparse_mla", "/opt/lanek/K1", ignore=["**/__pycache__"]))
+    .add_local_dir(HERE / "tasks" / "K1_sparse_mla", "/opt/lanek/K1", ignore=["**/__pycache__"])
+    .add_local_dir(HERE / "tasks" / "K1d_sparse_decode", "/opt/lanek/K1d", ignore=["**/__pycache__"]))
 app = modal.App("arc-lane-k-vllm-attn")
 
 SOURCES = [
@@ -251,13 +252,14 @@ def _verify(name, args, run):
 
 
 @app.function(image=image, gpu="H200", cpu=8, memory=65536, timeout=3600)
-def bench(reps: int) -> dict:
+def bench(reps: int, verify: list | None = None) -> dict:
+    """`verify`: [(name, args)] decode/verify shapes only (K1d's), no prefill rows."""
     import torch
 
     sys.path.insert(0, "/opt/lanek/K1")
     run = _timer(reps)
     report = {"gpu": torch.cuda.get_device_name(0), "torch": torch.__version__, "rows": []}
-    for name, args in PREFILL:
+    for name, args in ([] if verify else PREFILL):
         t = time.time()
         try:
             row = _prefill(name, args, run)
@@ -268,7 +270,7 @@ def bench(reps: int) -> dict:
         print(json.dumps(row), flush=True)
         report["rows"].append(row)
         torch.cuda.empty_cache()
-    for name, args in VERIFY:
+    for name, args in (verify or VERIFY):
         try:
             row = _verify(name, args, run)
         except Exception as e:  # noqa: BLE001
@@ -285,6 +287,9 @@ def main():
     ap.add_argument("out", nargs="?", default="")
     ap.add_argument("--tag", default="")
     ap.add_argument("--reps", type=int, default=30)
+    ap.add_argument("--task", default="", help="a kar task whose SCORED+NEARBY shapes are the verify rows (e.g. K1d_sparse_decode)")
+    ap.add_argument("--priority", default="lane", choices=("launch", "lane", "run", "low"))
+    ap.add_argument("--max-s", type=int, default=1200, help="the job's time limit on Modal")
     a = ap.parse_args()
     if a.cmd == "source":
         with modal.enable_output(), app.run():
@@ -298,9 +303,18 @@ def main():
     from arc.gpu_lease import gpu_lease
 
     tag = a.tag or time.strftime("%Y%m%d-%H%M%S")
-    with gpu_lease(1, "lane-k-vllm-attn", poll_s=2):
-        with modal.enable_output(), app.run():
-            res = bench.remote(a.reps)
+    verify = None
+    if a.task:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("task_shapes", HERE / "tasks" / a.task / "shapes.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        verify = [(x["name"], x["args"]) for x in mod.SCORED + mod.NEARBY if x["args"].get("q", 0) < 64]
+    from arc import remote_end
+    label = f"lane-ds-decode-vllm-{tag}"
+    with remote_end.guarded(gpu_lease(1, label, poll_s=2, priority=a.priority), app, label=label, run="dsv41-h200"):
+        with modal.enable_output():
+            res = bench.with_options(timeout=a.max_s).remote(a.reps, verify)
     out = HERE / "results" / f"vllm_attn_{tag}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(res, indent=1))

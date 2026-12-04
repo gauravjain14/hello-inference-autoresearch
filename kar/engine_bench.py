@@ -58,14 +58,19 @@ def main():
     ap.add_argument("--reps", type=int, default=30)
     ap.add_argument("--tag", default="")
     ap.add_argument("--no-check", action="store_true")
+    ap.add_argument("--priority", default="lane", choices=("launch", "lane", "run", "low"))
+    ap.add_argument("--max-s", type=int, default=3600, help="the job's time limit on Modal")
     a = ap.parse_args()
     from arc import ledger
     from arc.gpu_lease import gpu_lease
     tag = a.tag or time.strftime("%Y%m%d-%H%M%S")
     label = f"lane-k-bench-{a.task.split('_')[0]}-{tag}"
-    with gpu_lease(1, label, wait_s=8 * 3600, poll_s=2):
-        with modal.enable_output(), app.run():
-            res = bench.remote(a.task, a.func, a.shapes, a.seeds, a.reps, ["--no-check"] if a.no_check else [])
+    from arc import remote_end
+    with remote_end.guarded(gpu_lease(1, label, wait_s=8 * 3600, poll_s=2, priority=a.priority), app, label=label,
+                            run="dsv41-h200"):
+        with modal.enable_output():
+            res = bench.with_options(timeout=a.max_s).remote(a.task, a.func, a.shapes, a.seeds, a.reps,
+                                                             ["--no-check"] if a.no_check else [])
     out = HERE / "results" / f"bench_{a.task}_{a.func.replace(':', '.')}_{tag}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(res, indent=1))
