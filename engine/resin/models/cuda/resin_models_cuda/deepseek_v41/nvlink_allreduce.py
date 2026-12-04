@@ -134,6 +134,9 @@ class NvlinkAllReduce:
             )
             if fi.workspace is None:
                 return False
+            # Eagerly warm up FlashInfer's MNNVL JIT module before CUDA graph capture starts.
+            fi.sum(torch.zeros((1, self.hidden_dim), dtype=self.dtype, device=self.device))
+            torch.cuda.synchronize(self.device)
             self._flashinfer = fi
             self.backend = f"flashinfer:{fi.backend}"
             return True

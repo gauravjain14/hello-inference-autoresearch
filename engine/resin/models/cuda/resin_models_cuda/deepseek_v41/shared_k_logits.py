@@ -105,8 +105,11 @@ def shared_k_scores(q_fp8: torch.Tensor, weights: torch.Tensor, blocks: torch.Te
     head weights of vllm_indexer.quantize_index_q), blocks: cache.fp8_index_blocks's view, table [rows, blocks] int32
     64-key block ids, lengths [rows] int32."""
     rows = q_fp8.shape[0]
-    if q_fp8.shape[1:] != (HEADS, DIM) or q_fp8.dtype != torch.float8_e4m3fn or not q_fp8.is_contiguous():
-        raise ValueError("queries must be contiguous FP8 e4m3 [rows, 64, 128]")
+    heads = int(q_fp8.shape[1]) if q_fp8.dim() == 3 else 0
+    if q_fp8.dim() != 3 or heads not in (16, 32, 64) or q_fp8.shape[2] != DIM or q_fp8.dtype != torch.float8_e4m3fn:
+        raise ValueError(f"queries must be FP8 e4m3 [rows, 16|32|64, 128], got {q_fp8.dtype} {tuple(q_fp8.shape)}")
+    if not q_fp8.is_contiguous():
+        q_fp8 = q_fp8.contiguous()
     if rows % next_n:
         raise ValueError(f"{rows} rows are not whole sequences of {next_n}")
     g0, g1, g2 = row_groups(next_n)
@@ -118,6 +121,6 @@ def shared_k_scores(q_fp8: torch.Tensor, weights: torch.Tensor, blocks: torch.Te
     sms = torch.cuda.get_device_properties(q_fp8.device).multi_processor_count
     _shared_k_logits_kernel[(sequences, splits(sequences, sms))](
         q_fp8, weights.contiguous(), flat.view(torch.float8_e4m3fn), flat.view(torch.float32), table, table.stride(0),
-        lengths, out, out.stride(0), NEXT_N=next_n, NEXT_P2=triton.next_power_of_2(next_n), HEADS=HEADS, DIM=DIM,
+        lengths, out, out.stride(0), NEXT_N=next_n, NEXT_P2=triton.next_power_of_2(next_n), HEADS=heads, DIM=DIM,
         BLOCK=FP8_INDEX_BLOCK, BLOCK_BYTES=FP8_INDEX_BLOCK_BYTES, G0=g0, G1=g1, G2=g2, num_warps=8, num_stages=3)
     return out
