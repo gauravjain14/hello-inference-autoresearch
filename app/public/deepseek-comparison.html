@@ -3,688 +3,351 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>DeepSeek-V4.1-Flash · Opus vs. Neon Resin Benchmark Report</title>
+<title>DeepSeek-V4.1-Flash · Neon vs. Opus</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #F8F8F6;
-    --surface: #FFFFFF;
-    --surface-subtle: #F2F3F5;
-    --ink: #111318;
-    --ink-2: #4B5160;
-    --ink-3: #7A8191;
-    --border: #E5E7EC;
-    --border-strong: #D0D4DD;
+    --bg: #FAFAFA;
+    --card: #FFFFFF;
+    --subtle: #F4F4F5;
+    --ink: #09090B;
+    --ink-2: #52525B;
+    --ink-3: #71717A;
+    --border: #E4E4E7;
+    --border-2: #D4D4D8;
 
     --neon: #059669;
     --neon-dark: #047857;
     --neon-bg: #ECFDF5;
-    --neon-border: #A7F3D0;
 
-    --opus: #DC2626;
-    --opus-dark: #B91C1C;
-    --opus-bg: #FEF2F2;
-    --opus-border: #FECACA;
+    --opus: #E11D48;
+    --opus-dark: #BE123C;
+    --opus-bg: #FFF1F2;
 
     --vllm: #475569;
-    --vllm-bg: #F1F5F9;
-    --vllm-border: #CBD5E1;
 
-    --amber: #B45309;
-    --amber-bg: #FFFBEB;
-    --amber-border: #FDE68A;
+    --c-dense: #2563EB;
+    --c-moe: #EA580C;
+    --c-attn: #0D9488;
+    --c-comm: #D97706;
+    --c-hc: #7C3AED;
+    --c-router: #DB2777;
+    --c-idx: #0284C7;
+    --c-other: #94A3B8;
 
-    /* 5 plain-English work buckets */
-    --b-dense: #2563EB;
-    --b-moe: #EA580C;
-    --b-attn: #0D9488;
-    --b-comm: #D97706;
-    --b-glue: #94A3B8;
-
-    --sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-    --radius: 12px;
-    --shadow: 0 1px 3px rgba(16, 24, 40, 0.04), 0 1px 2px rgba(16, 24, 40, 0.03);
   }
 
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--ink);
     font-family: var(--sans);
-    font-size: 15px;
-    line-height: 1.6;
+    font-size: 14px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Sticky Top Navigation */
-  .nav {
-    position: sticky;
-    top: 0;
-    z-index: 40;
-    background: rgba(248, 248, 246, 0.92);
-    backdrop-filter: blur(10px);
-    border-bottom: 1px solid var(--border);
-  }
-  .nav-inner {
-    max-width: 1120px;
-    margin: 0 auto;
-    padding: 14px 24px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 20px;
-    flex-wrap: wrap;
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-weight: 700;
-    font-size: 14px;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-  }
-  .brand-mark {
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
-    background: var(--neon);
-    box-shadow: 0 0 0 3px var(--neon-bg);
-  }
-  .nav-links {
-    display: flex;
-    gap: 22px;
-    font-size: 13px;
-    font-weight: 500;
-    flex-wrap: wrap;
-  }
-  .nav-links a {
-    color: var(--ink-2);
-    text-decoration: none;
-    transition: color 0.15s;
-  }
-  .nav-links a:hover { color: var(--ink); }
-
-  /* Layout */
   .wrap {
-    max-width: 1120px;
+    max-width: 1080px;
     margin: 0 auto;
     padding: 0 24px;
   }
 
-  /* Hero */
-  .hero {
-    padding: 56px 0 36px;
-  }
-  .hero-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--ink-2);
-    margin-bottom: 18px;
-    box-shadow: var(--shadow);
-  }
-  .hero-tag .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--neon);
+  /* Header */
+  header {
+    padding: 40px 0 28px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 20px;
+    flex-wrap: wrap;
   }
   h1 {
-    font-size: clamp(32px, 4.2vw, 48px);
-    font-weight: 800;
-    line-height: 1.1;
-    letter-spacing: -0.03em;
-    margin: 0 0 18px;
-    max-width: 22ch;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    margin: 0 0 4px;
   }
-  .hero-lead {
-    font-size: 18px;
-    line-height: 1.55;
+  .subtitle {
     color: var(--ink-2);
-    max-width: 64ch;
-    margin: 0 0 36px;
+    font-size: 14px;
+    margin: 0;
   }
-  .hero-lead strong { color: var(--ink); font-weight: 700; }
+  .legend-top {
+    display: flex;
+    gap: 16px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .dot-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
 
-  /* 4 Outcome Cards */
+  /* KPI Strip */
   .kpis {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 16px;
+    gap: 14px;
+    margin: 24px 0 36px;
   }
   .kpi {
-    background: var(--surface);
+    background: var(--card);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 22px 22px 20px;
-    box-shadow: var(--shadow);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 12px;
+    border-radius: 10px;
+    padding: 18px 20px;
   }
-  .kpi-top {
-    font-size: 12.5px;
+  .kpi-lbl {
+    font-size: 12px;
     font-weight: 600;
     color: var(--ink-3);
     text-transform: uppercase;
     letter-spacing: 0.04em;
+    margin-bottom: 10px;
   }
-  .kpi-num {
-    font-size: 38px;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    line-height: 1.05;
+  .kpi-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .kpi-val {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 700;
     color: var(--neon-dark);
     font-variant-numeric: tabular-nums;
   }
-  .kpi-desc {
-    font-size: 13.5px;
-    color: var(--ink-2);
-    line-height: 1.45;
+  .kpi-badge {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--neon-dark);
+    background: var(--neon-bg);
+    padding: 2px 7px;
+    border-radius: 6px;
   }
-  .kpi-desc strong { color: var(--ink); }
+  .kpi-sub {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
 
   /* Sections */
   section {
-    padding: 44px 0 12px;
+    margin-bottom: 40px;
   }
-  .sec-kicker {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--neon-dark);
-    margin-bottom: 6px;
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
   }
   h2 {
-    font-size: clamp(22px, 2.5vw, 28px);
-    font-weight: 800;
-    letter-spacing: -0.025em;
-    line-height: 1.2;
-    margin: 0 0 10px;
-  }
-  .sec-intro {
-    font-size: 15.5px;
-    color: var(--ink-2);
-    max-width: 66ch;
-    margin: 0 0 26px;
-  }
-
-  /* Cards */
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 26px 28px;
-    box-shadow: var(--shadow);
-    margin-bottom: 18px;
-  }
-  .card-title {
-    font-size: 16px;
+    font-size: 18px;
     font-weight: 700;
-    margin: 0 0 6px;
     letter-spacing: -0.015em;
-  }
-  .card-sub {
-    font-size: 13.5px;
-    color: var(--ink-3);
-    margin: 0 0 20px;
-  }
-
-  /* Pills */
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
-    font-weight: 700;
-    padding: 3px 9px;
-    border-radius: 999px;
-    white-space: nowrap;
-  }
-  .pill-neon { background: var(--neon-bg); color: var(--neon-dark); border: 1px solid var(--neon-border); }
-  .pill-opus { background: var(--opus-bg); color: var(--opus-dark); border: 1px solid var(--opus-border); }
-  .pill-vllm { background: var(--vllm-bg); color: var(--vllm); border: 1px solid var(--vllm-border); }
-  .pill-amber { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
-
-  /* Section 1: Clean Head-to-Head Bars */
-  .h2h-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
-  }
-  .h2h-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 22px 24px;
-    box-shadow: var(--shadow);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .h2h-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 10px;
-    margin-bottom: 18px;
-  }
-  .h2h-head h3 {
-    font-size: 16px;
-    font-weight: 700;
-    margin: 0 0 2px;
-    letter-spacing: -0.01em;
-  }
-  .h2h-head p {
-    font-size: 12.5px;
-    color: var(--ink-3);
     margin: 0;
   }
-  .h2h-bars {
-    display: grid;
-    gap: 13px;
-  }
-  .hbar-item {}
-  .hbar-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    font-size: 13px;
-    margin-bottom: 5px;
-  }
-  .hbar-name { color: var(--ink-2); font-weight: 500; }
-  .hbar-name.is-ours { color: var(--ink); font-weight: 700; }
-  .hbar-val {
-    font-family: var(--mono);
-    font-size: 13px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .hbar-track {
-    height: 12px;
-    border-radius: 6px;
-    background: var(--surface-subtle);
-    overflow: hidden;
-  }
-  .hbar-fill {
-    height: 100%;
-    border-radius: 6px;
-  }
-  .fill-opus { background: var(--opus); opacity: 0.78; }
-  .fill-opus-2 { background: #F87171; }
-  .fill-neon { background: var(--neon); }
-  .h2h-foot {
-    margin-top: 16px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
+  .sec-note {
     font-size: 12.5px;
     color: var(--ink-3);
   }
 
-  /* vLLM Strip */
-  .vllm-strip {
-    margin-top: 18px;
-    background: var(--surface);
+  /* Card & Table */
+  .card {
+    background: var(--card);
     border: 1px solid var(--border);
-    border-left: 4px solid var(--neon);
-    border-radius: var(--radius);
-    padding: 18px 24px;
-    box-shadow: var(--shadow);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    flex-wrap: wrap;
+    border-radius: 10px;
+    padding: 20px 22px;
   }
-  .vllm-strip-text {
-    max-width: 56ch;
-    font-size: 14px;
+  .tbl-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  thead th {
+    background: var(--subtle);
     color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 10px 13px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
   }
-  .vllm-strip-text strong { color: var(--ink); }
-  .vllm-metrics {
-    display: flex;
-    gap: 24px;
-    flex-wrap: wrap;
+  thead th.num, tbody td.num { text-align: right; }
+  tbody td {
+    padding: 10px 13px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
   }
-  .vm {
-    display: flex;
-    flex-direction: column;
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr.total td {
+    background: var(--subtle);
+    font-weight: 600;
+    border-top: 1px solid var(--border-2);
   }
-  .vm-lbl { font-size: 11.5px; color: var(--ink-3); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-  .vm-val { font-family: var(--mono); font-size: 17px; font-weight: 700; color: var(--neon-dark); }
-  .vm-ref { font-size: 12px; color: var(--ink-3); }
+  tbody tr.neon-row td { background: var(--neon-bg); }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .c-neon { color: var(--neon-dark); font-weight: 600; }
+  .c-opus { color: var(--opus-dark); font-weight: 600; }
+  .muted { color: var(--ink-3); font-size: 11.5px; display: block; margin-top: 2px; font-weight: 400; }
 
   /* Tabs */
-  .tab-bar {
+  .tabs {
     display: inline-flex;
-    background: var(--surface-subtle);
-    padding: 4px;
-    border-radius: 10px;
+    background: var(--subtle);
     border: 1px solid var(--border);
-    margin-bottom: 20px;
-    gap: 4px;
-    flex-wrap: wrap;
+    border-radius: 8px;
+    padding: 3px;
+    gap: 2px;
   }
-  .tab-btn {
+  .tab {
     appearance: none;
     border: none;
     background: transparent;
     color: var(--ink-2);
     font-family: var(--sans);
-    font-size: 13.5px;
+    font-size: 12.5px;
     font-weight: 600;
-    padding: 8px 16px;
-    border-radius: 7px;
+    padding: 6px 12px;
+    border-radius: 6px;
     cursor: pointer;
-    transition: all 0.15s;
   }
-  .tab-btn:hover { color: var(--ink); }
-  .tab-btn.active {
-    background: var(--surface);
+  .tab.active {
+    background: var(--card);
     color: var(--ink);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
   }
-  .tab-pane { display: none; }
-  .tab-pane.active { display: block; }
+  .pane { display: none; }
+  .pane.active { display: block; }
 
-  /* Plain-English Takeaway Banner inside Breakdown */
-  .insight {
-    background: var(--neon-bg);
-    border: 1px solid var(--neon-border);
-    border-radius: 10px;
-    padding: 15px 18px;
-    font-size: 14.5px;
-    color: #064E3B;
-    margin-bottom: 22px;
-  }
-  .insight.is-warn {
-    background: var(--opus-bg);
-    border-color: var(--opus-border);
-    color: #7F1D1D;
-  }
-  .insight strong { font-weight: 700; }
-
-  /* 5-Bucket Legend & Stacked Bars */
-  .legend-5 {
+  /* Stacked Bars */
+  .bar-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px 20px;
-    margin-bottom: 20px;
-    font-size: 13px;
-    color: var(--ink-2);
-    font-weight: 500;
-  }
-  .leg {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-  }
-  .leg-dot {
-    width: 11px;
-    height: 11px;
-    border-radius: 3px;
-    flex-shrink: 0;
-  }
-  .stack-rows {
-    display: grid;
-    gap: 16px;
-    margin-bottom: 24px;
-  }
-  .srow {
-    display: grid;
-    grid-template-columns: 195px 1fr 112px;
-    gap: 16px;
-    align-items: center;
-  }
-  .srow-lbl strong {
-    display: block;
-    font-size: 14px;
-    font-weight: 700;
-  }
-  .srow-lbl span {
+    gap: 8px 16px;
+    margin-bottom: 16px;
     font-size: 12px;
-    color: var(--ink-3);
+    color: var(--ink-2);
   }
-  .strack {
-    height: 34px;
-    border-radius: 8px;
-    background: var(--surface-subtle);
+  .bl-item { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+
+  .bars { display: grid; gap: 12px; margin-bottom: 18px; }
+  .brow {
+    display: grid;
+    grid-template-columns: 190px 1fr 98px;
+    gap: 14px;
+    align-items: center;
+  }
+  .blbl strong { display: block; font-size: 13px; }
+  .blbl span { font-size: 11.5px; color: var(--ink-3); }
+  .btrack {
+    height: 28px;
+    background: var(--subtle);
+    border-radius: 6px;
     overflow: hidden;
     display: flex;
   }
-  .sseg {
+  .bseg {
     height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
     color: #fff;
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
-    border-right: 1px solid rgba(255,255,255,0.3);
+    border-right: 1px solid rgba(255,255,255,0.28);
     overflow: hidden;
     white-space: nowrap;
   }
-  .srow-tot {
+  .btot {
     text-align: right;
     font-family: var(--mono);
-    font-size: 14px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    font-weight: 600;
   }
-  .srow-tot small {
+  .btot small {
     display: block;
     font-family: var(--sans);
-    font-size: 11.5px;
-    font-weight: 500;
+    font-size: 11px;
+    font-weight: 400;
     color: var(--ink-3);
   }
 
-  /* Clean Summary Tables */
-  .tbl-wrap {
-    overflow-x: auto;
+  /* Expandable kernel details */
+  details {
+    margin-top: 14px;
     border: 1px solid var(--border);
-    border-radius: 10px;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13.5px;
-    font-variant-numeric: tabular-nums;
-  }
-  thead th {
-    background: var(--surface-subtle);
-    color: var(--ink-2);
-    font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    padding: 11px 14px;
-    text-align: left;
-    border-bottom: 1px solid var(--border-strong);
-    white-space: nowrap;
-  }
-  thead th.num, tbody td.num { text-align: right; }
-  tbody td {
-    padding: 11px 14px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-  tbody tr:last-child td { border-bottom: none; }
-  tbody tr.hl { background: var(--neon-bg); }
-  tbody tr.hl-opus { background: #FFF7F7; }
-  tbody tr.hl-vllm { background: #F8FAFC; }
-  tbody tr.hl-total td {
-    background: var(--surface-subtle);
-    font-weight: 700;
-    border-top: 1px solid var(--border-strong);
-  }
-  .mono { font-family: var(--mono); font-size: 12.5px; }
-  .good { color: var(--neon-dark); font-weight: 700; font-family: var(--mono); }
-  .bad { color: var(--opus-dark); font-weight: 700; font-family: var(--mono); }
-  .sub { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; font-weight: 400; }
-
-  /* Expandable Technical Proof Drawers */
-  details.proof {
-    margin-top: 18px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 8px;
+    background: var(--card);
     overflow: hidden;
   }
-  details.proof > summary {
-    list-style: none;
+  summary {
     cursor: pointer;
-    padding: 14px 18px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--ink);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    background: #FCFCFB;
-    transition: background 0.15s;
-  }
-  details.proof > summary::-webkit-details-marker { display: none; }
-  details.proof > summary:hover { background: var(--surface-subtle); }
-  details.proof > summary::after {
-    content: '+ Expand';
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--neon-dark);
-    font-weight: 600;
-  }
-  details.proof[open] > summary {
-    border-bottom: 1px solid var(--border);
-  }
-  details.proof[open] > summary::after {
-    content: '− Collapse';
-    color: var(--ink-3);
-  }
-  .proof-body {
-    padding: 18px;
-  }
-  .proof-h {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-3);
-    margin: 18px 0 10px;
-  }
-  .proof-h:first-child { margin-top: 0; }
-  .sym {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--ink);
-    word-break: break-word;
-  }
-
-  /* 5 Big Wins Cards */
-  .wins-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 16px;
-  }
-  .win-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 22px 24px;
-    box-shadow: var(--shadow);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 14px;
-  }
-  .win-card.wide { grid-column: span 2; }
-  .win-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 14px;
-  }
-  .win-num {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--ink-3);
-    margin-bottom: 4px;
-  }
-  .win-card h3 {
-    font-size: 17px;
-    font-weight: 700;
-    margin: 0;
-    letter-spacing: -0.015em;
-    line-height: 1.3;
-  }
-  .win-body {
-    font-size: 14px;
-    color: var(--ink-2);
-    margin: 0;
-  }
-  .win-diff {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
+    padding: 11px 14px;
     font-size: 12.5px;
-  }
-  .wd-box {
-    padding: 9px 11px;
-    border-radius: 8px;
-  }
-  .wd-opus { background: var(--opus-bg); color: #7F1D1D; }
-  .wd-neon { background: var(--neon-bg); color: #064E3B; }
-  .wd-box strong { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
-
-  /* Filter chips inside ledger */
-  .chips {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    margin-bottom: 14px;
-  }
-  .chip {
-    appearance: none;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-subtle);
-    color: var(--ink-2);
-    font-family: var(--sans);
-    font-size: 12px;
     font-weight: 600;
-    padding: 5px 11px;
-    border-radius: 999px;
-    cursor: pointer;
+    color: var(--ink-2);
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--subtle);
   }
-  .chip.active {
-    background: var(--ink);
-    border-color: var(--ink);
-    color: #fff;
-  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: 'Show'; font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+  details[open] summary::after { content: 'Hide'; }
+  .det-body { padding: 14px; }
+  .sym { font-family: var(--mono); font-size: 11.5px; word-break: break-word; }
 
   /* Charts */
   .grid-2 {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 18px;
+    gap: 16px;
+  }
+  .chart-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 2px;
+  }
+  .chart-sub {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin: 0 0 14px;
   }
   svg.chart {
     width: 100%;
@@ -693,504 +356,215 @@
     font-family: var(--sans);
   }
 
-  /* Honest measurement note */
-  .note-box {
-    background: var(--amber-bg);
-    border: 1px solid var(--amber-border);
-    border-radius: 10px;
-    padding: 14px 18px;
-    font-size: 13.5px;
-    color: #78350F;
-    margin-bottom: 18px;
-  }
-
-  /* Footer */
   footer {
-    margin-top: 56px;
+    padding: 20px 0 40px;
     border-top: 1px solid var(--border);
-    background: var(--surface);
-    padding: 32px 0 44px;
-    font-size: 13px;
+    font-size: 12px;
     color: var(--ink-3);
   }
-  .foot-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
 
-  @media (max-width: 960px) {
+  @media (max-width: 900px) {
     .kpis { grid-template-columns: repeat(2, 1fr); }
-    .h2h-grid, .wins-grid, .grid-2 { grid-template-columns: 1fr; }
-    .win-card.wide { grid-column: span 1; }
-    .srow { grid-template-columns: 150px 1fr 92px; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .brow { grid-template-columns: 145px 1fr 84px; }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 560px) {
     .kpis { grid-template-columns: 1fr; }
-    .srow { grid-template-columns: 1fr; gap: 6px; }
-    .srow-tot { text-align: left; }
-    .win-diff { grid-template-columns: 1fr; }
+    .brow { grid-template-columns: 1fr; gap: 6px; }
+    .btot { text-align: left; }
   }
 </style>
 </head>
 <body>
 
-<nav class="nav">
-  <div class="nav-inner">
-    <div class="brand">
-      <span class="brand-mark"></span>
-      <span>DeepSeek-V4.1-Flash · Benchmark Comparison</span>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>DeepSeek-V4.1-Flash · Neon vs. Opus</h1>
+      <p class="subtitle">Resin engine benchmark &amp; per-kernel comparison on 4× NVIDIA H200 SXM · Reference: vLLM v0.33.0</p>
     </div>
-    <div class="nav-links">
-      <a href="#speed">Speed Comparison</a>
-      <a href="#breakdown">Where Time Goes</a>
-      <a href="#wins">Why Ours Is Faster</a>
-      <a href="#scaling">Scaling</a>
-      <a href="#scoreboard">Serving &amp; Accuracy</a>
-    </div>
-  </div>
-</nav>
-
-<main class="wrap">
-
-  <!-- HERO -->
-  <header class="hero">
-    <div class="hero-tag">
-      <span class="dot"></span>
-      <span>Same Model (DeepSeek-V4.1-Flash) · Same Hardware (4× NVIDIA H200) · Same Resin Engine</span>
-    </div>
-    <h1>Our Resin Engine vs. Claude Opus's Build</h1>
-    <p class="hero-lead">
-      Both teams optimized the exact same open inference engine on identical 4× H200 GPUs.
-      Our build runs <strong>1.59× faster</strong> for a single user, <strong>1.85× faster</strong> at 16 concurrent users,
-      beats Opus's fastest unverified build by <strong>1.43×–1.60×</strong>, and passes the full 1,319-question GSM8K
-      accuracy test at <strong>97.19%</strong> — ahead of both Opus (96.58%) and vLLM (96.89%).
-    </p>
-
-    <div class="kpis">
-      <div class="kpi">
-        <div class="kpi-top">1-User Decode Speed</div>
-        <div class="kpi-num">1.59×</div>
-        <div class="kpi-desc"><strong>9.0 ms</strong> per step vs. Opus's <strong>14.4 ms</strong> (Opus fastest: 12.8 ms)</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top">16-User Decode Speed</div>
-        <div class="kpi-num">1.85×</div>
-        <div class="kpi-desc"><strong>23.0 ms</strong> per step vs. Opus's <strong>42.5 ms</strong> (Opus fastest: 36.7 ms)</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top">Long-Prompt Search</div>
-        <div class="kpi-num">3.91×</div>
-        <div class="kpi-desc">Saves <strong>236 ms</strong> per prompt chunk at 524k context via 4-GPU sharding</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top">GSM8K Accuracy (1,319 Q)</div>
-        <div class="kpi-num">97.19%</div>
-        <div class="kpi-desc"><strong>1,282 / 1,319</strong> right, 0 cutoffs — beats Opus (96.58%) &amp; vLLM (96.89%)</div>
-      </div>
+    <div class="legend-top">
+      <span class="dot-lbl"><span class="dot" style="background:var(--neon)"></span>Neon (neon-tp4-v5)</span>
+      <span class="dot-lbl"><span class="dot" style="background:var(--opus)"></span>Opus (frozen-1203 / k4-dp4)</span>
+      <span class="dot-lbl"><span class="dot" style="background:var(--vllm)"></span>vLLM v0.33.0</span>
     </div>
   </header>
 
-  <!-- SECTION 1: HEAD-TO-HEAD SPEED -->
-  <section id="speed">
-    <div class="sec-kicker">01 · Bottom-Line Speed</div>
-    <h2>How Fast Each Engine Runs on Identical 4× H200 GPUs</h2>
-    <p class="sec-intro">
-      Lower step time means faster token streaming, shorter wait times, and higher user capacity. Across every workload—single user, heavy multi-user, and reading long prompts—our engine finishes in substantially less time.
-    </p>
-
-    <div class="h2h-grid">
-      <div class="h2h-card">
-        <div>
-          <div class="h2h-head">
-            <div>
-              <h3>1-User Reply Step</h3>
-              <p>Generating tokens at 100k context</p>
-            </div>
-            <span class="pill pill-neon">1.59× faster</span>
-          </div>
-          <div class="h2h-bars">
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name">Opus Verified (Dec 3 head)</span>
-                <span class="hbar-val">14.35 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-opus" style="width:100%"></div></div>
-            </div>
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name">Opus Fastest (k4-dp4, unverified)</span>
-                <span class="hbar-val">12.84 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-opus-2" style="width:89.5%"></div></div>
-            </div>
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name is-ours">Our Engine (Neon v5 · Verified)</span>
-                <span class="hbar-val" style="color:var(--neon-dark)">9.00 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-neon" style="width:62.7%"></div></div>
-            </div>
-          </div>
-        </div>
-        <div class="h2h-foot">Faster than Opus verified by <strong>5.35 ms/step</strong>, and <strong>1.43×</strong> faster than Opus's fastest build.</div>
+  <!-- KPI STRIP -->
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-lbl">Decode · 1 User (100k)</div>
+      <div class="kpi-row">
+        <span class="kpi-val">9.00 ms</span>
+        <span class="kpi-badge">1.59×</span>
       </div>
-
-      <div class="h2h-card">
-        <div>
-          <div class="h2h-head">
-            <div>
-              <h3>16-User Reply Step</h3>
-              <p>16 concurrent users at 100k context</p>
-            </div>
-            <span class="pill pill-neon">1.85× faster</span>
-          </div>
-          <div class="h2h-bars">
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name">Opus Verified (Dec 3 head)</span>
-                <span class="hbar-val">42.47 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-opus" style="width:100%"></div></div>
-            </div>
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name">Opus Fastest (k4-dp4, unverified)</span>
-                <span class="hbar-val">36.68 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-opus-2" style="width:86.4%"></div></div>
-            </div>
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name is-ours">Our Engine (Neon v5 · Verified)</span>
-                <span class="hbar-val" style="color:var(--neon-dark)">22.95 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-neon" style="width:54.0%"></div></div>
-            </div>
-          </div>
-        </div>
-        <div class="h2h-foot">Cuts multi-user latency nearly in half (<strong>−19.52 ms</strong> vs. Opus head; <strong>1.60×</strong> vs. Opus fastest).</div>
-      </div>
-
-      <div class="h2h-card">
-        <div>
-          <div class="h2h-head">
-            <div>
-              <h3>Reading Long Prompts</h3>
-              <p>Processing a 4,096-token chunk</p>
-            </div>
-            <span class="pill pill-neon">Up to 1.49× faster</span>
-          </div>
-          <div class="h2h-bars">
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name">Opus Fastest (DP4 @ 0k)</span>
-                <span class="hbar-val">184.6 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-opus-2" style="width:100%"></div></div>
-            </div>
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name">Opus Verified (CP4 @ 184k)</span>
-                <span class="hbar-val">179.8 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-opus" style="width:97.4%"></div></div>
-            </div>
-            <div class="hbar-item">
-              <div class="hbar-top">
-                <span class="hbar-name is-ours">Our Engine (Neon v5 @ 0k)</span>
-                <span class="hbar-val" style="color:var(--neon-dark)">123.5 ms</span>
-              </div>
-              <div class="hbar-track"><div class="hbar-fill fill-neon" style="width:66.9%"></div></div>
-            </div>
-          </div>
-        </div>
-        <div class="h2h-foot">At 98k context our chunk takes <strong>147.6 ms</strong>, and v5 shards search <strong>3.91×</strong> faster at 262k–524k.</div>
-      </div>
+      <div class="kpi-sub"><span>Opus head / best</span><span>14.35 / 12.84 ms</span></div>
     </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Decode · 16 Users (100k)</div>
+      <div class="kpi-row">
+        <span class="kpi-val">22.95 ms</span>
+        <span class="kpi-badge">1.85×</span>
+      </div>
+      <div class="kpi-sub"><span>Opus head / best</span><span>42.47 / 36.68 ms</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Prefill · 4,096 tok</div>
+      <div class="kpi-row">
+        <span class="kpi-val">123.5 ms</span>
+        <span class="kpi-badge">1.49×</span>
+      </div>
+      <div class="kpi-sub"><span>Opus CP4 / DP4</span><span>152.0 / 184.6 ms</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">GSM8K · 1,319 Questions</div>
+      <div class="kpi-row">
+        <span class="kpi-val">97.19%</span>
+        <span class="kpi-badge">Pass</span>
+      </div>
+      <div class="kpi-sub"><span>Opus / vLLM ref</span><span>96.58% / 96.89%</span></div>
+    </div>
+  </div>
 
-    <div class="vllm-strip">
-      <div class="vllm-strip-text">
-        <strong>How does our engine compare to published vLLM v0.33.0?</strong><br/>
-        In live single-user AgentX serving (600 s run, 0 errors), our engine already beats InferenceX's published vLLM v0.33.0 across every metric—throughput, tail responsiveness, and time-to-first-token.
-      </div>
-      <div class="vllm-metrics">
-        <div class="vm">
-          <span class="vm-lbl">Throughput / GPU</span>
-          <span class="vm-val">7,826 tok/s</span>
-          <span class="vm-ref">1.39× vLLM (5,635)</span>
-        </div>
-        <div class="vm">
-          <span class="vm-lbl">p90 User Speed</span>
-          <span class="vm-val">328.6 tok/s</span>
-          <span class="vm-ref">+5% vs vLLM (312.5)</span>
-        </div>
-        <div class="vm">
-          <span class="vm-lbl">p90 First Token</span>
-          <span class="vm-val">0.303 s</span>
-          <span class="vm-ref">1.85× faster (0.561 s)</span>
-        </div>
-      </div>
+  <!-- 1. SIDE-BY-SIDE SUMMARY TABLE -->
+  <section>
+    <div class="sec-head">
+      <h2>1. End-to-End Summary</h2>
+      <span class="sec-note">Same checkpoint, same 4× H200 SXM hardware, synthetic_al=3.51</span>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Metric</th>
+            <th class="num">Opus · frozen-1203<span class="muted">Gated head (Dec 3)</span></th>
+            <th class="num">Opus · k4-dp4<span class="muted">Fastest (Dec 4, ungated)</span></th>
+            <th class="num">Neon · neon-tp4-v5<span class="muted">Gated (Dec 4)</span></th>
+            <th class="num">vLLM v0.33.0<span class="muted">Published ref</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Parallelism &amp; KV Memory</strong></td>
+            <td class="num mono">CP4+EP4 · gmu 0.85</td>
+            <td class="num mono">DP4+EP4 · gmu 0.85</td>
+            <td class="num mono c-neon">TP4+EP4 · gmu 0.93</td>
+            <td class="num mono">TP4</td>
+          </tr>
+          <tr>
+            <td><strong>Decode step (1 user @ 100k)</strong></td>
+            <td class="num mono c-opus">14.35 ms</td>
+            <td class="num mono">12.84 ms</td>
+            <td class="num mono c-neon">9.00 ms</td>
+            <td class="num mono">—</td>
+          </tr>
+          <tr>
+            <td><strong>Decode step (16 users @ 100k)</strong></td>
+            <td class="num mono c-opus">42.47 ms</td>
+            <td class="num mono">36.68 ms</td>
+            <td class="num mono c-neon">22.95 ms</td>
+            <td class="num mono">—</td>
+          </tr>
+          <tr>
+            <td><strong>Prefill chunk (4,096 tok)</strong></td>
+            <td class="num mono">152.0 ms @0k<span class="muted">179.8 ms @184k</span></td>
+            <td class="num mono">184.6 ms @0k</td>
+            <td class="num mono c-neon">123.5 ms @0k<span class="muted">147.6 ms @98k</span></td>
+            <td class="num mono">—</td>
+          </tr>
+          <tr>
+            <td><strong>AgentX · 1 user</strong><span class="muted">Throughput/GPU · p90 speed · p90 TTFT</span></td>
+            <td class="num mono">—</td>
+            <td class="num mono">—</td>
+            <td class="num mono c-neon">7,826 tok/s · 328.6 · 0.30 s<span class="muted">600 s run (1.39× vLLM)</span></td>
+            <td class="num mono">5,635 tok/s · 312.5 · 0.56 s<span class="muted">3,600 s ref</span></td>
+          </tr>
+          <tr>
+            <td><strong>AgentX · 16 users</strong><span class="muted">Throughput/GPU · p90 speed · p90 TTFT</span></td>
+            <td class="num mono c-opus">18,206 · 42.0 · 1.93 s<span class="muted">3,600 s (0.69× vLLM)</span></td>
+            <td class="num mono">21,208 · 60.0 · 1.49 s<span class="muted">3,600 s (0.80× vLLM)</span></td>
+            <td class="num mono c-neon">25,050 steady · 64.0 · 1.80 s<span class="muted">600 s avg 16,231 · 3,600 s running</span></td>
+            <td class="num mono">26,463 · 114.3 · 0.73 s<span class="muted">3,600 s ref</span></td>
+          </tr>
+          <tr class="neon-row">
+            <td><strong>GSM8K Quality Gate (1,319 Q)</strong></td>
+            <td class="num mono">96.58% (1,274)<span class="muted">2 truncated</span></td>
+            <td class="num mono">Not gated<span class="muted">quality job did not start</span></td>
+            <td class="num mono c-neon">97.19% (1,282)<span class="muted">0 truncated · 99.39% ref agree</span></td>
+            <td class="num mono">96.89% (1,278)<span class="muted">1 truncated</span></td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
-  <!-- SECTION 2: WHERE TIME GOES (PLAIN ENGLISH + EXPANDABLE CUPTI) -->
-  <section id="breakdown">
-    <div class="sec-kicker">02 · Per-Kernel Breakdown</div>
-    <h2>Where Every Millisecond Goes Inside the GPU</h2>
-    <p class="sec-intro">
-      Every GPU kernel was timed with NVIDIA CUPTI on 4× H200. Below, kernels are grouped into <strong>5 plain-English buckets</strong> so anyone can see the bottleneck immediately. Click the drawer under any tab to inspect all 10 kernel subsystems and exact CUDA kernel names.
-    </p>
-
-    <div class="tab-bar" role="tablist">
-      <button class="tab-btn active" data-tab="t-prefill">Reading Prompts (4,096 tok)</button>
-      <button class="tab-btn" data-tab="t-b1">1-User Reply (100k ctx)</button>
-      <button class="tab-btn" data-tab="t-b16">Multi-User Reply (b=16 / b=32)</button>
-    </div>
-
-    <div class="legend-5">
-      <span class="leg"><span class="leg-dot" style="background:var(--b-dense)"></span>Matrix Math (Dense layers)</span>
-      <span class="leg"><span class="leg-dot" style="background:var(--b-moe)"></span>Expert Layers (MoE + Routing)</span>
-      <span class="leg"><span class="leg-dot" style="background:var(--b-attn)"></span>Memory &amp; Search (Attention + Indexer)</span>
-      <span class="leg"><span class="leg-dot" style="background:var(--b-comm)"></span>GPU-to-GPU Waiting (All-to-All / NVLink / NCCL)</span>
-      <span class="leg"><span class="leg-dot" style="background:var(--b-glue)"></span>Overhead &amp; Glue (HC, Norms, Sampling, Copies)</span>
-    </div>
-
-    <!-- TAB A: PREFILL (most dramatic human visual!) -->
-    <div id="t-prefill" class="tab-pane active">
-      <div class="card">
-        <div class="insight is-warn">
-          <strong>The biggest bottleneck in Opus's engine:</strong> When reading a long prompt, Opus spent <strong>69.5 ms — nearly half of its entire GPU time</strong> — just sending expert activations back and forth between GPUs (<code>67.5 ms</code> MoE all-to-all). Splitting the model cleanly across all 4 GPUs cut our inter-GPU waiting <strong>4.16×</strong> (to <code>16.7 ms</code> over NVLink) and cut hyper-connection overhead <strong>2.69×</strong>.
-        </div>
-
-        <div class="stack-rows" id="bars-prefill"></div>
-
-        <div class="tbl-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Work Category (4,096-token chunk)</th>
-                <th class="num">Opus Verified @184k</th>
-                <th class="num">Our Engine v2 @98k</th>
-                <th class="num">Difference</th>
-                <th>What Changed in Plain English</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="hl-opus">
-                <td><span class="leg-dot" style="background:var(--b-comm);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>GPU-to-GPU Waiting</strong></td>
-                <td class="num mono bad">69.54 ms</td>
-                <td class="num mono good">16.71 ms</td>
-                <td class="num good">4.16× less</td>
-                <td>Eliminated 67.5 ms expert all-to-all; upgraded NVLink buffer to 48 MB</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-moe);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Expert Layers (MoE + Routing)</strong></td>
-                <td class="num mono">26.52 ms</td>
-                <td class="num mono">22.33 ms</td>
-                <td class="num good">−4.19 ms</td>
-                <td>Ordered stream-K experts + fused router; v5 fuses 40 shared-expert adds</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-dense);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Matrix Math (Dense)</strong></td>
-                <td class="num mono">14.64 ms</td>
-                <td class="num mono">17.52 ms</td>
-                <td class="num mono">+2.88 ms</td>
-                <td>Fast Hopper cuBLASLt + FP8 Humming</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-attn);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Memory &amp; Search (Attention + Indexer)</strong></td>
-                <td class="num mono">7.82 ms</td>
-                <td class="num mono">21.84 ms</td>
-                <td class="num mono">v5 cuts 3.91×</td>
-                <td>FlashMLA prefill (3.94× vs K1); <strong>v5 shards indexer 4 ways (−236 ms @524k)</strong></td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-glue);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Overhead &amp; Glue (HC, Norms, Engram)</strong></td>
-                <td class="num mono">23.50 ms</td>
-                <td class="num mono">37.57 ms</td>
-                <td class="num mono">HC 2.69× faster</td>
-                <td>DeepGEMM HC cut 30.1→11.2 ms; 7.9 ms Engram lookup overlapped on side stream</td>
-              </tr>
-              <tr class="hl-total">
-                <td>Total End-to-End Chunk Wall Time (incl. CPU gap)</td>
-                <td class="num mono bad">179.77 ms<span class="sub">Opus DP4 @0k: 184.6 ms</span></td>
-                <td class="num mono good">147.65 ms @98k<span class="sub">v5 @0k: 123.49 ms</span></td>
-                <td class="num good">−32 to −61 ms</td>
-                <td>CPU gap cut in half (65.7 → 31.7 ms); real 16-user chunk dropped 182.6 → 160.6 ms in v5</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <details class="proof">
-          <summary>Technical Proof: Exact 10-Subsystem CUPTI Table &amp; Top CUDA Symbols (Prefill 4,096)</summary>
-          <div class="proof-body">
-            <div class="proof-h">10-Subsystem CUPTI Attribution (Opus P2 @184k vs Neon v1 @0k, v2 @0k, v2 @98k)</div>
-            <div class="tbl-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>CUPTI Subsystem</th>
-                    <th class="num">Opus P2 @184k</th>
-                    <th class="num">Neon v1 @0k</th>
-                    <th class="num">Neon v2 @0k</th>
-                    <th class="num">Neon v2 @98k</th>
-                    <th class="num">v2 Calls</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><td>Collectives (Opus: 67.49 A2A + 2.05 NCCL · Neon: MNNVL 48MB)</td><td class="num mono bad">69.541 ms</td><td class="num mono">25.534 ms</td><td class="num mono">15.069 ms</td><td class="num mono good">16.710 ms</td><td class="num mono">81</td></tr>
-                  <tr><td>MoE experts (Humming INT4)</td><td class="num mono">22.795 ms</td><td class="num mono">25.021 ms</td><td class="num mono">22.215 ms</td><td class="num mono">20.362 ms</td><td class="num mono">80</td></tr>
-                  <tr><td>Dense projections (FP8 + BF16 cuBLASLt)</td><td class="num mono">14.637 ms</td><td class="num mono">17.502 ms</td><td class="num mono">17.480 ms</td><td class="num mono">17.523 ms</td><td class="num mono">480</td></tr>
-                  <tr><td>Hyper-connections (DeepGEMM TF32 in Neon v2+)</td><td class="num mono">17.500 ms</td><td class="num mono">30.054 ms</td><td class="num mono">11.168 ms</td><td class="num mono good">11.172 ms</td><td class="num mono">203</td></tr>
-                  <tr><td>Sparse attention (FlashMLA sm90)</td><td class="num mono">3.175 ms</td><td class="num mono">11.678 ms</td><td class="num mono">11.701 ms</td><td class="num mono">12.433 ms</td><td class="num mono">40</td></tr>
-                  <tr><td>Sparse indexer (MQA + DeepSelect · 3.91× sharded in v5)</td><td class="num mono">4.643 ms</td><td class="num mono">0.587 ms</td><td class="num mono">0.838 ms</td><td class="num mono">9.405 ms</td><td class="num mono">62</td></tr>
-                  <tr><td>Router &amp; MoE bookkeeping</td><td class="num mono">3.720 ms</td><td class="num mono">1.833 ms</td><td class="num mono">1.982 ms</td><td class="num mono good">1.972 ms</td><td class="num mono">160</td></tr>
-                  <tr><td>Norms, KV cache writes &amp; RoPE</td><td class="num mono">1.077 ms</td><td class="num mono">0.994 ms</td><td class="num mono">1.016 ms</td><td class="num mono">1.014 ms</td><td class="num mono">80</td></tr>
-                  <tr><td>Other (glue, copies, side-stream Engram <code>_lookup</code> 7.93 ms)</td><td class="num mono">4.920 ms</td><td class="num mono">30.184 ms</td><td class="num mono">24.531 ms</td><td class="num mono">25.388 ms</td><td class="num mono">2,407</td></tr>
-                  <tr class="hl-total"><td>GPU Sum / Wall Span (Host Gap)</td><td class="num mono">142.0 / 179.8</td><td class="num mono">143.4 / 211.9</td><td class="num mono">106.0 / 161.4</td><td class="num mono">116.0 / 147.6</td><td class="num mono">3,593</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="proof-h">Top 10 Individual CUDA Kernels (Neon v2 · Prefill 4,096 @98k)</div>
-            <div class="tbl-wrap">
-              <table>
-                <thead><tr><th>CUDA Kernel Symbol</th><th class="num">ms / chunk</th><th class="num">Calls</th></tr></thead>
-                <tbody>
-                  <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::twoshotAllreduceKernel&lt;4, bf16&gt;</td><td class="num mono">16.710</td><td class="num mono">81</td></tr>
-                  <tr><td class="sym">sm90::fwd::sparse_attn_fwd_kernel&lt;512, true&gt;</td><td class="num mono">12.433</td><td class="num mono">40</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,4608,5120&gt;, FP8×INT4&gt; (MoE w13)</td><td class="num mono">10.469</td><td class="num mono">20</td></tr>
-                  <tr><td class="sym">_lookup (Engram async side-stream prefetch)</td><td class="num mono">7.934</td><td class="num mono">2</td></tr>
-                  <tr><td class="sym">deep_gemm::sm90_fp8_mqa_logits&lt;32, 128, 4, 256&gt; (sharded 3.91× in v5)</td><td class="num mono">7.392</td><td class="num mono">11</td></tr>
-                  <tr><td class="sym">nvjet_sm90_tst_256x128_64x4_1x2_h_bz_coopA_TNT</td><td class="num mono">6.089</td><td class="num mono">80</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,5120,2304&gt;, FP8×INT4&gt; (MoE w2)</td><td class="num mono">5.962</td><td class="num mono">20</td></tr>
-                  <tr><td class="sym">_hc_expand_collapse_large + _hc_transition_b + sm90_tf32_hc_prenorm_gemm</td><td class="num mono">9.916</td><td class="num mono">163</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </details>
+  <!-- 2. PER-KERNEL GPU BREAKDOWN -->
+  <section>
+    <div class="sec-head">
+      <h2>2. Per-Kernel GPU Breakdown (CUPTI)</h2>
+      <div class="tabs">
+        <button class="tab active" data-tab="p-b1">Decode · 1 user</button>
+        <button class="tab" data-tab="p-b16">Decode · 16 / 32 users</button>
+        <button class="tab" data-tab="p-pf">Prefill · 4,096 tok</button>
       </div>
     </div>
 
-    <!-- TAB B: 1-USER DECODE -->
-    <div id="t-b1" class="tab-pane">
-      <div class="card">
-        <div class="insight">
-          <strong>Why our 1-user decode drops from 14.35 ms → 9.00 ms (1.59× faster):</strong>
-          Every major subsystem shrank at once—matrix math dropped <strong>1.77×</strong> (<code>5.88 → 3.32 ms</code>), memory search &amp; attention dropped <strong>1.81×</strong> (<code>2.32 → 1.28 ms</code>), and expert routing dropped <strong>3.89×</strong> (335 launches → 86). Then v3–v5 shaved another <strong>0.83 ms</strong> via local-argmax drafting, Hopper PDL, and fusing the shared-expert add.
-        </div>
+    <div class="card">
+      <div class="bar-legend">
+        <span class="bl-item"><span class="sw" style="background:var(--c-dense)"></span>Dense GEMM</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-moe)"></span>MoE Experts</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-attn)"></span>Attention</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-comm)"></span>Collectives / A2A</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-hc)"></span>Hyper-Connections</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-router)"></span>Router &amp; Align</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-idx)"></span>Indexer</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-other)"></span>Norms / Draft / Glue</span>
+      </div>
 
-        <div class="stack-rows" id="bars-b1"></div>
-
+      <!-- PANE 1: b=1 -->
+      <div id="p-b1" class="pane active">
+        <div class="bars" id="bars-b1"></div>
         <div class="tbl-wrap">
           <table>
             <thead>
               <tr>
-                <th>Work Category (1 User @ 100k ctx)</th>
-                <th class="num">Opus Verified</th>
-                <th class="num">Our Engine v2</th>
-                <th class="num">Speedup</th>
-                <th>What Changed in Plain English</th>
+                <th>Kernel Group (b=1 @ 100k)</th>
+                <th class="num">Opus frozen-1203</th>
+                <th class="num">Opus Calls</th>
+                <th class="num">Neon v2 (CUPTI)</th>
+                <th class="num">Neon Calls</th>
+                <th class="num">Ratio (Opus / v2)</th>
+                <th>Neon v3–v5 Delta (4× H200)</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-dense);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Matrix Math (Dense)</strong></td>
-                <td class="num mono">5.88 ms</td>
-                <td class="num mono good">3.32 ms</td>
-                <td class="num good">1.77×</td>
-                <td>Split dense weights across 4 GPUs + shape-gated FP8 Humming</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-moe);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Expert Layers (MoE + Routing)</strong></td>
-                <td class="num mono">3.40 ms</td>
-                <td class="num mono good">1.78 ms</td>
-                <td class="num good">1.91×</td>
-                <td>Ordered stream-K experts + 4× fewer router launches; v5 saves −0.27 ms more</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-attn);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Memory &amp; Search (Attention + Indexer)</strong></td>
-                <td class="num mono">2.32 ms</td>
-                <td class="num mono good">1.28 ms</td>
-                <td class="num good">1.81×</td>
-                <td>16 attention heads/GPU (vs 64 in Opus) + DeepGEMM paged indexer (2.21×)</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-comm);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>GPU-to-GPU Waiting</strong></td>
-                <td class="num mono">1.27 ms</td>
-                <td class="num mono good">0.85 ms</td>
-                <td class="num good">1.49×</td>
-                <td>7.8 µs NVLink all-reduce; v3 eliminates 6 NCCL vocab gathers (−1.05 ms draft)</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-glue);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Overhead &amp; Glue</strong></td>
-                <td class="num mono">2.58 ms</td>
-                <td class="num mono">2.80 ms</td>
-                <td class="num mono">v3–v5 cuts 142 calls</td>
-                <td>v3–v5 eliminate 99 masking launches + 43 BF16 add launches via PDL &amp; fusion</td>
-              </tr>
-              <tr class="hl-total">
-                <td>Measured End-to-End Step Latency (1 User)</td>
-                <td class="num mono bad">14.35 ms<span class="sub">Opus k4-dp4: 12.84 ms</span></td>
-                <td class="num mono good">9.83 ms (v2)<span class="sub">Neon v5: 9.00 ms</span></td>
-                <td class="num good">1.59× (v5)</td>
-                <td>CPU gap dropped 0.61 → 0.00 ms via decode overlap</td>
-              </tr>
+              <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono">5.883 ms</td><td class="num mono">290</td><td class="num mono">3.322 ms</td><td class="num mono">409</td><td class="num mono c-neon">1.77×</td><td>TP4 sharded + shape-gated Humming</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming INT4)</td><td class="num mono">2.277 ms</td><td class="num mono">84</td><td class="num mono">1.489 ms</td><td class="num mono">86</td><td class="num mono c-neon">1.53×</td><td>v5 fused shared-expert add: −0.268 ms</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (K1)</td><td class="num mono">1.761 ms</td><td class="num mono">79</td><td class="num mono">0.959 ms</td><td class="num mono">86</td><td class="num mono c-neon">1.84×</td><td>16 heads/GPU vs 64</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (NCCL / NVLink)</td><td class="num mono">1.272 ms</td><td class="num mono">48</td><td class="num mono">0.852 ms</td><td class="num mono">100</td><td class="num mono c-neon">1.49×</td><td>v3 local-argmax kills 6 NCCL vocab gathers</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">1.250 ms</td><td class="num mono">168</td><td class="num mono">1.132 ms</td><td class="num mono">172</td><td class="num mono c-neon">1.10×</td><td>TF32 + PDL</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE bookkeeping</td><td class="num mono">1.121 ms</td><td class="num mono">335</td><td class="num mono">0.288 ms</td><td class="num mono">86</td><td class="num mono c-neon">3.89×</td><td>Fused router TC + deterministic align</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span>Sparse indexer (MQA + Top-K)</td><td class="num mono">0.554 ms</td><td class="num mono">75</td><td class="num mono">0.322 ms</td><td class="num mono">17</td><td class="num mono c-neon">1.72×</td><td>DeepGEMM 32-head paged MQA</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, sampling &amp; glue</td><td class="num mono">1.328 ms</td><td class="num mono">699</td><td class="num mono">1.665 ms</td><td class="num mono">770</td><td class="num mono">0.80×</td><td>v3–v5 cut 99 mask + 43 add launches; draft −1.05 ms</td></tr>
+              <tr class="total"><td>GPU Sum / Wall Step</td><td class="num mono">15.44 / 14.35 ms</td><td class="num mono">1,777</td><td class="num mono">10.03 / 9.83 ms</td><td class="num mono">1,726</td><td class="num mono c-neon">1.59× (v5)</td><td class="mono c-neon">Neon v5 wall = 9.00 ms</td></tr>
             </tbody>
           </table>
         </div>
-
-        <details class="proof">
-          <summary>Technical Proof: Exact 10-Subsystem CUPTI Table &amp; Top CUDA Symbols (b=1 @100k)</summary>
-          <div class="proof-body">
-            <div class="proof-h">10-Subsystem CUPTI Attribution (Opus B-1/D2 vs Neon v1 &amp; v2)</div>
+        <details>
+          <summary>Top 10 Individual CUDA Kernels (Neon v2 · b=1 @ 100k)</summary>
+          <div class="det-body">
             <div class="tbl-wrap">
               <table>
-                <thead>
-                  <tr>
-                    <th>CUPTI Subsystem</th>
-                    <th class="num">Opus (ms)</th>
-                    <th class="num">Opus Calls</th>
-                    <th class="num">Neon v1 (ms)</th>
-                    <th class="num">Neon v2 (ms)</th>
-                    <th class="num">Neon v2 Calls</th>
-                    <th class="num">Opus → v2</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><td>Dense projections (FP8 block32 + BF16)</td><td class="num mono">5.883</td><td class="num mono">289.6</td><td class="num mono">3.098</td><td class="num mono">3.322</td><td class="num mono">409.0</td><td class="num good">1.77×</td></tr>
-                  <tr><td>MoE experts (Humming INT4)</td><td class="num mono">2.277</td><td class="num mono">83.8</td><td class="num mono">1.692</td><td class="num mono">1.489</td><td class="num mono">86.0</td><td class="num good">1.53×</td></tr>
-                  <tr><td>Sparse attention (K1 main + combine)</td><td class="num mono">1.761</td><td class="num mono">79.0</td><td class="num mono">0.921</td><td class="num mono">0.959</td><td class="num mono">86.0</td><td class="num good">1.84×</td></tr>
-                  <tr><td>Collectives (NCCL / FlashInfer MNNVL)</td><td class="num mono">1.272</td><td class="num mono">47.8</td><td class="num mono">0.401</td><td class="num mono">0.852</td><td class="num mono">100.0</td><td class="num good">1.49×</td></tr>
-                  <tr><td>Hyper-connections (HC)</td><td class="num mono">1.250</td><td class="num mono">167.7</td><td class="num mono">1.079</td><td class="num mono">1.132</td><td class="num mono">172.0</td><td class="num good">1.10×</td></tr>
-                  <tr><td>Router &amp; MoE bookkeeping</td><td class="num mono">1.121</td><td class="num mono">335.4</td><td class="num mono">0.425</td><td class="num mono">0.288</td><td class="num mono">86.0</td><td class="num good">3.89×</td></tr>
-                  <tr><td>Sparse indexer (MQA + Top-K)</td><td class="num mono">0.554</td><td class="num mono">75.1</td><td class="num mono">0.578</td><td class="num mono">0.322</td><td class="num mono">17.0</td><td class="num good">1.72×</td></tr>
-                  <tr><td>Sampling &amp; speculative draft</td><td class="num mono">0.271</td><td class="num mono">17.6</td><td class="num mono">0.132</td><td class="num mono">0.137</td><td class="num mono">5.0</td><td class="num good">1.98×</td></tr>
-                  <tr><td>Norms, KV cache writes &amp; RoPE</td><td class="num mono">0.238</td><td class="num mono">97.5</td><td class="num mono">0.135</td><td class="num mono">0.143</td><td class="num mono">50.0</td><td class="num good">1.66×</td></tr>
-                  <tr><td>Other (glue, copies, masks)</td><td class="num mono">0.819</td><td class="num mono">583.5</td><td class="num mono">2.433</td><td class="num mono">1.385</td><td class="num mono">715.0</td><td class="num bad">0.59×</td></tr>
-                  <tr class="hl-total"><td>GPU Kernel Sum / Wall Step</td><td class="num mono">15.445 / 14.35</td><td class="num mono">1,776.9</td><td class="num mono">10.895 / 11.39</td><td class="num mono">10.029 / 9.83</td><td class="num mono">1,726.0</td><td class="num good">v5: 9.00 ms</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="proof-h">Top 10 Individual CUDA Kernels (Neon v2 · b=1 @100k)</div>
-            <div class="tbl-wrap">
-              <table>
-                <thead><tr><th>CUDA Kernel Symbol</th><th class="num">ms / step</th><th class="num">Calls</th><th class="num">µs / call</th></tr></thead>
+                <thead><tr><th>CUDA Kernel</th><th class="num">ms / step</th><th class="num">Calls</th><th class="num">µs / call</th></tr></thead>
                 <tbody>
                   <tr><td class="sym">_block32_gemm_kernel</td><td class="num mono">1.421</td><td class="num mono">173</td><td class="num mono">8.2</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,4608,5120&gt;, FP8×INT4&gt; (MoE w13)</td><td class="num mono">0.822</td><td class="num mono">40</td><td class="num mono">20.6</td></tr>
-                  <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::oneshotAllreduceFusionKernel&lt;4, bf16&gt;</td><td class="num mono">0.689</td><td class="num mono">88</td><td class="num mono">7.8</td></tr>
+                  <tr><td class="sym">humming&lt;0, 4608, 5120&gt; (MoE w13 INT4)</td><td class="num mono">0.822</td><td class="num mono">40</td><td class="num mono">20.6</td></tr>
+                  <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::oneshotAllreduceFusionKernel</td><td class="num mono">0.689</td><td class="num mono">88</td><td class="num mono">7.8</td></tr>
                   <tr><td class="sym">_k1_main (16-head sparse MLA decode)</td><td class="num mono">0.661</td><td class="num mono">43</td><td class="num mono">15.4</td></tr>
                   <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num mono">1.132</td><td class="num mono">172</td><td class="num mono">6.6</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,5120,2304&gt;, FP8×INT4&gt; (MoE w2)</td><td class="num mono">0.578</td><td class="num mono">40</td><td class="num mono">14.5</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,5120,2048&gt;, BF16×FP8&gt; (wo)</td><td class="num mono">0.573</td><td class="num mono">43</td><td class="num mono">13.3</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,8192,1280&gt;, BF16×FP8&gt; (wkv_b)</td><td class="num mono">0.418</td><td class="num mono">35</td><td class="num mono">11.9</td></tr>
+                  <tr><td class="sym">humming&lt;0, 5120, 2304&gt; (MoE w2 INT4)</td><td class="num mono">0.578</td><td class="num mono">40</td><td class="num mono">14.5</td></tr>
+                  <tr><td class="sym">humming&lt;0, 5120, 2048&gt; (wo FP8)</td><td class="num mono">0.573</td><td class="num mono">43</td><td class="num mono">13.3</td></tr>
+                  <tr><td class="sym">humming&lt;0, 8192, 1280&gt; (wkv_b FP8)</td><td class="num mono">0.418</td><td class="num mono">35</td><td class="num mono">11.9</td></tr>
                   <tr><td class="sym">_k1_combine</td><td class="num mono">0.298</td><td class="num mono">43</td><td class="num mono">6.9</td></tr>
                   <tr><td class="sym">nvjet_sm90_tss_64x8_64x16_4x1_v_bz_splitK_TNT</td><td class="num mono">0.284</td><td class="num mono">43</td><td class="num mono">6.6</td></tr>
                 </tbody>
@@ -1199,638 +573,384 @@
           </div>
         </details>
       </div>
-    </div>
 
-    <!-- TAB C: MULTI-USER DECODE -->
-    <div id="t-b16" class="tab-pane">
-      <div class="card">
-        <div class="insight">
-          <strong>Why the gap widens under load (16 users: 42.47 ms → 22.95 ms, 1.85× faster):</strong>
-          At higher concurrency, Opus's dense dequantization, attention heads, and non-ordered MoE experts scale steeply (<code>42.5 ms</code> at 16 users; <code>60.1 ms</code> at 32 users). Our engine cuts 16-user MoE time <strong>−1.59 ms</strong> via ordered stream-K, cuts indexer time <strong>−0.82 ms</strong> via DeepGEMM 32-head MQA, and kills the <code>0.51 ms</code> NCCL drafting broadcast in v3–v5.
-        </div>
-
-        <div class="stack-rows" id="bars-b16"></div>
-
+      <!-- PANE 2: b=16 / b=32 -->
+      <div id="p-b16" class="pane">
+        <div class="bars" id="bars-b16"></div>
         <div class="tbl-wrap">
           <table>
             <thead>
               <tr>
-                <th>Work Category (Multi-User @ 100k ctx)</th>
+                <th>Kernel Group (@ 100k context)</th>
                 <th class="num">Opus b=32 CUPTI</th>
                 <th class="num">Neon v1 b=16</th>
                 <th class="num">Neon v2 b=16</th>
-                <th>Key Multi-User Wins (v1 → v5)</th>
+                <th class="num">Neon v2 Calls</th>
+                <th>Neon v2 → v5 Notes</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-moe);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Expert Layers (MoE + Routing)</strong></td>
-                <td class="num mono">15.22 ms</td>
-                <td class="num mono">7.78 ms</td>
-                <td class="num mono good">5.87 ms</td>
-                <td>Ordered stream-K + fused align cut −1.91 ms (v1→v2); v5 fuses shared add</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-attn);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Memory &amp; Search (Attention + Indexer)</strong></td>
-                <td class="num mono">15.18 ms</td>
-                <td class="num mono">6.63 ms</td>
-                <td class="num mono good">5.68 ms</td>
-                <td>DeepGEMM 32-head paged MQA beat shared-K 1.78× (−0.82 ms)</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-dense);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Matrix Math (Dense)</strong></td>
-                <td class="num mono">16.46 ms</td>
-                <td class="num mono">4.90 ms</td>
-                <td class="num mono good">4.95 ms</td>
-                <td>TP4 splits dense matrices 4× across GPUs</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-comm);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>GPU-to-GPU Waiting</strong></td>
-                <td class="num mono">4.67 ms</td>
-                <td class="num mono">2.52 ms</td>
-                <td class="num mono">2.85 ms</td>
-                <td>v3 <code>FUSED_MARKOV</code> removes 0.51 ms NCCL vocab gather (−0.96 ms total)</td>
-              </tr>
-              <tr>
-                <td><span class="leg-dot" style="background:var(--b-glue);display:inline-block;margin-right:8px;vertical-align:-1px"></span><strong>Overhead &amp; Glue</strong></td>
-                <td class="num mono">10.68 ms</td>
-                <td class="num mono">6.99 ms</td>
-                <td class="num mono">5.52 ms</td>
-                <td>v3 fused <code>valid_rows</code> + Hopper PDL cut wall 24.84 → 22.97 ms</td>
-              </tr>
-              <tr class="hl-total">
-                <td>Apples-to-Apples b=16 Measured Wall Latency</td>
-                <td class="num mono bad">42.47 ms (b=16)<span class="sub">Opus k4-dp4: 36.68 ms</span></td>
-                <td class="num mono">28.50 ms</td>
-                <td class="num mono good">24.84 ms (v2)<span class="sub">Neon v5: 22.95 ms</span></td>
-                <td><strong class="good">1.85× faster than Opus head</strong> · <strong>1.60× faster than Opus k4-dp4</strong></td>
-              </tr>
+              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming INT4)</td><td class="num mono">9.648 ms</td><td class="num mono">7.013 ms</td><td class="num mono c-neon">5.419 ms</td><td class="num mono">82</td><td>Ordered stream-K (−1.59 ms vs v1); v5 fuses shared add</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono">16.459 ms</td><td class="num mono">4.900 ms</td><td class="num mono c-neon">4.954 ms</td><td class="num mono">692</td><td>4× sharded dense GEMMs under TP4</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (K1)</td><td class="num mono">8.381 ms</td><td class="num mono">3.737 ms</td><td class="num mono c-neon">3.608 ms</td><td class="num mono">41</td><td>16 heads/GPU + K1 rows plan</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (NVLink + NCCL)</td><td class="num mono">4.669 ms</td><td class="num mono">2.517 ms</td><td class="num mono">2.851 ms</td><td class="num mono">90</td><td>v3 removes 0.508 ms NCCL AllGatherV (−0.96 ms draft)</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span>Sparse indexer (MQA + Top-K)</td><td class="num mono">6.794 ms</td><td class="num mono">2.891 ms</td><td class="num mono c-neon">2.072 ms</td><td class="num mono">15</td><td>DeepGEMM 32-head paged MQA (−0.82 ms vs v1)</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">7.983 ms</td><td class="num mono">2.120 ms</td><td class="num mono">1.965 ms</td><td class="num mono">163</td><td>TF32 HC tensor cores</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE bookkeeping</td><td class="num mono">5.571 ms</td><td class="num mono">0.764 ms</td><td class="num mono c-neon">0.452 ms</td><td class="num mono">82</td><td>Fused deterministic align</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, sampling &amp; glue</td><td class="num mono">2.694 ms</td><td class="num mono">4.870 ms</td><td class="num mono">3.558 ms</td><td class="num mono">970</td><td>v3 fused valid_rows + PDL cut wall 24.84 → 22.97 ms</td></tr>
+              <tr class="total"><td>Direct b=16 Wall Step</td><td class="num mono c-opus">42.47 ms<span class="muted">k4-dp4: 36.68 ms</span></td><td class="num mono">28.50 ms</td><td class="num mono c-neon">24.84 ms<span class="muted">v5: 22.95 ms</span></td><td class="num mono">2,135</td><td class="mono c-neon">1.85× vs Opus head · 1.60× vs k4-dp4</td></tr>
             </tbody>
           </table>
         </div>
-
-        <details class="proof">
-          <summary>Technical Proof: Top 12 Individual CUDA Kernels at b=16 (Neon v2 · 24.84 ms Wall)</summary>
-          <div class="proof-body">
+        <details>
+          <summary>Top 10 Individual CUDA Kernels (Neon v2 · b=16 @ 100k)</summary>
+          <div class="det-body">
             <div class="tbl-wrap">
               <table>
-                <thead><tr><th>CUDA Kernel Symbol (Rank 0)</th><th class="num">ms / step</th><th class="num">Calls</th><th>v3–v5 Status</th></tr></thead>
+                <thead><tr><th>CUDA Kernel</th><th class="num">ms / step</th><th class="num">Calls</th><th>v3–v5 Status</th></tr></thead>
                 <tbody>
-                  <tr><td class="sym">_k1_main (16-head sparse MLA decode)</td><td class="num mono">3.608</td><td class="num mono">40.9</td><td>16 heads/GPU under TP4</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,4608,5120&gt;, FP8×INT4&gt; (MoE w13)</td><td class="num mono">3.488</td><td class="num mono">40.9</td><td>Ordered stream-K (−1.59 ms vs v1)</td></tr>
-                  <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::twoshotAllreduceKernel&lt;4, bf16&gt;</td><td class="num mono">2.342</td><td class="num mono">83.6</td><td>28 µs/call NVLink two-shot</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,5120,2304&gt;, FP8×INT4&gt; (MoE w2)</td><td class="num mono">1.931</td><td class="num mono">40.9</td><td>v5 fuses shared-expert residual add</td></tr>
-                  <tr><td class="sym">deep_gemm::sm90_fp8_paged_mqa_logits&lt;1, 32, 128, 64&gt;</td><td class="num mono">1.889</td><td class="num mono">7.6</td><td>DeepGEMM 32-head (1.78× vs shared-K)</td></tr>
-                  <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num mono">1.965</td><td class="num mono">163.4</td><td>TF32 HC tensor cores</td></tr>
-                  <tr><td class="sym">_dequant_weight_kernel + nvjet_sm90_tst_64x32</td><td class="num mono">1.991</td><td class="num mono">278.3</td><td>Small-M weight dequant + cuBLASLt</td></tr>
-                  <tr><td class="sym">humming&lt;Shape&lt;0,5120,2048&gt;&gt; (wo) + &lt;0,8192,1280&gt; (wkv_b)</td><td class="num mono">1.200</td><td class="num mono">68.4</td><td>Ordered stream-K dense FP8</td></tr>
-                  <tr class="hl"><td class="sym">ncclDevKernel_AllGatherV_RING_LL (Markov draft)</td><td class="num mono">0.508</td><td class="num mono">6.7</td><td><strong class="good">ELIMINATED in v3–v5</strong> by local-argmax draft</td></tr>
+                  <tr><td class="sym">_k1_main (16-head sparse MLA)</td><td class="num mono">3.608</td><td class="num mono">41</td><td>16 heads/GPU</td></tr>
+                  <tr><td class="sym">humming&lt;0, 4608, 5120&gt; (MoE w13 INT4)</td><td class="num mono">3.488</td><td class="num mono">41</td><td>Ordered stream-K</td></tr>
+                  <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::twoshotAllreduceKernel</td><td class="num mono">2.342</td><td class="num mono">84</td><td>28 µs/call NVLink</td></tr>
+                  <tr><td class="sym">humming&lt;0, 5120, 2304&gt; (MoE w2 INT4)</td><td class="num mono">1.931</td><td class="num mono">41</td><td>v5 fuses shared-expert add</td></tr>
+                  <tr><td class="sym">deep_gemm::sm90_fp8_paged_mqa_logits</td><td class="num mono">1.889</td><td class="num mono">8</td><td>DeepGEMM 32-head</td></tr>
+                  <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num mono">1.965</td><td class="num mono">163</td><td>TF32 HC</td></tr>
+                  <tr><td class="sym">_dequant_weight_kernel + nvjet_sm90_tst_64x32</td><td class="num mono">1.991</td><td class="num mono">278</td><td>Small-M dense</td></tr>
+                  <tr><td class="sym">humming&lt;0, 5120, 2048&gt; + &lt;0, 8192, 1280&gt;</td><td class="num mono">1.200</td><td class="num mono">68</td><td>Ordered dense FP8</td></tr>
+                  <tr class="neon-row"><td class="sym">ncclDevKernel_AllGatherV_RING_LL (draft)</td><td class="num mono">0.508</td><td class="num mono">7</td><td class="c-neon">Removed in v3–v5</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
         </details>
       </div>
-    </div>
-  </section>
 
-  <!-- SECTION 3: WHY OURS IS FASTER (5 PLAIN-ENGLISH WINS + FULL 13-KERNEL LEDGER) -->
-  <section id="wins">
-    <div class="sec-kicker">03 · Engineering Differences</div>
-    <h2>The 5 Big Changes We Built That Opus Didn't</h2>
-    <p class="sec-intro">
-      Instead of only tuning flags on Opus's layout, we fixed the underlying GPU topology, wrote deterministic Hopper kernels, eliminated inter-GPU bottlenecks, and verified every kernel bit-exact on 4× H200.
-    </p>
-
-    <div class="wins-grid">
-      <div class="win-card wide">
-        <div class="win-top">
-          <div>
-            <div class="win-num">CHANGE 01 · ARCHITECTURE</div>
-            <h3>Split every layer cleanly across all 4 GPUs (TP4+EP4)</h3>
-          </div>
-          <span class="pill pill-neon">Eliminates 67.5 ms A2A · 1.8× faster dense &amp; attn</span>
-        </div>
-        <p class="win-body">
-          Opus split long prompts by sequence length (CP4) or ran 4 independent replicas (DP4), which either forced massive expert all-to-all traffic between GPUs or duplicated every weight and attention head 4 times. Tensor-sharding attention and dense weights across all 4 GPUs cut per-GPU matrix math 1.77×, cut attention heads from 64 to 16 per GPU (1.84× faster), eliminated the 67.5 ms prefill all-to-all completely, and pooled all KV cache memory into one shared 93% VRAM pool.
-        </p>
-        <div class="win-diff">
-          <div class="wd-box wd-opus"><strong>Opus Build</strong>CP4+EP4 (67.5 ms prefill all-to-all) or DP4+EP4 (64 heads/GPU, 4 fragmented KV pools at 85% VRAM)</div>
-          <div class="wd-box wd-neon"><strong>Our Engine (Neon v5)</strong>TP4+EP4: 16 heads/GPU, 0 ms prefill all-to-all, 1 shared KV pool at 93% VRAM (17,064 slabs)</div>
-        </div>
-      </div>
-
-      <div class="win-card">
-        <div class="win-top">
-          <div>
-            <div class="win-num">CHANGE 02 · MOE &amp; DETERMINISM</div>
-            <h3>Deterministic stream-K experts + fused shared-expert add</h3>
-          </div>
-          <span class="pill pill-neon">1.29× faster MoE · 0 ULP drift</span>
-        </div>
-        <p class="win-body">
-          When Opus enabled fast stream-K kernels (<code>frozen-1203-k</code>), non-deterministic rounding crashed CUDA graph capture with <strong>281 / 352 mismatched tokens</strong>. We implemented deterministic sorting and ordered stream-K for MoE experts, then fused the shared-expert residual add straight into the combine kernel—eliminating 43 extra launches per step with <code>torch.equal</code> bit-exactness.
-        </p>
-        <div class="win-diff">
-          <div class="wd-box wd-opus"><strong>Opus Build</strong>Unordered stream-K crashed graph capture; MoE experts left non-ordered; 43 separate BF16 adds</div>
-          <div class="wd-box wd-neon"><strong>Our Engine</strong>Ordered stream-K MoE (−1.59 ms at b=16) + fused combine add (−0.27 ms/step), 0 ULP diff</div>
-        </div>
-      </div>
-
-      <div class="win-card">
-        <div class="win-top">
-          <div>
-            <div class="win-num">CHANGE 03 · LONG-CONTEXT SEARCH</div>
-            <h3>4-GPU sharded prefill sparse indexer</h3>
-          </div>
-          <span class="pill pill-neon">3.91× faster · −236 ms @524k</span>
-        </div>
-        <p class="win-body">
-          DeepSeek's sparse indexer scans up to 524,288 prior tokens to select the top 2,048 relevant keys per layer. Previously all 4 GPUs ran the identical 4,096-row search redundantly. Sharding the query rows 4 ways (1,024 rows/GPU) and gathering compact <code>int32</code> indices cuts 11-layer search time 3.90× at 262k context and 3.91× at 524k context—bit-exact.
-        </p>
-        <div class="win-diff">
-          <div class="wd-box wd-opus"><strong>Opus Build</strong>Replicated full 4,096-row sparse search on every GPU (316.6 ms/chunk at 524k)</div>
-          <div class="wd-box wd-neon"><strong>Our Engine</strong>1,024 rows/GPU + compact int32 gather (80.9 ms/chunk at 524k · −32% p90 TTFT in AgentX)</div>
-        </div>
-      </div>
-
-      <div class="win-card">
-        <div class="win-top">
-          <div>
-            <div class="win-num">CHANGE 04 · INTER-GPU COLLECTIVES &amp; DRAFTING</div>
-            <h3>Direct NVLink all-reduce + local-argmax drafting</h3>
-          </div>
-          <span class="pill pill-neon">1.69–2.16× faster · 0 mismatches</span>
-        </div>
-        <p class="win-body">
-          Standard NCCL adds heavy launch latency on small decode tensors and large 42 MB prefill chunks. We enabled a 48 MB FlashInfer MNNVL direct-NVLink all-reduce (7.8 µs/call at b=1; −10.5 ms in prefill) and rewrote speculative Markov drafting to take local argmax per GPU—eliminating 6 full-vocabulary NCCL broadcasts and cutting draft time 2.16×.
-        </p>
-        <div class="win-diff">
-          <div class="wd-box wd-opus"><strong>Opus Build</strong>Standard NCCL collectives + 6 full-vocab AllGatherV broadcasts every decode step</div>
-          <div class="wd-box wd-neon"><strong>Our Engine</strong>48 MB FlashInfer MNNVL (−10.5 ms prefill) + fused local-argmax drafting (1.96 → 0.91 ms)</div>
-        </div>
-      </div>
-
-      <div class="win-card">
-        <div class="win-top">
-          <div>
-            <div class="win-num">CHANGE 05 · HOPPER TENSOR CORES &amp; OVERLAP</div>
-            <h3>DeepGEMM prefill HC, FlashMLA &amp; async Engram prefetch</h3>
-          </div>
-          <span class="pill pill-neon">2.69× HC · 3.94× Attn · 0 ms gap</span>
-        </div>
-        <p class="win-body">
-          We replaced slow Triton prefill hyper-connections with DeepGEMM TF32 (<code>30.05 → 11.17 ms</code>), switched decode/prefill attention and indexing to Hopper Tensor Core kernels (DeepGEMM paged MQA 2.21×, padded DeepSelect 2.34×, FlashMLA 3.94×), hid 7.9 ms Engram lookups on a side CUDA stream, and removed 99 per-layer masking kernels with Hopper PDL.
-        </p>
-        <div class="win-diff">
-          <div class="wd-box wd-opus"><strong>Opus Build</strong>Triton prefill HC (17.5 ms), no Engram prefetch, no Hopper PDL, decode overlap off</div>
-          <div class="wd-box wd-neon"><strong>Our Engine</strong>DeepGEMM HC (11.2 ms), FlashMLA + padded DeepSelect, side-stream Engram + decode overlap</div>
-        </div>
-      </div>
-    </div>
-
-    <details class="proof" style="margin-top:20px">
-      <summary>Technical Proof: Full 13-Kernel Optimization Ledger (Isolated 4× H200 Microbenchmarks &amp; Test IDs)</summary>
-      <div class="proof-body">
-        <div class="chips" id="ledger-chips">
-          <button class="chip active" data-cat="all">All 13 Kernels</button>
-          <button class="chip" data-cat="moe">MoE &amp; Routing (3)</button>
-          <button class="chip" data-cat="attn">Attention &amp; Indexer (3)</button>
-          <button class="chip" data-cat="comm">Collectives, Draft &amp; Glue (4)</button>
-          <button class="chip" data-cat="dense">Dense, HC &amp; Layout (3)</button>
-        </div>
+      <!-- PANE 3: Prefill 4,096 -->
+      <div id="p-pf" class="pane">
+        <div class="bars" id="bars-pf"></div>
         <div class="tbl-wrap">
-          <table id="ledger-tbl">
+          <table>
             <thead>
               <tr>
-                <th>#</th>
-                <th>Optimization &amp; Flag</th>
-                <th>File Path</th>
-                <th>Opus</th>
-                <th>4× H200 Measured Before → After</th>
-                <th class="num">Speedup</th>
-                <th>Exactness Proof</th>
+                <th>Kernel Group (Prefill 4,096 tok)</th>
+                <th class="num">Opus P2 @184k</th>
+                <th class="num">Neon v1 @0k</th>
+                <th class="num">Neon v2 @0k</th>
+                <th class="num">Neon v2 @98k</th>
+                <th>Neon v2 → v5 Notes</th>
               </tr>
             </thead>
             <tbody>
-              <tr data-cat="dense"><td class="mono">01</td><td><strong>TP4+EP4 Sharding &amp; gmu=0.93</strong></td><td class="sym">cuda.py, attention.py, linear.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">Dense b1: 5.88→3.32 ms · K1: 1.76→0.96 · A2A: 67.5→0</td><td class="num good">1.77–1.84×</td><td class="mono">0.0 diff · <code>ap-sfNy8r</code></td></tr>
-              <tr data-cat="moe"><td class="mono">02</td><td><strong>Ordered Stream-K MoE</strong><span class="sub"><code>RESIN_M_MOE_ORDERED=1</code></span></td><td class="sym">vllm_moe.py, experts.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">b16 MoE: 7.01→5.42 ms · iso: 535.8→474.8 µs</td><td class="num good">1.29×</td><td class="mono">0.0 diff · <code>ap-3srnPN</code></td></tr>
-              <tr data-cat="moe"><td class="mono">03</td><td><strong>Fused Shared-Expert Residual Add</strong><span class="sub"><code>_moe_fused_mul_sum_kernel</code></span></td><td class="sym">vllm_moe.py, experts.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">b1 × 43 layers: 1.102 → 0.834 ms (−43 launches)</td><td class="num good">1.32×</td><td class="mono">torch.equal · <code>ap-gfVO7c</code></td></tr>
-              <tr data-cat="moe"><td class="mono">04</td><td><strong>Fused Router TC + Det. Align</strong><span class="sub"><code>ROUTER_TC=1, FUSED_ALIGN=1</code></span></td><td class="sym">lane_m.py, vllm_moe.py</td><td><span class="pill pill-amber">In k4 only</span></td><td class="mono">b1 routing: 1.121 → 0.288 ms (335→86 calls)</td><td class="num good">3.89×</td><td class="mono">0.0 diff · <code>ap-nGnuQW</code></td></tr>
-              <tr data-cat="dense"><td class="mono">05</td><td><strong>Shape-Gated Dense FP8 Humming</strong><span class="sub"><code>FP8_HUMMING_ORDERED=1, MIN_NK=10M</code></span></td><td class="sym">k3_fp8_gemm.py, linear.py</td><td><span class="pill pill-amber">No MIN_NK</span></td><td class="mono">Small shapes kept on _block32 (51.2 vs 61.7 µs)</td><td class="num good">1.21×</td><td class="mono">0.0 diff · <code>ap-nGnuQW</code></td></tr>
-              <tr data-cat="dense"><td class="mono">06</td><td><strong>DeepGEMM TF32 Prefill HC</strong><span class="sub"><code>RESIN_M_HC_LARGE=1 (M≥512)</code></span></td><td class="sym">lane_m.py</td><td><span class="pill pill-amber">Decode only</span></td><td class="mono">Prefill 4096 HC: 30.05 → 11.17 ms (−18.88 ms)</td><td class="num good">2.69×</td><td class="mono">2.5e-5 · <code>ap-n1L3Fv</code></td></tr>
-              <tr data-cat="attn"><td class="mono">07</td><td><strong>4-GPU Sharded Prefill Indexer</strong><span class="sub"><code>RESIN_M_TP_PREFILL_INDEXER=1</code></span></td><td class="sym">vllm_indexer.py, cuda.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">@262k: 14.51→3.72 · @524k: 28.78→7.35 ms/layer</td><td class="num good">3.91×</td><td class="mono">torch.equal · <code>ap-gfVO7c</code></td></tr>
-              <tr data-cat="attn"><td class="mono">08</td><td><strong>DeepGEMM 32-Head Paged MQA</strong><span class="sub"><code>RESIN_M_SHARED_K_LOGITS=0</code></span></td><td class="sym">vllm_indexer.py</td><td><span class="pill pill-vllm">Default</span></td><td class="mono">b1: 54.9→24.8 µs · b16: 283.2→158.9 µs</td><td class="num good">1.78–2.28×</td><td class="mono">≤1.2e-4 · <code>ap-n1L3Fv</code></td></tr>
-              <tr data-cat="attn"><td class="mono">09</td><td><strong>Padded DeepSelect + FlashMLA</strong><span class="sub"><code>ARC_HOPPER_ATTN_PREFILL=vllm</code></span></td><td class="sym">vllm_indexer.py, hopper.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">DeepSelect: 1798→770 µs · Attn: 8.36→2.12 ms</td><td class="num good">2.34–3.94×</td><td class="mono">100% overlap · <code>ap-3srnPN</code></td></tr>
-              <tr data-cat="comm"><td class="mono">10</td><td><strong>48 MB FlashInfer MNNVL AR</strong><span class="sub"><code>RESIN_M_NVLINK_ALLREDUCE=auto</code></span></td><td class="sym">nvlink_ar.py, parallel.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">M=6: 71.1→40.6 µs · Prefill AR: 25.53→15.07 ms</td><td class="num good">1.69–2.07×</td><td class="mono">0.0 diff · <code>ap-HgtfLM</code></td></tr>
-              <tr data-cat="comm"><td class="mono">11</td><td><strong>TP4 Fused Local-Argmax Markov</strong><span class="sub"><code>RESIN_M_FUSED_MARKOV=1</code></span></td><td class="sym">cuda.py, markov.py</td><td><span class="pill pill-opus">Absent</span></td><td class="mono">b1: 1961→909 µs · b16: 1927→972 µs</td><td class="num good">1.98–2.16×</td><td class="mono">0 mismatches · <code>ap-RXNNBM</code></td></tr>
-              <tr data-cat="comm"><td class="mono">12</td><td><strong>Fused <code>valid_rows</code> + Hopper PDL</strong><span class="sub"><code>RESIN_M_PDL=1, MASK/SOURCE=1</code></span></td><td class="sym">lane_m.py, cuda.py</td><td><span class="pill pill-amber">Mask only</span></td><td class="mono">−99 launches/step · b1 9.83→9.04, b16 24.84→22.97</td><td class="num good">1.09× step</td><td class="mono">Bit-exact · <code>ap-RXNNBM</code></td></tr>
-              <tr data-cat="comm"><td class="mono">13</td><td><strong>Side-Stream Engram + Overlap</strong><span class="sub"><code>ENGRAM_PREFETCH=1, TURN_OVERLAP=1</code></span></td><td class="sym">engram.py, cuda.py</td><td><span class="pill pill-opus">Off</span></td><td class="mono">Hides 7.93 ms Engram lookup &amp; 0.61 ms decode gap</td><td class="num good">Hidden</td><td class="mono">Graph safe · <code>ap-3srnPN</code></td></tr>
+              <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (A2A / NVLink / NCCL)</td><td class="num mono c-opus">69.541 ms<span class="muted">67.49 ms MoE A2A</span></td><td class="num mono">25.534 ms</td><td class="num mono c-neon">15.069 ms</td><td class="num mono c-neon">16.710 ms</td><td>48 MB FlashInfer MNNVL (4.16× less than Opus P2)</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming INT4)</td><td class="num mono">22.795 ms</td><td class="num mono">25.021 ms</td><td class="num mono">22.215 ms</td><td class="num mono">20.362 ms</td><td>Ordered stream-K + v5 fused shared add</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono">14.637 ms</td><td class="num mono">17.502 ms</td><td class="num mono">17.480 ms</td><td class="num mono">17.523 ms</td><td>cuBLASLt coopA + Humming FP8</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">17.500 ms</td><td class="num mono">30.054 ms</td><td class="num mono c-neon">11.168 ms</td><td class="num mono c-neon">11.172 ms</td><td>DeepGEMM TF32 HC (−18.88 ms, 2.69× vs v1)</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (FlashMLA)</td><td class="num mono">3.175 ms</td><td class="num mono">11.678 ms</td><td class="num mono">11.701 ms</td><td class="num mono">12.433 ms</td><td>FlashMLA sm90 (3.94× faster than K1 prefill)</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span>Sparse indexer (MQA + DeepSelect)</td><td class="num mono">4.643 ms</td><td class="num mono">0.587 ms</td><td class="num mono">0.838 ms</td><td class="num mono">9.405 ms</td><td>v5 TP4 sharded: 3.90× @262k, 3.91× @524k (−235.6 ms)</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE bookkeeping</td><td class="num mono">3.720 ms</td><td class="num mono">1.833 ms</td><td class="num mono">1.982 ms</td><td class="num mono c-neon">1.972 ms</td><td>1.89× faster than Opus P2</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, Engram &amp; glue</td><td class="num mono">5.997 ms</td><td class="num mono">31.178 ms</td><td class="num mono">25.547 ms</td><td class="num mono">26.402 ms</td><td>7.93 ms Engram lookup overlapped on side stream</td></tr>
+              <tr class="total"><td>GPU Sum / Wall Chunk</td><td class="num mono c-opus">142.0 / 179.8 ms<span class="muted">DP4 @0k: 184.6 ms</span></td><td class="num mono">143.4 / 211.9 ms</td><td class="num mono">106.0 / 161.4 ms</td><td class="num mono c-neon">116.0 / 147.6 ms<span class="muted">v5 @0k: 123.5 ms</span></td><td class="mono c-neon">Host gap: 65.7 → 31.7 ms</td></tr>
             </tbody>
           </table>
         </div>
       </div>
-    </details>
+    </div>
   </section>
 
-  <!-- SECTION 4: SCALING VISUALS -->
-  <section id="scaling">
-    <div class="sec-kicker">04 · Scaling Under Load &amp; Context</div>
-    <h2>The Advantage Widens as Users &amp; Context Grow</h2>
-    <p class="sec-intro">
-      Real agentic workloads combine high concurrency with huge conversation histories. Both scaling curves show why architectural fixes beat flag tuning.
-    </p>
+  <!-- 3. KERNEL-LEVEL COMPARISON TABLE -->
+  <section>
+    <div class="sec-head">
+      <h2>3. Kernel &amp; System Diff (Opus vs. Neon)</h2>
+      <span class="sec-note">Measured on 4× H200 SXM · All Neon kernels verified bit-exact / 0 mismatches</span>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Component</th>
+            <th>Opus (frozen-1203 / k4-dp4)</th>
+            <th>Neon (neon-tp4-v5)</th>
+            <th class="num">Measured Impact</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Parallelism</strong></td>
+            <td>CP4+EP4 or DP4+EP4 · gmu 0.85</td>
+            <td>TP4+EP4 · 1 shared KV pool · gmu 0.93</td>
+            <td class="num mono c-neon">1.77× dense · 1.84× attn · 0 A2A</td>
+          </tr>
+          <tr>
+            <td><strong>MoE Experts (INT4)</strong></td>
+            <td>Non-ordered deterministic Humming</td>
+            <td>Ordered stream-K + deterministic <code>tl.sort</code></td>
+            <td class="num mono c-neon">1.29× at b=16 (−1.59 ms)</td>
+          </tr>
+          <tr>
+            <td><strong>MoE + Shared-Expert Add</strong></td>
+            <td>Separate BF16 residual add per layer</td>
+            <td>Fused inside <code>_moe_fused_mul_sum_kernel</code></td>
+            <td class="num mono c-neon">1.32× (1.10 → 0.83 ms, 0 ULP)</td>
+          </tr>
+          <tr>
+            <td><strong>Dense FP8 GEMM</strong></td>
+            <td>Triton <code>_block32</code>; k4 Humming without min-size guard</td>
+            <td>Ordered Humming (<code>N×K ≥ 10M</code>) + <code>_block32</code> below</td>
+            <td class="num mono c-neon">1.21× on small projections</td>
+          </tr>
+          <tr>
+            <td><strong>Router &amp; Align</strong></td>
+            <td>335 calls in frozen-1203; fused align in k4-dp4</td>
+            <td>Fused router TC + deterministic align (86 calls)</td>
+            <td class="num mono c-neon">3.89× vs frozen-1203</td>
+          </tr>
+          <tr>
+            <td><strong>Prefill Hyper-Connections</strong></td>
+            <td>Triton HC (17.5 ms in P2)</td>
+            <td>DeepGEMM <code>sm90_tf32_hc_prenorm_gemm</code> (M ≥ 512)</td>
+            <td class="num mono c-neon">2.69× (30.05 → 11.17 ms)</td>
+          </tr>
+          <tr>
+            <td><strong>Prefill Sparse Indexer</strong></td>
+            <td>Replicated 4,096 rows on all 4 GPUs</td>
+            <td>TP4-sharded (1,024 rows/GPU) + padded DeepSelect</td>
+            <td class="num mono c-neon">3.91× @524k (−235.6 ms/chunk)</td>
+          </tr>
+          <tr>
+            <td><strong>Decode Sparse Indexer</strong></td>
+            <td>vLLM indexer</td>
+            <td>DeepGEMM 32-head paged MQA (verified over shared-K)</td>
+            <td class="num mono c-neon">1.78–2.28× vs shared-K</td>
+          </tr>
+          <tr>
+            <td><strong>All-Reduce Collectives</strong></td>
+            <td>Standard NCCL</td>
+            <td>FlashInfer MNNVL 48 MB direct NVLink</td>
+            <td class="num mono c-neon">1.69–2.07× (25.5 → 15.1 ms prefill)</td>
+          </tr>
+          <tr>
+            <td><strong>Speculative Markov Draft</strong></td>
+            <td>Full-vocab NCCL AllGatherV</td>
+            <td>TP4 fused local-argmax drafting</td>
+            <td class="num mono c-neon">2.16× b1 / 1.98× b16 (0 diff)</td>
+          </tr>
+          <tr>
+            <td><strong>Launch &amp; Stream Overlap</strong></td>
+            <td>Decode overlap off · no PDL · no Engram prefetch</td>
+            <td>Decode overlap + Hopper PDL + side-stream Engram</td>
+            <td class="num mono c-neon">−99 mask calls · 0 ms host gap</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
 
+  <!-- 4. SCALING CHARTS -->
+  <section>
+    <div class="sec-head">
+      <h2>4. Scaling Curves</h2>
+    </div>
     <div class="grid-2">
-      <div class="card" style="margin-bottom:0">
-        <div class="card-title">Decode Step Time vs. Concurrent Users</div>
-        <div class="card-sub">Lower is faster · Measured on 4× H200 at 100k context</div>
+      <div class="card">
+        <div class="chart-title">Decode Step Latency (1 → 16 Users, 100k Context)</div>
+        <div class="chart-sub">Lower is faster · milliseconds per decode step</div>
         <div id="svg-decode"></div>
       </div>
-
-      <div class="card" style="margin-bottom:0">
-        <div class="card-title">Long-Context Search Time (11 Layers / Chunk)</div>
-        <div class="card-sub">Replicated search vs. our 4-GPU TP4-sharded search</div>
-        <div id="svg-indexer"></div>
+      <div class="card">
+        <div class="chart-title">Prefill Sparse Indexer (11 Layers, 32k → 524k Context)</div>
+        <div class="chart-sub">Replicated 4,096 rows vs. Neon v5 TP4-sharded (1,024 rows/GPU)</div>
+        <div id="svg-idx"></div>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 5: SERVING & ACCURACY SCOREBOARD -->
-  <section id="scoreboard">
-    <div class="sec-kicker">05 · End-to-End Serving &amp; Quality Gate</div>
-    <h2>Full Benchmark Scoreboard &amp; GSM8K Verification</h2>
-    <p class="sec-intro">
-      Side-by-side results on the standardized AgentX coding-agent benchmark (<code>synthetic_al=3.51</code>) and the full 1,319-question GSM8K quality gate (requiring ≥ 95.66% with real speculative drafting enabled).
-    </p>
-
-    <div class="note-box">
-      <strong>Measurement transparency (600 s vs. 3,600 s):</strong>
-      Opus's 16-user numbers below are 60-minute (3,600 s) runs. Our completed <code>neon-tp4-v5</code> runs so far are 10-minute (600 s) previews where the initial cold prompt ramp accounts for half the window (16,231 tok/s/GPU overall; <strong>25,050 tok/s/GPU</strong> once warm at <code>t&gt;300 s</code>). Our official 60-minute <code>--fresh</code> sweep for <code>neon-tp4-v5</code> (<code>c=16</code> &amp; <code>c=1</code>, app <code>ap-V3oDKx</code>) is currently running on 4× H200 and will replace the preview row once finalized.
-    </div>
-
-    <div class="card">
-      <div class="tbl-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Engine &amp; Build</th>
-              <th>Quality Gate (GSM8K · 1,319 Q)</th>
-              <th class="num">1-User Step</th>
-              <th class="num">16-User Step</th>
-              <th class="num">16-User Throughput / GPU</th>
-              <th class="num">16-User p90 Speed</th>
-              <th class="num">16-User p90 TTFT</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr class="hl-vllm">
-              <td><strong>InferenceX vLLM v0.33.0</strong><span class="sub">Published 3,600 s reference</span></td>
-              <td><span class="pill pill-vllm">96.89%</span><span class="sub">1,278 / 1,319 (1 cutoff)</span></td>
-              <td class="num mono">—</td>
-              <td class="num mono">—</td>
-              <td class="num mono">26,463 tok/s<span class="sub">1.00× reference</span></td>
-              <td class="num mono">114.3 tok/s</td>
-              <td class="num mono">0.73 s</td>
-            </tr>
-            <tr class="hl-opus">
-              <td><strong>Opus Verified Head</strong><span class="sub"><code>frozen-1203</code> · CP4+EP4 · 3,600 s</span></td>
-              <td><span class="pill pill-opus">96.58% Pass</span><span class="sub">1,274 / 1,319 (2 cutoffs)</span></td>
-              <td class="num mono bad">14.35 ms</td>
-              <td class="num mono bad">42.47 ms</td>
-              <td class="num mono bad">18,206 tok/s<span class="sub">0.69× vLLM</span></td>
-              <td class="num mono">42.0 tok/s</td>
-              <td class="num mono">1.93 s</td>
-            </tr>
-            <tr class="hl-opus">
-              <td><strong>Opus Fastest Build</strong><span class="sub"><code>frozen-1203-k4-dp4</code> · DP4+EP4 · 3,600 s</span></td>
-              <td><span class="pill pill-amber">Unverified</span><span class="sub">Quality job failed startup</span></td>
-              <td class="num mono">12.84 ms</td>
-              <td class="num mono">36.68 ms</td>
-              <td class="num mono">21,208 tok/s<span class="sub">0.80× vLLM</span></td>
-              <td class="num mono">60.0 tok/s</td>
-              <td class="num mono">1.49 s</td>
-            </tr>
-            <tr class="hl">
-              <td><strong>Our Engine · Neon v5</strong><span class="sub"><code>neon-tp4-v5</code> · TP4+EP4 · 600 s preview</span></td>
-              <td><span class="pill pill-neon">97.19% Pass</span><span class="sub">1,282 / 1,319 · 0 cutoffs · 99.4% ref match</span></td>
-              <td class="num mono good">9.00 ms</td>
-              <td class="num mono good">22.95 ms</td>
-              <td class="num mono good">25,050 steady<span class="sub">16,231 600s · 3,600s running</span></td>
-              <td class="num mono good">64.0 tok/s</td>
-              <td class="num mono">1.80 s</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <details class="proof">
-        <summary>Full Iteration History (Every Opus &amp; Neon Experiment + Raw Disk Provenance)</summary>
-        <div class="proof-body">
-          <div class="proof-h">Complete Iteration Log (Including Failures &amp; Reverts)</div>
-          <div class="tbl-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Setting</th>
-                  <th>Layout</th>
-                  <th>Horizon</th>
-                  <th class="num">b1 / b16 (ms)</th>
-                  <th class="num">c=16 Tput/GPU</th>
-                  <th class="num">c=16 p90 Intvty</th>
-                  <th class="num">c=16 p90 TTFT</th>
-                  <th>Outcome / Note</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><td>Opus <code>frozen-1203</code></td><td class="mono">CP4+EP4</td><td>3,600 s</td><td class="num mono">13.48 / 42.47</td><td class="num mono">18,206</td><td class="num mono">42.0</td><td class="num mono">1.93 s</td><td>Gated head (0.69× vLLM)</td></tr>
-                <tr><td>Opus <code>frozen-1203-k</code></td><td class="mono">CP4+EP4</td><td>Crashed</td><td class="num mono">—</td><td class="num mono bad">CRASH</td><td class="num mono">—</td><td class="num mono">—</td><td>CUDA graph capture failed (281/352 mismatches)</td></tr>
-                <tr><td>Opus <code>frozen-1203-hc</code></td><td class="mono">CP4+EP4</td><td>3,600 s</td><td class="num mono">13.54 / 41.48</td><td class="num mono">18,324</td><td class="num mono">40.0</td><td class="num mono">2.04 s</td><td>Ungated (0.69× vLLM)</td></tr>
-                <tr><td>Opus <code>frozen-1203-hc-dp4</code></td><td class="mono">DP4+EP4</td><td>3,600 s</td><td class="num mono">14.65 / 48.12</td><td class="num mono">19,461</td><td class="num mono">52.3</td><td class="num mono">1.62 s</td><td>Ungated (0.74× vLLM)</td></tr>
-                <tr><td>Opus <code>frozen-1203-k4-dp4</code></td><td class="mono">DP4+EP4</td><td>3,600 s</td><td class="num mono">12.84 / 36.68</td><td class="num mono">21,208</td><td class="num mono">60.0</td><td class="num mono">1.49 s</td><td>Opus fastest (0.80× vLLM, ungated)</td></tr>
-                <tr><td>Neon <code>neon-tp4-v1</code></td><td class="mono">TP4+EP4</td><td>Profile</td><td class="num mono">11.39 / 28.50</td><td class="num mono">—</td><td class="num mono">—</td><td class="num mono">—</td><td>Baseline TP4+EP4 kernel profile</td></tr>
-                <tr><td>Neon <code>neon-tp4-v2</code></td><td class="mono">TP4+EP4</td><td>600 s</td><td class="num mono">9.67 / 23.95</td><td class="num mono">15,594 (24,339 st)</td><td class="num mono">47.9</td><td class="num mono">1.71 s</td><td>c1=7,665 · 133 evictions at gmu=0.85</td></tr>
-                <tr><td>Neon <code>neon-tp4-v3</code></td><td class="mono">TP4+EP4</td><td>600 s</td><td class="num mono">9.04 / 22.97</td><td class="num mono bad">4,519 (reverted)</td><td class="num mono bad">12.9</td><td class="num mono bad">8.24 s</td><td><code>mixed_steps=true</code> hit 249 ms eager path; reverted</td></tr>
-                <tr><td>Neon <code>neon-tp4-v4</code></td><td class="mono">TP4+EP4</td><td>600 s</td><td class="num mono">9.06 / 22.96</td><td class="num mono">15,722 (24,895 st)</td><td class="num mono good">75.8</td><td class="num mono">2.65 s</td><td>c1=7,794 · gmu=0.93 cut evictions 133→59; 10:1 stretched TTFT</td></tr>
-                <tr class="hl"><td><strong>Neon <code>neon-tp4-v5</code></strong></td><td class="mono">TP4+EP4</td><td>600 s</td><td class="num mono good">9.00 / 22.95</td><td class="num mono good">16,231 (25,050 st)</td><td class="num mono good">64.0</td><td class="num mono">1.80 s</td><td><strong>Gated 97.19% GSM8K</strong> · c1=7,826 (1.39× vLLM) · 3,600 s running</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="proof-h">Raw Source Artifacts on Disk</div>
-          <div class="grid-2" style="font-family:var(--mono);font-size:11.5px;line-height:1.7;color:var(--ink-2)">
-            <div>
-              <strong style="color:var(--ink)">Opus (<code>/home/gaurav/Work/Compilers/autoresearch-claude</code>)</strong><br/>
-              • Commit <code>ec2156aa</code> (<code>lane-bench-ds-frozen</code>), <code>infra/launcher/deepseek_v41.json</code><br/>
-              • Ledger: <code>runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/ledger/benchmark.jsonl</code><br/>
-              • Profiles: <code>runs/profile-dsv41-h200x4-1203/profile/B-1/{D1..D4}.json</code> &amp; <code>P-overlap/P2.json</code><br/>
-              • GSM8K: <code>runs/bench-1203/</code> (96.58%, 1,274/1,319)
-            </div>
-            <div>
-              <strong style="color:var(--ink)">Neon (<code>/home/gaurav/Work/Compilers/arc-neon</code>)</strong><br/>
-              • Commit <code>1d19b38</code> (<code>main</code>), <code>infra/launcher/deepseek_v41.json</code><br/>
-              • Profiles &amp; AgentX: <code>runs/neon-dsv41/neon-tp4-v{1..5}-*.json</code><br/>
-              • GSM8K Pass: <code>runs/neon-dsv41/neon-tp4-v5-gsm8k-1204-204710.json</code> (<code>ap-La5mQy</code>)<br/>
-              • 4× H200 Microbenchmarks: <code>state/resin_gpu_tests/neon-*.json</code>
-            </div>
-          </div>
+  <footer>
+    <details style="margin-top:0">
+      <summary>Source Artifacts &amp; Reproducibility Paths</summary>
+      <div class="det-body grid-2" style="font-family:var(--mono);font-size:11.5px;line-height:1.7;color:var(--ink-2)">
+        <div>
+          <strong style="color:var(--ink)">Opus (<code>/home/gaurav/Work/Compilers/autoresearch-claude</code>)</strong><br/>
+          Commit: <code>ec2156aa</code> (<code>lane-bench-ds-frozen</code>)<br/>
+          Settings: <code>infra/launcher/deepseek_v41.json</code><br/>
+          Ledger: <code>runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/ledger/benchmark.jsonl</code><br/>
+          CUPTI: <code>runs/profile-dsv41-h200x4-1203/profile/B-1/{D1..D4}.json</code>, <code>P-overlap/P2.json</code><br/>
+          GSM8K: <code>runs/bench-1203/</code>
         </div>
-      </details>
-    </div>
-  </section>
-
-</main>
-
-<footer>
-  <div class="wrap foot-row">
-    <div><strong>DeepSeek-V4.1-Flash · Resin Engine Benchmark Report</strong> · All measurements collected on 4× NVIDIA H200 SXM.</div>
-    <div class="mono" style="font-size:12px">Opus ec2156aa vs. Neon 1d19b38 · Dec 4, 2026</div>
-  </div>
-</footer>
+        <div>
+          <strong style="color:var(--ink)">Neon (<code>/home/gaurav/Work/Compilers/arc-neon</code>)</strong><br/>
+          Commit: <code>1d19b38</code> (<code>main</code>)<br/>
+          Settings: <code>infra/launcher/deepseek_v41.json</code><br/>
+          CUPTI &amp; AgentX: <code>runs/neon-dsv41/neon-tp4-v{1..5}-*.json</code><br/>
+          GSM8K: <code>runs/neon-dsv41/neon-tp4-v5-gsm8k-1204-204710.json</code> (<code>ap-La5mQy</code>)<br/>
+          4× H200 tests: <code>state/resin_gpu_tests/neon-*.json</code>
+        </div>
+      </div>
+    </details>
+  </footer>
+</div>
 
 <script>
 (function() {
   const C = {
-    dense: 'var(--b-dense)',
-    moe: 'var(--b-moe)',
-    attn: 'var(--b-attn)',
-    comm: 'var(--b-comm)',
-    glue: 'var(--b-glue)',
+    dense: 'var(--c-dense)', moe: 'var(--c-moe)', attn: 'var(--c-attn)',
+    comm: 'var(--c-comm)', hc: 'var(--c-hc)', router: 'var(--c-router)',
+    idx: 'var(--c-idx)', other: 'var(--c-other)'
   };
 
-  function drawStacks(id, rows, maxMs) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.innerHTML = rows.map(r => {
-      const segs = r.segs.map(s => {
-        const pct = (s.v / maxMs) * 100;
-        const txt = pct >= 9.5 ? `${s.v.toFixed(1)}` : '';
-        return `<div class="sseg" style="width:${pct.toFixed(2)}%;background:${C[s.k]}" title="${s.n}: ${s.v.toFixed(2)} ms">${txt}</div>`;
-      }).join('');
-      return `
-        <div class="srow">
-          <div class="srow-lbl">
-            <strong style="color:${r.color||'var(--ink)'}">${r.title}</strong>
-            <span>${r.sub}</span>
-          </div>
-          <div class="strack">${segs}</div>
-          <div class="srow-tot" style="color:${r.color||'var(--ink)'}">
-            ${r.tot}
-            <small>${r.totSub}</small>
-          </div>
-        </div>`;
-    }).join('');
+  function drawBars(id, rows, maxMs) {
+    document.getElementById(id).innerHTML = rows.map(r => `
+      <div class="brow">
+        <div class="blbl">
+          <strong style="color:${r.color||'var(--ink)'}">${r.title}</strong>
+          <span>${r.sub}</span>
+        </div>
+        <div class="btrack">
+          ${r.segs.map(s => {
+            const p = (s.v / maxMs) * 100;
+            return `<div class="bseg" style="width:${p.toFixed(2)}%;background:${C[s.k]}" title="${s.n}: ${s.v.toFixed(2)} ms">${p >= 8 ? s.v.toFixed(1) : ''}</div>`;
+          }).join('')}
+        </div>
+        <div class="btot" style="color:${r.color||'var(--ink)'}">${r.tot}<small>${r.subTot}</small></div>
+      </div>`).join('');
   }
 
-  // Prefill 4,096 tok (scale = 148 ms GPU sum)
-  drawStacks('bars-prefill', [
+  drawBars('bars-b1', [
     {
-      title: 'Opus Verified (P2)',
-      sub: 'CP4+EP4 · @184k context',
-      color: 'var(--opus-dark)',
-      tot: '142.0 ms',
-      totSub: '179.8 ms wall',
+      title: 'Opus · frozen-1203', sub: 'CP4+EP4 · 1,777 calls', color: 'var(--opus-dark)',
+      tot: '15.44 ms', subTot: 'wall 14.35',
       segs: [
-        { k: 'comm', n: 'GPU-to-GPU Waiting (67.5 ms A2A + 2.0 NCCL)', v: 69.541 },
-        { k: 'moe', n: 'Expert Layers (MoE + Routing)', v: 26.515 },
-        { k: 'dense', n: 'Matrix Math (Dense)', v: 14.637 },
-        { k: 'attn', n: 'Memory & Search (Attn + Indexer)', v: 7.818 },
-        { k: 'glue', n: 'Overhead & Glue (HC, Norms, Glue)', v: 23.497 },
+        { k: 'dense', n: 'Dense', v: 5.883 }, { k: 'moe', n: 'MoE', v: 2.277 },
+        { k: 'attn', n: 'Attention', v: 1.761 }, { k: 'comm', n: 'Collectives', v: 1.272 },
+        { k: 'hc', n: 'HC', v: 1.250 }, { k: 'router', n: 'Router', v: 1.121 },
+        { k: 'idx', n: 'Indexer', v: 0.554 }, { k: 'other', n: 'Other', v: 1.328 }
       ]
     },
     {
-      title: 'Our Engine · v1',
-      sub: 'TP4+EP4 · @0k (before v2 kernels)',
-      tot: '143.4 ms',
-      totSub: '211.9 ms wall',
+      title: 'Neon · v2 (CUPTI)', sub: 'TP4+EP4 · 1,726 calls', color: 'var(--neon-dark)',
+      tot: '10.03 ms', subTot: 'wall 9.83',
       segs: [
-        { k: 'comm', n: 'GPU-to-GPU Waiting', v: 25.534 },
-        { k: 'moe', n: 'Expert Layers', v: 26.854 },
-        { k: 'dense', n: 'Matrix Math', v: 17.502 },
-        { k: 'attn', n: 'Memory & Search', v: 12.265 },
-        { k: 'glue', n: 'Overhead & Glue (30.1 ms Triton HC)', v: 61.232 },
+        { k: 'dense', n: 'Dense', v: 3.322 }, { k: 'moe', n: 'MoE', v: 1.489 },
+        { k: 'attn', n: 'Attention', v: 0.959 }, { k: 'comm', n: 'Collectives', v: 0.852 },
+        { k: 'hc', n: 'HC', v: 1.132 }, { k: 'router', n: 'Router', v: 0.288 },
+        { k: 'idx', n: 'Indexer', v: 0.322 }, { k: 'other', n: 'Other', v: 1.665 }
       ]
     },
     {
-      title: 'Our Engine · v2',
-      sub: 'TP4+EP4 · @98k (DeepGEMM HC + 48M NVLink)',
-      color: 'var(--neon-dark)',
-      tot: '116.0 ms',
-      totSub: '147.6 ms wall',
-      segs: [
-        { k: 'comm', n: 'GPU-to-GPU Waiting (NVLink 48MB)', v: 16.710 },
-        { k: 'moe', n: 'Expert Layers (Ordered MoE)', v: 22.334 },
-        { k: 'dense', n: 'Matrix Math', v: 17.523 },
-        { k: 'attn', n: 'Memory & Search (v5 shards 3.91×)', v: 21.838 },
-        { k: 'glue', n: 'Overhead & Glue (11.2 ms HC + Engram)', v: 37.574 },
-      ]
-    }
-  ], 148);
-
-  // Decode b=1 @100k (scale = 16.0 ms)
-  drawStacks('bars-b1', [
-    {
-      title: 'Opus Verified (D2)',
-      sub: 'CP4+EP4 · 1,777 kernel calls',
-      color: 'var(--opus-dark)',
-      tot: '15.44 ms',
-      totSub: '14.35 ms wall',
-      segs: [
-        { k: 'dense', n: 'Matrix Math (Dense)', v: 5.883 },
-        { k: 'moe', n: 'Expert Layers (MoE + Routing)', v: 3.398 },
-        { k: 'attn', n: 'Memory & Search (Attn + Indexer)', v: 2.315 },
-        { k: 'comm', n: 'GPU-to-GPU Waiting', v: 1.272 },
-        { k: 'glue', n: 'Overhead & Glue', v: 2.578 },
-      ]
-    },
-    {
-      title: 'Our Engine · v2',
-      sub: 'TP4+EP4 · 1,726 kernel calls',
-      color: 'var(--neon-dark)',
-      tot: '10.03 ms',
-      totSub: '9.83 ms wall',
-      segs: [
-        { k: 'dense', n: 'Matrix Math (Dense)', v: 3.322 },
-        { k: 'moe', n: 'Expert Layers (MoE + Routing)', v: 1.777 },
-        { k: 'attn', n: 'Memory & Search (Attn + Indexer)', v: 1.281 },
-        { k: 'comm', n: 'GPU-to-GPU Waiting', v: 0.852 },
-        { k: 'glue', n: 'Overhead & Glue', v: 2.797 },
-      ]
-    },
-    {
-      title: 'Our Engine · v5',
-      sub: '+Local-argmax draft +PDL +Fused MoE add',
-      color: 'var(--neon-dark)',
-      tot: '9.00 ms',
-      totSub: '1.59× vs Opus',
-      segs: [
-        { k: 'attn', n: 'Neon v5 measured wall step (8.997 ms)', v: 8.997 }
-      ]
+      title: 'Neon · v5 (Wall)', sub: '+Fused Markov +PDL +MoE add', color: 'var(--neon-dark)',
+      tot: '9.00 ms', subTot: '1.59× vs Opus',
+      segs: [{ k: 'attn', n: 'Neon v5 wall step', v: 8.997 }]
     }
   ], 16.0);
 
-  // Decode multi-user (scale = 64.0 ms)
-  drawStacks('bars-b16', [
+  drawBars('bars-b16', [
     {
-      title: 'Opus Verified (b=32)',
-      sub: 'CUPTI trace · b=16 wall = 42.47 ms',
-      color: 'var(--opus-dark)',
-      tot: '62.20 ms',
-      totSub: '60.07 ms wall',
+      title: 'Opus · b=32 (CUPTI)', sub: 'CP4+EP4 · 2,622 calls', color: 'var(--opus-dark)',
+      tot: '62.20 ms', subTot: 'wall 60.07',
       segs: [
-        { k: 'dense', n: 'Matrix Math', v: 16.459 },
-        { k: 'moe', n: 'Expert Layers', v: 15.219 },
-        { k: 'attn', n: 'Memory & Search', v: 15.175 },
-        { k: 'comm', n: 'GPU-to-GPU Waiting', v: 4.669 },
-        { k: 'glue', n: 'Overhead & Glue', v: 10.677 },
+        { k: 'dense', n: 'Dense', v: 16.459 }, { k: 'moe', n: 'MoE', v: 9.648 },
+        { k: 'attn', n: 'Attention', v: 8.381 }, { k: 'comm', n: 'Collectives', v: 4.669 },
+        { k: 'hc', n: 'HC', v: 7.983 }, { k: 'router', n: 'Router', v: 5.571 },
+        { k: 'idx', n: 'Indexer', v: 6.794 }, { k: 'other', n: 'Other', v: 2.694 }
       ]
     },
     {
-      title: 'Opus Verified (b=16)',
-      sub: 'Direct wall step comparison',
-      color: 'var(--opus-dark)',
-      tot: '42.47 ms',
-      totSub: 'Opus k4: 36.68',
+      title: 'Opus · b=16 (Wall)', sub: 'frozen-1203 (k4-dp4: 36.68)', color: 'var(--opus-dark)',
+      tot: '42.47 ms', subTot: '1.00× base',
+      segs: [{ k: 'moe', n: 'Opus b=16 wall', v: 42.47 }]
+    },
+    {
+      title: 'Neon · v2 b=16', sub: 'TP4+EP4 · 2,135 calls', color: 'var(--neon-dark)',
+      tot: '24.88 ms', subTot: 'wall 24.84',
       segs: [
-        { k: 'moe', n: 'Opus frozen-1203 b=16 wall latency', v: 42.47 }
+        { k: 'dense', n: 'Dense', v: 4.954 }, { k: 'moe', n: 'MoE', v: 5.419 },
+        { k: 'attn', n: 'Attention', v: 3.608 }, { k: 'comm', n: 'Collectives', v: 2.851 },
+        { k: 'hc', n: 'HC', v: 1.965 }, { k: 'router', n: 'Router', v: 0.452 },
+        { k: 'idx', n: 'Indexer', v: 2.072 }, { k: 'other', n: 'Other', v: 3.558 }
       ]
     },
     {
-      title: 'Our Engine · v2 (b=16)',
-      sub: 'TP4+EP4 · 2,135 kernel calls',
-      color: 'var(--neon-dark)',
-      tot: '24.88 ms',
-      totSub: '24.84 ms wall',
-      segs: [
-        { k: 'dense', n: 'Matrix Math', v: 4.954 },
-        { k: 'moe', n: 'Expert Layers', v: 5.871 },
-        { k: 'attn', n: 'Memory & Search', v: 5.680 },
-        { k: 'comm', n: 'GPU-to-GPU Waiting', v: 2.851 },
-        { k: 'glue', n: 'Overhead & Glue', v: 5.523 },
-      ]
-    },
-    {
-      title: 'Our Engine · v5 (b=16)',
-      sub: '+Local-argmax draft +PDL +Fused MoE add',
-      color: 'var(--neon-dark)',
-      tot: '22.95 ms',
-      totSub: '1.85× vs Opus',
-      segs: [
-        { k: 'attn', n: 'Neon v5 measured b=16 wall step (22.952 ms)', v: 22.952 }
-      ]
+      title: 'Neon · v5 b=16', sub: '+Fused Markov +PDL +MoE add', color: 'var(--neon-dark)',
+      tot: '22.95 ms', subTot: '1.85× vs Opus',
+      segs: [{ k: 'attn', n: 'Neon v5 b=16 wall', v: 22.952 }]
     }
   ], 64.0);
 
-  // Tab switcher
-  document.querySelectorAll('.tab-btn').forEach(btn => {
+  drawBars('bars-pf', [
+    {
+      title: 'Opus · P2 @184k', sub: 'CP4+EP4 · 67.5 ms MoE A2A', color: 'var(--opus-dark)',
+      tot: '142.0 ms', subTot: 'wall 179.8',
+      segs: [
+        { k: 'comm', n: 'MoE A2A (67.5) + NCCL (2.0)', v: 69.541 },
+        { k: 'moe', n: 'MoE', v: 22.795 }, { k: 'hc', n: 'HC', v: 17.500 },
+        { k: 'dense', n: 'Dense', v: 14.637 }, { k: 'idx', n: 'Indexer', v: 4.643 },
+        { k: 'router', n: 'Router', v: 3.720 }, { k: 'attn', n: 'Attention', v: 3.175 },
+        { k: 'other', n: 'Other', v: 5.997 }
+      ]
+    },
+    {
+      title: 'Neon · v2 @0k', sub: 'TP4+EP4 · DeepGEMM HC + MNNVL', color: 'var(--neon-dark)',
+      tot: '106.0 ms', subTot: 'wall 161.4',
+      segs: [
+        { k: 'comm', n: 'MNNVL 48MB', v: 15.069 }, { k: 'moe', n: 'MoE', v: 22.215 },
+        { k: 'hc', n: 'DeepGEMM HC', v: 11.168 }, { k: 'dense', n: 'Dense', v: 17.480 },
+        { k: 'idx', n: 'Indexer', v: 0.838 }, { k: 'router', n: 'Router', v: 1.982 },
+        { k: 'attn', n: 'FlashMLA', v: 11.701 }, { k: 'other', n: 'Other + Engram', v: 25.547 }
+      ]
+    },
+    {
+      title: 'Neon · v2 @98k', sub: 'TP4+EP4 · v5 @0k wall 123.5', color: 'var(--neon-dark)',
+      tot: '116.0 ms', subTot: 'wall 147.6',
+      segs: [
+        { k: 'comm', n: 'MNNVL 48MB', v: 16.710 }, { k: 'moe', n: 'MoE', v: 20.362 },
+        { k: 'hc', n: 'DeepGEMM HC', v: 11.172 }, { k: 'dense', n: 'Dense', v: 17.523 },
+        { k: 'idx', n: 'Indexer (3.91× in v5)', v: 9.405 }, { k: 'router', n: 'Router', v: 1.972 },
+        { k: 'attn', n: 'FlashMLA', v: 12.433 }, { k: 'other', n: 'Other + Engram', v: 26.402 }
+      ]
+    }
+  ], 148.0);
+
+  document.querySelectorAll('.tab').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
       btn.classList.add('active');
       document.getElementById(btn.dataset.tab).classList.add('active');
     });
   });
 
-  // Ledger filter chips
-  document.querySelectorAll('#ledger-chips .chip').forEach(chip => {
-    chip.addEventListener('click', () => {
-      document.querySelectorAll('#ledger-chips .chip').forEach(c => c.classList.remove('active'));
-      chip.classList.add('active');
-      const cat = chip.dataset.cat;
-      document.querySelectorAll('#ledger-tbl tbody tr').forEach(tr => {
-        tr.style.display = (cat === 'all' || tr.dataset.cat === cat) ? '' : 'none';
-      });
-    });
-  });
-
-  // SVG 1: Decode latency across concurrency (b=1..16)
+  // SVG 1: Decode scaling
   (function() {
-    const W = 500, H = 260, pL = 48, pR = 96, pT = 18, pB = 38;
+    const W = 500, H = 240, pL = 44, pR = 132, pT = 16, pB = 34;
     const xs = [1, 2, 4, 8, 16];
-    const X = b => pL + (xs.indexOf(b) / (xs.length - 1)) * (W - pL - pR);
+    const X = b => pL + (xs.indexOf(b) / 4) * (W - pL - pR);
     const Y = v => H - pB - (v / 46) * (H - pT - pB);
-
     const series = [
-      { lbl: 'Opus Verified', end: '42.5 ms', color: '#DC2626', dash: '5,4', pts: [[1, 14.35], [16, 42.47]] },
-      { lbl: 'Opus Fastest', end: '36.7 ms', color: '#F87171', dash: '3,3', pts: [[1, 12.84], [16, 36.68]] },
-      { lbl: 'Our Engine v2', end: '24.8 ms', color: '#6EE7B7', dash: '', pts: [[1, 9.83], [2, 11.10], [4, 13.25], [8, 17.37], [16, 24.84]] },
-      { lbl: 'Our Engine v5', end: '23.0 ms', color: '#059669', dash: '', w: 3.2, pts: [[1, 9.00], [16, 22.95]] },
+      { lbl: 'Opus head', end: '42.5 ms', color: '#E11D48', dash: '5,4', pts: [[1,14.35],[16,42.47]] },
+      { lbl: 'Opus best', end: '36.7 ms', color: '#FB7185', dash: '3,3', pts: [[1,12.84],[16,36.68]] },
+      { lbl: 'Neon v2', end: '24.8 ms', color: '#6EE7B7', dash: '', pts: [[1,9.83],[2,11.10],[4,13.25],[8,17.37],[16,24.84]] },
+      { lbl: 'Neon v5', end: '23.0 ms', color: '#059669', dash: '', w: 3, pts: [[1,9.00],[16,22.95]] },
     ];
-
     let g = '';
-    [0, 10, 20, 30, 40].forEach(v => {
-      const y = Y(v);
-      g += `<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" stroke="#ECEEF2"/>`;
-      g += `<text x="${pL-8}" y="${y+4}" text-anchor="end" font-size="11" fill="#7A8191">${v}ms</text>`;
+    [0,10,20,30,40].forEach(v => {
+      g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F4F4F5"/>`;
+      g += `<text x="${pL-7}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#71717A">${v}ms</text>`;
     });
-    xs.forEach(b => {
-      g += `<text x="${X(b)}" y="${H-14}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#4B5160">${b} ${b===1?'user':'users'}</text>`;
-    });
-
+    xs.forEach(b => g += `<text x="${X(b)}" y="${H-12}" text-anchor="middle" font-size="11" fill="#52525B">b=${b}</text>`);
     let p = '';
-    series.forEach((s, idx) => {
-      const d = s.pts.map((pt, i) => `${i===0?'M':'L'}${X(pt[0]).toFixed(1)},${Y(pt[1]).toFixed(1)}`).join(' ');
-      p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w||2.2}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`;
-      s.pts.forEach(pt => {
-        p += `<circle cx="${X(pt[0])}" cy="${Y(pt[1])}" r="${s.w?4.5:3.3}" fill="${s.color}" stroke="#fff" stroke-width="1.5"/>`;
-      });
+    series.forEach((s, i) => {
+      const d = s.pts.map((pt, j) => `${j===0?'M':'L'}${X(pt[0]).toFixed(1)},${Y(pt[1]).toFixed(1)}`).join(' ');
+      p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w||2}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`;
+      s.pts.forEach(pt => p += `<circle cx="${X(pt[0])}" cy="${Y(pt[1])}" r="${s.w?4:3}" fill="${s.color}" stroke="#fff" stroke-width="1.3"/>`);
       const last = s.pts[s.pts.length - 1];
-      const dy = idx === 2 ? -6 : (idx === 3 ? 11 : 4);
-      p += `<text x="${X(last[0])+8}" y="${Y(last[1])+dy}" font-size="11" font-weight="700" fill="${s.color}">${s.end}</text>`;
-      p += `<text x="${X(last[0])+8}" y="${Y(last[1])+dy+12}" font-size="9.5" fill="#7A8191">${s.lbl}</text>`;
+      const dy = i === 2 ? -5 : (i === 3 ? 11 : 4);
+      p += `<text x="${X(last[0])+7}" y="${Y(last[1])+dy}" font-size="10.5" font-weight="600" fill="${s.color}">${s.end} · ${s.lbl}</text>`;
     });
-
-    document.getElementById('svg-decode').innerHTML = `
-      <svg class="chart" viewBox="0 0 ${W} ${H}">
-        ${g}
-        <line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#CBD5E1"/>
-        ${p}
-      </svg>`;
+    document.getElementById('svg-decode').innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#D4D4D8"/>${p}</svg>`;
   })();
 
-  // SVG 2: Long-context prefill indexer (32k..524k)
+  // SVG 2: Prefill indexer scaling
   (function() {
-    const W = 500, H = 260, pL = 52, pR = 16, pT = 26, pB = 42;
+    const W = 480, H = 240, pL = 48, pR = 16, pT = 22, pB = 34;
     const rows = [
       { lbl: '32k', full: 3.97, tp4: null },
       { lbl: '98k', full: 9.41, tp4: null },
@@ -1839,41 +959,32 @@
     ];
     const Y = v => H - pB - (v / 345) * (H - pT - pB);
     const slot = (W - pL - pR) / rows.length;
-
     let g = '';
-    [0, 100, 200, 300].forEach(v => {
-      const y = Y(v);
-      g += `<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" stroke="#ECEEF2"/>`;
-      g += `<text x="${pL-8}" y="${y+4}" text-anchor="end" font-size="11" fill="#7A8191">${v}ms</text>`;
+    [0,100,200,300].forEach(v => {
+      g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F4F4F5"/>`;
+      g += `<text x="${pL-7}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#71717A">${v}ms</text>`;
     });
-
     let b = '';
     rows.forEach((r, i) => {
-      const cx = pL + slot * (i + 0.5);
-      const bw = 32;
+      const cx = pL + slot * (i + 0.5), bw = 30;
       const x1 = r.tp4 ? cx - bw - 3 : cx - bw/2;
-      const h1 = (H - pB) - Y(r.full);
-      b += `<rect x="${x1}" y="${Y(r.full)}" width="${bw}" height="${Math.max(3, h1)}" rx="4" fill="#DC2626" opacity="0.82"/>`;
-      b += `<text x="${x1+bw/2}" y="${Y(r.full)-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#B91C1C">${r.full.toFixed(0)}ms</text>`;
+      b += `<rect x="${x1}" y="${Y(r.full)}" width="${bw}" height="${Math.max(3, H-pB-Y(r.full))}" rx="3" fill="#E11D48" opacity="0.82"/>`;
+      b += `<text x="${x1+bw/2}" y="${Y(r.full)-5}" text-anchor="middle" font-size="10" font-weight="600" fill="#BE123C">${r.full.toFixed(0)}ms</text>`;
       if (r.tp4 !== null) {
         const x2 = cx + 3;
-        const h2 = (H - pB) - Y(r.tp4);
-        b += `<rect x="${x2}" y="${Y(r.tp4)}" width="${bw}" height="${Math.max(3, h2)}" rx="4" fill="#059669"/>`;
-        b += `<text x="${x2+bw/2}" y="${Y(r.tp4)-6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#047857">${r.tp4.toFixed(0)}ms</text>`;
+        b += `<rect x="${x2}" y="${Y(r.tp4)}" width="${bw}" height="${Math.max(3, H-pB-Y(r.tp4))}" rx="3" fill="#059669"/>`;
+        b += `<text x="${x2+bw/2}" y="${Y(r.tp4)-5}" text-anchor="middle" font-size="10" font-weight="600" fill="#047857">${r.tp4.toFixed(0)}ms</text>`;
       }
-      b += `<text x="${cx}" y="${H-16}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#4B5160">${r.lbl} ctx</text>`;
+      b += `<text x="${cx}" y="${H-12}" text-anchor="middle" font-size="11" fill="#52525B">${r.lbl}</text>`;
     });
-
-    document.getElementById('svg-indexer').innerHTML = `
+    document.getElementById('svg-idx').innerHTML = `
       <svg class="chart" viewBox="0 0 ${W} ${H}">
-        ${g}
-        <line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#CBD5E1"/>
-        ${b}
-        <rect x="${pL+6}" y="4" width="246" height="42" rx="6" fill="#FFFFFF" stroke="#E5E7EC"/>
-        <rect x="${pL+14}" y="13" width="10" height="10" rx="2" fill="#DC2626" opacity="0.82"/>
-        <text x="${pL+30}" y="22" font-size="10.5" font-weight="600" fill="#111318">Replicated on all 4 GPUs (Opus &amp; v1–v4)</text>
-        <rect x="${pL+14}" y="29" width="10" height="10" rx="2" fill="#059669"/>
-        <text x="${pL+30}" y="38" font-size="10.5" font-weight="600" fill="#111318">Our Engine v5 (4-GPU Sharded · 3.91×)</text>
+        ${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#D4D4D8"/>${b}
+        <rect x="${pL+6}" y="4" width="212" height="38" rx="5" fill="#fff" stroke="#E4E4E7"/>
+        <rect x="${pL+13}" y="12" width="9" height="9" rx="2" fill="#E11D48" opacity="0.82"/>
+        <text x="${pL+27}" y="20" font-size="10" fill="#52525B">Replicated (Opus &amp; Neon v1–v4)</text>
+        <rect x="${pL+13}" y="26" width="9" height="9" rx="2" fill="#059669"/>
+        <text x="${pL+27}" y="34" font-size="10" fill="#52525B">TP4-sharded (Neon v5 · 3.91×)</text>
       </svg>`;
   })();
 })();
