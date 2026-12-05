@@ -319,6 +319,7 @@ def _make_mini_checkpoint(root: Path):
     })
     (root / "inference").mkdir(parents=True, exist_ok=True)
     (root / "config.json").write_text(json.dumps(cfg))
+    (root / "model.safetensors.index.json").write_text("{}")
     (root / "inference" / "config.json").write_text(json.dumps(inf))
     # Minimal BPE/WordLevel tokenizer file valid for tokenizers.Tokenizer.from_file
     from tokenizers import Tokenizer
