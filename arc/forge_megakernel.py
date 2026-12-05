@@ -92,8 +92,8 @@ FORGE_MILESTONES: list[dict[str, Any]] = [
         "id": "M8",
         "name": "Distributed Long-Context Indexing & Local-Argmax Drafting",
         "area": "distributed",
-        "goal": "TP4-sharded prefill sparse indexer (3.9x at 262k-524k) and zero-AllGatherV local-argmax speculative drafting.",
-        "check_env": ["RESIN_M_TP_PREFILL_INDEXER", "RESIN_M_FUSED_MARKOV"],
+        "goal": "TP4-sharded prefill & decode sparse indexers (3.9x prefill, ~3.5x decode b=16, 0 ULP) and zero-AllGatherV local-argmax speculative drafting.",
+        "check_env": ["RESIN_M_TP_PREFILL_INDEXER", "RESIN_M_TP_DECODE_INDEXER", "RESIN_M_FUSED_MARKOV"],
         "target_file": "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/vllm_indexer.py",
     },
     {
@@ -143,6 +143,14 @@ def _latest_profile(model_tag: str = "neon-tp4") -> Path | None:
     if not d.exists():
         return None
     profs = sorted(d.glob(f"{model_tag}*-profile-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in profs:
+        try:
+            raw = json.loads(p.read_text())
+            regs = ((raw.get("result") or {}).get("step") or {}).get("regimes") or []
+            if any(isinstance(r, dict) and r.get("kernels") for r in regs):
+                return p
+        except (OSError, ValueError):
+            continue
     return profs[0] if profs else None
 
 
@@ -228,6 +236,32 @@ def build_fusion_graph(
                         "(RESIN_M_FP8_MANY_ROWS=1) and M-adaptive ordered Humming eliminates BF16 dequant copies."
                     ),
                     config_patch={"env": {"RESIN_M_FP8_MANY_ROWS": "1", "RESIN_M_FP8_HUMMING_ADAPTIVE": "1"}},
+                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
+                    status="ready",
+                )
+            )
+
+        # 1b. Detect replicated decode sparse indexer across TP ranks (b=16 paged_mqa_logits >= 1.0 ms)
+        idx_ms16, idx_calls16, idx_names16 = _match_kernels(k16, ("paged_mqa_logits", "topk_kernel"))
+        if idx_ms16 >= 1.0 and env.get("RESIN_M_TP_DECODE_INDEXER") != "1":
+            proposals.append(
+                FusionProposal(
+                    proposal_id="forge_m8_tp_decode_indexer_shard",
+                    milestone="M8",
+                    title="TP-Shard Replicated Decode Sparse Indexer Across Ranks (0-ULP AllGather)",
+                    severity="critical",
+                    regime="b16",
+                    current_ms=idx_ms16,
+                    est_save_ms=round(idx_ms16 * 0.70, 2),
+                    calls_eliminated=0,
+                    kernels_targeted=idx_names16,
+                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/vllm_indexer.py"],
+                    mechanism=(
+                        f"Decode sparse indexer ({idx_ms16:.2f} ms at b=16) computes identical top-512 indices on all "
+                        "TP ranks redundantly. Sharding sequences evenly across TP ranks and all-gathering compact "
+                        "[rows, 512] int32 indices (~196 KB over NVLink) is 0-ULP bit-exact and CUDA-graph safe."
+                    ),
+                    config_patch={"env": {"RESIN_M_TP_DECODE_INDEXER": "1"}},
                     oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
                     status="ready",
                 )

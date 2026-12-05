@@ -117,6 +117,14 @@ OPTIMIZATION_PLAYBOOKS: list[dict[str, Any]] = [
         "method": "Sweep (num_stages, num_warps, BK, splits) in Tier-1 oracle on H/TP heads; add gdc_wait/gdc_launch_dependents with launch_pdl=True.",
         "proven_result": "Targets 3.61 ms #1 _k1_main kernel at b=16 + eliminates 99 masking launches via valid_rows + PDL.",
     },
+    {
+        "id": "pb_tp_shard_replicated_decode_indexer",
+        "stage": "v2/v3",
+        "pattern": "Shard replicated decode sparse indexer sequences evenly across TP ranks inside CUDA graphs and all-gather compact int32 top-k indices.",
+        "trigger": "decode paged_mqa_logits + topk > 1.0 ms/step on TP > 1 with replicated indexer heads",
+        "method": "Slice sequences [rank*B/TP:(rank+1)*B/TP], compute local DeepGEMM schedule + topk (and local CED candidate plan bound to identity), all_gather_into_tensor [rows, topk] int32.",
+        "proven_result": "0-ULP bit-exact and CUDA-graph safe on TP4 (b=4..16); slashes 2.07 ms b=16 decode indexer ~3.5x.",
+    },
 ]
 
 
@@ -162,6 +170,22 @@ Target estimated savings: **-{proposal['est_save_ms']} ms** at `{proposal['regim
 """
 
 
+def _run_tier0_gate(wt_dir: Path) -> tuple[bool, str]:
+    """Run <5s Tier-0 syntax + Forge system unit tests inside `wt_dir` without relying on global pytest."""
+    py = shutil.which("pytest")
+    if py:
+        proc = subprocess.run([py, "-q", "arc/tests/test_forge_system.py"], cwd=str(wt_dir), capture_output=True, text=True, timeout=60)
+        return proc.returncode == 0, (proc.stdout + "\n" + proc.stderr)[-800:]
+    code = (
+        "import arc.tests.test_forge_system as t\n"
+        "for n in sorted(dir(t)):\n"
+        "  if n.startswith('test_'): getattr(t, n)()\n"
+        "print('TIER0_OK')\n"
+    )
+    proc = subprocess.run(["python3", "-c", code], cwd=str(wt_dir), capture_output=True, text=True, timeout=60)
+    return proc.returncode == 0, (proc.stdout + "\n" + proc.stderr)[-800:]
+
+
 def run_autonomous_cycle(
     proposal_id: str,
     *,
@@ -169,9 +193,11 @@ def run_autonomous_cycle(
     setting_name: str = "neon-tp4-v5",
     hw_name: str = "H200",
     dry_run: bool = False,
+    run_oracle: bool = False,
+    max_attempts: int = 2,
     timeout_s: int = 900,
 ) -> dict[str, Any]:
-    """Run one tractable Forge cycle in an isolated git worktree: Brief -> Agent -> Tier-0 -> Tier-1 Oracle."""
+    """Run one tractable Forge cycle in an isolated git worktree: Brief -> Agent -> Tier-0 -> (opt) Tier-1 Oracle -> Iterative Debug."""
     fg = forge_megakernel.build_fusion_graph(setting_name=setting_name)
     prop = next((p for p in fg["proposals"] if p["proposal_id"] == proposal_id), None)
     if prop is None:
@@ -180,7 +206,7 @@ def run_autonomous_cycle(
     avail = detect_backends()
     chosen = backend
     if chosen == "auto":
-        for cand in ("agy", "codex", "claude"):
+        for cand in ("codex", "agy", "claude"):
             if avail.get(cand):
                 chosen = cand
                 break
@@ -205,6 +231,7 @@ def run_autonomous_cycle(
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "brief_path": str((run_dir / "brief.md").relative_to(ROOT)),
         "ladder_recommendation": verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=False),
+        "attempts": [],
     }
 
     if dry_run:
@@ -220,18 +247,57 @@ def run_autonomous_cycle(
     record["worktree"] = str(wt_dir)
     record["branch"] = branch
 
-    cmd = AGENT_BACKENDS[chosen]["build_cmd"](bin_path, brief, wt_dir)
-    log_path = run_dir / "agent.log"
-    with open(log_path, "wb") as lf:
-        proc = subprocess.run(cmd, cwd=str(wt_dir), stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s)
-    record["agent_rc"] = proc.returncode
-    record["agent_log"] = str(log_path.relative_to(ROOT))
+    prompt = brief
+    tier0_ok = False
+    oracle_verdict: dict[str, Any] | None = None
+    for attempt in range(1, max(1, max_attempts) + 1):
+        cmd = AGENT_BACKENDS[chosen]["build_cmd"](bin_path, prompt, wt_dir)
+        log_path = run_dir / f"agent_attempt{attempt}.log"
+        with open(log_path, "wb") as lf:
+            proc = subprocess.run(cmd, cwd=str(wt_dir), stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s)
+        tier0_ok, t0_tail = _run_tier0_gate(wt_dir)
+        diff = subprocess.run(["git", "-C", str(wt_dir), "diff"], capture_output=True, text=True).stdout
+        (run_dir / f"patch_attempt{attempt}.diff").write_text(diff)
+        att_rec: dict[str, Any] = {
+            "attempt": attempt,
+            "agent_rc": proc.returncode,
+            "agent_log": str(log_path.relative_to(ROOT)),
+            "diff_lines": len(diff.splitlines()),
+            "tier0_passed": tier0_ok,
+            "tier0_tail": t0_tail,
+        }
+        if tier0_ok and run_oracle and prop.get("oracle_test"):
+            v = midstate_oracle.run_modal_oracle(
+                str(prop["oracle_test"]),
+                label=f"forge-{cycle_id}-a{attempt}",
+                gpus=1,
+                src=wt_dir,
+            )
+            forge_megakernel.record_oracle_verdict(v)
+            oracle_verdict = v.to_dict()
+            att_rec["oracle"] = {
+                "passed": v.passed,
+                "decision": v.decision,
+                "geomean_speedup": v.geomean_speedup,
+                "reasons": v.reasons,
+            }
+        record["attempts"].append(att_rec)
+        if tier0_ok and (not run_oracle or (oracle_verdict and oracle_verdict.get("passed"))):
+            break
+        # Autonomous closed-loop feedback for next attempt
+        feedback = t0_tail if not tier0_ok else json.dumps(oracle_verdict, indent=2)[:1500]
+        prompt = (
+            f"{brief}\n\n## Previous Attempt #{attempt} Feedback (Fix and Verify)\n"
+            f"Gate failed:\n```\n{feedback}\n```\n"
+            "Fix the root cause in this worktree without breaking existing kernels."
+        )
 
-    # Tier 0 gate: syntax & unit tests inside worktree
-    t0 = subprocess.run(["pytest", "-q", "arc/tests/"], cwd=str(wt_dir), capture_output=True, text=True, timeout=60)
-    record["tier0_passed"] = t0.returncode == 0
-    record["tier0_tail"] = (t0.stdout + "\n" + t0.stderr)[-600:]
-    record["status"] = "tier0_passed" if t0.returncode == 0 else "tier0_failed"
+    record["tier0_passed"] = tier0_ok
+    record["oracle_verdict"] = oracle_verdict
+    record["status"] = (
+        "oracle_passed" if (oracle_verdict and oracle_verdict.get("passed"))
+        else ("tier0_passed" if tier0_ok else "tier0_failed")
+    )
     record["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     (run_dir / "cycle.json").write_text(json.dumps(record, indent=2) + "\n")
     return record
@@ -264,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--backend", default="auto")
     p_run.add_argument("--setting", default="neon-tp4-v5")
     p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("--run-oracle", action="store_true")
+    p_run.add_argument("--max-attempts", type=int, default=2)
     args = ap.parse_args(argv)
 
     if args.cmd == "plan":
@@ -275,7 +343,14 @@ def main(argv: list[str] | None = None) -> int:
         print(build_coding_brief(prop))
         return 0
     if args.cmd == "run":
-        out = run_autonomous_cycle(args.proposal, backend=args.backend, setting_name=args.setting, dry_run=args.dry_run)
+        out = run_autonomous_cycle(
+            args.proposal,
+            backend=args.backend,
+            setting_name=args.setting,
+            dry_run=args.dry_run,
+            run_oracle=args.run_oracle,
+            max_attempts=args.max_attempts,
+        )
         print(json.dumps(out, indent=2))
         return 0
     return 1

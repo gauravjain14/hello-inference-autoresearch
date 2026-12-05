@@ -265,9 +265,12 @@ def run_modal_oracle(
     label: str,
     gpus: int = 1,
     selector: str | None = None,
+    src: Path | None = None,
     timeout_s: int = 900,
 ) -> OracleVerdict:
     """Dispatch an isolated Modal H200 mid-state oracle test suite via `infra.launcher.resin_gpu_tests`."""
+    import os
+
     n_gpus = max(1, min(4, int(gpus)))
     cmd = [
         sys.executable,
@@ -281,11 +284,16 @@ def run_modal_oracle(
         str(n_gpus),
         "--timeout",
         str(timeout_s),
-        test_path,
     ]
+    if src is not None:
+        cmd += ["--src", str(src)]
+    cmd.append(test_path)
     if selector:
         cmd += ["-k", selector]
-    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s + 120)
+    env = dict(os.environ)
+    if src is not None:
+        env.setdefault("ARC_DIRTY_REASON", f"forge-oracle-{label}")
+    proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=timeout_s + 120)
     # Locate the newest matching JSON in state/resin_gpu_tests/
     test_dir = ledger.ROOT / "state" / "resin_gpu_tests"
     matches = sorted(test_dir.glob(f"{label}-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
