@@ -124,9 +124,11 @@ def main() -> int:
         ref_json = json.loads((ref_dir / "reference.json").read_text())
         ref_accuracy = ref_json.get("accuracy")
         if args.oracle:
-            oracle_files["oracle.json"] = (ref_dir / "oracle.json").read_bytes()
-            for fp in sorted((ref_dir / "oracle").glob("row*.npz")):
-                oracle_files[f"oracle/{fp.name}"] = fp.read_bytes()
+            row_files = sorted((ref_dir / "oracle").glob("row*.npz"))
+            if row_files:
+                oracle_files["oracle.json"] = (ref_dir / "oracle.json").read_bytes()
+                for fp in row_files:
+                    oracle_files[f"oracle/{fp.name}"] = fp.read_bytes()
 
     out_dir = ledger.ROOT / "runs" / "neon-dsv41"
     out_dir.mkdir(parents=True, exist_ok=True)
