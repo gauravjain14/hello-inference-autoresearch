@@ -20,6 +20,14 @@ import torch.distributed as dist
 import torch.multiprocessing as mp
 
 
+def _log(stage: str, **kw) -> None:
+    path = os.environ.get("ARC_OPTEST_REPORT")
+    if path:
+        with open(path, "a") as f:
+            f.write(json.dumps({"stage": stage, **kw}) + "\n")
+            f.flush()
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -128,6 +136,8 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
     groups = ParallelGroups.create(Parallelism(world_size=world, attn_tp=world, ep=world))
     tp = TensorParallelContext.from_group(groups.attn_tp)
     try:
+        if rank == 0:
+            _log("test2_groups_ready")
         vocab, rank_dim, width = 129280, 256, 5
         local_v = vocab // world
         offset = rank * local_v
@@ -138,14 +148,13 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
 
         report = []
         for batch in (1, 16):
+            if rank == 0:
+                _log("test2_batch_start", batch=batch)
             full_logits = torch.randn(batch, width, vocab, dtype=torch.float32, device=device, generator=g)
             # Inject an exact cross-rank tie on row 0 step 0: rank 1 and rank 3 share identical max = 999.0
             full_logits[0, 0, :] = -10.0
             full_logits[0, 0, local_v + 17] = 999.0
             full_logits[0, 0, 3 * local_v + 5] = 999.0
-            if batch >= 2:
-                # Zero out head weights for row 1 tie check on exact equal logits
-                pass
             local_logits = full_logits[:, :, offset : offset + local_v].contiguous()
             anchors = torch.randint(0, vocab, (batch,), dtype=torch.int64, device=device, generator=g)
 
@@ -160,12 +169,17 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
             ref = torch.stack(ref_outs, -1)
 
             # TP4 fused local-argmax Markov
+            if rank == 0:
+                _log("test2_eager_start", batch=batch)
             prev_tp = anchors.clone()
             tp_outs = []
             for i in range(width):
                 prev_tp = lane_m_draft.markov_step_tp(local_logits[:, i], full_embed, local_head, prev_tp, offset, tp)
                 tp_outs.append(prev_tp)
             got = torch.stack(tp_outs, -1)
+            torch.cuda.synchronize()
+            if rank == 0:
+                _log("test2_eager_done", batch=batch)
 
             # Row 0 step 0 must pick lowest global index if bias ties or exact match on all positions
             mismatches = int((ref != got).sum().item())
@@ -185,6 +199,8 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
             assert int(tie_out[0].item()) == local_v + 17, f"tie broke wrong: {tie_out[0].item()} vs {local_v + 17}"
 
             # Verify CUDA graph capture + replay with RESIN_M_PDL=1 on a dedicated pre-warmed stream
+            if rank == 0:
+                _log("test2_graph_start", batch=batch)
             g_anchors = anchors.clone()
             cap_stream = torch.cuda.Stream(device=device)
             cap_stream.wait_stream(torch.cuda.current_stream(device))
@@ -203,11 +219,15 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
                     g_outs.append(p)
                 g_res = torch.stack(g_outs, -1)
             dist.barrier()
+            if rank == 0:
+                _log("test2_graph_captured", batch=batch)
             for _ in range(3):
                 g_res.zero_()
                 graph.replay()
                 torch.cuda.synchronize()
                 assert torch.equal(g_res, got), f"TP4 Markov CUDA graph replay mismatch at b={batch}"
+            if rank == 0:
+                _log("test2_graph_replayed", batch=batch)
 
             # Benchmark: old TP4 full-vocab all_gather + linear + argmax vs new markov_step_tp
             def _old_loop():
@@ -396,6 +416,8 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
         with pytest.raises(ValueError, match="context parallelism"):
             DeepSeekV41CudaRunner._check_distributed_mixed_steps(cp_stub, "flashinfer", 5, "fused")
 
+        if rank == 0:
+            _log("test3_build_runner")
         # 2. Build real TP4+EP4 runner with mixed_steps=True + speculative_draft_tokens=5
         runner = DeepSeekV41CudaRunner(
             ckpt_dir,
@@ -419,7 +441,11 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
             return orig_fwd(plan, context, **kw)
 
         runner.forward_distributed = _spy
+        if rank == 0:
+            _log("test3_capture_start")
         runner.capture_cuda_graphs()
+        if rank == 0:
+            _log("test3_capture_done")
         worker = DistributedWorker(runner, groups)
         if not groups.is_driver:
             worker.serve()
