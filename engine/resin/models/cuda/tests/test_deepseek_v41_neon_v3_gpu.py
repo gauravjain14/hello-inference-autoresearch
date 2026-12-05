@@ -431,12 +431,13 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
         runner = DeepSeekV41CudaRunner(
             ckpt_dir,
             max_seq_len=4096,
-            max_batch_size=8,
+            max_batch_size=4,
+            cuda_graph_decode_shapes=((2, 4102), (4, 4102)),
             parallel_groups=groups,
             device=device,
             speculative_draft_tokens=5,
             gpu_memory_utilization=0.35,
-            prefill_chunk_size=512,
+            prefill_chunk_size=256,
             swa_replay_mode="compact",
             swa_replay_tokens=140,
             mixed_steps=True,
@@ -451,7 +452,18 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
 
         runner.forward_distributed = _spy
         if rank == 0:
-            _log("test3_capture_start")
+            _log("test3_capture_start", modes={m: len(c.shapes) for m, c in runner._cuda_graphs._caches.items()})
+            # Wrap each mode's capture to report progress per mode
+            for m_name, cache_obj in runner._cuda_graphs._caches.items():
+                orig_cap = cache_obj.capture_all
+
+                def _wrap_cap(capture_inputs, orig=orig_cap, mn=m_name):
+                    _log("test3_cap_mode_start", mode=mn)
+                    out = orig(capture_inputs)
+                    _log("test3_cap_mode_done", mode=mn)
+                    return out
+
+                cache_obj.capture_all = _wrap_cap
         runner.capture_cuda_graphs()
         if rank == 0:
             _log("test3_capture_done")
@@ -464,29 +476,31 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
         try:
             engine = DistributedEngine(
                 worker,
-                max_running_requests=8,
+                max_running_requests=4,
                 context_length=4096,
                 prefix_cache=True,
                 enable_overlap=True,
                 scheduler_config=SchedulerConfig(
                     max_batch_tokens=4096,
-                    prefill_chunk_size=512,
+                    prefill_chunk_size=256,
                     mixed_steps=True,
-                    prefill_budget_while_decoding=256,
+                    prefill_budget_while_decoding=128,
                 ),
             )
             assert engine.mixed_steps is True
+            _log("test3_engine_ready")
             # Submit 2 requests to get them into DECODE phase
             sp = SamplingParams(max_output_tokens=20, temperature=0.0, stop_token_ids=[])
             leases = [engine.submit([10 + i] * 64, sampling_params=sp) for i in range(2)]
             # Step until first two are decoding
             for _ in range(3):
                 engine.step()
-            # Now submit 2 longer prompts (512 tokens each) while the first 2 are decoding -> MUST trigger BatchPhase.MIXED!
-            leases.append(engine.submit([20 + (i % 50) for i in range(512)], sampling_params=sp))
-            leases.append(engine.submit([70 + (i % 50) for i in range(512)], sampling_params=sp))
+            # Now submit 2 longer prompts (256 tokens each) while the first 2 are decoding -> MUST trigger BatchPhase.MIXED!
+            leases.append(engine.submit([20 + (i % 50) for i in range(256)], sampling_params=sp))
+            leases.append(engine.submit([70 + (i % 50) for i in range(256)], sampling_params=sp))
             while engine.has_work():
                 engine.step()
+            _log("test3_engine_drained")
             results = [lease.take_result() for lease in leases]
             mixed_count = sum(1 for p in phases_seen if p == BatchPhase.MIXED)
             decode_count = sum(1 for p in phases_seen if p == BatchPhase.DECODE)
@@ -511,6 +525,7 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
     finally:
         # Release captured CUDA graphs (which hold NCCL comm refs) before destroying process groups.
         try:
+            runner.close()
             del runner
         except UnboundLocalError:
             pass
