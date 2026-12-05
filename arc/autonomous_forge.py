@@ -54,7 +54,7 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "claude": {
         "candidates": [os.environ.get("ARC_CLAUDE", ""), "/home/gaurav/.local/bin/claude", shutil.which("claude") or ""],
         "build_cmd": lambda bin_path, prompt, cwd: [
-            bin_path, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "text"
+            bin_path, "-p", prompt, "--dangerously-skip-permissions", "--max-turns", "24", "--output-format", "text"
         ],
     },
 }
@@ -201,8 +201,8 @@ Estimated recoverable latency: **~{proposal['est_save_ms']} ms** at `{proposal['
 1. Read the candidate source files and any existing Kernel Factory primitives/flags already present in the repo.
 2. Diagnose the exact physical root cause of the CUPTI anomaly above (do not guess; cite exact lines and math).
 3. Either select/tune an existing Kernel Factory capability OR implement a new clean, flag-gated kernel/schedule fix AND update the targeted Tier-1 CUDA-graph Oracle test (`{proposal.get('oracle_test')}`) to emit `[FORGE_ORACLE]` JSON lines using `_bench_graph_us`.
-4. Run Tier 0 (<5s): `pytest -q arc/tests/test_forge_system.py` and syntax-check every modified file.
-5. Keep changes tightly scoped, preserve every existing optimized kernel, and NEVER run 3,600s benchmarks.
+4. Run Tier 0 (<5s): `pytest -q arc/tests/test_forge_system.py` and syntax-check every modified file (`python3 -m py_compile ...`).
+5. Stay tightly scoped (~12-18 tool turns, <5 min), preserve every existing optimized kernel, NEVER run Modal or 3,600s benchmarks yourself (Arc's orchestrator runs the Tier-1 Modal CUDA-Graph Oracle automatically after you exit), and finish cleanly with a short engineering summary.
 """
 
 
