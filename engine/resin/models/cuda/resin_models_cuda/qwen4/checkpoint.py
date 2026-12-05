@@ -210,6 +210,7 @@ def load_model(
     for name, tensor in (*model.named_parameters(), *model.named_buffers()):
         if tensor.is_meta:
             raise ValueError(f"{name!r} was not loaded or materialized")
+    language.fuse_hyper_projections()
     model.eval()
     return model, config, raw
 
