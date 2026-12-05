@@ -2146,9 +2146,43 @@ class DeepSeekV41CudaRunner(CudaRunner):
             )
         return self.forward(plan) if result is None else result
 
+    def _normalize_mixed_context(
+        self, plan: BatchPlan | None, context: StepContext
+    ) -> StepContext:
+        """Restore MIXED step metadata on follower ranks of a single attention replica.
+
+        CommandTransport's fixed 1-bit wire header only encodes decode vs non-decode
+        and omits mixed_rows, so follower ranks of a TP replica receive phase=PREFILL
+        and empty mixed_rows even though PlanTransport preserves plan.phase==MIXED.
+        With attn_dp==1 all ranks share the single plan and reconstruct the exact
+        same StepContext as the driver.
+        """
+        if (
+            self._mixed_steps
+            and plan is not None
+            and plan.phase == BatchPhase.MIXED
+            and context.phase != BatchPhase.MIXED
+            and context.groups.topology.attn_dp == 1
+        ):
+            decode_rows = plan.num_decode_rows
+            rows = plan.num_sequences
+            first = (
+                0
+                if decode_rows == rows
+                else int(plan.token_indptr[decode_rows + 1])
+                - int(plan.token_indptr[decode_rows])
+            )
+            return replace(
+                context,
+                phase=BatchPhase.MIXED,
+                mixed_rows=((decode_rows, rows - decode_rows, first),),
+            )
+        return context
+
     @observe_execution
     def enqueue_distributed(self, plan, context, *, prepared=None, feedback=None):
         """Generic asynchronous graph submission across composed rank meshes."""
+        context = self._normalize_mixed_context(plan, context)
         if feedback is not None:
             if not isinstance(feedback, GraphDeviceFeedback):
                 raise ValueError("DeepSeek continuation requires owned graph feedback")
@@ -2512,6 +2546,7 @@ class DeepSeekV41CudaRunner(CudaRunner):
 
         if self.parallel_groups is None or context.groups is not self.parallel_groups:
             raise ValueError("distributed step groups do not match this runner")
+        context = self._normalize_mixed_context(plan, context)
         if context.phase == BatchPhase.MIXED:
             return self._validate_mixed_distributed(plan, context)
         if context.phase not in (BatchPhase.PREFILL, BatchPhase.DECODE):
@@ -2719,6 +2754,7 @@ class DeepSeekV41CudaRunner(CudaRunner):
         round, including replicas that have no local requests.
         """
 
+        context = self._normalize_mixed_context(plan, context)
         if context.phase == BatchPhase.MIXED:
             assert prepared is None or isinstance(prepared, PreparedMixedStep)
             return self._forward_mixed_distributed(plan, context, prepared)
