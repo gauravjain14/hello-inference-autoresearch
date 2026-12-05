@@ -263,8 +263,8 @@ def _make_mini_checkpoint(root: Path):
         "dspark_block_size": 5,
         "dspark_noise_token_id": 4095,
         "dspark_target_layer_ids": [3],
-        "n_routed_experts": 32,
-        "dspark_n_routed_experts": 16,
+        "n_routed_experts": 384,
+        "dspark_n_routed_experts": 128,
         "kv_source_layers": [1, 2],
         "index_source_layers": [1, 2],
         "candidate_source_layer": 2,
@@ -279,7 +279,7 @@ def _make_mini_checkpoint(root: Path):
         "num_mtp_layers": 1,
         "dspark_block_size": 5,
         "dspark_target_layer_ids": [3],
-        "n_routed_experts": 32,
+        "n_routed_experts": 384,
         "kv_source_layer_ids": [1, 2],
         "index_source_layer_ids": [1, 2],
         "candidate_source_layer": 2,
@@ -385,13 +385,12 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
 
     DeepSeekV41CudaRunner._load_weights = _fake_load
     try:
-        # 1. Confirm CP4 is still rejected for mixed_steps
-        cp_groups = ParallelGroups.create(Parallelism(world_size=world, attn_dp=1, attn_tp=1, cp=world, ep=world))
-        try:
-            with pytest.raises(ValueError, match="context parallelism"):
-                DeepSeekV41CudaRunner._check_distributed_mixed_steps(cp_groups, "flashinfer", 5, "fused")
-        finally:
-            cp_groups.close()
+        from types import SimpleNamespace
+
+        # 1. Confirm CP4 is still rejected for mixed_steps (host check, no extra NCCL group)
+        cp_stub = SimpleNamespace(cp=SimpleNamespace(size=4), attn_replication=SimpleNamespace(size=1))
+        with pytest.raises(ValueError, match="context parallelism"):
+            DeepSeekV41CudaRunner._check_distributed_mixed_steps(cp_stub, "flashinfer", 5, "fused")
 
         # 2. Build real TP4+EP4 runner with mixed_steps=True + speculative_draft_tokens=5
         runner = DeepSeekV41CudaRunner(
@@ -422,43 +421,49 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
             worker.serve()
             return
 
-        engine = DistributedEngine(
-            worker,
-            max_running_requests=8,
-            context_length=4096,
-            prefix_cache=True,
-            enable_overlap=True,
-            scheduler_config=SchedulerConfig(
-                max_batch_tokens=4096,
-                prefill_chunk_size=512,
-                mixed_steps=True,
-                prefill_budget_while_decoding=256,
-            ),
-        )
-        assert engine.mixed_steps is True
-        # Submit 2 requests to get them into DECODE phase
-        sp = SamplingParams(max_output_tokens=20, temperature=0.0, stop_token_ids=[])
-        leases = [engine.submit([10 + i] * 64, sampling_params=sp) for i in range(2)]
-        # Step until first two are decoding
-        for _ in range(3):
-            engine.step()
-        # Now submit 2 longer prompts (512 tokens each) while the first 2 are decoding -> MUST trigger BatchPhase.MIXED!
-        leases.append(engine.submit([20 + (i % 50) for i in range(512)], sampling_params=sp))
-        leases.append(engine.submit([70 + (i % 50) for i in range(512)], sampling_params=sp))
-        while engine.has_work():
-            engine.step()
-        results = [lease.take_result() for lease in leases]
-        mixed_count = sum(1 for p in phases_seen if p == BatchPhase.MIXED)
-        decode_count = sum(1 for p in phases_seen if p == BatchPhase.DECODE)
-        prefill_count = sum(1 for p in phases_seen if p == BatchPhase.PREFILL)
-        engine.close()
-        out_queue.put({
-            "mixed_count": mixed_count,
-            "decode_count": decode_count,
-            "prefill_count": prefill_count,
-            "out_lens": [len(r.output_token_ids) for r in results],
-            "fused_markov_active": getattr(runner._model.mtp[-1].markov_head, "_full_embed", None) is not None,
-        })
+        engine = None
+        try:
+            engine = DistributedEngine(
+                worker,
+                max_running_requests=8,
+                context_length=4096,
+                prefix_cache=True,
+                enable_overlap=True,
+                scheduler_config=SchedulerConfig(
+                    max_batch_tokens=4096,
+                    prefill_chunk_size=512,
+                    mixed_steps=True,
+                    prefill_budget_while_decoding=256,
+                ),
+            )
+            assert engine.mixed_steps is True
+            # Submit 2 requests to get them into DECODE phase
+            sp = SamplingParams(max_output_tokens=20, temperature=0.0, stop_token_ids=[])
+            leases = [engine.submit([10 + i] * 64, sampling_params=sp) for i in range(2)]
+            # Step until first two are decoding
+            for _ in range(3):
+                engine.step()
+            # Now submit 2 longer prompts (512 tokens each) while the first 2 are decoding -> MUST trigger BatchPhase.MIXED!
+            leases.append(engine.submit([20 + (i % 50) for i in range(512)], sampling_params=sp))
+            leases.append(engine.submit([70 + (i % 50) for i in range(512)], sampling_params=sp))
+            while engine.has_work():
+                engine.step()
+            results = [lease.take_result() for lease in leases]
+            mixed_count = sum(1 for p in phases_seen if p == BatchPhase.MIXED)
+            decode_count = sum(1 for p in phases_seen if p == BatchPhase.DECODE)
+            prefill_count = sum(1 for p in phases_seen if p == BatchPhase.PREFILL)
+            out_queue.put({
+                "mixed_count": mixed_count,
+                "decode_count": decode_count,
+                "prefill_count": prefill_count,
+                "out_lens": [len(r.output_token_ids) for r in results],
+                "fused_markov_active": getattr(runner._model.mtp[-1].markov_head, "_full_embed", None) is not None,
+            })
+        finally:
+            if engine is not None:
+                engine.close()
+            else:
+                worker._send({"operation": "close", "error": "driver failed before engine init"})
     finally:
         DeepSeekV41CudaRunner._load_weights = orig_load
         nvlink_allreduce.clear_cache()
