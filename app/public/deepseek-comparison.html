@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>DeepSeek-V4.1-Flash · Arc Neon (v8) vs. Arc Claude (k5-dp4)</title>
+<title>DeepSeek-V4.1-Flash · Arc Neon (v8) Comparison</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -26,8 +26,8 @@
     --claude-dark: #BE123C;
     --claude-bg: #FFF1F2;
 
-    --claude-old: #FB7185;
-    --vllm: #475569;
+    --vllm: #334155;
+    --sglang: #64748B;
 
     --c-dense: #2563EB;
     --c-moe: #EA580C;
@@ -53,10 +53,10 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
 
   header {
-    padding: 36px 0 24px;
+    padding: 34px 0 22px;
     border-bottom: 1px solid var(--border);
     display: flex;
     justify-content: space-between;
@@ -64,62 +64,69 @@
     gap: 20px;
     flex-wrap: wrap;
   }
-  h1 { font-size: 27px; font-weight: 700; letter-spacing: -0.025em; margin: 0 0 4px; }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.025em; margin: 0 0 4px; }
   .subtitle { color: var(--ink-2); font-size: 13.5px; margin: 0; }
   .legend-top { display: flex; gap: 14px; font-size: 12px; font-weight: 600; flex-wrap: wrap; }
   .dot-lbl { display: inline-flex; align-items: center; gap: 6px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 22px 0 34px; }
-  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 17px 19px; }
-  .kpi-lbl { font-size: 11.5px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px; }
-  .kpi-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
-  .kpi-val { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--neon-dark); font-variant-numeric: tabular-nums; }
-  .kpi-badge { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--neon-dark); background: var(--neon-bg); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
-  .kpi-sub { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); display: flex; justify-content: space-between; border-top: 1px solid var(--border); padding-top: 7px; gap: 8px; }
+  /* KPI Strip */
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 22px 0 30px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .kpi-lbl { font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 7px; }
+  .kpi-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .kpi-val { font-family: var(--mono); font-size: 23px; font-weight: 700; color: var(--neon-dark); font-variant-numeric: tabular-nums; }
+  .kpi-badge { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--neon-dark); background: var(--neon-bg); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+  .kpi-sub { font-family: var(--mono); font-size: 11.2px; color: var(--ink-2); display: flex; justify-content: space-between; border-top: 1px solid var(--border); padding-top: 7px; gap: 8px; }
 
   section { margin-bottom: 38px; }
-  .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 13px; flex-wrap: wrap; }
+  .sec-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
   h2 { font-size: 17.5px; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
-  .sec-note { font-size: 12px; color: var(--ink-3); }
+  .sec-sub { font-size: 12.5px; color: var(--ink-3); margin: 3px 0 0; }
 
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px 22px; }
   .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-  table { width: 100%; border-collapse: collapse; font-size: 12.8px; font-variant-numeric: tabular-nums; }
-  thead th { background: var(--subtle); color: var(--ink-2); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  thead th { background: var(--subtle); color: var(--ink-2); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; padding: 10px 13px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
   thead th.num, tbody td.num { text-align: right; }
-  tbody td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tbody td { padding: 10px 13px; border-bottom: 1px solid var(--border); vertical-align: middle; }
   tbody tr:last-child td { border-bottom: none; }
   tbody tr.total td { background: var(--subtle); font-weight: 600; border-top: 1px solid var(--border-2); }
   tbody tr.neon-row td { background: var(--neon-bg); }
   tbody tr.claude-row td { background: var(--claude-bg); }
-  .mono { font-family: var(--mono); font-size: 12px; }
+  col.col-neon { background: #F5FDF9; }
+
+  .mono { font-family: var(--mono); font-size: 12.3px; }
   .c-neon { color: var(--neon-dark); font-weight: 600; }
   .c-claude { color: var(--claude-dark); font-weight: 600; }
-  .muted { color: var(--ink-3); font-size: 11px; display: block; margin-top: 2px; font-weight: 400; }
-  .pill-pass { display: inline-block; background: var(--neon-bg); color: var(--neon-dark); border: 1px solid #A7F3D0; border-radius: 99px; padding: 1px 7px; font-size: 10.5px; font-weight: 600; }
-  .pill-wait { display: inline-block; background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; border-radius: 99px; padding: 1px 7px; font-size: 10.5px; font-weight: 600; }
-  .pill-fail { display: inline-block; background: var(--claude-bg); color: var(--claude-dark); border: 1px solid #FECDD3; border-radius: 99px; padding: 1px 7px; font-size: 10.5px; font-weight: 600; }
+  .muted { color: var(--ink-3); font-size: 11px; display: block; margin-top: 2px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .note { font-size: 12.2px; color: var(--ink-2); margin-top: 10px; line-height: 1.55; }
+  .note strong { color: var(--ink); }
+  .note code, .dp-col code { font-family: var(--mono); font-size: 11.2px; background: #EFEFF2; padding: 1px 5px; border-radius: 4px; }
 
+  .pill-pass { display: inline-block; background: var(--neon-bg); color: var(--neon-dark); border: 1px solid #A7F3D0; border-radius: 99px; padding: 1px 7px; font-size: 10.5px; font-weight: 600; }
+
+  /* Tabs */
   .tabs { display: inline-flex; background: var(--subtle); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 2px; }
   .tab { appearance: none; border: none; background: transparent; color: var(--ink-2); font-family: var(--sans); font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
   .tab.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
   .pane { display: none; }
   .pane.active { display: block; }
 
-  .bar-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; font-size: 12px; color: var(--ink-2); }
+  /* Stacked bars */
+  .bar-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 14px; font-size: 12px; color: var(--ink-2); }
   .bl-item { display: inline-flex; align-items: center; gap: 6px; }
   .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
-
-  .bars { display: grid; gap: 12px; margin-bottom: 18px; }
-  .brow { display: grid; grid-template-columns: 205px 1fr 108px; gap: 14px; align-items: center; }
-  .blbl strong { display: block; font-size: 12.8px; }
+  .bars { display: grid; gap: 12px; margin-bottom: 16px; }
+  .brow { display: grid; grid-template-columns: 185px 1fr 125px; gap: 14px; align-items: center; }
+  .blbl strong { display: block; font-size: 13px; }
   .blbl span { font-size: 11px; color: var(--ink-3); }
-  .btrack { height: 28px; background: var(--subtle); border-radius: 6px; overflow: hidden; display: flex; }
+  .btrack { height: 30px; background: var(--subtle); border-radius: 6px; overflow: hidden; display: flex; }
   .bseg { height: 100%; display: flex; align-items: center; justify-content: center; color: #fff; font-family: var(--mono); font-size: 10.5px; font-weight: 600; border-right: 1px solid rgba(255,255,255,0.28); overflow: hidden; white-space: nowrap; }
-  .btot { text-align: right; font-family: var(--mono); font-size: 12.8px; font-weight: 600; }
+  .btot { text-align: right; font-family: var(--mono); font-size: 13px; font-weight: 600; }
   .btot small { display: block; font-family: var(--sans); font-size: 10.8px; font-weight: 400; color: var(--ink-3); }
 
+  /* Details */
   details { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: hidden; }
   summary { cursor: pointer; padding: 10px 14px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); list-style: none; display: flex; justify-content: space-between; align-items: center; background: var(--subtle); }
   summary::-webkit-details-marker { display: none; }
@@ -128,40 +135,36 @@
   .det-body { padding: 14px; }
   .sym { font-family: var(--mono); font-size: 11.2px; word-break: break-word; }
 
+  /* Clickable diff rows */
   tr.diff-row { cursor: pointer; transition: background 0.12s; }
   tr.diff-row:hover td { background: #F4F4F5; }
   tr.diff-row.open td { background: #F0FDF9; border-bottom-color: #D1FAE5; }
-  .diff-toggle { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 4px; border: 1px solid var(--border-2); background: var(--card); color: var(--ink-2); font-family: var(--mono); font-size: 11px; font-weight: 600; margin-right: 8px; vertical-align: -1px; flex-shrink: 0; }
+  .diff-toggle { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 4px; border: 1px solid var(--border-2); background: var(--card); color: var(--ink-2); font-family: var(--mono); font-size: 11px; font-weight: 600; margin-right: 8px; vertical-align: -1px; }
   tr.diff-row.open .diff-toggle { background: var(--neon); border-color: var(--neon); color: #fff; }
   tr.diff-detail { display: none; }
   tr.diff-detail.open { display: table-row; }
   tr.diff-detail td { background: #FAFAFA; padding: 0; border-bottom: 1px solid var(--border-2); }
-  .diff-panel { padding: 14px 18px 16px 38px; display: grid; grid-template-columns: 1.1fr 1.6fr 1fr 1fr; gap: 14px; border-left: 3px solid var(--neon); }
+  .diff-panel { padding: 14px 18px 16px 38px; display: grid; grid-template-columns: 1.1fr 1.6fr 1fr; gap: 16px; border-left: 3px solid var(--neon); }
   .dp-col strong { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); margin-bottom: 4px; }
-  .dp-col p { margin: 0; font-size: 12.3px; color: var(--ink); line-height: 1.5; }
-  .dp-col code { font-family: var(--mono); font-size: 11px; background: #EFEFF2; padding: 1px 4px; border-radius: 3px; }
+  .dp-col p { margin: 0; font-size: 12.4px; color: var(--ink); line-height: 1.5; }
   .toggle-all-btn { appearance: none; border: 1px solid var(--border-2); background: var(--card); color: var(--ink-2); font-family: var(--sans); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
   .toggle-all-btn:hover { background: var(--subtle); color: var(--ink); }
 
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .chart-title { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
-  .chart-sub { font-size: 12px; color: var(--ink-3); margin: 0 0 14px; }
+  .chart-sub { font-size: 12px; color: var(--ink-3); margin: 0 0 12px; }
   svg.chart { width: 100%; height: auto; display: block; font-family: var(--sans); }
 
-  .callout { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--neon); border-radius: 8px; padding: 14px 18px; margin-bottom: 24px; font-size: 13px; color: var(--ink-2); }
-  .callout strong { color: var(--ink); }
+  footer { padding: 18px 0 38px; border-top: 1px solid var(--border); font-size: 12px; color: var(--ink-3); }
 
-  footer { padding: 20px 0 40px; border-top: 1px solid var(--border); font-size: 12px; color: var(--ink-3); }
-
-  @media (max-width: 960px) {
+  @media (max-width: 920px) {
     .kpis { grid-template-columns: repeat(2, 1fr); }
     .grid-2 { grid-template-columns: 1fr; }
-    .diff-panel { grid-template-columns: 1fr 1fr; padding-left: 16px; }
-    .brow { grid-template-columns: 155px 1fr 90px; }
+    .diff-panel { grid-template-columns: 1fr; padding-left: 16px; }
+    .brow { grid-template-columns: 145px 1fr 100px; }
   }
   @media (max-width: 560px) {
     .kpis { grid-template-columns: 1fr; }
-    .diff-panel { grid-template-columns: 1fr; }
     .brow { grid-template-columns: 1fr; gap: 6px; }
     .btot { text-align: left; }
   }
@@ -172,180 +175,202 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>DeepSeek-V4.1-Flash · Arc Neon (v8) vs. Arc Claude (k5-dp4)</h1>
-      <p class="subtitle">Latest apples-to-apples inference, quality gate &amp; unified-classifier CUPTI kernel comparison on 4× NVIDIA H200 SXM · Ref: vLLM v0.33.0</p>
+      <h1>DeepSeek-V4.1-Flash · Arc Neon (v8) Comparison</h1>
+      <p class="subtitle">4× NVIDIA H200 SXM · Official InferenceX AgentX (3,600 s, c=16) + Unified CUPTI Kernel Breakdown</p>
     </div>
     <div class="legend-top">
-      <span class="dot-lbl"><span class="dot" style="background:var(--neon)"></span>Neon Latest (neon-tp4-v8 · gated)</span>
-      <span class="dot-lbl"><span class="dot" style="background:var(--claude)"></span>Claude Latest (k5-dp4 · ungated)</span>
-      <span class="dot-lbl"><span class="dot" style="background:var(--claude-old)"></span>Claude Legacy (frozen-1203 · gated)</span>
-      <span class="dot-lbl"><span class="dot" style="background:var(--vllm)"></span>vLLM v0.33.0</span>
+      <span class="dot-lbl"><span class="dot" style="background:var(--neon)"></span>Arc Neon v8 (TP4+EP4 · gated)</span>
+      <span class="dot-lbl"><span class="dot" style="background:var(--vllm)"></span>vLLM v0.33.0 (Official Ref)</span>
+      <span class="dot-lbl"><span class="dot" style="background:var(--claude)"></span>Arc Claude (frozen-1203 / k5-dp4)</span>
     </div>
   </header>
 
   <!-- KPI STRIP -->
   <div class="kpis">
     <div class="kpi">
-      <div class="kpi-lbl">Decode · 1 User (100k)</div>
-      <div class="kpi-row">
-        <span class="kpi-val">8.86 ms</span>
-        <span class="kpi-badge">1.63× vs Claude k5-dp4</span>
-      </div>
-      <div class="kpi-sub"><span>Claude k5-dp4 / vLLM</span><span>14.43 / 9.34 ms</span></div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-lbl">Decode · 16 Users (100k)</div>
-      <div class="kpi-row">
-        <span class="kpi-val">19.62 ms</span>
-        <span class="kpi-badge">1.04× Claude · 1.07× vLLM</span>
-      </div>
-      <div class="kpi-sub"><span>Claude k5-dp4 / vLLM</span><span>20.42 / 20.96 ms</span></div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-lbl">AgentX c=16 · 3,600 s Official</div>
+      <div class="kpi-lbl">AgentX c=16 · Total tok/s/GPU</div>
       <div class="kpi-row">
         <span class="kpi-val">24,417</span>
         <span class="kpi-badge">92.3% vLLM · 1.34× Claude</span>
       </div>
-      <div class="kpi-sub"><span>Claude gated / k4-dp4 / vLLM</span><span>18.2k / 21.2k* / 26.5k</span></div>
+      <div class="kpi-sub"><span>vLLM / Claude / SGLang</span><span>26.5k / 18.2k / 13.7k</span></div>
     </div>
     <div class="kpi">
-      <div class="kpi-lbl">GSM8K · 1,319 Questions</div>
+      <div class="kpi-lbl">GSM8K Gate · 1,319 Q</div>
       <div class="kpi-row">
         <span class="kpi-val">96.97%</span>
         <span class="kpi-badge">PASS · Beats vLLM</span>
       </div>
-      <div class="kpi-sub"><span>Claude k5-dp4 / vLLM ref</span><span>Ungated / 96.89%</span></div>
+      <div class="kpi-sub"><span>vLLM / Claude gated</span><span>96.89% / 96.58%</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Decode Step · 1 User (100k)</div>
+      <div class="kpi-row">
+        <span class="kpi-val">8.86 ms</span>
+        <span class="kpi-badge">1.63× vs Claude k5-dp4</span>
+      </div>
+      <div class="kpi-sub"><span>vLLM / Claude k5-dp4</span><span>9.34 / 14.43 ms</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">Decode Step · 16 Users (100k)</div>
+      <div class="kpi-row">
+        <span class="kpi-val">19.62 ms</span>
+        <span class="kpi-badge">Fastest (beats both)</span>
+      </div>
+      <div class="kpi-sub"><span>Claude k5-dp4 / vLLM</span><span>20.42 / 20.96 ms</span></div>
     </div>
   </div>
 
-  <div class="callout">
-    <strong>Executive Verdict:</strong> Neon <code>neon-tp4-v8</code> (<code>TP4+EP4</code>, gated <code>96.97%</code> GSM8K) beats Claude's latest <code>frozen-1203-k5-dp4</code> (<code>DP4+EP4</code>, ungated) at <strong>every decode batch size <code>b=1..16</code></strong> (<code>1.63×</code> faster at <code>b=1</code>, <code>1.04×</code> faster at <code>b=16</code>), cuts Dense GEMM by <strong><code>2.14×</code> (−4.16 ms)</strong> and low-batch Collectives by <strong><code>8.55×</code> (−5.90 ms)</strong>, and locked in <strong><code>24,417 tok/s/GPU</code></strong> on official 3,600 s AgentX <code>c=16</code> (<code>0</code> errors). <strong>Claude's one genuine kernel win:</strong> its custom sm90 CUDA <strong><code>k1f</code></strong> sparse decode attention kernel (<code>1.17 ms</code> main / <code>1.46 ms</code> total vs. Neon Triton K1 <code>2.13 ms</code> at <code>b=16</code>) — porting <code>k1f</code> onto Neon <code>v8</code> would shave another ~0.7 ms/step.
-  </div>
-
-  <!-- 1. SIDE-BY-SIDE SUMMARY TABLE -->
+  <!-- SECTION 1: APPLES-TO-APPLES OFFICIAL AGENTX c=16 -->
   <section>
     <div class="sec-head">
-      <h2>1. End-to-End Inference &amp; Quality Summary</h2>
-      <span class="sec-note">Same checkpoint, same 4× H200 SXM hardware, synthetic_al=3.51 for AgentX (real drafts for GSM8K)</span>
+      <div>
+        <h2>1. Official InferenceX AgentX Benchmark (c = 16, 3,600 s, 4× H200)</h2>
+        <p class="sec-sub">Identical harness (<code>semianalysis_cc_traces_weka_062126</code>), <code>draft_tokens=5</code>, forced <code>AL=3.51</code>, <code>fresh_server=true</code> · One metric per row</p>
+      </div>
     </div>
     <div class="tbl-wrap">
       <table>
+        <colgroup>
+          <col style="width:28%" />
+          <col class="col-neon" style="width:18%" />
+          <col style="width:18%" />
+          <col style="width:18%" />
+          <col style="width:18%" />
+        </colgroup>
         <thead>
           <tr>
-            <th>Metric</th>
-            <th class="num">Claude Legacy<span class="muted">frozen-1203 (gated)</span></th>
-            <th class="num">Claude Latest<span class="muted">frozen-1203-k5-dp4 (c22d2ef0)</span></th>
-            <th class="num">Neon Latest<span class="muted">neon-tp4-v8 (d9953eb)</span></th>
-            <th class="num">vLLM v0.33.0<span class="muted">InferenceX Official Ref</span></th>
+            <th>Metric (c = 16 · 1 Hour Official)</th>
+            <th class="num">Arc Neon v8<span class="muted">TP4+EP4 · gated</span></th>
+            <th class="num">vLLM v0.33.0<span class="muted">TP4 · Official Ref</span></th>
+            <th class="num">Arc Claude<span class="muted">frozen-1203 · gated</span></th>
+            <th class="num">SGLang<span class="muted">TP4 · Official Ref</span></th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><strong>Parallelism &amp; KV Pool</strong></td>
-            <td class="num mono">CP4+EP4 · 85%</td>
-            <td class="num mono">DP4+EP4 · 85%<span class="muted">4 separate KV replicas</span></td>
-            <td class="num mono c-neon">TP4+EP4 · 93%<span class="muted">1 unified KV pool (16,035 slabs)</span></td>
-            <td class="num mono">TP4 · unified KV</td>
-          </tr>
-          <tr>
-            <td><strong>Quality Gate (GSM8K 1,319 Q)</strong></td>
-            <td class="num mono"><span class="pill-pass">PASS</span> 96.58%<span class="muted">1,274/1,319 · 2 trunc</span></td>
-            <td class="num mono"><span class="pill-wait">WAITING</span> Ungated<span class="muted">k4-dp4 failed (top1=0.0004)</span></td>
-            <td class="num mono c-neon"><span class="pill-pass">PASS</span> 96.97%<span class="muted">1,279/1,319 · 0 err · beats vLLM</span></td>
-            <td class="num mono">96.89%<span class="muted">1,278/1,319 · 1 trunc</span></td>
-          </tr>
-          <tr>
-            <td><strong>Decode step · b=1 @100k</strong></td>
-            <td class="num mono">14.35 ms</td>
-            <td class="num mono c-claude">14.43 ms<span class="muted">13.92 ms @8k · 6.68 ms A2A</span></td>
-            <td class="num mono c-neon">8.86 ms<span class="muted">1.63× vs Claude · 1.05× vLLM</span></td>
-            <td class="num mono">9.34 ms<span class="muted">live AgentX p50</span></td>
-          </tr>
-          <tr>
-            <td><strong>Decode step · b=2 / 4 / 8 @100k</strong></td>
+            <td><strong>Quality Gate (GSM8K 1,319 Q, unforced)</strong></td>
+            <td class="num mono c-neon"><span class="pill-pass">PASS</span> 96.97%</td>
+            <td class="num mono">96.89%</td>
+            <td class="num mono"><span class="pill-pass">PASS</span> 96.58%</td>
             <td class="num mono">—</td>
-            <td class="num mono c-claude">14.95 / 14.73 / 16.54 ms<span class="muted">DP4 A2A overhead at b≤8</span></td>
-            <td class="num mono c-neon">10.14 / 12.14 / 15.25 ms<span class="muted">1.08–1.47× vs Claude · beats vLLM</span></td>
-            <td class="num mono">11.06 / 13.64 / 17.32 ms<span class="muted">live AgentX p50</span></td>
           </tr>
           <tr>
-            <td><strong>Decode step · b=16 @100k</strong></td>
-            <td class="num mono">42.47 ms</td>
-            <td class="num mono c-claude">20.42 ms<span class="muted">19.63 ms @8k · 1,785 calls</span></td>
-            <td class="num mono c-neon">19.62 ms<span class="muted">1.04× Claude · 1.07× vLLM · 1,527 calls</span></td>
-            <td class="num mono">20.96 ms<span class="muted">live AgentX p50</span></td>
+            <td><strong>Total Throughput (tok/s/GPU)</strong></td>
+            <td class="num mono c-neon">24,417<span class="muted">92.3% vLLM · 1.34× Claude</span></td>
+            <td class="num mono">26,463</td>
+            <td class="num mono">18,206</td>
+            <td class="num mono">13,673</td>
           </tr>
           <tr>
-            <td><strong>Prefill / Mixed Decode+Prefill</strong></td>
-            <td class="num mono">152.0 ms @0k<span class="muted">179.8 ms @184k (67.5 ms A2A)</span></td>
-            <td class="num mono">M1 b=16: 29.04 ms wall<span class="muted">55.71 ms GPU busy (9.8 ms A2A)</span></td>
-            <td class="num mono c-neon">134.5 ms @0k (4096 tok)<span class="muted">151.9 ms @98k (105.7 ms GPU busy)</span></td>
-            <td class="num mono">Not profiled</td>
+            <td><strong>Output Throughput (tok/s/GPU)</strong></td>
+            <td class="num mono c-neon">161.9<span class="muted">95.6% vLLM · 1.21× Claude</span></td>
+            <td class="num mono">169.4</td>
+            <td class="num mono">133.8</td>
+            <td class="num mono">109.7</td>
           </tr>
           <tr>
-            <td><strong>AgentX · c=1</strong><span class="muted">tok/s/GPU · p50/p90 int · p50/p90 TTFT · ITL</span></td>
-            <td class="num mono">—</td>
-            <td class="num mono c-claude">5,649 · 243/140 · 0.22/0.60 s<span class="muted">720 s screen · 4.12/7.12 ms ITL</span></td>
-            <td class="num mono c-neon">7,826 · 353/329 · 0.18/0.30 s<span class="muted">v5 600 s · 2.83/3.04 ms ITL (2.34× p90)</span></td>
-            <td class="num mono">5,635 · 353/313 · 0.36/0.56 s<span class="muted">3,600 s official · 2.83/3.20 ms</span></td>
+            <td><strong>Interactivity p50 (tok/s/user)</strong></td>
+            <td class="num mono c-neon">157.9<span class="muted">2.05× Claude · 2.91× SGLang</span></td>
+            <td class="num mono">188.7</td>
+            <td class="num mono">77.0</td>
+            <td class="num mono">54.3</td>
           </tr>
           <tr>
-            <td><strong>AgentX · c=4</strong><span class="muted">tok/s/GPU · p50/p90 int · p50/p90 TTFT · ITL</span></td>
-            <td class="num mono">—</td>
-            <td class="num mono c-claude">3,074–3,255 · 170–249 / 152–219<span class="muted">120 s screens · 0.32–0.38/0.58–0.70 s TTFT</span></td>
-            <td class="num mono">Not run at c=4<span class="muted">decode b=4 is 1.21× faster than k5-dp4</span></td>
-            <td class="num mono">8,305 · 334/244 · 0.26/0.57 s<span class="muted">3,600 s official · 2.99/4.10 ms</span></td>
+            <td><strong>Interactivity p90 (tok/s/user)</strong></td>
+            <td class="num mono c-neon">73.8<span class="muted">1.76× Claude · 1.84× SGLang</span></td>
+            <td class="num mono">114.3</td>
+            <td class="num mono">42.0</td>
+            <td class="num mono">40.2</td>
           </tr>
-          <tr class="neon-row">
-            <td><strong>AgentX · c=16 (Official 3,600 s)</strong><span class="muted">tok/s/GPU · p50/p90 int · p50/p90 TTFT · ITL</span></td>
-            <td class="num mono">18,206 · 77/42 · 0.55/1.93 s<span class="muted">12.99/23.80 ms ITL · 93.7% cache</span></td>
-            <td class="num mono">No k5-dp4 c=16 run<span class="muted">k4-dp4 (failed gate): 21,208 · 119/60 · 8.43/16.68 ms</span></td>
-            <td class="num mono c-neon">24,417 · 157.9/73.8 · 0.41/1.47 s<span class="muted">6.33/13.56 ms ITL · 95.05% cache · 0 err</span></td>
-            <td class="num mono">26,463 · 188.7/114.3 · 0.28/0.73 s<span class="muted">5.30/8.75 ms ITL · 97.4% cache</span></td>
+          <tr>
+            <td><strong>TTFT p50 / p90 (seconds, lower is better)</strong></td>
+            <td class="num mono c-neon">0.41 / 1.47 s</td>
+            <td class="num mono">0.27 / 0.73 s</td>
+            <td class="num mono">0.55 / 1.93 s</td>
+            <td class="num mono">1.25 / 11.67 s</td>
+          </tr>
+          <tr>
+            <td><strong>ITL p50 / p90 (ms, lower is better)</strong></td>
+            <td class="num mono c-neon">6.33 / 13.56 ms</td>
+            <td class="num mono">5.30 / 8.75 ms</td>
+            <td class="num mono">12.99 / 23.80 ms</td>
+            <td class="num mono">18.43 / 24.90 ms</td>
+          </tr>
+          <tr>
+            <td><strong>Prefix Cache Hit Rate</strong></td>
+            <td class="num mono">95.05%</td>
+            <td class="num mono">97.38%</td>
+            <td class="num mono">93.74%</td>
+            <td class="num mono">95.89%</td>
+          </tr>
+          <tr>
+            <td><strong>Completed Requests / Errors</strong></td>
+            <td class="num mono c-neon">2,401 / 0 err</td>
+            <td class="num mono">2,506 / 0 err</td>
+            <td class="num mono">2,070 / 0 err</td>
+            <td class="num mono">1,561 / 0 err</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <p class="note">
+      <strong>Why Neon is already faster in pure decode than vLLM yet 7.7% behind in end-to-end c=16:</strong>
+      Neon's prefix cache hit rate is <code>2.33 pts</code> lower (<code>95.05%</code> vs <code>97.38%</code>, ~1.9× more uncached prefill tokens) and <code>decode_turns=6:1</code> queues prefills (<code>p90 TTFT 1.47 s</code> vs <code>0.73 s</code>).
+      <br/><strong>Note on Claude's newer <code>frozen-1203-k5-dp4</code>:</strong> It never passed the GSM8K/fidelity gate and has no completed <code>c=16</code> AgentX run (its earlier <code>k4-dp4</code> reached <code>21,208 tok/s/GPU</code> but failed fidelity at <code>top1=0.0004</code>). Its exact kernel numbers are compared directly in Sections 2–3 below.
+    </p>
   </section>
 
-  <!-- 1B. OFFICIAL INFERENCEX vLLM BASELINE -->
+  <!-- SECTION 2: DECODE SCALING b=1..16 -->
   <section>
     <div class="sec-head">
-      <h2>1b. Official InferenceX vLLM v0.33.0 AgentX Reference (4× H200, 3,600 s)</h2>
-      <span class="sec-note">Published targets across c=1, 2, 4, 8, 16</span>
+      <div>
+        <h2>2. Decode Step Latency Across Batch Sizes (b = 1 → 16 @ 100k Context)</h2>
+        <p class="sec-sub">Fixed-context decode step wall time in milliseconds (lower is faster) · Neon beats both Claude k5-dp4 and vLLM at every batch size</p>
+      </div>
     </div>
-    <div class="tbl-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Metric</th>
-            <th class="num">c = 1</th>
-            <th class="num">c = 2</th>
-            <th class="num">c = 4</th>
-            <th class="num">c = 8</th>
-            <th class="num">c = 16</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td><strong>Total tokens/s per GPU</strong></td><td class="num mono">5,635</td><td class="num mono">5,969</td><td class="num mono">8,305</td><td class="num mono">14,510</td><td class="num mono"><strong>26,463</strong></td></tr>
-          <tr><td><strong>Output tokens/s per user (p50 / p90)</strong></td><td class="num mono">353.4 / 312.5</td><td class="num mono">346.0 / 268.1</td><td class="num mono">334.4 / 243.9</td><td class="num mono">260.4 / 182.1</td><td class="num mono">188.7 / 114.3</td></tr>
-          <tr><td><strong>TTFT (p50 / p90)</strong></td><td class="num mono">0.355 / 0.561 s</td><td class="num mono">0.292 / 0.576 s</td><td class="num mono">0.264 / 0.567 s</td><td class="num mono">0.259 / 0.551 s</td><td class="num mono">0.275 / 0.726 s</td></tr>
-          <tr><td><strong>ITL (p50 / p90)</strong></td><td class="num mono">2.83 / 3.20 ms</td><td class="num mono">2.89 / 3.73 ms</td><td class="num mono">2.99 / 4.10 ms</td><td class="num mono">3.84 / 5.49 ms</td><td class="num mono">5.30 / 8.75 ms</td></tr>
-          <tr><td><strong>Server GPU prefix cache hit rate</strong></td><td class="num mono">98.2%</td><td class="num mono">97.4%</td><td class="num mono">97.8%</td><td class="num mono">97.6%</td><td class="num mono">97.4%</td></tr>
-        </tbody>
-      </table>
+    <div class="grid-2">
+      <div class="tbl-wrap" style="align-self:start">
+        <table>
+          <thead>
+            <tr>
+              <th>Batch Size (100k ctx)</th>
+              <th class="num">Neon v8<span class="muted">TP4+EP4</span></th>
+              <th class="num">Claude k5-dp4<span class="muted">DP4+EP4</span></th>
+              <th class="num">vLLM v0.33<span class="muted">TP4 Ref</span></th>
+              <th class="num">Neon vs Claude</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>b = 1 user</strong></td><td class="num mono c-neon">8.86 ms</td><td class="num mono c-claude">14.43 ms</td><td class="num mono">9.34 ms</td><td class="num mono c-neon">1.63× faster</td></tr>
+            <tr><td><strong>b = 2 users</strong></td><td class="num mono c-neon">10.14 ms</td><td class="num mono c-claude">14.95 ms</td><td class="num mono">11.06 ms</td><td class="num mono c-neon">1.47× faster</td></tr>
+            <tr><td><strong>b = 4 users</strong></td><td class="num mono c-neon">12.14 ms</td><td class="num mono c-claude">14.73 ms</td><td class="num mono">13.64 ms</td><td class="num mono c-neon">1.21× faster</td></tr>
+            <tr><td><strong>b = 8 users</strong></td><td class="num mono c-neon">15.25 ms</td><td class="num mono c-claude">16.54 ms</td><td class="num mono">17.32 ms</td><td class="num mono c-neon">1.08× faster</td></tr>
+            <tr class="neon-row"><td><strong>b = 16 users</strong></td><td class="num mono c-neon">19.62 ms</td><td class="num mono c-claude">20.42 ms</td><td class="num mono">20.96 ms</td><td class="num mono c-neon">1.04× faster</td></tr>
+          </tbody>
+        </table>
+        <p class="note" style="padding:0 13px 12px;margin-top:8px">
+          For reference, Claude's gated legacy stack (<code>frozen-1203</code>, CP4) ran <code>14.35 ms</code> at <code>b=1</code> and <code>42.47 ms</code> at <code>b=16</code> (2.17× slower than Neon v8).
+        </p>
+      </div>
+      <div class="card">
+        <div class="chart-title">Decode Latency Scaling (b = 1 → 16 @ 100k)</div>
+        <div class="chart-sub">Lower is faster · Neon v8 stays below both vLLM and Claude k5-dp4 across the entire curve</div>
+        <div id="svg-decode"></div>
+      </div>
     </div>
   </section>
 
-  <!-- 2. UNIFIED PER-KERNEL CUPTI BREAKDOWN -->
+  <!-- SECTION 3: KERNEL-BY-KERNEL CUPTI BREAKDOWN (2-WAY DUEL) -->
   <section>
     <div class="sec-head">
-      <h2>2. Kernel-by-Kernel CUPTI Breakdown (Unified Classifier)</h2>
+      <div>
+        <h2>3. Kernel-by-Kernel CUPTI Comparison: Neon v8 vs. Claude k5-dp4</h2>
+        <p class="sec-sub">Direct 2-way comparison using the <strong>exact same kernel classifier</strong> on both CUPTI traces</p>
+      </div>
       <div class="tabs">
-        <button class="tab active" data-tab="p-b16">Decode · 16 users @ 100k</button>
-        <button class="tab" data-tab="p-b1">Decode · 1 user @ 100k</button>
-        <button class="tab" data-tab="p-pf">Prefill &amp; Mixed M1</button>
+        <button class="tab active" data-tab="p-b16">b = 16 users @ 100k</button>
+        <button class="tab" data-tab="p-b1">b = 1 user @ 100k</button>
       </div>
     </div>
 
@@ -353,49 +378,131 @@
       <div class="bar-legend">
         <span class="bl-item"><span class="sw" style="background:var(--c-dense)"></span>Dense GEMM (FP8+BF16)</span>
         <span class="bl-item"><span class="sw" style="background:var(--c-moe)"></span>MoE Experts (FP4)</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-comm)"></span>Collectives / A2A</span>
         <span class="bl-item"><span class="sw" style="background:var(--c-attn)"></span>Sparse Attention</span>
-        <span class="bl-item"><span class="sw" style="background:var(--c-comm)"></span>Collectives / MoE A2A</span>
         <span class="bl-item"><span class="sw" style="background:var(--c-hc)"></span>Hyper-Connections</span>
-        <span class="bl-item"><span class="sw" style="background:var(--c-router)"></span>Router &amp; Align</span>
         <span class="bl-item"><span class="sw" style="background:var(--c-idx)"></span>Sparse Indexer</span>
-        <span class="bl-item"><span class="sw" style="background:var(--c-other)"></span>Norms / Draft / Glue</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-router)"></span>Router</span>
+        <span class="bl-item"><span class="sw" style="background:var(--c-other)"></span>Norms &amp; Glue</span>
       </div>
 
-      <!-- PANE 1: b=16 @ 100k -->
+      <!-- PANE: b=16 -->
       <div id="p-b16" class="pane active">
         <div class="bars" id="bars-b16"></div>
-        <div class="tbl-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Kernel Group (b=16 @ 100k · Exact Unified Classifier)</th>
-                <th class="num">Claude k5-dp4 (ms)</th>
-                <th class="num">k5-dp4 Calls</th>
-                <th class="num">Neon v8 (ms)</th>
-                <th class="num">v8 Calls</th>
-                <th class="num">Ratio (Claude / Neon)</th>
-                <th>Exact Root Cause</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono c-claude">7.809 ms</td><td class="num mono">485</td><td class="num mono c-neon">3.645 ms</td><td class="num mono">413</td><td class="num mono c-neon">2.14× (−4.16 ms)</td><td>DP4 cannot shard dense weights (wo 5120×8192, wkv_b 32768×1280, shared.w13); Neon TP4 + M2 cached BF16</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (FP4 + combine)</td><td class="num mono">6.379 ms</td><td class="num mono">172</td><td class="num mono c-neon">5.842 ms</td><td class="num mono">163</td><td class="num mono c-neon">1.09× (−0.54 ms)</td><td>Neon ordered stream-K MoE + fused shared-expert add vs. Claude non-stream-K Humming</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (MoE A2A vs MNNVL)</td><td class="num mono">3.166 ms</td><td class="num mono">215</td><td class="num mono c-neon">2.725 ms</td><td class="num mono">98</td><td class="num mono c-neon">1.16× (−0.44 ms)</td><td>Neon FlashInfer MNNVL AllReduce (2.2× fewer calls) vs. Claude <code>moeA2ACombine</code> (2.15 ms) + 1.89 ms rank skew</td></tr>
-              <tr class="claude-row"><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (k1f vs K1)</td><td class="num mono c-claude">1.165 ms</td><td class="num mono">43</td><td class="num mono">2.125 ms</td><td class="num mono">41</td><td class="num mono c-claude">0.55× (+0.96 ms)</td><td><strong>Genuine Claude win:</strong> custom sm90 CUDA <code>k1f</code> (e2m1 PRMT+IMAD+LOP3, 4 users/GPU) vs. Neon Triton K1 (<code>~2.02 ms</code> w/ autonomous <code>PREFETCH=1</code>)</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span>Sparse indexer (MQA + Top-K)</td><td class="num mono">0.513 ms</td><td class="num mono">18</td><td class="num mono c-neon">0.477 ms</td><td class="num mono">15</td><td class="num mono c-neon">1.08× (−0.04 ms)</td><td>Neon TP4-sharded 32-head DeepGEMM decode indexer (8 heads/GPU, 0 ULP)</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono c-claude">1.362 ms</td><td class="num mono">179</td><td class="num mono">3.470 ms</td><td class="num mono">252</td><td class="num mono">0.39×*</td><td>DP4 runs 24 rows/GPU vs. TP4 96 rows/GPU; Neon CUPTI includes PDL <code>gdc_wait()</code> overlap attribution (isolated ~1.38 ms)</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE align</td><td class="num mono">0.466 ms</td><td class="num mono">86</td><td class="num mono">0.752 ms</td><td class="num mono">82</td><td class="num mono">0.62×</td><td>24 vs. 96 rows/GPU</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, sampling &amp; glue</td><td class="num mono">1.569 ms</td><td class="num mono">587</td><td class="num mono">2.060 ms</td><td class="num mono">463</td><td class="num mono">0.76×</td><td>DP4 runs 4× fewer rows/GPU; Neon fires 124 fewer glue kernels</td></tr>
-              <tr class="total"><td>GPU Sum / Wall Step (b=16)</td><td class="num mono c-claude">22.43 / 20.42 ms</td><td class="num mono">1,785</td><td class="num mono c-neon">21.10 / 19.62 ms</td><td class="num mono">1,527</td><td class="num mono c-neon">1.04× wall (−0.80 ms)</td><td class="mono c-neon">Neon v8 beats BOTH Claude k5-dp4 &amp; vLLM (20.96 ms)</td></tr>
-            </tbody>
-          </table>
+        <p class="note" style="margin:-6px 0 14px">
+          Bar segments show sum of GPU kernel times (<code>22.43</code> vs <code>21.10 ms</code>); actual wall step time is slightly lower (<code>20.42</code> vs <code>19.62 ms</code>) because independent kernels overlap across CUDA streams / PDL.
+        </p>
+
+        <div class="grid-2" style="margin-bottom:16px">
+          <div class="tbl-wrap" style="grid-column:1 / -1">
+            <table>
+              <thead>
+                <tr>
+                  <th>Subsystem (b = 16 @ 100k)</th>
+                  <th class="num">Neon v8 (ms)</th>
+                  <th class="num">Claude k5-dp4 (ms)</th>
+                  <th class="num">Delta (Neon − Claude)</th>
+                  <th>Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="neon-row">
+                  <td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span><strong>Dense GEMM (FP8 + BF16)</strong></td>
+                  <td class="num mono c-neon">3.65 ms</td>
+                  <td class="num mono c-claude">7.81 ms</td>
+                  <td class="num mono c-neon">−4.16 ms (2.14×)</td>
+                  <td>TP4 shards <code>wo</code>, <code>wkv_b</code>, <code>shared.w13</code> + M2 cached BF16; DP4 runs them unsharded</td>
+                </tr>
+                <tr>
+                  <td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span><strong>MoE Experts (FP4)</strong></td>
+                  <td class="num mono c-neon">5.84 ms</td>
+                  <td class="num mono">6.38 ms</td>
+                  <td class="num mono c-neon">−0.54 ms (1.09×)</td>
+                  <td>Ordered stream-K Humming + fused shared-expert add</td>
+                </tr>
+                <tr>
+                  <td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span><strong>Collectives</strong></td>
+                  <td class="num mono c-neon">2.73 ms <span class="muted">98 calls</span></td>
+                  <td class="num mono">3.17 ms <span class="muted">215 calls</span></td>
+                  <td class="num mono c-neon">−0.44 ms (1.16×)</td>
+                  <td>FlashInfer MNNVL AllReduce vs. <code>moeA2ACombine</code> (2.15 ms) + 1.89 ms rank skew</td>
+                </tr>
+                <tr class="claude-row">
+                  <td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span><strong>Sparse Attention</strong></td>
+                  <td class="num mono">2.13 ms <span class="muted">~2.02 ms w/ PREFETCH</span></td>
+                  <td class="num mono c-claude">1.17 ms <span class="muted">1.46 ms incl. combine</span></td>
+                  <td class="num mono c-claude">+0.96 ms (Claude win)</td>
+                  <td><strong>Claude's one real kernel win:</strong> custom sm90 CUDA <code>k1f</code> vs. Neon Triton K1</td>
+                </tr>
+                <tr>
+                  <td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span><strong>Sparse Indexer</strong></td>
+                  <td class="num mono c-neon">0.48 ms</td>
+                  <td class="num mono">0.51 ms</td>
+                  <td class="num mono c-neon">−0.04 ms (1.08×)</td>
+                  <td>TP4-sharded 8-head/GPU DeepGEMM paged MQA</td>
+                </tr>
+                <tr>
+                  <td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span><strong>Hyper-Connections*</strong></td>
+                  <td class="num mono">3.47 ms* <span class="muted">~1.38 ms isolated</span></td>
+                  <td class="num mono c-claude">1.36 ms</td>
+                  <td class="num mono">+2.11 ms*</td>
+                  <td>DP4 processes 24 rows/GPU vs. TP4 96 rows/GPU; *Neon CUPTI counts PDL <code>gdc_wait()</code> overlap inside HC</td>
+                </tr>
+                <tr>
+                  <td><span class="sw" style="background:var(--c-router);margin-right:7px"></span><strong>Router &amp; Align</strong></td>
+                  <td class="num mono">0.75 ms</td>
+                  <td class="num mono">0.47 ms</td>
+                  <td class="num mono">+0.29 ms</td>
+                  <td>96 vs. 24 rows/GPU</td>
+                </tr>
+                <tr>
+                  <td><span class="sw" style="background:var(--c-other);margin-right:7px"></span><strong>Norms &amp; Glue</strong></td>
+                  <td class="num mono">2.06 ms <span class="muted">463 calls</span></td>
+                  <td class="num mono">1.57 ms <span class="muted">587 calls</span></td>
+                  <td class="num mono">+0.49 ms</td>
+                  <td>96 vs. 24 rows/GPU (Neon launches 124 fewer kernels)</td>
+                </tr>
+                <tr class="total">
+                  <td><strong>Total Wall Step (Kernel Sum)</strong></td>
+                  <td class="num mono c-neon">19.62 ms (21.10)</td>
+                  <td class="num mono c-claude">20.42 ms (22.43)</td>
+                  <td class="num mono c-neon">−0.80 ms wall (1.04×)</td>
+                  <td class="mono c-neon">1,527 vs. 1,785 launches · Neon wins wall time</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
+
+        <div class="card" style="background:var(--bg);padding:16px 18px">
+          <div class="chart-title">Per-Subsystem Duel at b = 16 @ 100k (ms/step, lower is better)</div>
+          <div class="chart-sub">Neon dominates Dense GEMM (−4.16 ms), MoE (−0.54 ms), and Comm (−0.44 ms); Claude wins Sparse Attention (k1f)</div>
+          <div id="svg-duel"></div>
+        </div>
+
         <details>
-          <summary>Top 10 Individual CUDA Kernels Side-by-Side (b=16 @ 100k: Claude k5-dp4 vs. Neon v8)</summary>
+          <summary>Top 10 Individual CUDA Kernels Side-by-Side (b = 16 @ 100k)</summary>
           <div class="det-body grid-2">
             <div class="tbl-wrap">
               <table>
-                <thead><tr><th colspan="3">Claude Latest · k5-dp4 (DP4+EP4)</th></tr><tr><th>CUDA Kernel</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
+                <thead><tr><th colspan="3">Neon v8 (TP4+EP4)</th></tr><tr><th>CUDA Kernel</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
+                <tbody>
+                  <tr><td class="sym">humming&lt;4608, 5120&gt; (ordered MoE w13)</td><td class="num mono">3.523</td><td class="num mono">41</td></tr>
+                  <tr><td class="sym">flashinfer::mnnvl::twoshotAllreduce</td><td class="num mono">2.452</td><td class="num mono">84</td></tr>
+                  <tr><td class="sym">_hc_expand_collapse_large (incl. PDL wait)</td><td class="num mono">2.356</td><td class="num mono">82</td></tr>
+                  <tr><td class="sym">_k1_main (Triton VEC32+BK64)</td><td class="num mono">2.125</td><td class="num mono">41</td></tr>
+                  <tr><td class="sym">humming&lt;5120, 2304&gt; (ordered MoE w2)</td><td class="num mono">1.985</td><td class="num mono">41</td></tr>
+                  <tr><td class="sym">humming&lt;5120, 2048&gt; (sharded wo)</td><td class="num mono">0.687</td><td class="num mono">38</td></tr>
+                  <tr><td class="sym">deep_gemm::sm90_tf32_hc_prenorm_gemm</td><td class="num mono">0.611</td><td class="num mono">82</td></tr>
+                  <tr><td class="sym">humming&lt;8192, 1280&gt; (sharded wkv_b)</td><td class="num mono">0.483</td><td class="num mono">30</td></tr>
+                  <tr><td class="sym">_router_select</td><td class="num mono">0.473</td><td class="num mono">41</td></tr>
+                  <tr class="neon-row"><td class="sym">deep_gemm::sm90_fp8_paged_mqa (TP4)</td><td class="num mono c-neon">0.422</td><td class="num mono">8</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="tbl-wrap">
+              <table>
+                <thead><tr><th colspan="3">Claude k5-dp4 (DP4+EP4)</th></tr><tr><th>CUDA Kernel</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
                 <tbody>
                   <tr><td class="sym">humming&lt;4608, 5120&gt; (MoE w13 FP4)</td><td class="num mono">3.974</td><td class="num mono">43</td></tr>
                   <tr><td class="sym">trtllm::moeA2ACombineKernel&lt;float, 6&gt;</td><td class="num mono">2.150</td><td class="num mono">40</td></tr>
@@ -410,79 +517,88 @@
                 </tbody>
               </table>
             </div>
-            <div class="tbl-wrap">
-              <table>
-                <thead><tr><th colspan="3">Neon Latest · neon-tp4-v8 (TP4+EP4)</th></tr><tr><th>CUDA Kernel</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
-                <tbody>
-                  <tr><td class="sym">humming&lt;4608, 5120&gt; (ordered MoE w13)</td><td class="num mono">3.523</td><td class="num mono">41</td></tr>
-                  <tr><td class="sym">flashinfer::mnnvl::twoshotAllreduce</td><td class="num mono">2.452</td><td class="num mono">84</td></tr>
-                  <tr><td class="sym">_hc_expand_collapse_large (PDL overlap)</td><td class="num mono">2.356</td><td class="num mono">82</td></tr>
-                  <tr><td class="sym">_k1_main (16-head VEC32+BK64)</td><td class="num mono">2.125</td><td class="num mono">41</td></tr>
-                  <tr><td class="sym">humming&lt;5120, 2304&gt; (ordered MoE w2)</td><td class="num mono">1.985</td><td class="num mono">41</td></tr>
-                  <tr><td class="sym">humming&lt;5120, 2048&gt; (sharded wo)</td><td class="num mono">0.687</td><td class="num mono">38</td></tr>
-                  <tr><td class="sym">deep_gemm::sm90_tf32_hc_prenorm_gemm</td><td class="num mono">0.611</td><td class="num mono">82</td></tr>
-                  <tr><td class="sym">humming&lt;8192, 1280&gt; (sharded wkv_b)</td><td class="num mono">0.483</td><td class="num mono">30</td></tr>
-                  <tr><td class="sym">_router_select</td><td class="num mono">0.473</td><td class="num mono">41</td></tr>
-                  <tr class="neon-row"><td class="sym">deep_gemm::sm90_fp8_paged_mqa (TP4)</td><td class="num mono c-neon">0.422</td><td class="num mono">8</td></tr>
-                </tbody>
-              </table>
-            </div>
           </div>
         </details>
       </div>
 
-      <!-- PANE 2: b=1 @ 100k -->
+      <!-- PANE: b=1 -->
       <div id="p-b1" class="pane">
         <div class="bars" id="bars-b1"></div>
         <div class="tbl-wrap">
           <table>
             <thead>
               <tr>
-                <th>Kernel Group (b=1 @ 100k · Exact Unified Classifier)</th>
-                <th class="num">Claude k5-dp4 (ms)</th>
-                <th class="num">k5-dp4 Calls</th>
+                <th>Subsystem (b = 1 @ 100k)</th>
                 <th class="num">Neon v8 (ms)</th>
-                <th class="num">v8 Calls</th>
-                <th class="num">Ratio (Claude / Neon)</th>
-                <th>Exact Root Cause</th>
+                <th class="num">Claude k5-dp4 (ms)</th>
+                <th class="num">Delta (Neon − Claude)</th>
+                <th>Why</th>
               </tr>
             </thead>
             <tbody>
-              <tr class="neon-row"><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (MoE A2A vs MNNVL)</td><td class="num mono c-claude">6.676 ms</td><td class="num mono">215</td><td class="num mono c-neon">0.781 ms</td><td class="num mono">89</td><td class="num mono c-neon">8.55× (−5.90 ms)</td><td>DP4 pays 2.55 ms <code>moeA2ASanitize</code> + 2.39 ms <code>Dispatch</code> + 1.21 ms <code>Combine</code> even with 1 user!</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono c-claude">6.105 ms</td><td class="num mono">485</td><td class="num mono c-neon">3.240 ms</td><td class="num mono">387</td><td class="num mono c-neon">1.88× (−2.87 ms)</td><td>TP4 shards dense weights across 4× HBM bandwidth (19.2 TB/s vs 4.8 TB/s)</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (FP4 + combine)</td><td class="num mono">2.097 ms</td><td class="num mono">172</td><td class="num mono c-neon">1.912 ms</td><td class="num mono">163</td><td class="num mono c-neon">1.10× (−0.19 ms)</td><td>Ordered stream-K + fused shared-expert add</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">1.188 ms</td><td class="num mono">179</td><td class="num mono c-neon">1.115 ms</td><td class="num mono">170</td><td class="num mono c-neon">1.07× (−0.07 ms)</td><td>TF32 HC + fixed end-of-kernel PDL</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (k1f vs K1)</td><td class="num mono">0.691 ms</td><td class="num mono">43</td><td class="num mono">0.716 ms</td><td class="num mono">82</td><td class="num mono">0.97× (Tie)</td><td>With Arc autonomous <code>RESIN_M_K1_PREFETCH=1</code>, b=1 wall drops to <strong>8.86 ms</strong></td></tr>
-              <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE align</td><td class="num mono">0.379 ms</td><td class="num mono">86</td><td class="num mono c-neon">0.312 ms</td><td class="num mono">82</td><td class="num mono c-neon">1.21×</td><td>Fused TC router + deterministic align</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span>Sparse indexer</td><td class="num mono">0.310 ms</td><td class="num mono">18</td><td class="num mono">0.307 ms</td><td class="num mono">16</td><td class="num mono">1.01×</td><td>DeepGEMM 32-head paged MQA (TP4-sharded)</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, sampling &amp; glue</td><td class="num mono">1.460 ms</td><td class="num mono">590</td><td class="num mono c-neon">0.952 ms</td><td class="num mono">403</td><td class="num mono c-neon">1.53× (−0.51 ms)</td><td>Fused local-argmax Markov + fused valid_rows (−187 launches)</td></tr>
-              <tr class="total"><td>GPU Sum / Wall Step (b=1)</td><td class="num mono c-claude">18.91 / 14.43 ms</td><td class="num mono">1,788</td><td class="num mono c-neon">9.34 / 8.86 ms</td><td class="num mono">1,392</td><td class="num mono c-neon">1.63× wall (−5.57 ms)</td><td class="mono c-neon">Neon v8 beats vLLM (9.34 ms) &amp; Claude (14.43 ms)</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- PANE 3: Prefill & Mixed M1 -->
-      <div id="p-pf" class="pane">
-        <div class="bars" id="bars-pf"></div>
-        <div class="tbl-wrap">
-          <table>
-            <thead>
+              <tr class="neon-row">
+                <td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span><strong>Collectives</strong></td>
+                <td class="num mono c-neon">0.78 ms</td>
+                <td class="num mono c-claude">6.68 ms</td>
+                <td class="num mono c-neon">−5.90 ms (8.55×)</td>
+                <td>DP4 pays <code>Sanitize 2.55 + Dispatch 2.39 + Combine 1.21 ms</code> even with 1 user</td>
+              </tr>
+              <tr class="neon-row">
+                <td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span><strong>Dense GEMM (FP8 + BF16)</strong></td>
+                <td class="num mono c-neon">3.24 ms</td>
+                <td class="num mono c-claude">6.11 ms</td>
+                <td class="num mono c-neon">−2.87 ms (1.88×)</td>
+                <td>TP4 pools 4× HBM bandwidth (19.2 vs. 4.8 TB/s) on dense weights</td>
+              </tr>
               <tr>
-                <th>Scenario</th>
-                <th class="num">Wall ms</th>
-                <th class="num">GPU Busy ms</th>
-                <th class="num">Collectives / A2A</th>
-                <th class="num">MoE</th>
-                <th class="num">HC</th>
-                <th>Key Takeaways</th>
+                <td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span><strong>MoE Experts (FP4)</strong></td>
+                <td class="num mono c-neon">1.91 ms</td>
+                <td class="num mono">2.10 ms</td>
+                <td class="num mono c-neon">−0.19 ms (1.10×)</td>
+                <td>Ordered stream-K + fused shared-expert add</td>
               </tr>
-            </thead>
-            <tbody>
-              <tr><td><strong>Claude Legacy · P2 @184k (CP4, 4,096 tok)</strong></td><td class="num mono c-claude">179.8 ms</td><td class="num mono">142.0 ms</td><td class="num mono c-claude">69.5 ms</td><td class="num mono">22.8 ms</td><td class="num mono">17.5 ms</td><td>67.5 ms spent in CP4 MoE All-to-All</td></tr>
-              <tr><td><strong>Claude Latest · k5-dp4 M1 @b16 (mixed)</strong></td><td class="num mono">29.04 ms/step</td><td class="num mono">55.71 ms</td><td class="num mono">9.80 ms A2A</td><td class="num mono">17.08 ms</td><td class="num mono">7.24 ms</td><td>1 replica prefills while 3 replicas decode beside prompt (unmerged <code>op31</code>; base <code>acbcf0ea</code> hit <code>ControlPlaneError</code>)</td></tr>
-              <tr class="neon-row"><td><strong>Neon Latest · v8 @0k (TP4, 4,096 tok)</strong></td><td class="num mono c-neon">134.5 ms</td><td class="num mono c-neon">100.9 ms</td><td class="num mono c-neon">15.1 ms MNNVL</td><td class="num mono">22.2 ms</td><td class="num mono c-neon">9.4 ms</td><td>48 MB FlashInfer MNNVL (0 MoE A2A) + DeepGEMM TF32 HC + 3.91× TP4-sharded prefill indexer + side-stream Engram</td></tr>
-              <tr class="neon-row"><td><strong>Neon Latest · v8 @98k (TP4, 4,096 tok)</strong></td><td class="num mono c-neon">151.9 ms</td><td class="num mono c-neon">105.7 ms</td><td class="num mono c-neon">16.7 ms MNNVL</td><td class="num mono">20.4 ms</td><td class="num mono c-neon">9.4 ms</td><td>Only +4.8 ms GPU busy from 0k → 98k context thanks to TP4-sharded prefill indexer</td></tr>
+              <tr>
+                <td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span><strong>Hyper-Connections</strong></td>
+                <td class="num mono c-neon">1.12 ms</td>
+                <td class="num mono">1.19 ms</td>
+                <td class="num mono c-neon">−0.07 ms (1.07×)</td>
+                <td>TF32 HC + end-of-kernel PDL</td>
+              </tr>
+              <tr>
+                <td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span><strong>Sparse Attention</strong></td>
+                <td class="num mono">0.72 ms</td>
+                <td class="num mono">0.69 ms</td>
+                <td class="num mono">+0.03 ms (Tie)</td>
+                <td>With Arc's autonomous <code>PREFETCH=1</code>, b=1 wall drops to <strong>8.86 ms</strong></td>
+              </tr>
+              <tr>
+                <td><span class="sw" style="background:var(--c-router);margin-right:7px"></span><strong>Router &amp; Align</strong></td>
+                <td class="num mono c-neon">0.31 ms</td>
+                <td class="num mono">0.38 ms</td>
+                <td class="num mono c-neon">−0.07 ms (1.21×)</td>
+                <td>Fused TC router + deterministic align</td>
+              </tr>
+              <tr>
+                <td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span><strong>Sparse Indexer</strong></td>
+                <td class="num mono">0.31 ms</td>
+                <td class="num mono">0.31 ms</td>
+                <td class="num mono">0.00 ms (Tie)</td>
+                <td>DeepGEMM 32-head paged MQA</td>
+              </tr>
+              <tr>
+                <td><span class="sw" style="background:var(--c-other);margin-right:7px"></span><strong>Norms &amp; Glue</strong></td>
+                <td class="num mono c-neon">0.95 ms</td>
+                <td class="num mono">1.46 ms</td>
+                <td class="num mono c-neon">−0.51 ms (1.53×)</td>
+                <td>Fused local-argmax Markov + fused valid_rows (−187 launches)</td>
+              </tr>
+              <tr class="total">
+                <td><strong>Total Wall Step (Kernel Sum)</strong></td>
+                <td class="num mono c-neon">8.86 ms (9.34)</td>
+                <td class="num mono c-claude">14.43 ms (18.91)</td>
+                <td class="num mono c-neon">−5.57 ms wall (1.63×)</td>
+                <td class="mono c-neon">1,392 vs. 1,788 launches · Beats both Claude &amp; vLLM (9.34 ms)</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -490,12 +606,12 @@
     </div>
   </section>
 
-  <!-- 3. CLICKABLE KERNEL & ARCHITECTURE DIFF -->
+  <!-- SECTION 4: CLICKABLE ARCHITECTURE & KERNEL DIFF -->
   <section>
     <div class="sec-head">
       <div>
-        <h2>3. Architecture &amp; Kernel Diff (Claude Latest k5-dp4 vs. Neon Latest v8)</h2>
-        <span class="sec-note">Click any row to inspect exact flags, mechanism, and verified artifacts</span>
+        <h2>4. Architecture &amp; Kernel Diff (Click Any Row for Exact Flags)</h2>
+        <p class="sec-sub">Key design differences between Arc Neon v8 and Arc Claude k5-dp4</p>
       </div>
       <button class="toggle-all-btn" id="diff-toggle-all">Expand all</button>
     </div>
@@ -503,9 +619,9 @@
       <table id="diff-table">
         <thead>
           <tr>
-            <th>Component</th>
-            <th>Claude Latest (frozen-1203-k5-dp4)</th>
-            <th>Neon Latest (neon-tp4-v8)</th>
+            <th>Subsystem</th>
+            <th>Neon v8 (TP4+EP4)</th>
+            <th>Claude k5-dp4 (DP4+EP4)</th>
             <th class="num">Measured Impact</th>
           </tr>
         </thead>
@@ -514,44 +630,21 @@
     </div>
   </section>
 
-  <!-- 4. CHARTS -->
-  <section>
-    <div class="sec-head">
-      <h2>4. Scaling &amp; Subsystem Kernel Duel Charts</h2>
-    </div>
-    <div class="grid-2">
-      <div class="card">
-        <div class="chart-title">Decode Step Latency (b = 1 → 16 @ 100k Context)</div>
-        <div class="chart-sub">Lower is faster · milliseconds per decode step</div>
-        <div id="svg-decode"></div>
-      </div>
-      <div class="card">
-        <div class="chart-title">Per-Subsystem Kernel Duel (b = 16 @ 100k Context)</div>
-        <div class="chart-sub">Exact unified CUPTI classifier · Claude k5-dp4 vs. Neon v8 (ms/step)</div>
-        <div id="svg-duel"></div>
-      </div>
-    </div>
-  </section>
-
   <footer>
     <details style="margin-top:0">
-      <summary>Source Artifacts &amp; Reproducibility Paths (100% Disk-Verified)</summary>
+      <summary>Verified Source Artifacts on Disk</summary>
       <div class="det-body grid-2" style="font-family:var(--mono);font-size:11.5px;line-height:1.7;color:var(--ink-2)">
         <div>
-          <strong style="color:var(--ink)">Arc by Claude (<code>/home/gaurav/Work/Compilers/autoresearch-claude</code>)</strong><br/>
-          Integration HEAD: <code>c22d2ef0</code> (<code>frozen-1203-k5-dp4</code>, <code>gate: waiting</code>)<br/>
-          CUPTI b=8,16 @100k: <code>runs/deepseek-v4-1-flash-h200x4-1204-060603/profile/eloop-base-c8bb3e001192/D3@b{8,16}p100000.json</code><br/>
-          CUPTI b=1..16 @100k: <code>.../profile/e-eng-op32-engine_change-1-2-loads-sampled/D*@b*p100000.json</code><br/>
-          AgentX screens (c=1, c=4): <code>.../ledger/screens.jsonl</code><br/>
-          Fixedbench c=16 (frozen-1203 / k4-dp4): <code>runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/ledger/benchmark.jsonl</code>
+          <strong style="color:var(--ink)">Arc Neon (<code>/home/gaurav/Work/Compilers/arc-neon</code>)</strong><br/>
+          GSM8K (96.97%, 1,319 Q): <code>runs/neon-dsv41/neon-tp4-v8-gsm8k-1205-082419.json</code><br/>
+          AgentX c=16 3,600 s (24,417): <code>runs/neon-dsv41/neon-tp4-v8-agentx-1205-084459.json</code><br/>
+          CUPTI b=1..16 @100k: <code>runs/neon-dsv41/neon-tp4-v8-profile-1205-023156.json</code><br/>
+          Autonomous M7 kernel: <code>commit 2e26571</code> (<code>RESIN_M_K1_PREFETCH=1</code>)
         </div>
         <div>
-          <strong style="color:var(--ink)">Arc · Neon (<code>/home/gaurav/Work/Compilers/arc-neon</code>)</strong><br/>
-          HEAD: <code>d9953eb</code> (<code>neon-tp4-v8</code>, <code>gate: passed</code>) · Autonomous M7: <code>2e26571</code><br/>
-          CUPTI b=1..16 @100k: <code>runs/neon-dsv41/neon-tp4-v8-profile-1205-023156.json</code> (<code>ap-rUnF5o</code>)<br/>
-          GSM8K (96.97%, 1,319 Q): <code>runs/neon-dsv41/neon-tp4-v8-gsm8k-1205-082419.json</code> (<code>ap-K4FPCR</code>)<br/>
-          AgentX c=16 3,600 s (24,417): <code>runs/neon-dsv41/neon-tp4-v8-agentx-1205-084459.json</code> (<code>ap-0L37lI</code>)<br/>
-          Autonomous Forge M7 diff: <code>runs/forge-cycles/forge_m7_k1_pipelined_packed_h16-1205-021803/</code>
+          <strong style="color:var(--ink)">Arc Claude &amp; Official InferenceX Refs (<code>/home/gaurav/Work/Compilers/autoresearch-claude</code>)</strong><br/>
+          Official vLLM &amp; SGLang + Claude <code>frozen-1203</code> c=16: <code>runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/ledger/benchmark.jsonl</code><br/>
+          Claude <code>k5-dp4</code> (HEAD <code>c22d2ef0</code>) CUPTI b=1..16 @100k: <code>runs/deepseek-v4-1-flash-h200x4-1204-060603/profile/</code>
         </div>
       </div>
     </details>
@@ -576,7 +669,7 @@
         <div class="btrack">
           ${r.segs.map(s => {
             const p = (s.v / maxMs) * 100;
-            return `<div class="bseg" style="width:${p.toFixed(2)}%;background:${C[s.k]}" title="${s.n}: ${s.v.toFixed(2)} ms">${p >= 7.5 ? s.v.toFixed(1) : ''}</div>`;
+            return `<div class="bseg" style="width:${p.toFixed(2)}%;background:${C[s.k]}" title="${s.n}: ${s.v.toFixed(2)} ms">${p >= 7 ? s.v.toFixed(1) : ''}</div>`;
           }).join('')}
         </div>
         <div class="btot" style="color:${r.color||'var(--ink)'}">${r.tot}<small>${r.subTot}</small></div>
@@ -585,87 +678,49 @@
 
   drawBars('bars-b16', [
     {
-      title: 'Claude Legacy · frozen-1203', sub: 'CP4+EP4 · wall 42.47 ms', color: '#FB7185',
-      tot: '42.47 ms', subTot: '2.17× slower',
-      segs: [{ k: 'moe', n: 'Claude frozen-1203 b=16 wall', v: 42.47 }]
+      title: 'Neon v8 (gated)', sub: 'TP4+EP4 · 1,527 calls', color: 'var(--neon-dark)',
+      tot: '19.62 ms wall', subTot: '21.10 ms kernel sum',
+      segs: [
+        { k: 'dense', n: 'Dense (TP4 + M2)', v: 3.645 }, { k: 'moe', n: 'MoE FP4', v: 5.842 },
+        { k: 'comm', n: 'MNNVL AR', v: 2.725 }, { k: 'attn', n: 'Attention (K1)', v: 2.125 },
+        { k: 'hc', n: 'HC (incl. PDL wait)', v: 3.470 }, { k: 'idx', n: 'Indexer (TP4)', v: 0.477 },
+        { k: 'router', n: 'Router', v: 0.752 }, { k: 'other', n: 'Norms & Glue', v: 2.060 }
+      ]
     },
     {
-      title: 'Claude Latest · k5-dp4', sub: 'DP4+EP4 · k1f · 1,785 calls', color: 'var(--claude-dark)',
-      tot: '20.42 ms', subTot: 'sum 22.43 · ungated',
+      title: 'Claude k5-dp4', sub: 'DP4+EP4 · 1,785 calls', color: 'var(--claude-dark)',
+      tot: '20.42 ms wall', subTot: '22.43 ms kernel sum',
       segs: [
         { k: 'dense', n: 'Dense (unsharded)', v: 7.809 }, { k: 'moe', n: 'MoE FP4', v: 6.379 },
-        { k: 'comm', n: 'MoE A2A', v: 3.166 }, { k: 'hc', n: 'HC (24 rows)', v: 1.362 },
-        { k: 'attn', n: 'Attention (k1f)', v: 1.165 }, { k: 'idx', n: 'Indexer', v: 0.513 },
-        { k: 'router', n: 'Router', v: 0.466 }, { k: 'other', n: 'Other', v: 1.569 }
-      ]
-    },
-    {
-      title: 'Neon Latest · v8 (gated)', sub: 'TP4+EP4 · 1,527 calls', color: 'var(--neon-dark)',
-      tot: '19.62 ms', subTot: 'beats Claude & vLLM',
-      segs: [
-        { k: 'dense', n: 'Dense (TP4 + M2)', v: 3.645 }, { k: 'moe', n: 'MoE (ordered stream-K)', v: 5.842 },
-        { k: 'comm', n: 'MNNVL AR', v: 2.725 }, { k: 'hc', n: 'HC (incl. PDL overlap)', v: 3.470 },
-        { k: 'attn', n: 'Attention (K1 VEC32+BK64)', v: 2.125 }, { k: 'idx', n: 'Indexer (TP4)', v: 0.477 },
-        { k: 'router', n: 'Router', v: 0.752 }, { k: 'other', n: 'Other', v: 2.060 }
+        { k: 'comm', n: 'MoE A2A', v: 3.166 }, { k: 'attn', n: 'Attention (k1f)', v: 1.165 },
+        { k: 'hc', n: 'HC (24 rows)', v: 1.362 }, { k: 'idx', n: 'Indexer', v: 0.513 },
+        { k: 'router', n: 'Router', v: 0.466 }, { k: 'other', n: 'Norms & Glue', v: 1.569 }
       ]
     }
-  ], 44.0);
+  ], 23.5);
 
   drawBars('bars-b1', [
     {
-      title: 'Claude Latest · k5-dp4', sub: 'DP4+EP4 · 1,788 calls', color: 'var(--claude-dark)',
-      tot: '14.43 ms', subTot: 'sum 18.91 · 6.68 A2A',
-      segs: [
-        { k: 'comm', n: 'MoE A2A', v: 6.676 }, { k: 'dense', n: 'Dense (unsharded)', v: 6.105 },
-        { k: 'moe', n: 'MoE FP4', v: 2.097 }, { k: 'hc', n: 'HC', v: 1.188 },
-        { k: 'attn', n: 'Attention (k1f)', v: 0.691 }, { k: 'router', n: 'Router', v: 0.379 },
-        { k: 'idx', n: 'Indexer', v: 0.310 }, { k: 'other', n: 'Other', v: 1.460 }
-      ]
-    },
-    {
-      title: 'Neon Latest · v8 (gated)', sub: 'TP4+EP4 · 1,392 calls (+PREFETCH)', color: 'var(--neon-dark)',
-      tot: '8.86 ms', subTot: '1.63× vs Claude · 1.05× vLLM',
+      title: 'Neon v8 (gated)', sub: 'TP4+EP4 · 1,392 calls', color: 'var(--neon-dark)',
+      tot: '8.86 ms wall', subTot: '9.34 ms kernel sum',
       segs: [
         { k: 'comm', n: 'MNNVL AR', v: 0.781 }, { k: 'dense', n: 'Dense (TP4)', v: 3.240 },
         { k: 'moe', n: 'MoE FP4', v: 1.912 }, { k: 'hc', n: 'HC', v: 1.115 },
         { k: 'attn', n: 'Attention (K1)', v: 0.716 }, { k: 'router', n: 'Router', v: 0.312 },
-        { k: 'idx', n: 'Indexer', v: 0.307 }, { k: 'other', n: 'Other', v: 0.952 }
+        { k: 'idx', n: 'Indexer', v: 0.307 }, { k: 'other', n: 'Norms & Glue', v: 0.952 }
+      ]
+    },
+    {
+      title: 'Claude k5-dp4', sub: 'DP4+EP4 · 1,788 calls', color: 'var(--claude-dark)',
+      tot: '14.43 ms wall', subTot: '18.91 ms kernel sum',
+      segs: [
+        { k: 'comm', n: 'MoE A2A', v: 6.676 }, { k: 'dense', n: 'Dense (unsharded)', v: 6.105 },
+        { k: 'moe', n: 'MoE FP4', v: 2.097 }, { k: 'hc', n: 'HC', v: 1.188 },
+        { k: 'attn', n: 'Attention (k1f)', v: 0.691 }, { k: 'router', n: 'Router', v: 0.379 },
+        { k: 'idx', n: 'Indexer', v: 0.310 }, { k: 'other', n: 'Norms & Glue', v: 1.460 }
       ]
     }
   ], 20.0);
-
-  drawBars('bars-pf', [
-    {
-      title: 'Claude Legacy · P2 @184k', sub: 'CP4+EP4 · 67.5 ms MoE A2A', color: 'var(--claude-dark)',
-      tot: '179.8 ms', subTot: 'busy 142.0 ms',
-      segs: [
-        { k: 'comm', n: 'MoE A2A + NCCL', v: 69.54 }, { k: 'moe', n: 'MoE', v: 22.80 },
-        { k: 'hc', n: 'HC', v: 17.50 }, { k: 'dense', n: 'Dense', v: 14.64 },
-        { k: 'idx', n: 'Indexer', v: 4.64 }, { k: 'router', n: 'Router', v: 3.72 },
-        { k: 'attn', n: 'Attention', v: 3.18 }, { k: 'other', n: 'Other', v: 6.00 }
-      ]
-    },
-    {
-      title: 'Neon Latest · v8 @0k', sub: 'TP4+EP4 · 4,096 tok chunk', color: 'var(--neon-dark)',
-      tot: '134.5 ms', subTot: 'busy 100.9 ms',
-      segs: [
-        { k: 'comm', n: 'MNNVL 48MB', v: 15.12 }, { k: 'moe', n: 'MoE', v: 22.21 },
-        { k: 'hc', n: 'DeepGEMM HC', v: 9.40 }, { k: 'dense', n: 'Dense', v: 17.50 },
-        { k: 'idx', n: 'Indexer (TP4)', v: 0.55 }, { k: 'router', n: 'Router', v: 1.97 },
-        { k: 'attn', n: 'FlashMLA', v: 11.73 }, { k: 'other', n: 'Other + Engram', v: 22.43 }
-      ]
-    },
-    {
-      title: 'Neon Latest · v8 @98k', sub: 'TP4+EP4 · +4.8 ms GPU busy', color: 'var(--neon-dark)',
-      tot: '151.9 ms', subTot: 'busy 105.7 ms',
-      segs: [
-        { k: 'comm', n: 'MNNVL 48MB', v: 16.71 }, { k: 'moe', n: 'MoE', v: 20.36 },
-        { k: 'hc', n: 'DeepGEMM HC', v: 9.40 }, { k: 'dense', n: 'Dense', v: 17.52 },
-        { k: 'idx', n: 'Indexer (TP4 3.91×)', v: 2.40 }, { k: 'router', n: 'Router', v: 1.97 },
-        { k: 'attn', n: 'FlashMLA', v: 12.43 }, { k: 'other', n: 'Other + Engram', v: 24.91 }
-      ]
-    }
-  ], 150.0);
 
   document.querySelectorAll('.tab').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -678,74 +733,58 @@
 
   const DIFF_ROWS = [
     {
-      comp: 'Parallelism & KV Architecture',
-      claude: 'DP4+EP4 · 4 independent KV pools · 85% VRAM',
-      neon: 'TP4+EP4 · 1 unified KV pool · 93% VRAM',
+      comp: 'Parallelism & KV Pool',
+      neon: 'TP4+EP4 · 1 unified KV pool (93% VRAM)',
+      claude: 'DP4+EP4 · 4 separate KV pools (85% VRAM)',
       impact: 'Neon: 2.14× dense · 8.55× b1 comm',
-      flags: 'Claude: <code>attn_dp=4, cp=1, ep=4, gmu=0.85, RESIN_DP_SESSION_AFFINITY=1</code><br/>Neon: <code>attn_dp=1, attn_tp=4, cp=1, ep=4, gmu=0.93</code>',
-      why: 'Under DP4, every GPU holds full unsharded dense weights (7.81 ms at b=16 vs. Neon 3.65 ms) and runs cross-GPU MoE All-to-All even at b=1 (6.68 ms A2A!). TP4 pools all 4 GPUs’ 19.2 TB/s HBM bandwidth on dense projections & 16 heads/GPU attention while eliminating MoE A2A.',
-      tradeoff: 'DP4 keeps 4× smaller per-GPU attention/HC row counts at very high concurrency (c ≥ 32), but loses at b=1..16 where AgentX actually runs.',
-      proof: 'Claude <code>D1@b1p100000.json</code> vs. Neon <code>neon-tp4-v8-profile-1205-023156.json</code>'
+      flags: 'Neon: <code>attn_tp=4, ep=4, gmu=0.93</code><br/>Claude: <code>attn_dp=4, ep=4, gmu=0.85, RESIN_DP_SESSION_AFFINITY=1</code>',
+      why: 'Under DP4, every GPU holds unsharded dense weights (7.81 ms vs 3.65 ms at b=16) and still pays cross-GPU MoE All-to-All even for 1 user (6.68 ms A2A). TP4 pools all 4 GPUs’ 19.2 TB/s HBM bandwidth and eliminates MoE A2A.',
+      tradeoff: 'DP4 only wins at very high concurrency (c ≥ 32) where 4× smaller per-GPU row counts outweigh unsharded dense weights.'
     },
     {
-      comp: 'Dense GEMMs (FP8 + Small BF16)',
-      claude: 'Unsharded Humming + Triton <code>_block32</code> (7.81 ms b16)',
-      neon: 'TP4-sharded Humming + M2 cached small BF16 + grouped BMM (3.65 ms b16)',
+      comp: 'Dense GEMMs (FP8 + BF16)',
+      neon: 'TP4-sharded Humming + M2 cached BF16 + grouped BMM',
+      claude: 'Unsharded Humming + Triton <code>_block32</code>',
       impact: 'Neon: 2.14× faster (−4.16 ms b16)',
-      flags: 'Claude: <code>RESIN_M_FP8_HUMMING=1, ORDERED=1, MAX_ROWS=512</code><br/>Neon: + <code>CACHE_SMALL_BF16=1, SKIP_FAKE_QUANT=1, CUBLAS_MM=1, GROUPED_BMM=1</code>',
-      why: 'Claude’s DP4 runs unsharded <code>wo (5120×8192)</code>, <code>wkv_b (32768×1280)</code>, and <code>shared.w13 (4608×5120)</code> on every GPU plus 130 <code>_block32</code> launches. Neon shards all dense weights 4 ways AND caches small projections in BF16 + grouped BMM.',
-      tradeoff: 'Tiny extra static VRAM (~120 MB) for cached BF16 small weights; 100% bit-exact in CUDA graph Oracle.',
-      proof: '<code>neon-v8-graph-oracle-20261205-021019.json</code> · <code>linear.py</code>'
+      flags: 'Neon: <code>CACHE_SMALL_BF16=1, SKIP_FAKE_QUANT=1, CUBLAS_MM=1, GROUPED_BMM=1</code>',
+      why: 'Claude runs full unsharded <code>wo (5120×8192)</code>, <code>wkv_b (32768×1280)</code>, and <code>shared.w13 (4608×5120)</code> plus 130 <code>_block32</code> calls per step. Neon shards all dense GEMMs 4 ways and caches small weights in BF16.',
+      tradeoff: '~120 MB static VRAM for cached small BF16 projections; 100% bit-exact in CUDA graph Oracle.'
     },
     {
       comp: 'MoE Experts (FP4) + Shared Add',
-      claude: 'Batch-invariant non-stream-K Humming (6.38 ms b16)',
-      neon: 'Ordered stream-K Humming + <code>tl.sort</code> + fused shared add (5.84 ms b16)',
+      neon: 'Ordered stream-K Humming + fused shared-expert add',
+      claude: 'Non-stream-K batch-invariant Humming',
       impact: 'Neon: 1.09× faster (−0.54 ms b16)',
-      flags: 'Claude: <code>ARC_HOPPER_MOE_DETERMINISTIC=1</code> (no stream-K)<br/>Neon: + <code>RESIN_M_MOE_ORDERED=1, RESIN_M_MOE_REDUCE_BF16=1</code>',
-      why: 'Neon enables stream-K SM load balancing with a slice-ordered C++ epilogue + deterministic <code>tl.sort</code> alignment and fuses the shared-expert residual add directly into <code>_moe_fused_mul_sum_kernel</code> (saving 43 launches/step, 0 ULP).',
-      tradeoff: 'Zero accuracy loss — verified through full 1,319-Q GSM8K at 96.97%.',
-      proof: '<code>vllm_moe.py</code>, <code>experts.py</code>'
+      flags: 'Neon: <code>RESIN_M_MOE_ORDERED=1, RESIN_M_MOE_REDUCE_BF16=1</code>',
+      why: 'Ordered stream-K improves SM balance while preserving determinism, and fusing the shared-expert residual add eliminates 43 kernel launches per step (0 ULP).',
+      tradeoff: 'Verified lossless through full 1,319-Q GSM8K at 96.97%.'
     },
     {
       comp: 'Collectives & Speculative Draft',
-      claude: 'TRT-LLM MoE All-to-All (3.17 ms b16; 6.68 ms b1)',
-      neon: 'FlashInfer 48 MB MNNVL AR + TP4 local-argmax Markov (2.73 ms b16; 0.78 ms b1)',
+      neon: 'FlashInfer 48 MB MNNVL AR + local-argmax Markov',
+      claude: 'TRT-LLM MoE All-to-All (215 calls/step)',
       impact: 'Neon: 8.55× b1 · 1.16× b16',
-      flags: 'Claude: EP4 A2A dispatch/sanitize/combine (215 calls)<br/>Neon: <code>RESIN_M_NVLINK_ALLREDUCE=auto, RESIN_M_FUSED_MARKOV=1</code> (98 calls)',
-      why: 'At b=1, DP4 still synchronizes all 4 replicas across MoE A2A (<code>2.55 ms Sanitize + 2.39 ms Dispatch + 1.21 ms Combine</code>). At b=16, <code>moeA2ACombine</code> suffers 1.89 ms cross-rank skew. Neon uses direct NVLink MNNVL AllReduce and local-argmax drafting (removing 6 NCCL vocab AllGatherVs).',
-      tradeoff: 'TP4 requires 2 AllReduces/layer, which FlashInfer MNNVL completes in 7.8 µs (b=1) / 28 µs (b=16).',
-      proof: '<code>nvlink_allreduce.py</code>, <code>lane_m_draft.py</code>'
+      flags: 'Neon: <code>RESIN_M_NVLINK_ALLREDUCE=auto, RESIN_M_FUSED_MARKOV=1</code> (98 calls)',
+      why: 'FlashInfer MNNVL completes TP4 AllReduce in 7.8 µs (b=1) / 28 µs (b=16) with zero MoE A2A skew, and local-argmax drafting removes 6 NCCL vocab AllGatherVs per step.',
+      tradeoff: 'Two tiny AllReduces per layer instead of heavy MoE A2A dispatch/sanitize/combine barriers.'
     },
     {
-      comp: 'Sparse Decode Attention (k1f vs. K1)',
-      claude: 'Custom sm90 CUDA <code>k1f</code> (1.17 ms main / 1.46 ms total b16)',
-      neon: 'Triton <code>_k1_main</code> VEC32 + BK64 + Arc autonomous <code>PREFETCH=1</code> (2.13 → ~2.02 ms b16)',
+      comp: 'Sparse Decode Attention',
+      neon: 'Triton <code>_k1_main</code> VEC32+BK64 + autonomous <code>PREFETCH=1</code>',
+      claude: 'Custom sm90 CUDA <code>k1f</code> (e2m1 PRMT+IMAD+LOP3)',
       impact: 'Claude: 1.46–1.82× faster (−0.67 ms)',
-      flags: 'Claude: <code>ARC_HOPPER_DECODE_ATTN=k1f</code> (FlashMLA-style sm90 CUDA, e2m1 PRMT+IMAD+LOP3)<br/>Neon: <code>RESIN_M_K1_VEC32=1, BK_LARGE=64, RESIN_M_K1_PREFETCH=1</code>',
-      why: 'Claude’s attention lane built a hand-tuned sm90 CUDA kernel (<code>k1f</code>) using PTX PRMT+IMAD+LOP3 FP4 unpack and fused Q-RoPE. Neon’s Triton K1 + Arc’s autonomously authored 2-stage software-prefetch pipeline (<code>2e26571</code>) cut K1 from 3.61 → ~2.02 ms, still ~0.56–0.67 ms behind <code>k1f</code>.',
-      tradeoff: 'Biggest remaining cherry-pick win: porting <code>k1f</code> onto Neon TP4 v8 would drop b=16 from 19.62 → ~18.9 ms.',
-      proof: 'Claude <code>455f1707</code> (<code>k1f</code>) · Neon <code>2e26571</code> (<code>forge_m7_k1_pipelined_packed_h16</code>)'
+      flags: 'Claude: <code>ARC_HOPPER_DECODE_ATTN=k1f</code><br/>Neon: <code>RESIN_M_K1_VEC32=1, BK_LARGE=64, RESIN_M_K1_PREFETCH=1</code>',
+      why: 'Claude’s hand-tuned sm90 CUDA <code>k1f</code> kernel runs 1.17 ms main (1.46 ms incl. combine) vs. Neon’s Triton K1 at 2.13 ms (~2.02 ms with Arc’s autonomous 2-stage prefetch).',
+      tradeoff: 'Clear future cherry-pick: porting <code>k1f</code> onto Neon TP4 v8 would drop b=16 from 19.62 → ~18.9 ms.'
     },
     {
-      comp: 'Decode & Prefill Sparse Indexer',
-      claude: 'Per-replica 32-head DeepGEMM (0.51 ms b16; replicated prefill)',
-      neon: 'TP4-sharded 8-head/GPU decode &amp; 1,024-row/GPU prefill (0.48 ms b16; 3.91× prefill)',
-      impact: 'Neon: 1.08× b16 · 3.91× prefill',
-      flags: 'Neon: <code>RESIN_M_TP_DECODE_INDEXER=1, RESIN_M_TP_PREFILL_INDEXER=1, SHARED_K_LOGITS=0</code>',
-      why: 'Sharding the 32-head DeepGEMM indexer across TP4 ranks cuts decode indexer 4.34× vs. unsharded TP4 (2.07 → 0.48 ms, 0 ULP) and cuts long-context prefill indexing 3.91× (28.8 → 7.4 ms/layer @ 262k keys).',
-      tradeoff: 'Bit-exact <code>torch.equal</code> across all 4 ranks.',
-      proof: '<code>vllm_indexer.py</code> · <code>neon-tp4-v8-profile-1205-023156.json</code>'
-    },
-    {
-      comp: 'Quality Gate &amp; Official 1h Benchmark',
-      claude: '<code>k5-dp4</code> ungated (<code>waiting</code>); <code>k4-dp4</code> failed fidelity (<code>top1=0.0004</code>); no k5 c=16 run',
-      neon: '<code>neon-tp4-v8</code> PASSED 1,319-Q GSM8K (96.97%) &amp; official 3,600 s c=16 (24,417 tok/s/GPU, 0 err)',
-      impact: 'Neon: Gated &amp; Verified End-to-End',
-      flags: 'Neon GSM8K: real draft verification (no forced AL); AgentX: <code>fresh_server=true, valid=true, errors=0</code>',
-      why: 'Every kernel in <code>neon-tp4-v8</code> (including Arc’s autonomously discovered <code>RESIN_M_K1_PREFETCH=1</code>) passed Tier-1 H200 CUDA-graph Oracle, full 1,319-Q GSM8K above vLLM (96.97% vs 96.89%), and a clean 1-hour official InferenceX c=16 run.',
-      tradeoff: 'Remaining 7.7% gap to vLLM (24,417 vs 26,463) is 2.35 pts prefix cache hit rate (95.05% vs 97.4%) + <code>decode_turns=6:1</code> prefill queuing.',
-      proof: '<code>neon-tp4-v8-gsm8k-1205-082419.json</code> · <code>neon-tp4-v8-agentx-1205-084459.json</code>'
+      comp: 'Sparse Indexer (Decode & Prefill)',
+      neon: 'TP4-sharded 8-head/GPU decode + 1,024-row/GPU prefill',
+      claude: 'Per-replica 32-head DeepGEMM',
+      impact: 'Neon: 1.08× decode · 3.91× prefill',
+      flags: 'Neon: <code>RESIN_M_TP_DECODE_INDEXER=1, RESIN_M_TP_PREFILL_INDEXER=1</code>',
+      why: 'Sharding the 32-head DeepGEMM indexer across TP4 cuts decode indexing 4.34× vs. unsharded TP4 (2.07 → 0.48 ms) and prefill indexing 3.91× at 262k context, bit-exact.',
+      tradeoff: 'Zero accuracy loss (<code>torch.equal</code> across all 4 ranks).'
     }
   ];
 
@@ -753,17 +792,16 @@
   diffTbody.innerHTML = DIFF_ROWS.map((r, i) => `
     <tr class="diff-row" data-idx="${i}">
       <td><span class="diff-toggle">+</span><strong>${r.comp}</strong></td>
-      <td>${r.claude}</td>
       <td>${r.neon}</td>
+      <td>${r.claude}</td>
       <td class="num mono ${r.impact.startsWith('Claude') ? 'c-claude' : 'c-neon'}">${r.impact}</td>
     </tr>
     <tr class="diff-detail" data-detail="${i}">
       <td colspan="4">
         <div class="diff-panel">
-          <div class="dp-col"><strong>Exact Config / Flags</strong><p>${r.flags}</p></div>
+          <div class="dp-col"><strong>Exact Flags</strong><p>${r.flags}</p></div>
           <div class="dp-col"><strong>Why It Matters</strong><p>${r.why}</p></div>
           <div class="dp-col"><strong>Tradeoff / Next Lever</strong><p>${r.tradeoff}</p></div>
-          <div class="dp-col"><strong>Verified Proof</strong><p>${r.proof}</p></div>
         </div>
       </td>
     </tr>
@@ -787,74 +825,72 @@
     toggleAllBtn.textContent = allOpen ? 'Collapse all' : 'Expand all';
   });
 
-  // SVG 1: Decode scaling b=1..16 @ 100k
+  // SVG 1: Decode scaling b=1..16 @ 100k (3 clean curves, tight 0..24 ms scale)
   (function() {
-    const W = 520, H = 250, pL = 44, pR = 148, pT = 18, pB = 34;
+    const W = 500, H = 236, pL = 42, pR = 128, pT = 16, pB = 30;
     const xs = [1, 2, 4, 8, 16];
     const X = b => pL + (xs.indexOf(b) / 4) * (W - pL - pR);
-    const Y = v => H - pB - (v / 46) * (H - pT - pB);
+    const Y = v => H - pB - (v / 24) * (H - pT - pB);
     const series = [
-      { lbl: 'Claude legacy', end: '42.5 ms', color: '#FB7185', dash: '5,4', pts: [[1,14.35],[16,42.47]] },
-      { lbl: 'vLLM v0.33', end: '21.0 ms', color: '#475569', dash: '2,3', pts: [[1,9.34],[2,11.06],[4,13.64],[8,17.32],[16,20.96]] },
-      { lbl: 'Claude k5-dp4', end: '20.4 ms', color: '#E11D48', dash: '', w: 2.4, pts: [[1,14.43],[2,14.95],[4,14.73],[8,16.54],[16,20.42]] },
-      { lbl: 'Neon v8 (gated)', end: '19.6 ms', color: '#059669', dash: '', w: 3, pts: [[1,8.86],[2,10.14],[4,12.14],[8,15.25],[16,19.62]] },
+      { lbl: 'vLLM v0.33', end: '21.0 ms', color: '#475569', dash: '3,3', w: 2, pts: [[1,9.34],[2,11.06],[4,13.64],[8,17.32],[16,20.96]], dy: -8 },
+      { lbl: 'Claude k5-dp4', end: '20.4 ms', color: '#E11D48', dash: '', w: 2.3, pts: [[1,14.43],[2,14.95],[4,14.73],[8,16.54],[16,20.42]], dy: 4 },
+      { lbl: 'Neon v8 (gated)', end: '19.6 ms', color: '#059669', dash: '', w: 3, pts: [[1,8.86],[2,10.14],[4,12.14],[8,15.25],[16,19.62]], dy: 16 },
     ];
     let g = '';
-    [0,10,20,30,40].forEach(v => {
+    [0, 5, 10, 15, 20].forEach(v => {
       g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F4F4F5"/>`;
       g += `<text x="${pL-7}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#71717A">${v}ms</text>`;
     });
-    xs.forEach(b => g += `<text x="${X(b)}" y="${H-12}" text-anchor="middle" font-size="11" fill="#52525B">b=${b}</text>`);
+    xs.forEach(b => g += `<text x="${X(b)}" y="${H-10}" text-anchor="middle" font-size="11" fill="#52525B">b=${b}</text>`);
     let p = '';
-    const labelOffsets = [4, -11, 2, 16];
-    series.forEach((s, i) => {
+    series.forEach(s => {
       const d = s.pts.map((pt, j) => `${j===0?'M':'L'}${X(pt[0]).toFixed(1)},${Y(pt[1]).toFixed(1)}`).join(' ');
-      p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w||2}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`;
+      p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`;
       s.pts.forEach(pt => p += `<circle cx="${X(pt[0])}" cy="${Y(pt[1])}" r="${s.w>=3?4:3}" fill="${s.color}" stroke="#fff" stroke-width="1.3"/>`);
       const last = s.pts[s.pts.length - 1];
-      p += `<text x="${X(last[0])+7}" y="${Y(last[1])+labelOffsets[i]}" font-size="10.5" font-weight="600" fill="${s.color}">${s.end} · ${s.lbl}</text>`;
+      p += `<text x="${X(last[0])+7}" y="${Y(last[1])+s.dy}" font-size="10.5" font-weight="600" fill="${s.color}">${s.end} · ${s.lbl}</text>`;
     });
     document.getElementById('svg-decode').innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#D4D4D8"/>${p}</svg>`;
   })();
 
-  // SVG 2: Per-subsystem kernel duel at b=16 @ 100k (Claude k5-dp4 vs Neon v8)
+  // SVG 2: Per-subsystem kernel duel at b=16 @ 100k
   (function() {
-    const W = 520, H = 250, pL = 44, pR = 14, pT = 32, pB = 42;
+    const W = 980, H = 220, pL = 44, pR = 16, pT = 30, pB = 42;
     const groups = [
-      { lbl: 'Dense', c: 7.81, n: 3.65, win: 'Neon 2.1×' },
-      { lbl: 'MoE FP4', c: 6.38, n: 5.84, win: 'Neon 1.1×' },
-      { lbl: 'Comm', c: 3.17, n: 2.73, win: 'Neon 1.2×' },
-      { lbl: 'Attn', c: 1.17, n: 2.13, win: 'Claude k1f' },
-      { lbl: 'HC*', c: 1.36, n: 3.47, win: 'DP4 rows' },
-      { lbl: 'Indexer', c: 0.51, n: 0.48, win: 'Neon TP4' },
+      { lbl: 'Dense GEMM', n: 3.65, c: 7.81, win: 'Neon 2.1×' },
+      { lbl: 'MoE FP4', n: 5.84, c: 6.38, win: 'Neon 1.1×' },
+      { lbl: 'Collectives', n: 2.73, c: 3.17, win: 'Neon 1.2×' },
+      { lbl: 'Sparse Attn', n: 2.13, c: 1.17, win: 'Claude k1f' },
+      { lbl: 'HC (isolated~1.4*)', n: 3.47, c: 1.36, win: 'PDL wait*' },
+      { lbl: 'Sparse Indexer', n: 0.48, c: 0.51, win: 'Neon TP4' },
     ];
-    const maxV = 8.6;
+    const maxV = 8.8;
     const Y = v => H - pB - (v / maxV) * (H - pT - pB);
     const slot = (W - pL - pR) / groups.length;
     let g = '';
     [0, 2, 4, 6, 8].forEach(v => {
-      g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F4F4F5"/>`;
-      g += `<text x="${pL-7}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#71717A">${v}ms</text>`;
+      g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#E4E4E7" stroke-dasharray="2,3"/>`;
+      g += `<text x="${pL-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="#71717A">${v}ms</text>`;
     });
     let b = '';
     groups.forEach((gr, i) => {
-      const cx = pL + slot * (i + 0.5), bw = 22;
-      const x1 = cx - bw - 2, x2 = cx + 2;
-      b += `<rect x="${x1}" y="${Y(gr.c)}" width="${bw}" height="${H-pB-Y(gr.c)}" rx="3" fill="#E11D48" opacity="0.85"/>`;
-      b += `<text x="${x1+bw/2}" y="${Y(gr.c)-4}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#BE123C">${gr.c.toFixed(1)}</text>`;
-      b += `<rect x="${x2}" y="${Y(gr.n)}" width="${bw}" height="${H-pB-Y(gr.n)}" rx="3" fill="#059669"/>`;
-      b += `<text x="${x2+bw/2}" y="${Y(gr.n)-4}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#047857">${gr.n.toFixed(1)}</text>`;
-      b += `<text x="${cx}" y="${H-22}" text-anchor="middle" font-size="11" font-weight="600" fill="#09090B">${gr.lbl}</text>`;
-      b += `<text x="${cx}" y="${H-9}" text-anchor="middle" font-size="9.2" fill="${gr.win.startsWith('Neon') ? '#047857' : '#BE123C'}">${gr.win}</text>`;
+      const cx = pL + slot * (i + 0.5), bw = 30;
+      const x1 = cx - bw - 3, x2 = cx + 3;
+      b += `<rect x="${x1}" y="${Y(gr.n)}" width="${bw}" height="${H-pB-Y(gr.n)}" rx="4" fill="#059669"/>`;
+      b += `<text x="${x1+bw/2}" y="${Y(gr.n)-5}" text-anchor="middle" font-size="11" font-weight="600" fill="#047857">${gr.n.toFixed(2)}</text>`;
+      b += `<rect x="${x2}" y="${Y(gr.c)}" width="${bw}" height="${H-pB-Y(gr.c)}" rx="4" fill="#E11D48" opacity="0.85"/>`;
+      b += `<text x="${x2+bw/2}" y="${Y(gr.c)-5}" text-anchor="middle" font-size="11" font-weight="600" fill="#BE123C">${gr.c.toFixed(2)}</text>`;
+      b += `<text x="${cx}" y="${H-22}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#09090B">${gr.lbl}</text>`;
+      b += `<text x="${cx}" y="${H-7}" text-anchor="middle" font-size="10.5" fill="${gr.win.startsWith('Neon') ? '#047857' : gr.win.startsWith('PDL') ? '#71717A' : '#BE123C'}">${gr.win}</text>`;
     });
     document.getElementById('svg-duel').innerHTML = `
       <svg class="chart" viewBox="0 0 ${W} ${H}">
         ${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#D4D4D8"/>${b}
-        <rect x="${W-232}" y="4" width="218" height="22" rx="5" fill="#fff" stroke="#E4E4E7"/>
-        <rect x="${W-224}" y="10" width="9" height="9" rx="2" fill="#E11D48" opacity="0.85"/>
-        <text x="${W-211}" y="18" font-size="10" fill="#52525B">Claude k5-dp4</text>
-        <rect x="${W-120}" y="10" width="9" height="9" rx="2" fill="#059669"/>
-        <text x="${W-107}" y="18" font-size="10" fill="#52525B">Neon v8 (gated)</text>
+        <rect x="${W-260}" y="2" width="244" height="22" rx="5" fill="#fff" stroke="#E4E4E7"/>
+        <rect x="${W-250}" y="8" width="10" height="10" rx="2" fill="#059669"/>
+        <text x="${W-235}" y="17" font-size="11" fill="#52525B">Neon v8 (gated)</text>
+        <rect x="${W-128}" y="8" width="10" height="10" rx="2" fill="#E11D48" opacity="0.85"/>
+        <text x="${W-113}" y="17" font-size="11" fill="#52525B">Claude k5-dp4</text>
       </svg>`;
   })();
 })();
