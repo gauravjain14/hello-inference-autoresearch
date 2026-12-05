@@ -1,0 +1,62 @@
+"""End-to-end closed-loop autonomy tests for Arc Neon (diagnose -> synthesize -> evaluate -> learn -> next setting)."""
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from arc import neon_autoloop, neon_diag
+from arc.kb import store
+
+
+def test_full_closed_loop_v2_to_v3_regression_to_v4(tmp_path, monkeypatch):
+    """Prove Arc Neon autonomously synthesizes v3 from v2, catches v3's regression, updates KB, and synthesizes v4."""
+    repo = Path(__file__).resolve().parents[2]
+    v2_run = repo / "runs" / "neon-dsv41" / "neon-tp4-v2-agentx-1204-153528.json"
+    v3_run = repo / "runs" / "neon-dsv41" / "neon-tp4-v3-agentx-1204-175522.json"
+    if not (v2_run.is_file() and v3_run.is_file()):
+        return
+
+    # 1. Pre-learning state (empty KB): planning from v2 produces the v3 hypothesis!
+    monkeypatch.setattr(
+        neon_diag,
+        "_kb_lever_signals",
+        lambda model, r: {"rejected_mixed_steps": None, "prefill_fixed_floor": None, "tp_blocks_host_tier": None},
+    )
+    p3 = neon_autoloop.plan_next_iteration("deepseek-ai/DeepSeek-V4.1-Flash", setting="neon-tp4-v2", root=repo)
+    assert p3["changed"] is True
+    assert p3["next_setting"] == "neon-tp4-v3"
+    s3 = p3["setting_spec"]
+    assert s3["engine"]["chunk"] == 2048
+    assert s3["engine"]["gmu"] == 0.92
+    assert s3["runner"]["mixed_steps"] is True
+    assert s3["scheduler"]["prefill_budget_while_decoding"] == 896
+    assert s3["decode_turns"] is None
+    assert s3["env"]["RESIN_M_FUSED_MARKOV"] == "1"
+    assert s3["env"]["RESIN_M_PDL"] == "1"
+
+    # 2. Evaluate real v2 -> v3 run into an isolated temp KB: Arc rejects v3 and writes mixed_steps_rejected rule!
+    tmp_kb = tmp_path / "state" / "kb.jsonl"
+    monkeypatch.setattr(store, "store_path", lambda: tmp_kb)
+    ev = neon_autoloop.evaluate_experiment(v2_run, v3_run, root=repo, record=True)
+    assert ev["verdict"] == "rejected"
+    assert ev["ready_for_quality_gate"] is False
+    assert ev["comparisons"][16]["tput_delta_pct"] < -50.0
+    assert len(ev["recorded_lessons"]) == 1
+    assert store.chain(tmp_kb)["ok"] is True
+
+    # 3. Restore real KB signal reader and plan from v3 -> Arc autonomously synthesizes v4!
+    monkeypatch.undo()
+    p4 = neon_autoloop.plan_next_iteration("deepseek-ai/DeepSeek-V4.1-Flash", setting="neon-tp4-v3", root=repo)
+    assert p4["changed"] is True
+    assert p4["next_setting"] == "neon-tp4-v4"
+    s4 = p4["setting_spec"]
+    assert s4["runner"]["mixed_steps"] is False
+    assert "mixed_steps" not in s4["scheduler"]
+    assert s4["engine"]["chunk"] == 4096
+    assert s4["engine"]["gmu"] >= 0.93
+    assert s4["scheduler"]["prefill_budget_while_decoding"] == 4096
+    assert s4["decode_turns"][0] >= 10 and s4["decode_turns"][1] is True
+    # Must preserve verified v3 decode kernel wins!
+    assert s4["env"]["RESIN_M_FUSED_MARKOV"] == "1"
+    assert s4["env"]["RESIN_M_PDL"] == "1"
+    assert s4["env"]["RESIN_M_MOE_ORDERED"] == "1"

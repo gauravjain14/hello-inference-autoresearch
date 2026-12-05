@@ -648,8 +648,21 @@ def research(slug: str) -> dict:
                [{"kind": "quality", "what": f["title"] or "an open correctness finding"} for f in findings]
     lane_of = lambda fid: None  # noqa: E731
     try:
-        from arc import neon_diag
+        from arc import neon_autoloop, neon_diag
         autonomy = neon_diag.diagnose_model(model, root=ledger.ROOT)
+        plan = neon_autoloop.plan_next_iteration(model, setting=autonomy.get("setting"), root=ledger.ROOT)
+        spec = plan.get("setting_spec") or {}
+        autonomy["next_candidate"] = {
+            "base_setting": plan.get("base_setting"),
+            "next_setting": plan.get("next_setting"),
+            "changed": plan.get("changed"),
+            "applied_codes": plan.get("applied_codes"),
+            "applied_levers": plan.get("applied_levers"),
+            "engine": spec.get("engine"),
+            "runner": spec.get("runner"),
+            "scheduler": spec.get("scheduler"),
+            "decode_turns": spec.get("decode_turns"),
+        }
     except Exception as e:  # noqa: BLE001
         autonomy, errors["autonomy"] = None, f"{type(e).__name__}: {e}"
     return {
