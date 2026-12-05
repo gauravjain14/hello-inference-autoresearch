@@ -693,9 +693,9 @@
     pts += `<polygon class="pt-hover" points="${nx},${ny-7.5} ${nx+7.5},${ny} ${nx},${ny+7.5} ${nx-7.5},${ny}" fill="#2563EB" stroke="#fff" stroke-width="1.8" style="cursor:pointer"
       data-tip="<strong>Arc · Neon v8 · c=16 (Official 3,600 s)</strong><span class='mono'>Throughput: 24,417 tok/s/GPU (92.3% vLLM)<br/>Interactivity: 157.9 p50 / 73.8 p90 tok/s/u<br/>TTFT: 0.41s p50 / 1.47s p90 · 0 errors<br/>Cache hit: 95.05% · GSM8K: 96.97% PASS</span>"/>`;
 
-    const callX = mode === 'p50' ? nx - 12 : nx + 14;
-    const callAnchor = mode === 'p50' ? 'end' : 'start';
-    const callY = mode === 'p50' ? ny + 4 : ny + 26;
+    const callX = mode === 'p50' ? nx - 12 : nx;
+    const callAnchor = mode === 'p50' ? 'end' : 'middle';
+    const callY = mode === 'p50' ? ny + 4 : ny - 26;
     pts += `<text x="${callX}" y="${callY}" text-anchor="${callAnchor}" font-size="11.5" font-weight="700" fill="#1D4ED8">Arc · Neon c=16</text>`;
     pts += `<text x="${callX}" y="${callY + 13}" text-anchor="${callAnchor}" font-size="10.2" font-weight="600" fill="#2563EB">24.4k · ${n[mode]} tok/s/u</text>`;
 
