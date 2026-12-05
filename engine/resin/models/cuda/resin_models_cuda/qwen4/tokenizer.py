@@ -108,4 +108,36 @@ def build_tokenizer(checkpoint: Path):
     return tokenizer
 
 
-__all__ = ["build_tokenizer", "load_ranks"]
+def publish_tokenizer_json(checkpoint: Path, tokenizer) -> Path:
+    """Write ``tokenizer`` as ``checkpoint/tokenizer.json`` for tools that load it by path.
+
+    The checkpoint ships no ``tokenizer.json`` (its tokenizer is remote-code tiktoken), while
+    serving harnesses read one next to the weights. The file is derived only from the
+    checkpoint's own ``tiktoken.model`` and ``tokenizer_config.json`` (``build_tokenizer``), so
+    it is replaced whenever its content differs, and written atomically (temporary file in the
+    same directory, then rename) so a concurrent reader never sees a partial file. The
+    checkpoint's ``Qwen4Tokenizer`` is a slow tokenizer with no fast class in ``auto_map``, so
+    ``AutoTokenizer`` does not read this file.
+    """
+    import os
+    import tempfile
+
+    target = Path(checkpoint) / "tokenizer.json"
+    content = tokenizer.to_str()
+    if target.is_file() and target.read_text() == content:
+        return target
+    descriptor, temporary = tempfile.mkstemp(
+        dir=target.parent, prefix=".tokenizer.json.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(content)
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    print(f"[qwen4] wrote {target} from tiktoken.model ({len(content)} bytes)", flush=True)
+    return target
+
+
+__all__ = ["build_tokenizer", "load_ranks", "publish_tokenizer_json"]

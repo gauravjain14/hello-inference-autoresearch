@@ -1201,9 +1201,11 @@ def create_recipe(
         )
     if spec.family == "qwen4":
         # Custom tiktoken tokenizer (remote code): rebuilt natively, ids verified.
-        from resin_models_cuda.qwen4.tokenizer import build_tokenizer
+        from resin_models_cuda.qwen4.tokenizer import build_tokenizer, publish_tokenizer_json
 
         tokenizer = build_tokenizer(path)
+        # Harnesses load <checkpoint>/tokenizer.json by path; this checkpoint ships none.
+        publish_tokenizer_json(path, tokenizer)
         stops = [tokenizer.token_to_id(text) for text in ("<|im_end|>", "<|endoftext|>")]
         if None in stops:
             raise ValueError("Qwen4 tokenizer lacks <|im_end|> or <|endoftext|>")
