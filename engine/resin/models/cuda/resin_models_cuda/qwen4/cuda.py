@@ -209,8 +209,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             num_heads=config.num_attention_heads,
             num_kv_heads=config.num_key_value_heads,
             head_dim=config.head_dim,
-            pages_per_unit=PAGE_TOKENS // block,
+            # A KV unit is 128 tokens of keys then 128 of values: 64 strides of
+            # one 4-token page (kv_page_views); keys and values share indices.
+            pages_per_unit=self.cache_geometry.unit_elements
+            // (block * config.num_key_value_heads * config.head_dim),
         )
+        if self.qsa.pages_per_unit != 2 * PAGE_TOKENS // block:
+            raise ValueError("Qwen4 KV unit is not keys-then-values of 128 tokens")
         self._qsa_workspace = torch.empty(
             _QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device
         )

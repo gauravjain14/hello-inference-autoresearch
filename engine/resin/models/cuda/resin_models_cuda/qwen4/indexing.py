@@ -26,7 +26,7 @@ class QsaGeometry:
     num_heads: int
     num_kv_heads: int
     head_dim: int
-    pages_per_unit: int  # 4-token pages per 128-token KV unit
+    pages_per_unit: int  # 4-token page strides per KV unit (128 keys + 128 values: 64)
 
     def dense_limit(self) -> int:
         """Largest position whose query keeps every visible token."""

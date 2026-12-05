@@ -23,7 +23,8 @@ select_blocks = indexing.select_blocks
 sparse_pages = indexing.sparse_pages
 ngram_token_shifts = indexing.ngram_token_shifts
 
-BLOCK, UNITS, PER_UNIT = 4, 12, 32
+# A KV unit holds 128 tokens of keys then 128 of values: 64 four-token page strides.
+BLOCK, UNITS, PER_UNIT = 4, 12, 64
 
 
 def _geometry(top_blocks: int) -> QsaGeometry:
