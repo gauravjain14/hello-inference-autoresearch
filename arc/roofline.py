@@ -810,8 +810,12 @@ def deepseek_version_ladder(
         seen = {v[0] for v in versions}
         prof_dir = (ledger.ROOT if (ledger.ROOT / "runs").exists() else ROOT) / "runs" / "neon-dsv41"
         if prof_dir.exists():
-            latest_by_setting: dict[str, tuple[float, float | None, float | None]] = {}
-            for p in sorted(prof_dir.glob("neon-tp4-v*-profile-*.json"), key=lambda x: x.stat().st_mtime):
+            latest_by_setting: dict[str, list] = {}
+            files = sorted(
+                list(prof_dir.glob("neon-tp4-v*-profile-*.json")) + list(prof_dir.glob("neon-tp4-v*-gsm8k-*.json")),
+                key=lambda x: x.stat().st_mtime,
+            )
+            for p in files:
                 try:
                     raw = json.loads(p.read_text())
                     setting = str(raw.get("setting") or "")
@@ -820,7 +824,10 @@ def deepseek_version_ladder(
                     regs = ((raw.get("result") or {}).get("step") or {}).get("regimes") or []
                     by_b = {int(r["batch"]): r.get("wall_ms") for r in regs if isinstance(r, dict) and "batch" in r and r.get("wall_ms")}
                     if 1 in by_b or 16 in by_b:
-                        latest_by_setting[setting] = (p.stat().st_mtime, by_b.get(1), by_b.get(16))
+                        prev = latest_by_setting.get(setting, [0.0, None, None])
+                        b1_val = by_b.get(1) if 1 in by_b else prev[1]
+                        b16_val = by_b.get(16) if 16 in by_b else prev[2]
+                        latest_by_setting[setting] = [max(prev[0], p.stat().st_mtime), b1_val, b16_val]
                 except (OSError, ValueError):
                     continue
             for setting in sorted(latest_by_setting.keys()):

@@ -1410,7 +1410,7 @@ async def forge_run_cycle(req: Request) -> dict:
     if not proposal:
         raise HTTPException(400, "proposal is required")
     backend = str(body.get("backend") or "auto").strip()
-    setting = str(body.get("setting") or "neon-tp4-v5").strip()
+    setting = str(body.get("setting") or "neon-tp4-v8").strip()
     dry_run = bool(body.get("dry_run", False))
     run_oracle = bool(body.get("run_oracle", False))
     max_attempts = max(1, min(3, int(body.get("max_attempts", 1))))
@@ -1654,7 +1654,7 @@ async def forge_rules_test(req: Request) -> dict:
 def forge_brief(
     proposal: str = Query(...),
     hw: str = Query("H200"),
-    setting: str = Query("neon-tp4-v5"),
+    setting: str = Query("neon-tp4-v8"),
 ) -> dict:
     """Generate the complete autonomous ForgeMegakernel agent brief for a CUPTI-discovered proposal."""
     from arc import autonomous_forge, forge_megakernel
