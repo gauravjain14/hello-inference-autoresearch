@@ -228,6 +228,9 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
                 assert torch.equal(g_res, got), f"TP4 Markov CUDA graph replay mismatch at b={batch}"
             if rank == 0:
                 _log("test2_graph_replayed", batch=batch)
+            del graph, g_res, g_outs, cap_stream
+            torch.cuda.synchronize()
+            dist.barrier()
 
             # Benchmark: old TP4 full-vocab all_gather + linear + argmax vs new markov_step_tp
             def _old_loop():
@@ -256,8 +259,11 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
             dist.barrier()
             t_new = _bench_us(_new_loop, warm=5, iters=20)
             report.append({"batch": batch, "mismatches": mismatches, "old_us": t_old, "new_us": t_new, "speedup": round(t_old / t_new, 2)})
+            if rank == 0:
+                _log("test2_bench_done", batch=batch, old_us=t_old, new_us=t_new, speedup=round(t_old / t_new, 2))
         if rank == 0:
             out_queue.put(report)
+        dist.barrier()
     finally:
         groups.close()
         dist.destroy_process_group()
@@ -495,6 +501,14 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
             else:
                 worker._send({"operation": "close", "error": "driver failed before engine init"})
     finally:
+        # Release captured CUDA graphs (which hold NCCL comm refs) before destroying process groups.
+        try:
+            del runner
+        except UnboundLocalError:
+            pass
+        import gc
+        gc.collect()
+        torch.cuda.synchronize()
         DeepSeekV41CudaRunner._load_weights = orig_load
         nvlink_allreduce.clear_cache()
         groups.close()
