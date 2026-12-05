@@ -452,9 +452,10 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
 
         runner.forward_distributed = _spy
         if rank == 0:
-            _log("test3_capture_start", modes={m: len(c.shapes) for m, c in runner._cuda_graphs._caches.items()})
+            ex = runner._require_cuda_graph_executor()
+            _log("test3_capture_start", modes={m: len(c.shapes) for m, c in ex._caches.items()})
             # Wrap each mode's capture to report progress per mode
-            for m_name, cache_obj in runner._cuda_graphs._caches.items():
+            for m_name, cache_obj in ex._caches.items():
                 orig_cap = cache_obj.capture_all
 
                 def _wrap_cap(capture_inputs, orig=orig_cap, mn=m_name):
