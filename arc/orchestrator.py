@@ -504,8 +504,8 @@ class Orchestrator:
         still apply, and lane GPU jobs already running are seen through to their verdicts (none start)."""
         if self.stop_requested():
             raise Halt("stopped", "stop requested while the run was held")
-        if self.elapsed_h() >= self.spec.timeline_h:
-            raise Halt("timeline", f"timeline of {self.spec.timeline_h:g} h reached while the run was held")
+        if self.elapsed_h() >= (tl := self.timeline_h()):
+            raise Halt("timeline", f"timeline of {tl:g} h reached while the run was held")
         self.serve_jobs(start=False)
 
     def live_agent_records(self) -> list[dict]:
@@ -2144,7 +2144,7 @@ class Orchestrator:
                 ) if x)
                 pick = {"lever": f"Port {self.spec.model} to Resin on {self.spec.hardware.gpu}",
                         "lane": "port", "phase": None, "regime": None, "bringup": True}
-                prior_wip = [g for g in self.read("gate") if g.get("kind") == "gate_verdict"
+                prior_wip = [g for g in self.read("gate") if g.get("kind") in ("gate_verdict", "gate_requested")
                              and g.get("lane") == "port" and g.get("commit")]
                 if prior_wip:
                     last = prior_wip[-1]
@@ -2152,16 +2152,18 @@ class Orchestrator:
                                          cwd=str(ROOT), capture_output=True)
                     if chk.returncode == 0:
                         pick["base_commit"] = last["commit"]
+                        last_reason = (str(last.get("reason") or "")[:400]
+                                       or "previous gate request was halted before starting (timeline extended)")
                         pick["port_fix"] = (
-                            f"**CONTINUING PRIOR PORT WIP:** Your clone already starts from the latest gated port "
+                            f"**CONTINUING PRIOR PORT WIP:** Your clone already starts from the latest port "
                             f"commit `{last['commit'][:8]}` (from `{last.get('agent')}`). Do NOT rewrite from scratch — "
-                            f"inspect what is already built in your worktree. Its last gate failed with: "
-                            f"`{str(last.get('reason') or '')[:400]}`. Note: the GPU job launcher (`infra/launcher/`) "
+                            f"inspect what is already built in your worktree. Status of its last gate: "
+                            f"`{last_reason}`. Note: the GPU job launcher (`infra/launcher/`) "
                             f"always runs from the main repo (not your clone), so keep your edits in `engine/resin/` "
                             f"and `docs/ports/`, verify `negctl` if you change tested code, and submit `gate` to "
                             f"continue bring-up."
                         )
-                        self.log(f"continuing port lane from prior gated WIP commit {last['commit'][:8]} ({last.get('agent')})")
+                        self.log(f"continuing port lane from prior port commit {last['commit'][:8]} ({last.get('agent')})")
                 v = self.staff_and_gate([pick], port_reason=reason)
             if v is not None:  # None: the inherited port was reviewed clear and is merged already
                 v = passing_verdict(v)
@@ -3091,7 +3093,7 @@ class Orchestrator:
         # ones arc_engine.json does not set), then arc_engine.json
         ran, own = self.baseline().get("engine_config") or {}, json.loads(f.read_text()) if f.is_file() else {}
         inc = config_search.incumbent(knobs, {**ran, **own, "env": {**(ran.get("env") or {}), **(own.get("env") or {})}})
-        left_h = max(0.0, self.spec.timeline_h - self.elapsed_h())
+        left_h = max(0.0, self.timeline_h() - self.elapsed_h())
         budget = float(s[share]) * max(0.0, min(self.spec.budget_usd - self.spent(), left_h * self.price_h))
         conc, n = list(self.spec.workload.conc), [0]
 
