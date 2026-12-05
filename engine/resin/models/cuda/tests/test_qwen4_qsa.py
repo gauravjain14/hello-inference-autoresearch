@@ -3,14 +3,25 @@ direct transcription of the reference indexer, plus the n-gram context shifts.""
 
 from __future__ import annotations
 
+import importlib.util
 import math
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
 
-from resin_models_cuda.qwen4.attention import QsaGeometry, select_blocks, sparse_pages
-from resin_models_cuda.qwen4.model import ngram_token_shifts
+# Load the torch-only index module by path: runs without the engine's native build.
+_PATH = Path(__file__).resolve().parents[1] / "resin_models_cuda" / "qwen4" / "indexing.py"
+_SPEC = importlib.util.spec_from_file_location("qwen4_indexing_under_test", _PATH)
+indexing = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = indexing  # dataclasses resolve annotations via sys.modules
+_SPEC.loader.exec_module(indexing)
+QsaGeometry = indexing.QsaGeometry
+select_blocks = indexing.select_blocks
+sparse_pages = indexing.sparse_pages
+ngram_token_shifts = indexing.ngram_token_shifts
 
 BLOCK, UNITS, PER_UNIT = 4, 12, 32
 
@@ -56,8 +67,9 @@ def test_sparse_pages_match_reference(top_blocks):
     torch.manual_seed(0)
     positions = torch.tensor([0, 1, 2, 3, 4, 7, 9, 130, 257, 258, 300])
     num_blocks = (int(positions.max()) + 1) // BLOCK
-    queries = torch.randn(len(positions), 2, 8)
-    keys = torch.randn(1, num_blocks, 8)
+    # Positive scores: no relu-zero ties, so top-k order is unambiguous.
+    queries = torch.rand(len(positions), 2, 8) + 0.1
+    keys = torch.rand(1, num_blocks, 8) + 0.1
     geometry = _geometry(top_blocks)
     selected, counts = select_blocks(queries, keys, positions, geometry)
     indptr, indices, last = sparse_pages(

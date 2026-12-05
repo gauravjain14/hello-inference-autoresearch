@@ -17,6 +17,7 @@ from torch import Tensor, nn
 
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
+from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
 
 # ---------------------------------------------------------------------------
@@ -70,22 +71,6 @@ def ngram_head_sizes(config: Qwen4Config, ple_index: int) -> tuple[list[int], li
             offsets.append(total)
             total += prime
     return sizes, offsets
-
-
-def ngram_token_shifts(
-    token_ids: Tensor, context: Tensor, eos: int
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Current, previous and second-previous token per position (ngram_size 3).
-
-    ``context`` holds the two tokens before this chunk (EOS for a fresh sequence).
-    The reference shifts within EOS-delimited segments: a position whose previous
-    token is EOS sees EOS two back as well.
-    """
-    history = torch.cat((context, token_ids), dim=1)
-    current = history[:, 2:]
-    previous = history[:, 1:-1]
-    second = torch.where(previous == eos, eos, history[:, :-2])
-    return current, previous, second
 
 
 class Qwen4RMSNorm(nn.Module):

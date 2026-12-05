@@ -1,6 +1,6 @@
---- a/engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py
-+++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py
-@@ -147,7 +147,7 @@ def sparse_pages(
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
+@@ -94,7 +94,7 @@ def sparse_pages(
      block = geometry.block
      per_page = PAGE_TOKENS // block
      rows = cache.groups[0].slab_ids.shape[0]
