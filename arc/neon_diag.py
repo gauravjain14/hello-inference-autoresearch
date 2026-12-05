@@ -662,6 +662,41 @@ def audit_prefill_freeze(
     # Case 2: Prefill freezes decoders while mixed_steps is OFF -> check KB before recommending mixed_steps!
     if mixed_known_off and ((stall_ratio and stall_ratio >= 1.55) or (mean_prefill_ms and decode_ref_ms and mean_prefill_ms >= 2.5 * decode_ref_ms)):
         rej_mixed = (kb_signals or {}).get("rejected_mixed_steps")
+        cur_turns_raw = engine_cfg.get("decode_turns")
+        cur_turns = int(cur_turns_raw[0]) if isinstance(cur_turns_raw, (list, tuple)) and cur_turns_raw else None
+        p90_ttft = _fnum(point.get("p90_ttft"))
+        ref_ttft = _fnum((ref_point or {}).get("p90_ttft"))
+        if rej_mixed and cur_turns is not None and cur_turns >= 8 and p90_ttft and ref_ttft and p90_ttft >= 1.8 * ref_ttft:
+            return {
+                "status": "bottleneck",
+                "severity": "high",
+                "code": "decode_turns_ttft_stretch",
+                "title": f"High decode_turns ({cur_turns}:1) stretches long prompts and hurts time-to-first-token",
+                "plain_summary": (
+                    f"Setting decode_turns={cur_turns}:1 lifted p90 speed to {p90_int:.1f} tok/s/user, but stretched "
+                    f"multi-chunk prompt reading so p90 TTFT reached {p90_ttft:.2f} s (vs vLLM's {ref_ttft:.2f} s) and "
+                    f"kept long prompts pinning KV cache longer. Speed up prefill (e.g. TP-sharded prefill indexer) and "
+                    f"set decode_turns=6:1 for the best balance."
+                ),
+                "decomposition": {
+                    "conc": conc,
+                    "current_decode_turns": cur_turns,
+                    "p90_ttft": p90_ttft,
+                    "ref_p90_ttft": ref_ttft,
+                    "mean_prefill_step_ms": mean_prefill_ms,
+                    "recommended_decode_turns": [6, True],
+                },
+                "lever": {
+                    "lever": "Dial decode_turns to 6:1 and accelerate long-context prefill",
+                    "lane": "sched",
+                    "phase": "prefill",
+                    "rule": f"decode_turns={cur_turns} stretched p90 TTFT to {p90_ttft:.2f} s (>=1.8x ref {ref_ttft:.2f} s)",
+                    "prediction": "Cuts multi-chunk prompt completion time ~1.6x, freeing KV slabs earlier and lowering p90 TTFT",
+                    "targets": {"p90_ttft": "down", "p50_intvty": "up", "config:decode_turns": "6"},
+                    "config_patch": {"decode_turns": [6, True]},
+                    "kill_if": "c16 p90 interactivity drops below 65 tok/s/user without cutting p90 TTFT",
+                },
+            }
         if rej_mixed:
             return {
                 "status": "bottleneck",
@@ -942,6 +977,30 @@ def audit_structural_levers(
             },
         })
 
+    # 5. Replicated TP prefill sparse indexer sharding check.
+    cp = int(topo.get("cp") or 1)
+    if tp > 1 and cp == 1 and e.get("ARC_HOPPER_INDEXER") == "vllm" and e.get("RESIN_M_TP_PREFILL_INDEXER") != "1":
+        findings.append({
+            "code": "tp_replicated_prefill_indexer",
+            "severity": "high",
+            "title": f"All {tp} GPUs repeat the exact same sparse-indexer scoring during prompt reading",
+            "plain_summary": (
+                f"With TP{tp} and CP1, all {tp} GPUs compute identical FP8 sparse-indexer logits and top-k selection "
+                f"across every prompt row (up to ~50-60 ms/chunk at long context). Sharding prompt rows across the "
+                f"{tp} GPUs (RESIN_M_TP_PREFILL_INDEXER=1) and gathering compact int32 indices is {tp}× faster and bit-exact."
+            ),
+            "lever": {
+                "lever": f"Shard prefill sparse indexer across {tp} TP GPUs (RESIN_M_TP_PREFILL_INDEXER=1)",
+                "lane": "kernels",
+                "phase": "prefill",
+                "rule": f"attn_tp={tp} > 1, cp=1, ARC_HOPPER_INDEXER=vllm with RESIN_M_TP_PREFILL_INDEXER != 1",
+                "prediction": f"~{tp}× faster prefill indexer (~7 ms/chunk saved at 98k context, ~45 ms/chunk at 645k)",
+                "targets": {"p90_ttft": "down", "tput_per_gpu": "up", "config:RESIN_M_TP_PREFILL_INDEXER": "1"},
+                "config_patch": {"env": {"RESIN_M_TP_PREFILL_INDEXER": "1"}},
+                "kill_if": "prefill indexer output differs from full-row baseline",
+            },
+        })
+
     return findings
 
 
@@ -1092,6 +1151,30 @@ def audit_profile_kernels(prof_doc: dict | None) -> list[dict]:
                 "kill_if": "eager vs graph parity fails or step time regresses",
             },
         })
+    # 5. Replicated TP prefill sparse indexer sharding check.
+    cp = int(topo.get("cp") or 1)
+    if tp > 1 and cp == 1 and e.get("ARC_HOPPER_INDEXER") == "vllm" and e.get("RESIN_M_TP_PREFILL_INDEXER") != "1":
+        findings.append({
+            "code": "tp_replicated_prefill_indexer",
+            "severity": "high",
+            "title": f"All {tp} GPUs repeat the exact same sparse-indexer scoring during prompt reading",
+            "plain_summary": (
+                f"With TP{tp} and CP1, all {tp} GPUs compute identical FP8 sparse-indexer logits and top-k selection "
+                f"across every prompt row (up to ~50-60 ms/chunk at long context). Sharding prompt rows across the "
+                f"{tp} GPUs (RESIN_M_TP_PREFILL_INDEXER=1) and gathering compact int32 indices is {tp}× faster and bit-exact."
+            ),
+            "lever": {
+                "lever": f"Shard prefill sparse indexer across {tp} TP GPUs (RESIN_M_TP_PREFILL_INDEXER=1)",
+                "lane": "kernels",
+                "phase": "prefill",
+                "rule": f"attn_tp={tp} > 1, cp=1, ARC_HOPPER_INDEXER=vllm with RESIN_M_TP_PREFILL_INDEXER != 1",
+                "prediction": f"~{tp}× faster prefill indexer (~7 ms/chunk saved at 98k context, ~45 ms/chunk at 645k)",
+                "targets": {"p90_ttft": "down", "tput_per_gpu": "up", "config:RESIN_M_TP_PREFILL_INDEXER": "1"},
+                "config_patch": {"env": {"RESIN_M_TP_PREFILL_INDEXER": "1"}},
+                "kill_if": "prefill indexer output differs from full-row baseline",
+            },
+        })
+
     return findings
 
 
@@ -1145,6 +1228,12 @@ def diagnose_model(model: str, setting: str | None = None, root: Path | None = N
     if ax_doc and (not setting or ax_doc.get("setting") == setting):
         engine_cfg = dict((ax_doc.get("result") or {}).get("engine_config") or ax_doc.get("overrides") or {})
         env = dict(engine_cfg.get("env") or (ax_doc.get("overrides") or {}).get("env") or {})
+        if "decode_turns" not in engine_cfg:
+            dt = (ax_doc.get("overrides") or {}).get("decode_turns")
+            if dt is None and active_setting and active_setting in cfg_settings:
+                dt = cfg_settings[active_setting].get("decode_turns")
+            if dt is not None:
+                engine_cfg["decode_turns"] = dt
     elif active_setting and active_setting in cfg_settings:
         s = cfg_settings[active_setting]
         engine_cfg = {
@@ -1152,6 +1241,7 @@ def diagnose_model(model: str, setting: str | None = None, root: Path | None = N
             "runner_options": s.get("runner") or {},
             "scheduler": s.get("scheduler") or {},
             "topology": s.get("layout") or {},
+            "decode_turns": s.get("decode_turns"),
         }
         env = dict(s.get("env") or {})
 
