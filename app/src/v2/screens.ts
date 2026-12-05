@@ -199,6 +199,38 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
           ...rows.map((x: Any) => { const y = (o.rows ?? []).find((z: Any) => z.users === x.users); return h('td', { class: 'n' }, y?.ratio != null ? `${y.ratio.toFixed(2)}\u00d7${y.before_fix ? ' (before the fix)' : ''}` : '\u2014'); })))))) : null,
       h('p', { class: 'sub', style: 'margin-top:14px' }, q?.line ?? 'Quality: not checked yet for this setting.'),
       det('Per-load records and sources', ...(r.loads?.sources ?? []).map((s_: Any) => h('div', null, `${s_.label}: ${s_.path}`)))),
+    // autonomous diagnosis & self-learning playbook
+    (() => {
+      const au = m.autonomy as Any;
+      if (!au || (!au.diagnostics?.length && !au.lessons?.length)) return null;
+      const slabs = au.cache_slabs as Any;
+      const cap = Number(slabs?.capacity_slabs ?? 0);
+      const swa = Number(slabs?.swa_peak_slabs ?? 0);
+      const kv = Number(slabs?.kv_peak_slabs ?? 0);
+      const freeSlabs = Math.max(0, cap - swa - kv);
+      const sevTone = (s_: string) => (s_ === 'high' ? 'red' : s_ === 'medium' ? 'amber' : 'green');
+      const sevWord = (s_: string) => (s_ === 'high' ? 'Primary bottleneck' : s_ === 'medium' ? 'Optimization' : 'Healthy');
+      return sect('auto', 'Autonomous diagnosis & next actions',
+        `Automatically diagnosed from live server telemetry${au.source_run ? ` (${au.source_run})` : ''}${au.source_profile ? ` and step profile (${au.source_profile})` : ''}.`,
+        slabs && cap > 0 ? h('div', { class: 'card', style: 'margin-bottom:14px' },
+          h('h3', null, `GPU memory pool breakdown at ${users(au.focus_users ?? 16)} (${int(cap)} slabs total)`),
+          h('div', { class: 'stack' },
+            h('div', { style: `width:${Math.min(100, (100 * swa) / cap)}%;background:#ffb547`, title: `Short-term window rings: ${int(swa)} slabs` }),
+            h('div', { style: `width:${Math.min(100, (100 * kv) / cap)}%;background:var(--blue)`, title: `Compressed conversation cache: ${int(kv)} slabs` }),
+            freeSlabs > 0 ? h('div', { style: `width:${Math.min(100, (100 * freeSlabs) / cap)}%;background:var(--grey)`, title: `Headroom: ${int(freeSlabs)} slabs` }) : null),
+          h('p', { class: 'sub' },
+            `${Math.round((100 * swa) / cap)}% short-term window rings (${int(swa)} slabs) · ${Math.round((100 * kv) / cap)}% compressed history (${int(kv)} slabs) · `
+            + `${int(slabs.evictions ?? 0)} evictions${slabs.prefix_entries_peak ? ` across ${int(slabs.prefix_entries_peak)} cached prompts` : ''}.`)) : null,
+        ...((au.diagnostics ?? []) as Any[]).map((d: Any) => h('div', { class: 'card soft', style: 'margin-top:10px' },
+          h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, pill(sevTone(d.severity), sevWord(d.severity)), h('h3', { style: 'margin:0' }, d.title)),
+          h('p', { class: 'sub', style: 'margin-top:6px' }, d.plain_summary),
+          d.lever ? h('p', { class: 'sub', style: 'margin-top:4px' }, h('b', null, 'Proposed action: '), d.lever.lever, d.lever.prediction ? ` — ${d.lever.prediction}` : '') : null,
+          d.lever?.config_patch ? det('Autonomous config patch & kill check', h('code', null, JSON.stringify(d.lever.config_patch)), d.lever.kill_if ? h('div', { style: 'margin-top:4px' }, `Stop / rethink if: ${d.lever.kill_if}`) : null) : null)),
+        (au.lessons ?? []).length ? det(`What Arc learned (${au.lessons.length} rules stored in Knowledge Base)`,
+          h('ul', { class: 'log' }, ...(au.lessons as Any[]).map((ls: Any) => h('li', null,
+            pill(ls.verdict === 'confirmed' ? 'green' : ls.verdict === 'rejected' ? 'red' : 'grey', ls.verdict === 'confirmed' ? 'Confirmed' : ls.verdict === 'rejected' ? 'Rejected' : 'Learned'),
+            h('div', null, ls.claim), h('span', { class: 'muted' }, t2s(ls.date)))))) : null);
+    })(),
     // v0.5
     sect('v0.5', 'Speed of light and parallelism', 'The fastest each step could be on this hardware (the largest of reading weights and cache at the measured memory rate, doing the math, moving data), next to what we measure.',
       ours.length ? h('table', null, h('thead', null, h('tr', null, ...['Step', 'Floor', 'Limit', 'Measured', 'Off by'].map((x, i) => h('th', { class: i && i !== 2 ? 'n' : '' }, x)))),

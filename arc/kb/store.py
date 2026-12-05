@@ -71,7 +71,7 @@ class Finding:
         return True
 
 
-def validate(f: Finding) -> list[str]:
+def validate(f: Finding, root: Path | None = None) -> list[str]:
     """Problems with a finding (empty when it is valid): the schema and the provenance of every evidence link."""
     from arc.kb.evidence import provenance
     errs = []
@@ -96,7 +96,7 @@ def validate(f: Finding) -> list[str]:
     if not f.evidence:
         errs.append("at least one evidence link is required")
     for e in f.evidence:
-        why = provenance(e)
+        why = provenance(e, root=root)
         if why:
             errs.append(f"provenance: {why}")
     if f.kind == "lever_result":
@@ -247,7 +247,7 @@ def _check(f: Finding, root: Path | None = None) -> None:
     from arc.kb.evidence import verify_link
     if f.sample:
         raise ValueError("a dry or mock run's sample finding is recorded in its own ledger, never in the shared KB")
-    errs = validate(f)
+    errs = validate(f, root=root)
     for e in f.evidence:
         ok, why = verify_link(e, root)
         if ok is False or (ok is None and e.get("kind") != "public"):
@@ -275,10 +275,10 @@ def seed_add(f: Finding, path: Path | None = None) -> None:
         fh.write(("" if not text or text.endswith("\n") else "\n") + json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def add(f: Finding) -> str:
+def add(f: Finding, root: Path | None = None) -> str:
     """Append a finding to the shared store (hash-chained). Refuses sample findings, invalid ones, and any whose
     evidence doesn't resolve. Returns its sha."""
-    _check(f)
+    _check(f, root=root)
     path = store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **asdict(f)}

@@ -212,6 +212,13 @@ def diagnose(model: str, load: int, setting: str | None = None, tokens_per_paren
             rec["load"] = sched_load.analyse(art.parent.parent)
             if side == "ours":
                 rec["prefix"] = prefix_counters(art)
+                from arc import neon_diag
+                csv_path = art / "server_metrics_export.csv"
+                if csv_path.is_file():
+                    m_csv = neon_diag.parse_server_metrics_csv(csv_path)
+                    rec["slabs"] = neon_diag.extract_slab_stats(m_csv)
+                    rec["steps"] = neon_diag.extract_step_stats(m_csv)
+                rec["engine_config"] = r.get("engine_config") or {}
         if side == "ours":
             rec["traffic"] = traffic(Path(src["home"]), src["run"], rec["setting"])
         out["sides"][side] = rec
@@ -246,6 +253,13 @@ def diagnose_pair(ours: Path, ref: Path, label: str, tokens_per_parent: float | 
             rec["load"] = sched_load.analyse(art.parent.parent)
             if side == "ours":
                 rec["prefix"] = prefix_counters(art)
+                from arc import neon_diag
+                csv_path = art / "server_metrics_export.csv"
+                if csv_path.is_file():
+                    m_csv = neon_diag.parse_server_metrics_csv(csv_path)
+                    rec["slabs"] = neon_diag.extract_slab_stats(m_csv)
+                    rec["steps"] = neon_diag.extract_step_stats(m_csv)
+                rec["engine_config"] = r.get("engine_config") or {}
         out["sides"][side] = rec
     o, f = out["sides"]["ours"], out["sides"]["ref"]
     if "load" in o and "load" in f:
@@ -312,12 +326,30 @@ def propose(d: dict) -> list[dict]:
                        "lane": "sched", "why": failed + f"; TTFT p50 {o.get('p50_ttft')} s against {f.get('p50_ttft')} s",
                        "rule": "our hit rate 0.05 or less with entries held, the reference's 0.5 or more on the same "
                                "load: the cache does not match, it is not short of room (the KV capacity levers wait)"})
-    elif isinstance(hit, (int, float)) and hit < 0.9:
+    elif (
+        (isinstance(hit, (int, float)) and hit < 0.9)
+        or (isinstance(hit, (int, float)) and isinstance(ref_hit, (int, float)) and hit < ref_hit - 0.025)
+        or ((o.get("prefix") or {}).get("evictions") or 0) > 0
+    ):
+        from arc import neon_diag
+        slab_diag = neon_diag.audit_cache_slabs(o.get("slabs"), o.get("engine_config") or {}, o, f)
+        if slab_diag and slab_diag.get("code") == "kv_window_slab_bloat" and slab_diag.get("lever"):
+            lv = slab_diag["lever"]
+            levers.append({
+                "lever": "Shrink sliding-window cache rings (chunk size and GPU memory share)",
+                "lane": "sched",
+                "why": slab_diag["plain_summary"],
+                "rule": lv["rule"],
+                "prediction": lv["prediction"],
+                "config_patch": lv.get("config_patch"),
+            })
         equal = isinstance(ref_hit, (int, float)) and abs(hit - ref_hit) < 0.05 and None not in pools and \
-            abs(pools[0] - pools[1]) / max(pools) < 0.05
+            abs(pools[0] - pools[1]) / max(pools) < 0.05 if isinstance(hit, (int, float)) else False
         why = (f"hit rate {hit:.3f} (reference {ref_hit if ref_hit is not None else 'not measured'}); pools "
-               f"{pools[0]} / {pools[1]} tokens")
-        rule = "hit rate under 0.9" + (" on equal pools at the reference's hit rate" if equal else "")
+               f"{pools[0]} / {pools[1]} tokens" if isinstance(hit, (int, float))
+               else f"prefix evictions {(o.get('prefix') or {}).get('evictions')}; pools {pools[0]} / {pools[1]} tokens")
+        rule = ("hit rate under 0.9 or >2.5 pts below reference / nonzero evictions"
+                + (" on equal pools at the reference's hit rate" if equal else ""))
         kv = [{"lever": "host-DRAM prefix tier (write_through)", "lane": "sched", "why": why, "rule": rule,
                "first_because": "both engines thrash on equal pools; the reference's recipe has no host tier"
                if equal else None},
@@ -325,6 +357,26 @@ def propose(d: dict) -> list[dict]:
               {"lever": "KV retention: evict the conversation least likely to return", "lane": "sched", "why": why,
                "rule": rule}]
         levers += kv if equal else [kv[1], kv[2], kv[0]]
+    # Pure-decode vs live-interactivity freeze check: distinguish prefill-induced decode starvation
+    # (mixed_steps=false) from genuine decode step slowness before attributing the gap to decode kernels.
+    from arc import neon_diag
+    freeze_diag = neon_diag.audit_prefill_freeze(
+        o.get("steps"),
+        o.get("engine_config") or {},
+        {**o, "conc": d.get("load") or 16},
+        f,
+    )
+    prefill_frozen = bool(freeze_diag and freeze_diag.get("code") == "prefill_freeze_decode_starvation" and freeze_diag.get("lever"))
+    if prefill_frozen:
+        lv = freeze_diag["lever"]
+        levers.append({
+            "lever": "coordinated mixed steps with bucket-aligned prefill budget",
+            "lane": "sched",
+            "why": freeze_diag["plain_summary"],
+            "rule": lv["rule"],
+            "prediction": lv["prediction"],
+            "config_patch": lv.get("config_patch"),
+        })
     tr, windows, a_o = o.get("traffic") or {}, d.get("profile") or [], o.get("acceptance_length")
     mixed = tr.get("mixed_share")
     if isinstance(mixed, (int, float)) and mixed >= 0.3 and windows and all(w["drafts_per_step"] == 0 for w in windows) \
@@ -350,7 +402,7 @@ def propose(d: dict) -> list[dict]:
                        "rule": "re-reads over 1.5x slower per token than the reference's"})
     a_o, a_f = o.get("acceptance_length"), f.get("acceptance_length")
     step_o, step_f = (_mul(o.get("p50_itl"), a_o), _mul(f.get("p50_itl"), a_f))
-    if (x := _ratio(step_o, step_f)) and x > 1.3:
+    if (x := _ratio(step_o, step_f)) and x > 1.3 and not prefill_frozen:
         levers.append({"lever": "decode step time (ITL x acceptance)", "lane": "step",
                        "why": f"p50 ITL x acceptance length: {1000 * step_o:.1f} ms per decode step against the "
                               f"reference's {1000 * step_f:.1f} ({x:.2f}x; ITL {o.get('p50_itl')} vs {f.get('p50_itl')} s,"
@@ -373,6 +425,8 @@ NUMBERS = ("tput_per_gpu", "output_tput_per_gpu", "p50_ttft", "p90_ttft", "p50_i
 OPEN = ("proposed", "staffed", "testing")
 # the phase each lever's lane works in, as the orchestrator names them (arc/orchestrator.py LANE_OF_NOTE)
 PHASE = {"host-DRAM prefix tier (write_through)": "prefill", "KV capacity: KV dtype and pool size": "prefill",
+         "Shrink sliding-window cache rings (chunk size and GPU memory share)": "prefill",
+         "coordinated mixed steps with bucket-aligned prefill budget": "prefill",
          "KV retention: evict the conversation least likely to return": "prefill",
          "prompt reading at depth (attention kernel)": "attention",
          "draft verification: rejection sampling at temperature > 0": "weights (GEMM + MoE)",
@@ -385,6 +439,11 @@ PHASE = {"host-DRAM prefix tier (write_through)": "prefill", "KV capacity: KV dt
 TARGETS = {"host-DRAM prefix tier (write_through)": {"cache_hit_rate": "up", "reread_share": "down"},
            "KV capacity: KV dtype and pool size": {"cache_hit_rate": "up", "pool_tokens": "up",
                                                    "config:kv_dtype": "", "config:gmu": ""},
+           "Shrink sliding-window cache rings (chunk size and GPU memory share)": {
+               "cache_hit_rate": "up", "prefix_cache_evictions": "down", "config:chunk": "", "config:gmu": ""},
+           "coordinated mixed steps with bucket-aligned prefill budget": {
+               "p90_intvty": "up", "p90_itl": "down", "p90_ttft": "down",
+               "config:mixed_steps": "", "config:prefill_budget_while_decoding": ""},
            "KV retention: evict the conversation least likely to return": {"cache_hit_rate": "up"},
            "prompt reading at depth (attention kernel)": {"reread_s_per_1k": "down"},
            "draft verification: rejection sampling at temperature > 0": {"acceptance_length": "up",

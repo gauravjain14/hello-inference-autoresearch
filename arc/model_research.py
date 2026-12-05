@@ -647,8 +647,14 @@ def research(slug: str) -> dict:
                 for x in rows if x["ratio"] is None] + \
                [{"kind": "quality", "what": f["title"] or "an open correctness finding"} for f in findings]
     lane_of = lambda fid: None  # noqa: E731
+    try:
+        from arc import neon_diag
+        autonomy = neon_diag.diagnose_model(model, root=ledger.ROOT)
+    except Exception as e:  # noqa: BLE001
+        autonomy, errors["autonomy"] = None, f"{type(e).__name__}: {e}"
     return {
         "model": model, "slug": slug, "gpu": r.get("gpu"), "count": r.get("count"), "errors": errors,
+        "autonomy": autonomy,
         "goal": {"sentence": f"Beat vLLM at every load from {required[0]} to {required[-1]} users on InferenceX AgentX, quality within {limit:g} point of vLLM.",
                  "loads": required, "quality_rule": f"within {limit:g} point", "launch_rule": rule.get("status"),
                  "sources": [{"label": "launch rule", "path": "infra/launcher/launch.py launch_rule"}, {"label": "quality rule", "path": "infra/bench/order_gate.py"}]},
