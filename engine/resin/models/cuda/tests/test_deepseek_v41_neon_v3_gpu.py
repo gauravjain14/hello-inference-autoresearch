@@ -500,17 +500,22 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
                 engine.close()
             else:
                 worker._send({"operation": "close", "error": "driver failed before engine init"})
+    except BaseException as exc:
+        if rank == 0:
+            import traceback
+            _log("test3_error", err=traceback.format_exc()[-2000:])
+        raise
     finally:
         # Release captured CUDA graphs (which hold NCCL comm refs) before destroying process groups.
         try:
             del runner
         except UnboundLocalError:
             pass
+        nvlink_allreduce._CACHE.clear()
         import gc
         gc.collect()
         torch.cuda.synchronize()
         DeepSeekV41CudaRunner._load_weights = orig_load
-        nvlink_allreduce.clear_cache()
         groups.close()
         dist.destroy_process_group()
 
