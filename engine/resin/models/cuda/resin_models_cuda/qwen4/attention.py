@@ -1,0 +1,235 @@
+"""Qwen4 QSA (query-selected block-sparse) attention over Resin's paged KV.
+
+Reference semantics (``Qwen4ExpTextQSAIndexer``): for a query at position p the
+visible tokens 0..p form ``nb = (p + 1) // 4`` complete 4-token blocks and a tail of
+``(p + 1) % 4`` tokens. Each block's key is the FP32 mean of its four raw index keys
+(rounded to BF16), RMS-normalized, then rotated at the block's first position. The
+block score is ``sum_h relu(q_h . k_block) / sqrt(d)``; the top ``budget / 4`` blocks
+plus the tail are attended. With ``nb <= budget / 4`` every visible token is kept, so
+the result is ordinary causal attention.
+
+Stand-in: the selected blocks become 4-token pages of the same KV arena (a 128-token
+page is 64 consecutive 4-token pages, keys and values at their usual offsets), and
+FlashInfer's FA2 paged decode kernel (tensor-core GQA path, no split-KV) attends one
+query per "request" over its own page list. Block scoring and top-k are torch.
+Prompt chunks whose queries all keep every block use FlashInfer's dense causal
+paged prefill instead (identical math).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import torch
+from torch import Tensor
+
+from resin_models_cuda.qwen4.cache import Qwen4DeviceCache
+from resin_models_cuda.qwen4.indexing import QsaGeometry, select_blocks, sparse_pages
+
+
+def rotate_half(x: Tensor) -> Tensor:
+    first, second = x.chunk(2, dim=-1)
+    return torch.cat((-second, first), dim=-1)
+
+
+def apply_partial_rotary(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
+    """Rotate the leading ``cos.shape[-1]`` features (NeoX halves), keep the rest.
+
+    ``cos``/``sin`` broadcast against ``x[..., :rotary]`` (BF16 math, as the reference).
+    """
+    rotary = cos.shape[-1]
+    head, rest = x[..., :rotary], x[..., rotary:]
+    return torch.cat((head * cos + rotate_half(head) * sin, rest), dim=-1)
+
+
+def rms_norm_one_centered(x: Tensor, weight: Tensor, eps: float) -> Tensor:
+    normalized = x.float() * torch.rsqrt(x.float().square().mean(-1, keepdim=True) + eps)
+    return (normalized * (1.0 + weight.float())).to(x.dtype)
+
+
+def block_keys(
+    cache: Qwen4DeviceCache,
+    layer: int,
+    num_blocks: int,
+    norm_weight: Tensor,
+    eps: float,
+    cos: Tensor,
+    sin: Tensor,
+    block: int,
+) -> Tensor:
+    """[R, num_blocks, d] BF16 pooled, normalized, rotated block keys per cache row.
+
+    ``cos``/``sin`` are [num_blocks, rotary] at the blocks' first positions. Blocks a
+    row has not completed read whatever its page table points at; callers mask them.
+    """
+    rows = cache.groups[0].slab_ids.shape[0]
+    positions = torch.arange(num_blocks * block, device=cos.device).expand(rows, -1)
+    raw = cache.index_rows[cache.index_key_rows(layer, positions)]
+    pooled = raw.view(rows, num_blocks, block, -1).float().mean(2).to(raw.dtype)
+    normed = rms_norm_one_centered(pooled, norm_weight, eps)
+    return apply_partial_rotary(normed, cos, sin)
+
+
+def kv_page_views(cache: Qwen4DeviceCache, block: int) -> tuple[Tensor, Tensor]:
+    """The arena's keys/values as 4-token pages with the same element addresses."""
+    keys, values = cache.keys, cache.values
+    _, page, heads, dim = keys.shape
+    unit_stride = keys.stride(0)
+    if unit_stride % (block * heads * dim):
+        raise ValueError("KV unit stride is not a whole number of QSA pages")
+    # Page index u * (unit_stride / page) + j addresses unit u's keys (j < 128 / block)
+    # in the keys view and its values in the values view. The values view starts half
+    # a unit in, so the last unit's second half lies past the arena: leave it out.
+    page_elements = block * heads * dim
+    total = keys.shape[0] * unit_stride // page_elements - page // block
+    if (values.storage_offset() - keys.storage_offset()) != page * heads * dim:
+        raise ValueError("Qwen4 KV unit is not keys then values")
+    shape = (total, block, heads, dim)
+    stride = (block * heads * dim, heads * dim, dim, 1)
+    return (
+        torch.as_strided(keys, shape, stride, storage_offset=keys.storage_offset()),
+        torch.as_strided(values, shape, stride, storage_offset=values.storage_offset()),
+    )
+
+
+def eager_decode_wrapper(workspace: Tensor):
+    return _decode_wrapper(workspace, None)
+
+
+def _decode_wrapper(workspace: Tensor, buffers: tuple[Tensor, Tensor, Tensor] | None):
+    from flashinfer import BatchDecodeWithPagedKVCacheWrapper
+
+    if buffers is None:
+        return BatchDecodeWithPagedKVCacheWrapper(
+            workspace, "NHD", use_tensor_cores=True, backend="fa2"
+        )
+    indptr, indices, last = buffers
+    return BatchDecodeWithPagedKVCacheWrapper(
+        workspace,
+        "NHD",
+        use_cuda_graph=True,
+        use_tensor_cores=True,
+        paged_kv_indptr_buffer=indptr,
+        paged_kv_indices_buffer=indices,
+        paged_kv_last_page_len_buffer=last,
+        backend="fa2",
+    )
+
+
+def _plan(wrapper, indptr, indices, last, geometry: QsaGeometry, **extra) -> None:
+    wrapper.plan(
+        indptr,
+        indices,
+        last,
+        geometry.num_heads,
+        geometry.num_kv_heads,
+        geometry.head_dim,
+        geometry.block,
+        pos_encoding_mode="NONE",
+        q_data_type=torch.bfloat16,
+        kv_data_type=torch.bfloat16,
+        o_data_type=torch.bfloat16,
+        sm_scale=geometry.softmax_scale,
+        disable_split_kv=True,
+        **extra,
+    )
+
+
+class QsaSparseRun:
+    """One forward's sparse attention: per layer, select, lay out pages, attend."""
+
+    def __init__(
+        self,
+        cache: Qwen4DeviceCache,
+        geometry: QsaGeometry,
+        positions: Tensor,
+        num_blocks: int,
+        *,
+        eager_wrapper: Any = None,
+        graph: _GraphBuffers | None = None,
+    ) -> None:
+        if (eager_wrapper is None) == (graph is None):
+            raise ValueError("QSA attention runs either eagerly or from graph buffers")
+        self.cache = cache
+        self.geometry = geometry
+        self.positions = positions
+        self.num_blocks = num_blocks
+        self.eager_wrapper = eager_wrapper
+        self.graph = graph
+        self.keys4, self.values4 = kv_page_views(cache, geometry.block)
+
+    def run(
+        self,
+        layer: int,
+        query: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        block_cos: Tensor,
+        block_sin: Tensor,
+    ) -> Tensor:
+        """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D]."""
+        geometry = self.geometry
+        keys = block_keys(
+            self.cache, layer, self.num_blocks, norm_weight, eps,
+            block_cos, block_sin, geometry.block,
+        )
+        selected, counts = select_blocks(index_query, keys, self.positions, geometry)
+        layer_pages = layer * geometry.pages_per_unit
+        if self.graph is None:
+            indptr, base, last = sparse_pages(
+                self.cache, selected, counts, self.positions, geometry
+            )
+            pages = base + layer_pages
+            wrapper = self.eager_wrapper
+            _plan(wrapper, indptr, pages, last, geometry)
+        else:
+            buffers = self.graph
+            sparse_pages(
+                self.cache, selected, counts, self.positions, geometry,
+                out_indptr=buffers.indptr,
+                out_indices=buffers.base,
+                out_last=buffers.last,
+            )
+            torch.add(buffers.base, layer_pages, out=buffers.pages)
+            wrapper = buffers.wrapper
+        return wrapper.run(query, (self.keys4, self.values4))
+
+
+@dataclass(slots=True)
+class _GraphBuffers:
+    wrapper: Any
+    indptr: Tensor
+    base: Tensor
+    pages: Tensor
+    last: Tensor
+
+
+def graph_buffers(
+    batch: int, num_blocks: int, geometry: QsaGeometry, workspace: Tensor
+) -> _GraphBuffers:
+    """Fixed CSR buffers and a once-planned no-split FA2 decode wrapper."""
+    device = workspace.device
+    top = min(geometry.top_blocks, num_blocks)
+    capacity = batch * (top + 1) + 1
+    indptr = torch.arange(batch + 1, dtype=torch.int32, device=device)
+    base = torch.zeros(capacity, dtype=torch.int32, device=device)
+    pages = torch.zeros_like(base)
+    last = torch.ones(batch, dtype=torch.int32, device=device)
+    wrapper = _decode_wrapper(workspace, (indptr, pages, last))
+    _plan(wrapper, indptr, pages, last, geometry, non_blocking=False)
+    return _GraphBuffers(wrapper, indptr, base, pages, last)
+
+
+__all__ = [
+    "QsaGeometry",
+    "QsaSparseRun",
+    "apply_partial_rotary",
+    "block_keys",
+    "graph_buffers",
+    "kv_page_views",
+    "rms_norm_one_centered",
+    "select_blocks",
+    "sparse_pages",
+]
