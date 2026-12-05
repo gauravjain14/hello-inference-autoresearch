@@ -380,11 +380,13 @@ def _moe_fused_mul_sum_kernel(
     top_ids_ptr,
     expert_map_ptr,
     num_valid_tokens_ptr,
+    residual_ptr,
     stride_m,
     num_experts,
     has_topk_ids: tl.constexpr,
     has_expert_map: tl.constexpr,
     has_num_valid: tl.constexpr,
+    has_residual: tl.constexpr,
     top_k: tl.constexpr,
     hidden_size: tl.constexpr,
     BLOCK_K: tl.constexpr,
@@ -426,7 +428,13 @@ def _moe_fused_mul_sum_kernel(
             if takes[n]:
                 a = tl.load(a_row + n * hidden_size + offs_k, mask=kmask, other=0.0)
                 acc += a.to(tl.float32) * weights[n]
-        tl.store(out_row + offs_k, acc.to(outputs_ptr.dtype.element_ty), mask=kmask)
+        out_val = acc.to(outputs_ptr.dtype.element_ty)
+        if has_residual:
+            res = tl.load(residual_ptr + pid_m * hidden_size + offs_k, mask=kmask, other=0.0).to(
+                outputs_ptr.dtype.element_ty
+            )
+            out_val = (out_val.to(tl.float32) + res.to(tl.float32)).to(outputs_ptr.dtype.element_ty)
+        tl.store(out_row + offs_k, out_val, mask=kmask)
 
 
 def _mul_sum_launch_config(hidden_size, element_size, device_index):
@@ -442,10 +450,12 @@ def _mul_sum_launch_config(hidden_size, element_size, device_index):
     return block_k, num_warps, 3
 
 
-def moe_fused_mul_sum(inputs, topk_weights, outputs, topk_ids, expert_map, num_experts, *, valid_rows=None):
-    """outputs[t] = sum over local slots n of topk_weights[t, n] * inputs[t, n] (fp32 accumulation).
+def moe_fused_mul_sum(inputs, topk_weights, outputs, topk_ids, expert_map, num_experts, *, valid_rows=None,
+                      residual=None):
+    """outputs[t] = sum over local slots n of topk_weights[t, n] * inputs[t, n] (fp32 accumulation), plus optional
+    residual[t] (rounded in outputs.dtype to match partial + shared bit-for-bit).
     inputs [tokens, top_k, hidden]; expert_map None when every expert is local; ids outside [0, num_experts) or
-    rows >= valid_rows are skipped (written as 0)."""
+    rows >= valid_rows are skipped (written as 0 + residual)."""
     tokens, top_k, hidden_size = inputs.shape
     block_k, num_warps, num_stages = _mul_sum_launch_config(hidden_size, inputs.element_size(),
                                                             inputs.device.index or 0)
@@ -454,10 +464,11 @@ def moe_fused_mul_sum(inputs, topk_weights, outputs, topk_ids, expert_map, num_e
         if isinstance(valid_rows, torch.Tensor)
         else (torch.tensor(valid_rows, dtype=torch.int32, device=inputs.device) if valid_rows is not None else None)
     )
+    res_tensor = residual.contiguous() if residual is not None else None
     _moe_fused_mul_sum_kernel[(tokens,)](
-        inputs, topk_weights, outputs, topk_ids, expert_map, vr_tensor, top_k * hidden_size, num_experts, True,
-        expert_map is not None, vr_tensor is not None, top_k, hidden_size, block_k, num_warps=num_warps,
-        num_stages=num_stages)
+        inputs, topk_weights, outputs, topk_ids, expert_map, vr_tensor, res_tensor, top_k * hidden_size, num_experts,
+        True, expert_map is not None, vr_tensor is not None, res_tensor is not None, top_k, hidden_size, block_k,
+        num_warps=num_warps, num_stages=num_stages)
     return outputs
 
 
@@ -716,20 +727,26 @@ class VllmHummingExperts(nn.Module):
         return down
 
     def combine(self, down: torch.Tensor, weights: torch.Tensor, plan: RoutePlan, out_dtype, *,
-                valid_rows=None) -> torch.Tensor:
+                valid_rows=None, residual: torch.Tensor | None = None) -> torch.Tensor:
         """Step 6: fp32 sum of routing weight x expert output over each token's local experts (rows without one are
-        written as 0)."""
+        written as 0), optionally fusing residual (shared expert) addition in the same kernel."""
         rows, top_k = plan.topk_ids.shape
         output = torch.empty(rows, self.hidden, dtype=out_dtype, device=down.device)
         return moe_fused_mul_sum(down.view(rows, top_k, self.hidden), weights.contiguous(), output, plan.topk_ids,
-                                 self.expert_map if plan.partial else None, self.num_experts, valid_rows=valid_rows)
+                                 self.expert_map if plan.partial else None, self.num_experts, valid_rows=valid_rows,
+                                 residual=residual)
 
-    def forward(self, hidden, indices, weights, *, out_dtype=torch.float32, valid_rows=None):
+    def forward(self, hidden, indices, weights, *, out_dtype=torch.float32, valid_rows=None,
+                residual: torch.Tensor | None = None, residual_stream: torch.cuda.Stream | None = None):
         """hidden [rows, dim] BF16, indices [rows, top_k] global expert ids, weights [rows, top_k] ->
-        [rows, dim] out_dtype: the sum over this rank's experts (rows with no local expert are 0)."""
+        [rows, dim] out_dtype: the sum over this rank's experts (rows with no local expert are 0), plus optional
+        residual synced from residual_stream right before the combine epilogue."""
         if not indices.shape[0]:
             return torch.zeros(0, self.hidden, dtype=out_dtype, device=hidden.device)
         plan = self.plan(indices, valid_rows=valid_rows)
         _, _, gate_up = self.gate_up(hidden, plan)
         act, act_scale = self.activate(gate_up, plan)
-        return self.combine(self.down(act, act_scale, plan), weights, plan, out_dtype, valid_rows=valid_rows)
+        down = self.down(act, act_scale, plan)
+        if residual_stream is not None:
+            torch.cuda.current_stream(hidden.device).wait_stream(residual_stream)
+        return self.combine(down, weights, plan, out_dtype, valid_rows=valid_rows, residual=residual)

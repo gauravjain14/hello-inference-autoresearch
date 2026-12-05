@@ -694,6 +694,11 @@ class DeepSeekV41CudaRunner(CudaRunner):
             candidate_index.set_agreed(agreed.candidate_scoring, agreed.candidate_min_keys)
         self._prepare_model_weights()
         self._configure_parallel_graphs(self._model, parallel_groups)
+        if parallel_groups is not None and parallel_groups.attn_tp.size > 1 and parallel_groups.cp.size == 1:
+            for layer in self._model.layers:
+                idx = getattr(getattr(layer, "attn", None), "indexer", None)
+                if idx is not None:
+                    idx._tp_group = parallel_groups.attn_tp
 
         self.cache_geometry = self._build_cache_geometry(args)
         torch.cuda.synchronize(self.device)

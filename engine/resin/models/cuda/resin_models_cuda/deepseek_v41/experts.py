@@ -273,8 +273,8 @@ class MoE(nn.Module):
     def _routed_and_shared_fused(
         self, x: torch.Tensor, input_ids: torch.Tensor | None
     ) -> torch.Tensor:
-        """TP4+EP4: run routed local partial and shared local partial (overlapped in decode), sum locally,
-        and execute ONE single collective all-reduce."""
+        """TP4+EP4: run routed local partial and shared local partial (overlapped in decode), sum locally
+        (fused inside _moe_fused_mul_sum_kernel on the Hopper vLLM path), and execute ONE collective all-reduce."""
         main_stream = None
         shared = None
         if self.decode_overlap_stream is not None and input_ids is None:
@@ -286,6 +286,19 @@ class MoE(nn.Module):
         weights, indices = self.gate(
             x, None if input_ids is None else input_ids.flatten()
         )
+        if main_stream is None and self.routed.use_vllm and x.shape[0]:
+            shared = self.shared_experts(x)
+        if shared is not None and self.routed.use_vllm and x.shape[0]:
+            if main_stream is not None and not torch.cuda.is_current_stream_capturing():
+                shared.record_stream(main_stream)
+            partial = self.routed.local_replicated(
+                x,
+                indices,
+                weights,
+                residual=shared,
+                residual_stream=self.decode_overlap_stream if main_stream is not None else None,
+            )
+            return self.routed.reduce_replicated(partial, x.dtype)
         partial = self.routed.local_replicated(x, indices, weights)
         if main_stream is None:
             shared = self.shared_experts(x)
@@ -339,6 +352,10 @@ class MoE(nn.Module):
         Without rows only the routed call (its expert exchange) runs.
         """
         if self.fuse_shared_reduce and not rows_are_distinct():
+            if x.shape[0] and self.routed.use_vllm:
+                shared = self.shared_experts(x)
+                partial = self.routed.local_replicated(x, indices, weights, residual=shared)
+                return self.routed.reduce_replicated(partial, x.dtype)
             partial = self.routed.local_replicated(x, indices, weights)
             if x.shape[0]:
                 partial = partial + self.shared_experts(x)
@@ -607,7 +624,15 @@ class RoutedExperts(nn.Module):
                 for expert in source.experts[self.start : self.stop]
             )
 
-    def local_replicated(self, hidden: Tensor, indices: Tensor, weights: Tensor) -> Tensor:
+    def local_replicated(
+        self,
+        hidden: Tensor,
+        indices: Tensor,
+        weights: Tensor,
+        *,
+        residual: Tensor | None = None,
+        residual_stream: torch.cuda.Stream | None = None,
+    ) -> Tensor:
         """Run local experts for replicated rows (masking padding rows past valid_rows) without all-reduce."""
         rows = hidden.shape[0]
         valid_rows = self.dispatch._valid_rows if self.dispatch is not None else None
@@ -618,17 +643,27 @@ class RoutedExperts(nn.Module):
                 or not self.dispatch
                 else torch.float32
             )
+            fuse_res = (
+                residual
+                if (residual is not None and residual.shape == hidden.shape)
+                else None
+            )
             return self.vllm_experts(
                 hidden,
                 indices,
                 weights,
                 out_dtype=out_dtype,
                 valid_rows=valid_rows,
+                residual=fuse_res,
+                residual_stream=residual_stream if fuse_res is not None else None,
             )
+        if residual_stream is not None:
+            torch.cuda.current_stream(hidden.device).wait_stream(residual_stream)
         if valid_rows is not None and rows:
             active = torch.arange(rows, device=indices.device) < valid_rows
             indices = torch.where(active[:, None], indices, self.num_experts)
-        return self.local(hidden, indices, weights)
+        out = self.local(hidden, indices, weights)
+        return out + residual if residual is not None else out
 
     def reduce_replicated(self, partial: Tensor, out_dtype: torch.dtype) -> Tensor:
         """All-reduce a local partial sum across replicated_group using NVLink reducer or NCCL."""
