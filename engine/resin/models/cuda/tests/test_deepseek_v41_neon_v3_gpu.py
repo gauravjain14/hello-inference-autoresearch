@@ -184,21 +184,25 @@ def _markov_worker(rank: int, world: int, port: int, out_queue):
             tie_out = lane_m_draft.markov_step_tp(local_logits[:, 0], full_embed, z_head, anchors, offset, tp)
             assert int(tie_out[0].item()) == local_v + 17, f"tie broke wrong: {tie_out[0].item()} vs {local_v + 17}"
 
-            # Verify CUDA graph capture + replay with RESIN_M_PDL=1
+            # Verify CUDA graph capture + replay with RESIN_M_PDL=1 on a dedicated pre-warmed stream
             g_anchors = anchors.clone()
-            # Warmup
-            p = g_anchors
-            for i in range(width):
-                p = lane_m_draft.markov_step_tp(local_logits[:, i], full_embed, local_head, p, offset, tp)
+            cap_stream = torch.cuda.Stream(device=device)
+            cap_stream.wait_stream(torch.cuda.current_stream(device))
+            with torch.cuda.stream(cap_stream):
+                p = g_anchors
+                for i in range(width):
+                    p = lane_m_draft.markov_step_tp(local_logits[:, i], full_embed, local_head, p, offset, tp)
             torch.cuda.synchronize()
+            dist.barrier()
             graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
+            with torch.cuda.graph(graph, stream=cap_stream):
                 p = g_anchors
                 g_outs = []
                 for i in range(width):
                     p = lane_m_draft.markov_step_tp(local_logits[:, i], full_embed, local_head, p, offset, tp)
                     g_outs.append(p)
                 g_res = torch.stack(g_outs, -1)
+            dist.barrier()
             for _ in range(3):
                 g_res.zero_()
                 graph.replay()
