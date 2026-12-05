@@ -22,6 +22,7 @@ QsaGeometry = indexing.QsaGeometry
 select_blocks = indexing.select_blocks
 sparse_pages = indexing.sparse_pages
 ngram_token_shifts = indexing.ngram_token_shifts
+decode_graph_widths = indexing.decode_graph_widths
 
 # A KV unit holds 128 tokens of keys then 128 of values: 64 four-token page strides.
 BLOCK, UNITS, PER_UNIT = 4, 12, 64
@@ -93,6 +94,47 @@ def test_dense_window_keeps_every_token():
     indptr, indices, last = sparse_pages(_FakeCache(1), selected, counts, positions, geometry)
     for query, position in enumerate(positions.tolist()):
         assert _tokens(indptr, indices, last, query) == list(range(position + 1))
+
+
+def _narrowest(widths, live_tokens):
+    """The width the runner's ascending first-match picks for one live length."""
+    return next(width for width in widths if width >= live_tokens)
+
+
+def test_decode_graph_widths_track_live_context():
+    widths = decode_graph_widths(40960)
+    assert widths == (2560, 4608, 8192, 16384, 40960)
+    assert decode_graph_widths(2048) == (2048,)
+    assert decode_graph_widths(4608) == (2560, 4608)
+    # ISL 2048 + OSL 256 replays the 2560 graph: 16x fewer scored blocks than 40960.
+    assert _narrowest(widths, 2048 + 256) == 2560
+    # A 4096-token prompt and its 256-token reply stay in one bucket.
+    assert _narrowest(widths, 4096 + 256) == 4608
+    # Every live length up to the context has a graph no wider than 2.5x it
+    # (or the first bucket).
+    for live in (*range(1, 40961, 97), 40960):
+        assert _narrowest(widths, live) <= max(2560, 2.5 * live), live
+    with pytest.raises(ValueError):
+        decode_graph_widths(0)
+
+
+def test_narrow_graph_width_selects_the_same_tokens():
+    """A decode graph's width only adds masked blocks past every row's history."""
+    torch.manual_seed(1)
+    narrow, wide = 2560 // BLOCK, 8192 // BLOCK
+    positions = torch.tensor([5, 255, 256, 1000, 2047, 2303, 2558, 2559])
+    count = len(positions)
+    queries = torch.rand(count, 2, 8) + 0.1
+    keys = torch.rand(count, wide, 8) + 0.1
+    geometry = _geometry(64)
+    pages = []
+    for blocks in (narrow, wide):
+        selected, counts = select_blocks(queries, keys[:, :blocks], positions, geometry)
+        indptr, indices, last = sparse_pages(
+            _FakeCache(count), selected, counts, positions, geometry
+        )
+        pages.append([_tokens(indptr, indices, last, q) for q in range(count)])
+    assert pages[0] == pages[1]
 
 
 def test_ngram_shifts_follow_reference_segments():

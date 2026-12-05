@@ -7,7 +7,9 @@ no vision. KV cache is BF16; weights keep the checkpoint's numerics.
 Attention: prompt chunks whose last position keeps every block (position <=
 ``(budget/4 + 1) * 4 - 2``) use FlashInfer dense causal paged prefill. Every other
 query (all decode steps, long prompt chunks) takes the QSA sparse path, which is
-the same code eagerly and inside CUDA graphs.
+the same code eagerly and inside CUDA graphs. A decode graph scores every block of
+its width, so deployments capture each batch bucket at several widths
+(``indexing.decode_graph_widths``) and replay picks the narrowest that fits.
 """
 
 from __future__ import annotations

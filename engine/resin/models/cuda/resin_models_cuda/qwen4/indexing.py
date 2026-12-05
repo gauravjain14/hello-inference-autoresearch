@@ -16,6 +16,20 @@ from torch import Tensor
 
 PAGE_TOKENS = 128
 
+# Visible-history widths (tokens) of the decode CUDA graph buckets below the context
+# length. A decode graph pools, normalizes, rotates and scores every block of its
+# width each layer (block_keys, select_blocks), so that work follows the graph's
+# width, not the live context; a ladder of widths keeps it near the live context.
+# 4608 rather than 4096 keeps a 4096-token prompt plus its reply in one bucket.
+DECODE_GRAPH_WIDTHS = (2560, 4608, 8192, 16384)
+
+
+def decode_graph_widths(max_seq_len: int) -> tuple[int, ...]:
+    """Ascending decode graph widths: the ladder below ``max_seq_len``, then it."""
+    if type(max_seq_len) is not int or max_seq_len <= 0:
+        raise ValueError("max_seq_len must be a positive integer")
+    return (*(w for w in DECODE_GRAPH_WIDTHS if w < max_seq_len), max_seq_len)
+
 
 @dataclass(frozen=True, slots=True)
 class QsaGeometry:
@@ -143,4 +157,12 @@ def ngram_token_shifts(
     return current, previous, second
 
 
-__all__ = ["PAGE_TOKENS", "QsaGeometry", "ngram_token_shifts", "select_blocks", "sparse_pages"]
+__all__ = [
+    "DECODE_GRAPH_WIDTHS",
+    "PAGE_TOKENS",
+    "QsaGeometry",
+    "decode_graph_widths",
+    "ngram_token_shifts",
+    "select_blocks",
+    "sparse_pages",
+]
