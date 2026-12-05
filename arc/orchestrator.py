@@ -3383,7 +3383,7 @@ class Orchestrator:
         for i, pk in enumerate(picks):
             idx = i + 1
             cand = f"{pk['lane']}-r{self.round_no}-{idx}"
-            while cand in existing_done and not self.resume_cut_off(cand):
+            while cand in existing_done and not self.was_cut_off(cand):
                 idx += 1
                 cand = f"{pk['lane']}-r{self.round_no}-{idx}"
             named.append((cand, pk))
@@ -3443,6 +3443,14 @@ class Orchestrator:
         del paused[n]
         recs[n] = {**recs[n], "pid": self._resume_agent(n, recs[n], out, tries, left)}
         return True
+
+    def was_cut_off(self, name: str) -> bool:
+        """Pure check: whether agent `name`'s last session ended due to an API cutoff and may still be resumed."""
+        rows = [r for r in self.read("agents") if r.get("agent") == name]
+        start = next((r for r in reversed(rows) if r.get("kind") == "agent_start"), None)
+        if not rows or not start or rows[-1].get("kind") != "agent_done":
+            return False
+        return self._api_cut_off(name, rows[-1], start.get("budget_usd")) is not None
 
     def resume_cut_off(self, name: str) -> bool:
         """At a run's resume: an agent of this name whose last session the model API cut off continues that session

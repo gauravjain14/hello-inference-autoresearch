@@ -410,8 +410,8 @@ def outcome(rid: str, agent: str) -> dict:
     return res
 
 
-# An agent the model API cut off (rate limit, overload) is resumed, not judged: arc/orchestrator.py _wait.
-API_LIMIT = re.compile(r"API Error[^\n]*?(\b429\b|\b529\b|rate limit|overloaded)", re.I)
+# An agent the model API cut off (rate limit, overload, expired OAuth token) is resumed, not judged: arc/orchestrator.py _wait.
+API_LIMIT = re.compile(r"API Error[^\n]*?(\b401\b|\b429\b|\b529\b|rate limit|overloaded|token has expired)", re.I)
 API_RESUMES = 3
 API_BACKOFF_S = (120.0, 300.0, 600.0)
 
