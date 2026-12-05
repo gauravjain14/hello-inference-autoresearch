@@ -685,7 +685,8 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=block_r, BLOCK_D=HC_BLOCK_D,
             HAS_SHARED=parts is not None, PREC=hc_precision(), num_warps=4,
         )
-    quant = quant and rows > 0
+    # At rows > 64 without fp8_many_rows, downstream projections use BF16 (Humming / cuBLASLt), so skip unused FP8 writes.
+    quant = quant and rows > 0 and (rows <= 64 or flag("fp8_many_rows"))
     codes = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant else value
     scales = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant else value
     if rows:
