@@ -531,7 +531,7 @@
             </thead>
             <tbody>
               <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono">5.883 ms</td><td class="num mono">290</td><td class="num mono">3.322 ms</td><td class="num mono">409</td><td class="num mono c-neon">1.77×</td><td>TP4 sharded + shape-gated Humming</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming INT4)</td><td class="num mono">2.277 ms</td><td class="num mono">84</td><td class="num mono">1.489 ms</td><td class="num mono">86</td><td class="num mono c-neon">1.53×</td><td>v5 fused shared-expert add: −0.268 ms</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming FP4)</td><td class="num mono">2.277 ms</td><td class="num mono">84</td><td class="num mono">1.489 ms</td><td class="num mono">86</td><td class="num mono c-neon">1.53×</td><td>v5 fused shared-expert add: −0.268 ms</td></tr>
               <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (K1)</td><td class="num mono">1.761 ms</td><td class="num mono">79</td><td class="num mono">0.959 ms</td><td class="num mono">86</td><td class="num mono c-neon">1.84×</td><td>16 heads/GPU vs 64</td></tr>
               <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (NCCL / NVLink)</td><td class="num mono">1.272 ms</td><td class="num mono">48</td><td class="num mono">0.852 ms</td><td class="num mono">100</td><td class="num mono c-neon">1.49×</td><td>v3 local-argmax kills 6 NCCL vocab gathers</td></tr>
               <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">1.250 ms</td><td class="num mono">168</td><td class="num mono">1.132 ms</td><td class="num mono">172</td><td class="num mono c-neon">1.10×</td><td>TF32 + PDL</td></tr>
@@ -550,11 +550,11 @@
                 <thead><tr><th>CUDA Kernel</th><th class="num">ms / step</th><th class="num">Calls</th><th class="num">µs / call</th></tr></thead>
                 <tbody>
                   <tr><td class="sym">_block32_gemm_kernel</td><td class="num mono">1.421</td><td class="num mono">173</td><td class="num mono">8.2</td></tr>
-                  <tr><td class="sym">humming&lt;0, 4608, 5120&gt; (MoE w13 INT4)</td><td class="num mono">0.822</td><td class="num mono">40</td><td class="num mono">20.6</td></tr>
+                  <tr><td class="sym">humming&lt;0, 4608, 5120&gt; (MoE w13 FP4)</td><td class="num mono">0.822</td><td class="num mono">40</td><td class="num mono">20.6</td></tr>
                   <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::oneshotAllreduceFusionKernel</td><td class="num mono">0.689</td><td class="num mono">88</td><td class="num mono">7.8</td></tr>
                   <tr><td class="sym">_k1_main (16-head sparse MLA decode)</td><td class="num mono">0.661</td><td class="num mono">43</td><td class="num mono">15.4</td></tr>
                   <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num mono">1.132</td><td class="num mono">172</td><td class="num mono">6.6</td></tr>
-                  <tr><td class="sym">humming&lt;0, 5120, 2304&gt; (MoE w2 INT4)</td><td class="num mono">0.578</td><td class="num mono">40</td><td class="num mono">14.5</td></tr>
+                  <tr><td class="sym">humming&lt;0, 5120, 2304&gt; (MoE w2 FP4)</td><td class="num mono">0.578</td><td class="num mono">40</td><td class="num mono">14.5</td></tr>
                   <tr><td class="sym">humming&lt;0, 5120, 2048&gt; (wo FP8)</td><td class="num mono">0.573</td><td class="num mono">43</td><td class="num mono">13.3</td></tr>
                   <tr><td class="sym">humming&lt;0, 8192, 1280&gt; (wkv_b FP8)</td><td class="num mono">0.418</td><td class="num mono">35</td><td class="num mono">11.9</td></tr>
                   <tr><td class="sym">_k1_combine</td><td class="num mono">0.298</td><td class="num mono">43</td><td class="num mono">6.9</td></tr>
@@ -582,7 +582,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming INT4)</td><td class="num mono">9.648 ms</td><td class="num mono">7.013 ms</td><td class="num mono c-neon">5.419 ms</td><td class="num mono">82</td><td>Ordered stream-K (−1.59 ms vs v1); v5 fuses shared add</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming FP4)</td><td class="num mono">9.648 ms</td><td class="num mono">7.013 ms</td><td class="num mono c-neon">5.419 ms</td><td class="num mono">82</td><td>Ordered stream-K (−1.59 ms vs v1); v5 fuses shared add</td></tr>
               <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono">16.459 ms</td><td class="num mono">4.900 ms</td><td class="num mono c-neon">4.954 ms</td><td class="num mono">692</td><td>4× sharded dense GEMMs under TP4</td></tr>
               <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (K1)</td><td class="num mono">8.381 ms</td><td class="num mono">3.737 ms</td><td class="num mono c-neon">3.608 ms</td><td class="num mono">41</td><td>16 heads/GPU + K1 rows plan</td></tr>
               <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (NVLink + NCCL)</td><td class="num mono">4.669 ms</td><td class="num mono">2.517 ms</td><td class="num mono">2.851 ms</td><td class="num mono">90</td><td>v3 removes 0.508 ms NCCL AllGatherV (−0.96 ms draft)</td></tr>
@@ -602,9 +602,9 @@
                 <thead><tr><th>CUDA Kernel</th><th class="num">ms / step</th><th class="num">Calls</th><th>v3–v5 Status</th></tr></thead>
                 <tbody>
                   <tr><td class="sym">_k1_main (16-head sparse MLA)</td><td class="num mono">3.608</td><td class="num mono">41</td><td>16 heads/GPU</td></tr>
-                  <tr><td class="sym">humming&lt;0, 4608, 5120&gt; (MoE w13 INT4)</td><td class="num mono">3.488</td><td class="num mono">41</td><td>Ordered stream-K</td></tr>
+                  <tr><td class="sym">humming&lt;0, 4608, 5120&gt; (MoE w13 FP4)</td><td class="num mono">3.488</td><td class="num mono">41</td><td>Ordered stream-K</td></tr>
                   <tr><td class="sym">flashinfer::trtllm_mnnvl_allreduce::twoshotAllreduceKernel</td><td class="num mono">2.342</td><td class="num mono">84</td><td>28 µs/call NVLink</td></tr>
-                  <tr><td class="sym">humming&lt;0, 5120, 2304&gt; (MoE w2 INT4)</td><td class="num mono">1.931</td><td class="num mono">41</td><td>v5 fuses shared-expert add</td></tr>
+                  <tr><td class="sym">humming&lt;0, 5120, 2304&gt; (MoE w2 FP4)</td><td class="num mono">1.931</td><td class="num mono">41</td><td>v5 fuses shared-expert add</td></tr>
                   <tr><td class="sym">deep_gemm::sm90_fp8_paged_mqa_logits</td><td class="num mono">1.889</td><td class="num mono">8</td><td>DeepGEMM 32-head</td></tr>
                   <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num mono">1.965</td><td class="num mono">163</td><td>TF32 HC</td></tr>
                   <tr><td class="sym">_dequant_weight_kernel + nvjet_sm90_tst_64x32</td><td class="num mono">1.991</td><td class="num mono">278</td><td>Small-M dense</td></tr>
@@ -634,7 +634,7 @@
             </thead>
             <tbody>
               <tr><td><span class="sw" style="background:var(--c-comm);margin-right:7px"></span>Collectives (A2A / NVLink / NCCL)</td><td class="num mono c-opus">69.541 ms<span class="muted">67.49 ms MoE A2A</span></td><td class="num mono">25.534 ms</td><td class="num mono c-neon">15.069 ms</td><td class="num mono c-neon">16.710 ms</td><td>48 MB FlashInfer MNNVL (4.16× less than Opus P2)</td></tr>
-              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming INT4)</td><td class="num mono">22.795 ms</td><td class="num mono">25.021 ms</td><td class="num mono">22.215 ms</td><td class="num mono">20.362 ms</td><td>Ordered stream-K + v5 fused shared add</td></tr>
+              <tr><td><span class="sw" style="background:var(--c-moe);margin-right:7px"></span>MoE experts (Humming FP4)</td><td class="num mono">22.795 ms</td><td class="num mono">25.021 ms</td><td class="num mono">22.215 ms</td><td class="num mono">20.362 ms</td><td>Ordered stream-K + v5 fused shared add</td></tr>
               <tr><td><span class="sw" style="background:var(--c-dense);margin-right:7px"></span>Dense projections (FP8 + BF16)</td><td class="num mono">14.637 ms</td><td class="num mono">17.502 ms</td><td class="num mono">17.480 ms</td><td class="num mono">17.523 ms</td><td>cuBLASLt coopA + Humming FP8</td></tr>
               <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">17.500 ms</td><td class="num mono">30.054 ms</td><td class="num mono c-neon">11.168 ms</td><td class="num mono c-neon">11.172 ms</td><td>DeepGEMM TF32 HC (−18.88 ms, 2.69× vs v1)</td></tr>
               <tr><td><span class="sw" style="background:var(--c-attn);margin-right:7px"></span>Sparse attention (FlashMLA)</td><td class="num mono">3.175 ms</td><td class="num mono">11.678 ms</td><td class="num mono">11.701 ms</td><td class="num mono">12.433 ms</td><td>FlashMLA sm90 (3.94× faster than K1 prefill)</td></tr>
@@ -673,7 +673,7 @@
             <td class="num mono c-neon">1.77× dense · 1.84× attn · 0 A2A</td>
           </tr>
           <tr>
-            <td><strong>MoE Experts (INT4)</strong></td>
+            <td><strong>MoE Experts (FP4)</strong></td>
             <td>Non-ordered deterministic Humming</td>
             <td>Ordered stream-K + deterministic <code>tl.sort</code></td>
             <td class="num mono c-neon">1.29× at b=16 (−1.59 ms)</td>
