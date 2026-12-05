@@ -461,9 +461,10 @@ class Orchestrator:
                        | set(self.meter.by_agent))
         lanes = self.spec.lanes
         jobs = sorted({r["agent"] for r in self.read("jobs") if r.get("kind") == "job_requested"})
-        return ([(f"agent:{a}:api", self.api_spent(a), lanes.max_agent_usd) for a in names]
+        return ([(f"agent:{a}:api", self.api_spent(a), self.meter.cap_for(a)) for a in names]
                 + [(f"agent:{a}:jobs", self.job_spend(a)[0], lanes.max_job_usd) for a in jobs]
-                + [("run:api", self.api_spent(), self.spec.api_cap()), ("run:budget", self.spent(), self.spec.budget_usd)])
+                + [("run:api", self.api_spent(), max(self.spec.api_cap(), max((self.meter.run_cap_for(a) for a in names), default=0.0))),
+                   ("run:budget", self.spent(), self.spec.budget_usd)])
 
     def alert_spend(self) -> None:
         """Record an owner alert the first time a scope reaches 80% and 100% of its cap."""
@@ -3335,7 +3336,7 @@ class Orchestrator:
              "round": getattr(self, "round_no", 0), "brief_note": lever.get("brief_note")}, agents.LANE_TOOLS)
         try:
             rec = agents.start(self.rid, name, lane, brief, wt, mock=self.mock_agents,
-                               budget_usd=lever.get("budget_usd") or self.spec.lanes.max_agent_usd,
+                               budget_usd=lever.get("budget_usd") or self.meter.cap_for(name),
                                extra={**(extra or {}), **lever},
                                model=self.spec.lanes.agent_model,
                                model_socket=self.proxy_socket(name))
@@ -3403,11 +3404,15 @@ class Orchestrator:
 
     def _api_cut_off(self, n: str, out: dict, budget_usd) -> tuple[int, float] | None:
         """(resumes so far, budget left) when the model API cut agent `n` off and it may resume; else None."""
-        if not agents.api_limited(out):
+        is_budget = "budget_exhausted" in str(out.get("result") or "")
+        if not agents.api_limited(out) and not is_budget:
             return None
         tries = sum(1 for r in self.read("agents") if r.get("kind") == "agent_resumed" and r.get("agent") == n)
-        left = float(budget_usd or self.spec.lanes.max_agent_usd) - float(out.get("cost_usd") or 0)
-        return (tries, left) if tries < agents.API_RESUMES and left > 0.5 else None
+        cap = max(float(budget_usd or self.spec.lanes.max_agent_usd), self.meter.cap_for(n))
+        spent = max(float(out.get("cost_usd") or 0), self.meter.spent(n))
+        left = cap - spent
+        min_left = 8.0 if is_budget else 0.5
+        return (tries, left) if tries < agents.API_RESUMES and left > min_left else None
 
     def _resume_agent(self, n: str, r: dict, out: dict, tries: int, left: float) -> int:
         """Continue agent `n`'s session in its own clone, with a note and what is left of its budget. Its pid."""

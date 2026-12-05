@@ -123,6 +123,37 @@ class LoadWatch:
         self.stop.set()
 
 
+class _TokAdapter:
+    """Adapt any tokenizer (native or HF) to the .encode(text).ids / .decode(ids) interface."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def encode(self, text: str):
+        out = self._inner.encode(text)
+        if hasattr(out, "ids"):
+            return out
+        from types import SimpleNamespace
+        return SimpleNamespace(ids=list(out))
+
+    def decode(self, ids, skip_special_tokens: bool = True):
+        return self._inner.decode(ids, skip_special_tokens=skip_special_tokens)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _load_worker_tokenizer(checkpoint: str, recipe, Tokenizer):
+    tok_json = os.path.join(checkpoint, "tokenizer.json")
+    if os.path.isfile(tok_json):
+        return Tokenizer.from_file(tok_json)
+    rec_tok = getattr(recipe, "tokenizer", None)
+    if rec_tok is not None and hasattr(rec_tok, "encode") and hasattr(rec_tok, "decode"):
+        return _TokAdapter(rec_tok)
+    from transformers import AutoTokenizer
+    return _TokAdapter(AutoTokenizer.from_pretrained(checkpoint, local_files_only=True, trust_remote_code=True))
+
+
 class _RawParser:
     """Incremental detokenizer for the ignore_eos server: plain decoded text, no channel parsing."""
 
@@ -938,7 +969,7 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             from resin.backend.decode_turns import DecodeTurns, EngineTurns
             engine = EngineTurns(engine, DecodeTurns(int(e["decode_turns"][0]), bool(e["decode_turns"][1])),
                                  prefill=BatchPhase.PREFILL, decode=BatchPhase.DECODE)
-        tok = Tokenizer.from_file(os.path.join(cfg["checkpoint"], "tokenizer.json"))
+        tok = _load_worker_tokenizer(cfg["checkpoint"], recipe, Tokenizer)
         devices = [torch.cuda.get_device_name(r) for r in range(topo["world_size"])]
         gpu = devices[rank]
         ran = deployment(groups.topology if groups is not None else topo, devices, e)

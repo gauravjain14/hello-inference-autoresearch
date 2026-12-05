@@ -94,20 +94,33 @@ class ApiMeter:
         with self._lock:
             return self.by_agent.get(agent, 0.0) if agent else sum(self.by_agent.values())
 
+    def cap_for(self, agent: str) -> float:
+        """Per-agent model-API cap: full from-scratch model port lanes need higher turn headroom than single-lever lanes."""
+        if agent.startswith("port-"):
+            return max(self.agent_cap * 2.5, 65.0)
+        return self.agent_cap
+
+    def run_cap_for(self, agent: str | None = None) -> float:
+        if agent and agent.startswith("port-"):
+            return max(self.run_cap, self.cap_for(agent) + self.agent_cap)
+        return self.run_cap
+
     def reserve(self, agent: str, amount: float) -> str | None:
         """Hold `amount` for one request; returns why it is refused instead, holding nothing."""
         with self._lock:
             spent, held = self.by_agent.get(agent, 0.0), self.held.get(agent, 0.0)
             run = sum(self.by_agent.values()) + sum(self.held.values())
-            if spent + held + amount > self.agent_cap:
+            acap = self.cap_for(agent)
+            rcap = self.run_cap_for(agent)
+            if spent + held + amount > acap:
                 self.refused.add(f"agent:{agent}:api")
                 return (f"budget_exhausted: {agent} has spent ${spent:.2f} and holds ${held:.2f} for requests in "
-                        f"flight, of its ${self.agent_cap:.2f} model-API budget; this request may cost up to "
+                        f"flight, of its ${acap:.2f} model-API budget; this request may cost up to "
                         f"${amount:.2f}")
-            if run + amount > self.run_cap:
+            if run + amount > rcap:
                 self.refused.add("run:api")
                 return (f"budget_exhausted: the run's agents have spent or hold ${run:.2f} of the "
-                        f"${self.run_cap:.2f} model-API budget; this request may cost up to ${amount:.2f}")
+                        f"${rcap:.2f} model-API budget; this request may cost up to ${amount:.2f}")
             self.held[agent] = held + amount
             return None
 
