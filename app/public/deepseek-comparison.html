@@ -28,10 +28,8 @@
     --claude-soft: #FFE4E6;
 
     --vllm: #0F172A;
-    --sglang: #94A3B8;
     --gray-win: #E8EAED;
 
-    /* Kernel subsystem colors */
     --k-dense: #2563EB;
     --k-moe: #EA580C;
     --k-comm: #D97706;
@@ -71,10 +69,9 @@
   }
   h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.025em; margin: 0 0 4px; }
   .subtitle { margin: 0; font-size: 13.5px; color: var(--muted); }
-  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
   .leg-item { display: inline-flex; align-items: center; gap: 7px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-  .diamond { width: 9px; height: 9px; transform: rotate(45deg); display: inline-block; }
 
   /* Grid & Cards */
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
@@ -137,18 +134,6 @@
     border-radius: 99px;
     white-space: nowrap;
   }
-  .badge-rose {
-    display: inline-flex;
-    align-items: center;
-    font-family: var(--mono);
-    font-size: 11.2px;
-    font-weight: 600;
-    color: var(--claude-dark);
-    background: var(--claude-soft);
-    padding: 3px 9px;
-    border-radius: 99px;
-    white-space: nowrap;
-  }
 
   svg.chart { width: 100%; height: auto; display: block; font-family: var(--sans); overflow: visible; }
 
@@ -172,10 +157,38 @@
   .tip strong { color: #FFFFFF; font-size: 12.5px; display: block; margin-bottom: 2px; }
   .tip .mono { font-family: var(--mono); font-size: 11.5px; color: #CBD5E1; }
 
+  /* Horizontal metric groups (AgentX throughput, interactivity, latency) */
+  .m-group { margin-bottom: 15px; }
+  .m-group:last-child { margin-bottom: 0; }
+  .m-head {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-2);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-bottom: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .m-head span.m-delta { font-family: var(--mono); font-size: 11px; color: var(--neon-dark); text-transform: none; letter-spacing: 0; }
+  .m-row {
+    display: grid;
+    grid-template-columns: 92px 1fr 122px;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .m-eng { font-size: 12.5px; font-weight: 600; }
+  .m-track { position: relative; height: 17px; background: var(--subtle); border-radius: 4px; overflow: hidden; }
+  .m-p90 { position: absolute; top: 0; left: 0; height: 100%; border-radius: 4px; opacity: 0.28; }
+  .m-p50 { position: absolute; top: 0; left: 0; height: 100%; border-radius: 4px; }
+  .m-val { font-family: var(--mono); font-size: 11.8px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
   /* Kernel Section Layout */
   .kern-layout {
     display: grid;
-    grid-template-columns: 1.35fr 1fr;
+    grid-template-columns: 1.38fr 1fr;
     gap: 22px;
     align-items: start;
   }
@@ -192,7 +205,7 @@
   .k-bar-line { display: flex; align-items: center; gap: 7px; }
   .k-track { flex: 1; height: 11px; background: var(--subtle); border-radius: 3px; overflow: hidden; }
   .k-fill { height: 100%; border-radius: 3px; transition: width 0.25s ease; }
-  .k-ms { font-family: var(--mono); font-size: 11.2px; font-weight: 600; width: 62px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .k-ms { font-family: var(--mono); font-size: 11.2px; font-weight: 600; width: 64px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .k-delta { text-align: right; font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
 
   .k-summary {
@@ -214,29 +227,18 @@
   .k-note { font-size: 12px; color: var(--ink-2); line-height: 1.5; margin: 10px 0 0; }
   .k-note code { font-family: var(--mono); font-size: 11px; background: #E2E8F0; padding: 1px 4px; border-radius: 3px; }
 
-  /* Latency profile horizontal bars */
-  .lat-group { margin-bottom: 16px; }
-  .lat-group:last-child { margin-bottom: 0; }
-  .lat-head { font-size: 12px; font-weight: 700; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 8px; display: flex; justify-content: space-between; }
-  .lat-row { display: grid; grid-template-columns: 92px 1fr 112px; gap: 10px; align-items: center; margin-bottom: 7px; }
-  .lat-eng { font-size: 12.5px; font-weight: 600; }
-  .lat-track { position: relative; height: 18px; background: var(--subtle); border-radius: 4px; overflow: hidden; }
-  .lat-p90 { position: absolute; top: 0; left: 0; height: 100%; border-radius: 4px; opacity: 0.28; }
-  .lat-p50 { position: absolute; top: 0; left: 0; height: 100%; border-radius: 4px; }
-  .lat-val { font-family: var(--mono); font-size: 11.8px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-
-  /* Clean Scorecard Table (DeepMind-style) */
+  /* Clean 3-Engine Scorecard Table */
   .tbl-scroll { overflow-x: auto; }
   table.scorecard {
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
     font-variant-numeric: tabular-nums;
-    min-width: 740px;
+    min-width: 680px;
   }
-  col.c-cat   { width: 16%; }
-  col.c-bench { width: 32%; }
-  col.c-eng   { width: 13%; }
+  col.c-cat   { width: 17%; }
+  col.c-bench { width: 35%; }
+  col.c-eng   { width: 16%; }
   table.scorecard thead th {
     font-weight: 600;
     font-size: 13.5px;
@@ -315,37 +317,33 @@
   <header>
     <div>
       <h1>DeepSeek-V4.1-Flash · Inference &amp; Kernel Performance</h1>
-      <p class="subtitle">4× NVIDIA H200 SXM · Official InferenceX AgentX (3,600 s) + Context-Length &amp; Unified CUPTI Kernel Telemetry</p>
+      <p class="subtitle">4× NVIDIA H200 SXM · Locally Verified 1-Hour InferenceX AgentX (c = 16) + Context-Length &amp; Unified CUPTI Kernel Telemetry</p>
     </div>
     <div class="legend">
-      <span class="leg-item"><span class="diamond" style="background:var(--neon)"></span>Arc · Neon (TP4+EP4 · gated)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--neon)"></span>Arc · Neon (neon-tp4-v8 · TP4+EP4)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--claude)"></span>Arc · Claude (frozen-1203-k4/k5-dp4 · DP4+EP4)</span>
       <span class="leg-item"><span class="dot" style="background:var(--vllm)"></span>vLLM v0.33 (TP4 · Ref)</span>
-      <span class="leg-item"><span class="dot" style="background:var(--claude)"></span>Arc · Claude (k5-dp4 · DP4+EP4)</span>
-      <span class="leg-item"><span class="dot" style="background:var(--sglang)"></span>SGLang (TP4 · Ref)</span>
     </div>
   </header>
 
-  <!-- ROW 1: PARETO FRONTIER + DECODE SCALING -->
+  <!-- ROW 1: AGENTX c=16 THROUGHPUT & INTERACTIVITY + DECODE SCALING -->
   <div class="grid-2">
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">InferenceX AgentX Pareto Frontier (c = 1 → 16)</h2>
-          <p class="card-sub">Throughput per GPU vs. per-user interactivity · 3,600 s official · Up &amp; Right is better ↗</p>
+          <h2 class="card-title">InferenceX AgentX (c = 16, 3,600 s Official)</h2>
+          <p class="card-sub">Throughput &amp; per-user interactivity on 4× H200 (higher is better) · Solid = p50, Shaded = p90</p>
         </div>
-        <div class="seg" id="pareto-toggle">
-          <button class="active" data-mode="p50">p50 Interactivity</button>
-          <button data-mode="p90">p90 Interactivity</button>
-        </div>
+        <span class="badge-blue">+15.1% vs Claude · 92.3% vLLM</span>
       </div>
-      <div id="svg-pareto"></div>
+      <div id="agentx-bars"></div>
     </div>
 
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Decode Step Latency vs. Concurrency (100k Context)</h2>
-          <p class="card-sub">Milliseconds per decode step (lower is faster) · Neon leads at every batch size</p>
+          <h2 class="card-title">Decode Step Time vs. Concurrency (100k Context)</h2>
+          <p class="card-sub">Milliseconds per decode step (lower is faster) · Neon beats both Claude and vLLM at every batch size</p>
         </div>
         <span class="badge-blue">1.63× vs Claude at b=1</span>
       </div>
@@ -369,8 +367,8 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">AgentX c = 16 Latency &amp; Cache Profile (3,600 s Official)</h2>
-          <p class="card-sub">Solid bar = p50 · Shaded bar = p90 (lower is better)</p>
+          <h2 class="card-title">AgentX c = 16 · Latency &amp; Cache Profile (3,600 s Official)</h2>
+          <p class="card-sub">Solid bar = p50 · Shaded bar = p90 (lower TTFT/ITL is better)</p>
         </div>
         <span class="badge-blue">96.97% GSM8K · 0 err</span>
       </div>
@@ -400,123 +398,114 @@
     </div>
 
     <details class="drill">
-      <summary>Top 10 individual CUDA kernels at b = 16 @ 100k (Neon vs. Claude)</summary>
+      <summary>Top 10 individual CUDA kernels at b = 16 @ 100k (Neon vs. Claude, ms/step)</summary>
       <div class="mini-grid">
         <table class="mini">
           <thead><tr><th>Arc · Neon (TP4+EP4)</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
           <tbody>
-            <tr><td class="sym">humming&lt;4608, 5120&gt; (ordered MoE w13 FP4)</td><td class="num">3.52</td><td class="num">41</td></tr>
-            <tr><td class="sym">flashinfer::mnnvl::twoshotAllreduce</td><td class="num">2.45</td><td class="num">84</td></tr>
-            <tr><td class="sym">_hc_expand_collapse_large (incl. PDL wait)</td><td class="num">2.36</td><td class="num">82</td></tr>
-            <tr><td class="sym">_k1_main (Triton VEC32+BK64)</td><td class="num">2.13</td><td class="num">41</td></tr>
-            <tr><td class="sym">humming&lt;5120, 2304&gt; (ordered MoE w2 FP4)</td><td class="num">1.99</td><td class="num">41</td></tr>
-            <tr><td class="sym">humming&lt;5120, 2048&gt; (sharded wo FP8)</td><td class="num">0.69</td><td class="num">38</td></tr>
-            <tr><td class="sym">deep_gemm::sm90_tf32_hc_prenorm_gemm</td><td class="num">0.61</td><td class="num">82</td></tr>
-            <tr><td class="sym">humming&lt;8192, 1280&gt; (sharded wkv_b FP8)</td><td class="num">0.48</td><td class="num">30</td></tr>
-            <tr><td class="sym">_router_select</td><td class="num">0.47</td><td class="num">41</td></tr>
-            <tr><td class="sym">deep_gemm::sm90_fp8_paged_mqa (TP4)</td><td class="num">0.42</td><td class="num">8</td></tr>
+            <tr><td class="sym">humming&lt;4608, 5120&gt; (ordered MoE w13 FP4)</td><td class="num">3.52 ms</td><td class="num">41</td></tr>
+            <tr><td class="sym">flashinfer::mnnvl::twoshotAllreduce</td><td class="num">2.45 ms</td><td class="num">84</td></tr>
+            <tr><td class="sym">_hc_expand_collapse_large (incl. PDL wait)</td><td class="num">2.36 ms</td><td class="num">82</td></tr>
+            <tr><td class="sym">_k1_main (Triton VEC32+BK64)</td><td class="num">2.13 ms</td><td class="num">41</td></tr>
+            <tr><td class="sym">humming&lt;5120, 2304&gt; (ordered MoE w2 FP4)</td><td class="num">1.99 ms</td><td class="num">41</td></tr>
+            <tr><td class="sym">humming&lt;5120, 2048&gt; (sharded wo FP8)</td><td class="num">0.69 ms</td><td class="num">38</td></tr>
+            <tr><td class="sym">deep_gemm::sm90_tf32_hc_prenorm_gemm</td><td class="num">0.61 ms</td><td class="num">82</td></tr>
+            <tr><td class="sym">humming&lt;8192, 1280&gt; (sharded wkv_b FP8)</td><td class="num">0.48 ms</td><td class="num">30</td></tr>
+            <tr><td class="sym">_router_select</td><td class="num">0.47 ms</td><td class="num">41</td></tr>
+            <tr><td class="sym">deep_gemm::sm90_fp8_paged_mqa (TP4)</td><td class="num">0.42 ms</td><td class="num">8</td></tr>
           </tbody>
         </table>
         <table class="mini">
-          <thead><tr><th>Arc · Claude (k5-dp4 · DP4+EP4)</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
+          <thead><tr><th>Arc · Claude (DP4+EP4)</th><th class="num">ms</th><th class="num">Calls</th></tr></thead>
           <tbody>
-            <tr><td class="sym">humming&lt;4608, 5120&gt; (MoE w13 FP4)</td><td class="num">3.97</td><td class="num">43</td></tr>
-            <tr><td class="sym">trtllm::moeA2ACombineKernel&lt;float, 6&gt;</td><td class="num">2.15</td><td class="num">40</td></tr>
-            <tr><td class="sym">_block32_gemm_kernel (dense FP8)</td><td class="num">2.15</td><td class="num">130</td></tr>
-            <tr><td class="sym">humming&lt;5120, 2304&gt; (MoE w2 FP4)</td><td class="num">2.09</td><td class="num">43</td></tr>
-            <tr><td class="sym">humming&lt;5120, 8192&gt; (unsharded wo FP8)</td><td class="num">1.26</td><td class="num">43</td></tr>
-            <tr><td class="sym">flash_fwd_splitkv_mla_fp8_sparse (k1f)</td><td class="num">1.08</td><td class="num">38</td></tr>
-            <tr><td class="sym">humming&lt;4608, 5120&gt; (shared.w13 FP8)</td><td class="num">0.97</td><td class="num">43</td></tr>
-            <tr><td class="sym">nvjet_sm90_tss_64x8_splitK_TNT</td><td class="num">0.91</td><td class="num">43</td></tr>
-            <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num">1.34</td><td class="num">172</td></tr>
-            <tr><td class="sym">humming&lt;32768, 1280&gt; (unsharded wkv_b)</td><td class="num">0.79</td><td class="num">35</td></tr>
+            <tr><td class="sym">humming&lt;4608, 5120&gt; (MoE w13 FP4)</td><td class="num">3.97 ms</td><td class="num">43</td></tr>
+            <tr><td class="sym">trtllm::moeA2ACombineKernel&lt;float, 6&gt;</td><td class="num">2.15 ms</td><td class="num">40</td></tr>
+            <tr><td class="sym">_block32_gemm_kernel (dense FP8)</td><td class="num">2.15 ms</td><td class="num">130</td></tr>
+            <tr><td class="sym">humming&lt;5120, 2304&gt; (MoE w2 FP4)</td><td class="num">2.09 ms</td><td class="num">43</td></tr>
+            <tr><td class="sym">humming&lt;5120, 8192&gt; (unsharded wo FP8)</td><td class="num">1.26 ms</td><td class="num">43</td></tr>
+            <tr><td class="sym">flash_fwd_splitkv_mla_fp8_sparse (k1f)</td><td class="num">1.08 ms</td><td class="num">38</td></tr>
+            <tr><td class="sym">humming&lt;4608, 5120&gt; (shared.w13 FP8)</td><td class="num">0.97 ms</td><td class="num">43</td></tr>
+            <tr><td class="sym">nvjet_sm90_tss_64x8_splitK_TNT</td><td class="num">0.91 ms</td><td class="num">43</td></tr>
+            <tr><td class="sym">_hc_transition_a + _hc_transition_b</td><td class="num">1.34 ms</td><td class="num">172</td></tr>
+            <tr><td class="sym">humming&lt;32768, 1280&gt; (unsharded wkv_b)</td><td class="num">0.79 ms</td><td class="num">35</td></tr>
           </tbody>
         </table>
       </div>
     </details>
   </div>
 
-  <!-- ROW 4: CLEAN EXECUTIVE SCORECARD TABLE -->
+  <!-- ROW 4: CLEAN 3-ENGINE BENCHMARK SCORECARD -->
   <div class="card card-full">
     <div class="card-head">
       <div>
         <h2 class="card-title">Complete Benchmark Scorecard (4× NVIDIA H200 SXM)</h2>
-        <p class="card-sub">Blue fill = Arc · Neon leads · Gray fill = another engine leads · No legacy runs</p>
+        <p class="card-sub">All 3 engines run locally on our 4× H200 cluster · Blue fill = Arc · Neon leads · Gray fill = another engine leads</p>
       </div>
     </div>
     <div class="tbl-scroll">
       <table class="scorecard">
         <colgroup>
-          <col class="c-cat" /><col class="c-bench" /><col class="c-eng" /><col class="c-eng" /><col class="c-eng" /><col class="c-eng" />
+          <col class="c-cat" /><col class="c-bench" /><col class="c-eng" /><col class="c-eng" /><col class="c-eng" />
         </colgroup>
         <thead>
           <tr>
             <th></th>
             <th class="th-bench">Metric</th>
-            <th class="feat">Arc · Neon<span class="sub-h">TP4+EP4</span></th>
-            <th>Arc · Claude<span class="sub-h">DP4+EP4</span></th>
-            <th>vLLM v0.33<span class="sub-h">TP4</span></th>
-            <th>SGLang<span class="sub-h">TP4</span></th>
+            <th class="feat">Arc · Neon<span class="sub-h">neon-tp4-v8 · TP4+EP4</span></th>
+            <th>Arc · Claude<span class="sub-h">k4/k5-dp4 · DP4+EP4</span></th>
+            <th>vLLM v0.33<span class="sub-h">TP4 · Official Ref</span></th>
           </tr>
         </thead>
         <tbody>
           <tr class="cat-end">
             <td class="cat" rowspan="1">Quality</td>
             <td><div class="bench-inner"><span class="b-name">GSM8K</span><span class="b-unit">1,319 Q · unforced</span></div></td>
-            <td class="val feat win-feat">96.97%</td>
-            <td class="val dash">—</td>
+            <td class="val feat">96.97%</td>
+            <td class="val win-other">97.35%</td>
             <td class="val">96.89%</td>
-            <td class="val dash">—</td>
           </tr>
           <tr>
             <td class="cat" rowspan="7">InferenceX<br/>AgentX (c = 16)</td>
             <td><div class="bench-inner"><span class="b-name">Total throughput</span><span class="b-unit">tok/s/GPU</span></div></td>
             <td class="val feat">24,417</td>
-            <td class="val dash">—</td>
+            <td class="val">21,208</td>
             <td class="val win-other">26,463</td>
-            <td class="val">13,673</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">Output throughput</span><span class="b-unit">tok/s/GPU</span></div></td>
             <td class="val feat">161.9</td>
-            <td class="val dash">—</td>
+            <td class="val">147.6</td>
             <td class="val win-other">169.4</td>
-            <td class="val">109.7</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">Interactivity (p50 / p90)</span><span class="b-unit">tok/s/user</span></div></td>
             <td class="val feat">157.9 / 73.8</td>
-            <td class="val dash">—</td>
+            <td class="val">118.6 / 60.0</td>
             <td class="val win-other">188.7 / 114.3</td>
-            <td class="val">54.3 / 40.2</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">TTFT (p50 / p90)</span><span class="b-unit">s ↓</span></div></td>
             <td class="val feat">0.41 / 1.47 s</td>
-            <td class="val dash">—</td>
+            <td class="val">0.51 / 1.49 s</td>
             <td class="val win-other">0.27 / 0.73 s</td>
-            <td class="val">1.25 / 11.67 s</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">ITL (p50 / p90)</span><span class="b-unit">ms ↓</span></div></td>
             <td class="val feat">6.33 / 13.56 ms</td>
-            <td class="val dash">—</td>
+            <td class="val">8.43 / 16.68 ms</td>
             <td class="val win-other">5.30 / 8.75 ms</td>
-            <td class="val">18.43 / 24.90 ms</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">Prefix cache hit rate</span><span class="b-unit">server GPU</span></div></td>
             <td class="val feat">95.05%</td>
-            <td class="val dash">—</td>
+            <td class="val">95.15%</td>
             <td class="val win-other">97.38%</td>
-            <td class="val">95.89%</td>
           </tr>
           <tr class="cat-end">
             <td><div class="bench-inner"><span class="b-name">Requests / Errors</span><span class="b-unit">3,600 s</span></div></td>
             <td class="val feat">2,401 / 0</td>
-            <td class="val dash">—</td>
+            <td class="val">2,222 / 0</td>
             <td class="val win-other">2,506 / 0</td>
-            <td class="val">1,561 / 0</td>
           </tr>
           <tr>
             <td class="cat" rowspan="3">Decode step<br/>(100k context)</td>
@@ -524,21 +513,18 @@
             <td class="val feat win-feat">8.86 ms</td>
             <td class="val">14.43 ms</td>
             <td class="val">9.34 ms</td>
-            <td class="val dash">—</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">4 users (b = 4)</span><span class="b-unit">ms/step ↓</span></div></td>
             <td class="val feat win-feat">12.14 ms</td>
             <td class="val">14.73 ms</td>
             <td class="val">13.64 ms</td>
-            <td class="val dash">—</td>
           </tr>
           <tr class="cat-end">
             <td><div class="bench-inner"><span class="b-name">16 users (b = 16)</span><span class="b-unit">ms/step ↓</span></div></td>
             <td class="val feat win-feat">19.62 ms</td>
             <td class="val">20.42 ms</td>
             <td class="val">20.96 ms</td>
-            <td class="val dash">—</td>
           </tr>
           <tr>
             <td class="cat" rowspan="6">CUPTI kernels<br/>(b = 16 @ 100k)</td>
@@ -546,13 +532,11 @@
             <td class="val feat win-feat">3.65 ms</td>
             <td class="val">7.51 ms</td>
             <td class="val dash">—</td>
-            <td class="val dash">—</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">MoE experts</span><span class="b-unit">FP4 + combine · ms ↓</span></div></td>
             <td class="val feat win-feat">5.84 ms</td>
             <td class="val">6.38 ms</td>
-            <td class="val dash">—</td>
             <td class="val dash">—</td>
           </tr>
           <tr>
@@ -560,13 +544,11 @@
             <td class="val feat win-feat">2.72 ms</td>
             <td class="val">3.17 ms</td>
             <td class="val dash">—</td>
-            <td class="val dash">—</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">Sparse attention</span><span class="b-unit">K1 vs k1f · ms ↓</span></div></td>
             <td class="val feat">2.13 ms</td>
             <td class="val win-other">1.46 ms</td>
-            <td class="val dash">—</td>
             <td class="val dash">—</td>
           </tr>
           <tr>
@@ -574,23 +556,21 @@
             <td class="val feat win-feat">0.48 ms</td>
             <td class="val">0.67 ms</td>
             <td class="val dash">—</td>
-            <td class="val dash">—</td>
           </tr>
           <tr class="last-row">
             <td><div class="bench-inner"><span class="b-name">Kernel launches</span><span class="b-unit">calls/step ↓</span></div></td>
             <td class="val feat win-feat">1,527</td>
             <td class="val">1,785</td>
             <td class="val dash">—</td>
-            <td class="val dash">—</td>
           </tr>
         </tbody>
       </table>
     </div>
     <p class="methodology">
-      <strong>Methodology:</strong> All results on 4× NVIDIA H200 SXM serving <code>deepseek-ai/DeepSeek-V4.1-Flash</code>.
-      AgentX runs 3,600 s on <code>semianalysis_cc_traces_weka_062126</code> with <code>draft_tokens=5</code> and forced <code>AL=3.51</code> (vLLM published InferenceX reproduced within 0.9% on our Modal cluster at 26,702 tok/s/GPU); GSM8K uses unforced real drafts.
-      <strong>Arc · Neon</strong> = <code>neon-tp4-v8</code> (<code>d9953eb</code>, gated).
-      <strong>Arc · Claude</strong> = latest <code>frozen-1203-k5-dp4</code> (<code>c22d2ef0</code>, ungated; no completed 1h <code>c=16</code> AgentX run).
+      <strong>Methodology:</strong> All benchmarks run on 4× NVIDIA H200 SXM serving <code>deepseek-ai/DeepSeek-V4.1-Flash</code>.
+      InferenceX AgentX (<code>c=16</code>) runs 3,600 s on <code>semianalysis_cc_traces_weka_062126</code> with <code>draft_tokens=5</code>, forced <code>AL=3.51</code>, and 0 errors (vLLM published 26,463 reproduced locally on our cluster at 26,702 tok/s/GPU); GSM8K uses unforced real drafts.
+      <strong>Arc · Neon</strong> = <code>neon-tp4-v8</code> (<code>d9953eb</code>).
+      <strong>Arc · Claude</strong> = best complete 1-hour AgentX run <code>frozen-1203-k4-dp4</code> (Dec 4 17:16, 21,208 tok/s/GPU) + <code>frozen-1203-k5-dp4</code> GSM8K (<code>kt-r0-remeasure0</code>, 97.35%) &amp; <code>b=1..16</code> CUPTI profiles (<code>k5-dp4</code> differs from <code>k4-dp4</code> by one flag: <code>ARC_HOPPER_DECODE_ATTN=k1f</code>).
       Unified CUPTI classifier separates routed FP4 MoE (<code>FloatingPointType&lt;4u,2u,1u&gt;</code>) from dense FP8 GEMM (<code>&lt;8u,4u,3u&gt;</code>) and includes attention combine kernels in Sparse Attention.
       <code>*</code>Neon HC CUPTI time at b≥8 includes PDL <code>gdc_wait()</code> overlap (<code>~1.38 ms</code> isolated).
     </p>
@@ -601,11 +581,7 @@
 <script>
 (function() {
   const tip = document.getElementById('tip');
-  function showTip(e, html) {
-    tip.innerHTML = html;
-    tip.classList.add('show');
-    moveTip(e);
-  }
+  function showTip(e, html) { tip.innerHTML = html; tip.classList.add('show'); moveTip(e); }
   function moveTip(e) {
     const pad = 14;
     let x = e.clientX + pad, y = e.clientY + pad;
@@ -617,120 +593,74 @@
   function hideTip() { tip.classList.remove('show'); }
 
   // =========================================================================
-  // 1. PARETO FRONTIER CHART (Interactivity vs Throughput/GPU, c=1..16)
-  // =========================================================================
-  const PARETO = {
-    vllm: [
-      { c: 1,  tput: 5635,  p50: 353.4, p90: 312.5, ttft50: 0.36, ttft90: 0.56, hit: 98.2 },
-      { c: 2,  tput: 5969,  p50: 346.0, p90: 268.1, ttft50: 0.29, ttft90: 0.58, hit: 97.4 },
-      { c: 4,  tput: 8305,  p50: 334.5, p90: 243.9, ttft50: 0.26, ttft90: 0.57, hit: 97.8 },
-      { c: 8,  tput: 14510, p50: 260.4, p90: 182.2, ttft50: 0.26, ttft90: 0.55, hit: 97.6 },
-      { c: 16, tput: 26463, p50: 188.7, p90: 114.3, ttft50: 0.27, ttft90: 0.73, hit: 97.4 }
-    ],
-    sglang: [
-      { c: 1,  tput: 4291,  p50: 242.1, p90: 219.8, ttft50: 0.76, ttft90: 1.64, hit: 97.6 },
-      { c: 2,  tput: 4631,  p50: 243.3, p90: 185.5, ttft50: 0.58, ttft90: 1.59, hit: 96.8 },
-      { c: 4,  tput: 6807,  p50: 219.8, p90: 131.4, ttft50: 0.45, ttft90: 1.47, hit: 97.4 },
-      { c: 8,  tput: 10848, p50: 142.7, p90: 85.5,  ttft50: 0.51, ttft90: 2.13, hit: 97.2 },
-      { c: 16, tput: 13673, p50: 54.3,  p90: 40.2,  ttft50: 1.25, ttft90: 11.67, hit: 95.9 }
-    ],
-    neon: { c: 16, tput: 24417, p50: 157.9, p90: 73.8, ttft50: 0.41, ttft90: 1.47, hit: 95.05 }
-  };
-
-  function drawPareto(mode) {
-    const W = 560, H = 290, pL = 58, pR = 26, pT = 22, pB = 42;
-    const maxX = mode === 'p50' ? 390 : 350;
-    const maxY = 30000;
-    const X = v => pL + (v / maxX) * (W - pL - pR);
-    const Y = v => H - pB - (v / maxY) * (H - pT - pB);
-
-    let g = '';
-    [0, 5000, 10000, 15000, 20000, 25000, 30000].forEach(v => {
-      g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F1F5F9"/>`;
-      g += `<text x="${pL-8}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#64748B">${v===0?'0':(v/1000)+'k'}</text>`;
-    });
-    const xticks = mode === 'p50' ? [0, 100, 200, 300, 380] : [0, 100, 200, 300];
-    xticks.forEach(v => {
-      g += `<line x1="${X(v)}" y1="${pT}" x2="${X(v)}" y2="${H-pB}" stroke="#F1F5F9"/>`;
-      g += `<text x="${X(v)}" y="${H-pB+16}" text-anchor="middle" font-size="10.5" fill="#64748B">${v}</text>`;
-    });
-    g += `<text x="${(pL+W-pR)/2}" y="${H-6}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">Interactivity · ${mode} (tok/s/user) →</text>`;
-    g += `<text x="14" y="${(pT+H-pB)/2}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569" transform="rotate(-90 14 ${(pT+H-pB)/2})">Total tok/s/GPU →</text>`;
-
-    // Better direction subtle cue
-    g += `<text x="${W-pR-4}" y="${pT+12}" text-anchor="end" font-size="10.5" font-weight="600" fill="#2563EB" opacity="0.75">Better: Faster &amp; Higher ↗</text>`;
-
-    let paths = '', pts = '';
-    const drawCurve = (arr, color, name, dash) => {
-      const d = arr.map((pt, i) => `${i===0?'M':'L'}${X(pt[mode]).toFixed(1)},${Y(pt.tput).toFixed(1)}`).join(' ');
-      paths += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
-      arr.forEach((pt, idx) => {
-        const cx = X(pt[mode]), cy = Y(pt.tput);
-        const dx = idx === arr.length - 1 ? 8 : (idx === 0 ? -4 : 6);
-        const dy = idx === arr.length - 1 ? -6 : -8;
-        pts += `<circle class="pt-hover" cx="${cx}" cy="${cy}" r="4.5" fill="${color}" stroke="#fff" stroke-width="1.5" style="cursor:pointer"
-          data-tip="<strong>${name} · c=${pt.c}</strong><span class='mono'>Throughput: ${pt.tput.toLocaleString()} tok/s/GPU<br/>Interactivity: ${pt.p50} p50 / ${pt.p90} p90<br/>TTFT: ${pt.ttft50}s p50 / ${pt.ttft90}s p90<br/>Cache hit: ${pt.hit}%</span>"/>`;
-        if (pt.c === 1 || pt.c === 8) {
-          pts += `<text x="${cx + dx}" y="${cy + dy}" font-size="9.8" font-weight="600" fill="${color}" opacity="0.85">c=${pt.c}</text>`;
-        }
-      });
-    };
-
-    drawCurve(PARETO.sglang, '#94A3B8', 'SGLang (TP4)', '4,3');
-    drawCurve(PARETO.vllm, '#0F172A', 'vLLM v0.33 (TP4)', '');
-
-    // Direct curve labels (cleanly placed with zero overlap)
-    const v16 = PARETO.vllm[4], s16 = PARETO.sglang[4];
-    pts += `<text x="${X(v16[mode]) + 10}" y="${Y(v16.tput) + 4}" font-size="11" font-weight="700" fill="#0F172A">vLLM c=16 (26.5k)</text>`;
-    pts += `<text x="${X(s16[mode]) + 10}" y="${Y(s16.tput) - 7}" font-size="11" font-weight="600" fill="#64748B">SGLang c=16 (13.7k)</text>`;
-
-    // Arc · Neon c=16 featured diamond + callout
-    const n = PARETO.neon;
-    const nx = X(n[mode]), ny = Y(n.tput);
-    // Dashed connector to vLLM c=16 showing 92.3%
-    pts += `<line x1="${nx}" y1="${ny}" x2="${X(v16[mode])}" y2="${Y(v16.tput)}" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="2,3" opacity="0.5"/>`;
-    pts += `<circle cx="${nx}" cy="${ny}" r="12" fill="#2563EB" opacity="0.14"/>`;
-    pts += `<polygon class="pt-hover" points="${nx},${ny-7.5} ${nx+7.5},${ny} ${nx},${ny+7.5} ${nx-7.5},${ny}" fill="#2563EB" stroke="#fff" stroke-width="1.8" style="cursor:pointer"
-      data-tip="<strong>Arc · Neon v8 · c=16 (Official 3,600 s)</strong><span class='mono'>Throughput: 24,417 tok/s/GPU (92.3% vLLM)<br/>Interactivity: 157.9 p50 / 73.8 p90 tok/s/u<br/>TTFT: 0.41s p50 / 1.47s p90 · 0 errors<br/>Cache hit: 95.05% · GSM8K: 96.97% PASS</span>"/>`;
-
-    const callX = mode === 'p50' ? nx - 12 : nx;
-    const callAnchor = mode === 'p50' ? 'end' : 'middle';
-    const callY = mode === 'p50' ? ny + 4 : ny - 26;
-    pts += `<text x="${callX}" y="${callY}" text-anchor="${callAnchor}" font-size="11.5" font-weight="700" fill="#1D4ED8">Arc · Neon c=16</text>`;
-    pts += `<text x="${callX}" y="${callY + 13}" text-anchor="${callAnchor}" font-size="10.2" font-weight="600" fill="#2563EB">24.4k · ${n[mode]} tok/s/u</text>`;
-
-    const el = document.getElementById('svg-pareto');
-    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#CBD5E1"/><line x1="${pL}" y1="${pT}" x2="${pL}" y2="${H-pB}" stroke="#CBD5E1"/>${paths}${pts}</svg>`;
-    bindTips(el);
-  }
-
-  document.querySelectorAll('#pareto-toggle button').forEach(b => {
-    b.addEventListener('click', () => {
-      document.querySelectorAll('#pareto-toggle button').forEach(x => x.classList.remove('active'));
-      b.classList.add('active');
-      drawPareto(b.dataset.mode);
-    });
-  });
-  drawPareto('p50');
-
-  // =========================================================================
-  // 2. DECODE STEP LATENCY SCALING (b=1..16 @ 100k)
+  // 1. AGENTX c=16 THROUGHPUT & INTERACTIVITY (3-WAY LOCAL COMPARISON)
   // =========================================================================
   (function() {
-    const W = 560, H = 290, pL = 50, pR = 132, pT = 22, pB = 42;
+    const groups = [
+      {
+        title: 'Total Throughput (tok/s/GPU)', delta: 'Neon +15.1% vs Claude', max: 28000, single: true,
+        fmt: r => `${r.p50.toLocaleString()} tok/s`,
+        rows: [
+          { eng: 'vLLM v0.33',   color: '#0F172A', p50: 26463 },
+          { eng: 'Arc · Neon',   color: '#2563EB', p50: 24417 },
+          { eng: 'Arc · Claude', color: '#E11D48', p50: 21208 }
+        ]
+      },
+      {
+        title: 'Output Throughput (tok/s/GPU)', delta: 'Neon +9.7% vs Claude', max: 185, single: true,
+        fmt: r => `${r.p50.toFixed(1)} tok/s`,
+        rows: [
+          { eng: 'vLLM v0.33',   color: '#0F172A', p50: 169.4 },
+          { eng: 'Arc · Neon',   color: '#2563EB', p50: 161.9 },
+          { eng: 'Arc · Claude', color: '#E11D48', p50: 147.6 }
+        ]
+      },
+      {
+        title: 'Per-User Interactivity · p50 / p90 (tok/s/user)', delta: 'Neon 1.33× p50 · 1.23× p90 vs Claude', max: 205,
+        fmt: r => `${r.p50.toFixed(1)} / ${r.p90.toFixed(1)} tok/s`,
+        rows: [
+          { eng: 'vLLM v0.33',   color: '#0F172A', p50: 188.7, p90: 114.3 },
+          { eng: 'Arc · Neon',   color: '#2563EB', p50: 157.9, p90: 73.8 },
+          { eng: 'Arc · Claude', color: '#E11D48', p50: 118.6, p90: 60.0 }
+        ]
+      }
+    ];
+    document.getElementById('agentx-bars').innerHTML = groups.map(gr => `
+      <div class="m-group">
+        <div class="m-head"><span>${gr.title}</span><span class="m-delta">${gr.delta}</span></div>
+        ${gr.rows.map(r => `
+          <div class="m-row">
+            <span class="m-eng" style="color:${r.color}">${r.eng}</span>
+            <div class="m-track">
+              ${gr.single
+                ? `<div class="m-p50" style="width:${(r.p50/gr.max*100).toFixed(1)}%;background:${r.color}"></div>`
+                : `<div class="m-p90" style="width:${(r.p50/gr.max*100).toFixed(1)}%;background:${r.color}"></div>
+                   <div class="m-p50" style="width:${(r.p90/gr.max*100).toFixed(1)}%;background:${r.color}"></div>`
+              }
+            </div>
+            <span class="m-val">${gr.fmt(r)}</span>
+          </div>`).join('')}
+      </div>`).join('');
+  })();
+
+  // =========================================================================
+  // 2. DECODE STEP TIME SCALING (b=1..16 @ 100k)
+  // =========================================================================
+  (function() {
+    const W = 560, H = 280, pL = 50, pR = 132, pT = 22, pB = 42;
     const bs = [1, 2, 4, 8, 16];
     const X = b => pL + (bs.indexOf(b) / 4) * (W - pL - pR);
     const Y = v => H - pB - (v / 24) * (H - pT - pB);
     const series = [
-      { lbl: 'vLLM v0.33', color: '#0F172A', dash: '4,3', w: 2.1, dy: -8, pts: [9.34, 11.06, 13.64, 17.32, 20.96] },
-      { lbl: 'Arc · Claude', color: '#E11D48', dash: '', w: 2.3, dy: 4,  pts: [14.43, 14.95, 14.73, 16.54, 20.42] },
-      { lbl: 'Arc · Neon',  color: '#2563EB', dash: '', w: 3.1, dy: 16, pts: [8.86, 10.14, 12.14, 15.25, 19.62] }
+      { lbl: 'vLLM v0.33',   color: '#0F172A', dash: '4,3', w: 2.1, dy: -8, pts: [9.34, 11.06, 13.64, 17.32, 20.96] },
+      { lbl: 'Arc · Claude', color: '#E11D48', dash: '',    w: 2.3, dy: 4,  pts: [14.43, 14.95, 14.73, 16.54, 20.42] },
+      { lbl: 'Arc · Neon',   color: '#2563EB', dash: '',    w: 3.1, dy: 16, pts: [8.86, 10.14, 12.14, 15.25, 19.62] }
     ];
 
     let g = '';
     [0, 5, 10, 15, 20, 24].forEach(v => {
       g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F1F5F9"/>`;
-      g += `<text x="${pL-8}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#64748B">${v}ms</text>`;
+      g += `<text x="${pL-8}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#64748B">${v} ms</text>`;
     });
     bs.forEach(b => {
       g += `<line x1="${X(b)}" y1="${pT}" x2="${X(b)}" y2="${H-pB}" stroke="#F8FAFC"/>`;
@@ -738,7 +668,6 @@
     });
     g += `<text x="${(pL+W-pR)/2}" y="${H-6}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">Concurrent Decoding Users (100k Context)</text>`;
 
-    // Highlight gap at b=1 cleanly in white pill above vLLM curve
     const x1 = X(1);
     g += `<line x1="${x1+10}" y1="${Y(14.43)}" x2="${x1+10}" y2="${Y(8.86)}" stroke="#2563EB" stroke-width="1.3" stroke-dasharray="2,2"/>`;
     g += `<rect x="${x1+15}" y="${Y(13.1)-11}" width="108" height="17" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8"/>`;
@@ -768,19 +697,19 @@
   (function() {
     const W = 560, H = 272, pL = 52, pR = 20, pT = 46, pB = 46;
     const depths = [
-      { lbl: '0k context',  wall: 141.8, busy: 100.9, segs: [
+      { lbl: '0k context',  total: 141.8, gpu: 100.9, segs: [
         { k: 'MoE', c: '#EA580C', v: 24.1 }, { k: 'Dense', c: '#2563EB', v: 16.3 },
         { k: 'Comm', c: '#D97706', v: 15.1 }, { k: 'FlashMLA', c: '#0D9488', v: 11.7 },
         { k: 'HC', c: '#7C3AED', v: 9.6 }, { k: 'TP4 Idx', c: '#0284C7', v: 0.8 },
         { k: 'Other', c: '#94A3B8', v: 23.3 }
       ]},
-      { lbl: '32k context', wall: 149.3, busy: 102.8, segs: [
+      { lbl: '32k context', total: 149.3, gpu: 102.8, segs: [
         { k: 'MoE', c: '#EA580C', v: 22.8 }, { k: 'Dense', c: '#2563EB', v: 16.3 },
         { k: 'Comm', c: '#D97706', v: 16.1 }, { k: 'FlashMLA', c: '#0D9488', v: 12.5 },
         { k: 'HC', c: '#7C3AED', v: 9.4 }, { k: 'TP4 Idx', c: '#0284C7', v: 1.8 },
         { k: 'Other', c: '#94A3B8', v: 23.9 }
       ]},
-      { lbl: '98k context', wall: 151.9, busy: 105.7, segs: [
+      { lbl: '98k context', total: 151.9, gpu: 105.7, segs: [
         { k: 'MoE', c: '#EA580C', v: 22.2 }, { k: 'Dense', c: '#2563EB', v: 16.3 },
         { k: 'Comm', c: '#D97706', v: 16.6 }, { k: 'FlashMLA', c: '#0D9488', v: 12.5 },
         { k: 'HC', c: '#7C3AED', v: 9.6 }, { k: 'TP4 Idx', c: '#0284C7', v: 4.3 },
@@ -796,10 +725,9 @@
     let g = '';
     [0, 50, 100, 150].forEach(v => {
       g += `<line x1="${pL}" y1="${Y(v)}" x2="${W-pR}" y2="${Y(v)}" stroke="#F1F5F9"/>`;
-      g += `<text x="${pL-8}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#64748B">${v}ms</text>`;
+      g += `<text x="${pL-8}" y="${Y(v)+4}" text-anchor="end" font-size="10.5" fill="#64748B">${v} ms</text>`;
     });
 
-    // Inline legend across top
     const leg = [
       ['MoE', '#EA580C'], ['Dense', '#2563EB'], ['Comm', '#D97706'],
       ['FlashMLA', '#0D9488'], ['HC', '#7C3AED'], ['TP4 Idx', '#0284C7'], ['Other', '#94A3B8']
@@ -811,7 +739,7 @@
       lx += nm.length * 6.2 + 24;
     });
 
-    let bars = '', wallPts = [];
+    let bars = '', totPts = [];
     depths.forEach((d, i) => {
       const cx = pL + slot * (i + 0.5);
       const x = cx - bw / 2;
@@ -820,25 +748,24 @@
         const yTop = Y(acc + s.v), yBot = Y(acc);
         const h = Math.max(0.5, yBot - yTop);
         bars += `<rect class="pt-hover" x="${x}" y="${yTop}" width="${bw}" height="${h}" fill="${s.c}" stroke="#fff" stroke-width="0.6" style="cursor:pointer"
-          data-tip="<strong>Prefill ${d.lbl} · ${s.k}</strong><span class='mono'>${s.v.toFixed(1)} ms / ${d.busy.toFixed(1)} ms GPU time<br/>Total step time: ${d.wall.toFixed(1)} ms</span>"/>`;
+          data-tip="<strong>Prefill ${d.lbl} · ${s.k}</strong><span class='mono'>${s.v.toFixed(1)} ms / ${d.gpu.toFixed(1)} ms GPU time<br/>Total step time: ${d.total.toFixed(1)} ms</span>"/>`;
         if (h >= 12) {
           bars += `<text x="${cx}" y="${(yTop+yBot)/2 + 3.5}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#fff">${s.v.toFixed(1)}</text>`;
         }
         acc += s.v;
       });
-      bars += `<text x="${cx}" y="${Y(d.busy) - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">GPU ${d.busy.toFixed(1)} ms</text>`;
+      bars += `<text x="${cx}" y="${Y(d.gpu) - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">GPU ${d.gpu.toFixed(1)} ms</text>`;
       bars += `<text x="${cx}" y="${H - 22}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F172A">${d.lbl}</text>`;
       const idxSeg = d.segs.find(s => s.k === 'TP4 Idx');
       bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#0284C7" font-weight="600">Idx: ${idxSeg.v.toFixed(1)} ms</text>`;
-      wallPts.push([cx, Y(d.wall), d.wall]);
+      totPts.push([cx, Y(d.total), d.total]);
     });
 
-    // Total step-time overlay line
-    const wd = wallPts.map((pt, i) => `${i===0?'M':'L'}${pt[0]},${pt[1]}`).join(' ');
-    bars += `<path d="${wd}" fill="none" stroke="#0F172A" stroke-width="2" stroke-dasharray="4,3"/>`;
-    wallPts.forEach(([cx, cy, wv]) => {
+    const td = totPts.map((pt, i) => `${i===0?'M':'L'}${pt[0]},${pt[1]}`).join(' ');
+    bars += `<path d="${td}" fill="none" stroke="#0F172A" stroke-width="2" stroke-dasharray="4,3"/>`;
+    totPts.forEach(([cx, cy, tv]) => {
       bars += `<circle cx="${cx}" cy="${cy}" r="4" fill="#0F172A" stroke="#fff" stroke-width="1.5"/>`;
-      bars += `<text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0F172A">Total ${wv.toFixed(1)} ms</text>`;
+      bars += `<text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0F172A">Total ${tv.toFixed(1)} ms</text>`;
     });
 
     const el = document.getElementById('svg-context');
@@ -847,49 +774,49 @@
   })();
 
   // =========================================================================
-  // 4. AGENTX c=16 LATENCY & CACHE PROFILE (p50 solid / p90 shaded)
+  // 4. AGENTX c=16 LATENCY & CACHE PROFILE (3 ENGINES, TIGHT CLEAN SCALES)
   // =========================================================================
   (function() {
     const groups = [
       {
-        title: 'Time to First Token (TTFT · seconds, lower is better)', max: 12.2, unit: 's',
+        title: 'Time to First Token · TTFT (seconds, lower is better)', delta: 'Neon −20% p50 vs Claude', max: 1.75, unit: 's',
         rows: [
-          { eng: 'vLLM v0.33', color: '#0F172A', p50: 0.27, p90: 0.73 },
-          { eng: 'Arc · Neon', color: '#2563EB', p50: 0.41, p90: 1.47 },
-          { eng: 'SGLang',     color: '#94A3B8', p50: 1.25, p90: 11.67 }
+          { eng: 'vLLM v0.33',   color: '#0F172A', p50: 0.27, p90: 0.73 },
+          { eng: 'Arc · Neon',   color: '#2563EB', p50: 0.41, p90: 1.47 },
+          { eng: 'Arc · Claude', color: '#E11D48', p50: 0.51, p90: 1.49 }
         ]
       },
       {
-        title: 'Inter-Token Latency (ITL · ms, lower is better)', max: 26.5, unit: 'ms',
+        title: 'Inter-Token Latency · ITL (ms, lower is better)', delta: 'Neon −25% p50 · −19% p90 vs Claude', max: 18.5, unit: 'ms',
         rows: [
-          { eng: 'vLLM v0.33', color: '#0F172A', p50: 5.30, p90: 8.75 },
-          { eng: 'Arc · Neon', color: '#2563EB', p50: 6.33, p90: 13.56 },
-          { eng: 'SGLang',     color: '#94A3B8', p50: 18.43, p90: 24.90 }
+          { eng: 'vLLM v0.33',   color: '#0F172A', p50: 5.30, p90: 8.75 },
+          { eng: 'Arc · Neon',   color: '#2563EB', p50: 6.33, p90: 13.56 },
+          { eng: 'Arc · Claude', color: '#E11D48', p50: 8.43, p90: 16.68 }
         ]
       },
       {
-        title: 'Server GPU Prefix Cache Hit Rate (higher is better)', max: 100, unit: '%', single: true,
+        title: 'Server GPU Prefix Cache Hit Rate (higher is better)', delta: 'Tie (95.1%)', max: 100, unit: '%', single: true,
         rows: [
-          { eng: 'vLLM v0.33', color: '#0F172A', p50: 97.38, p90: 97.38 },
-          { eng: 'SGLang',     color: '#94A3B8', p50: 95.89, p90: 95.89 },
-          { eng: 'Arc · Neon', color: '#2563EB', p50: 95.05, p90: 95.05 }
+          { eng: 'vLLM v0.33',   color: '#0F172A', p50: 97.38, p90: 97.38 },
+          { eng: 'Arc · Claude', color: '#E11D48', p50: 95.15, p90: 95.15 },
+          { eng: 'Arc · Neon',   color: '#2563EB', p50: 95.05, p90: 95.05 }
         ]
       }
     ];
     document.getElementById('lat-bars').innerHTML = groups.map(gr => `
-      <div class="lat-group">
-        <div class="lat-head"><span>${gr.title}</span></div>
+      <div class="m-group">
+        <div class="m-head"><span>${gr.title}</span><span class="m-delta">${gr.delta}</span></div>
         ${gr.rows.map(r => `
-          <div class="lat-row">
-            <span class="lat-eng" style="color:${r.color}">${r.eng}</span>
-            <div class="lat-track">
+          <div class="m-row">
+            <span class="m-eng" style="color:${r.color}">${r.eng}</span>
+            <div class="m-track">
               ${gr.single
-                ? `<div class="lat-p50" style="width:${(r.p50/gr.max*100).toFixed(1)}%;background:${r.color}"></div>`
-                : `<div class="lat-p90" style="width:${(r.p90/gr.max*100).toFixed(1)}%;background:${r.color}"></div>
-                   <div class="lat-p50" style="width:${(r.p50/gr.max*100).toFixed(1)}%;background:${r.color}"></div>`
+                ? `<div class="m-p50" style="width:${(r.p50/gr.max*100).toFixed(1)}%;background:${r.color}"></div>`
+                : `<div class="m-p90" style="width:${(r.p90/gr.max*100).toFixed(1)}%;background:${r.color}"></div>
+                   <div class="m-p50" style="width:${(r.p50/gr.max*100).toFixed(1)}%;background:${r.color}"></div>`
               }
             </div>
-            <span class="lat-val">${gr.single ? `${r.p50.toFixed(2)}%` : `${r.p50.toFixed(2)} / ${r.p90.toFixed(2)} ${gr.unit}`}</span>
+            <span class="m-val">${gr.single ? `${r.p50.toFixed(2)}%` : `${r.p50.toFixed(2)} / ${r.p90.toFixed(2)} ${gr.unit}`}</span>
           </div>`).join('')}
       </div>`).join('');
   })();
@@ -899,28 +826,28 @@
   // =========================================================================
   const KERN_DATA = {
     1: {
-      neon:   { wall: 8.86, sum: 9.33,  calls: 1392, d: { dense: 3.24, moe: 1.91, comm: 0.78, attn: 0.72, hc: 1.11, idx: 0.35, router: 0.31, other: 0.90 } },
-      claude: { wall: 14.43, sum: 18.91, calls: 1788, d: { dense: 5.80, moe: 2.10, comm: 6.68, attn: 0.99, hc: 1.19, idx: 0.44, router: 0.38, other: 1.33 } },
+      neon:   { time: 8.86, sum: 9.33,  calls: 1392, d: { dense: 3.24, moe: 1.91, comm: 0.78, attn: 0.72, hc: 1.11, idx: 0.35, router: 0.31, other: 0.90 } },
+      claude: { time: 14.43, sum: 18.91, calls: 1788, d: { dense: 5.80, moe: 2.10, comm: 6.68, attn: 0.99, hc: 1.19, idx: 0.44, router: 0.38, other: 1.33 } },
       takeaway: 'At <strong>b = 1</strong>, Neon is <strong>1.63× faster</strong> (−5.57 ms). Under DP4, Claude still pays <code>6.68 ms</code> in cross-GPU MoE All-to-All (<code>Sanitize 2.55 + Dispatch 2.39 + Combine 1.21 ms</code>) plus unsharded dense weights (<code>5.80 vs 3.24 ms</code>).'
     },
     2: {
-      neon:   { wall: 10.14, sum: 10.81, calls: 1463, d: { dense: 3.54, moe: 2.48, comm: 1.02, attn: 0.77, hc: 1.20, idx: 0.44, router: 0.36, other: 1.00 } },
-      claude: { wall: 14.95, sum: 17.68, calls: 1788, d: { dense: 5.80, moe: 2.91, comm: 4.63, attn: 0.99, hc: 1.19, idx: 0.44, router: 0.38, other: 1.33 } },
+      neon:   { time: 10.14, sum: 10.81, calls: 1463, d: { dense: 3.54, moe: 2.48, comm: 1.02, attn: 0.77, hc: 1.20, idx: 0.44, router: 0.36, other: 1.00 } },
+      claude: { time: 14.95, sum: 17.68, calls: 1788, d: { dense: 5.80, moe: 2.91, comm: 4.63, attn: 0.99, hc: 1.19, idx: 0.44, router: 0.38, other: 1.33 } },
       takeaway: 'At <strong>b = 2</strong>, Neon leads by <strong>1.47×</strong> (−4.81 ms): FlashInfer MNNVL AllReduce takes just <code>1.02 ms</code> vs. Claude’s <code>4.63 ms</code> MoE A2A, and TP4 cuts dense GEMM by <code>−2.26 ms</code>.'
     },
     4: {
-      neon:   { wall: 12.14, sum: 12.52, calls: 1401, d: { dense: 3.95, moe: 3.29, comm: 1.33, attn: 0.89, hc: 1.28, idx: 0.36, router: 0.40, other: 1.02 } },
-      claude: { wall: 14.73, sum: 16.10, calls: 1788, d: { dense: 5.81, moe: 3.60, comm: 2.37, attn: 1.00, hc: 1.19, idx: 0.44, router: 0.38, other: 1.32 } },
+      neon:   { time: 12.14, sum: 12.52, calls: 1401, d: { dense: 3.95, moe: 3.29, comm: 1.33, attn: 0.89, hc: 1.28, idx: 0.36, router: 0.40, other: 1.02 } },
+      claude: { time: 14.73, sum: 16.10, calls: 1788, d: { dense: 5.81, moe: 3.60, comm: 2.37, attn: 1.00, hc: 1.19, idx: 0.44, router: 0.38, other: 1.32 } },
       takeaway: 'At <strong>b = 4</strong>, Neon leads by <strong>1.21×</strong> (−2.59 ms), winning Dense GEMM (<code>−1.86 ms</code>), Collectives (<code>−1.04 ms</code>), MoE FP4 (<code>−0.31 ms</code>), and Attention (<code>−0.11 ms</code>).'
     },
     8: {
-      neon:   { wall: 15.25, sum: 16.63, calls: 1401, d: { dense: 4.84, moe: 4.03, comm: 1.69, attn: 1.59, hc: 2.46, idx: 0.42, router: 0.45, other: 1.15 } },
-      claude: { wall: 16.54, sum: 18.04, calls: 1792, d: { dense: 6.19, moe: 4.65, comm: 2.44, attn: 1.30, hc: 1.23, idx: 0.51, router: 0.39, other: 1.34 } },
+      neon:   { time: 15.25, sum: 16.63, calls: 1401, d: { dense: 4.84, moe: 4.03, comm: 1.69, attn: 1.59, hc: 2.46, idx: 0.42, router: 0.45, other: 1.15 } },
+      claude: { time: 16.54, sum: 18.04, calls: 1792, d: { dense: 6.19, moe: 4.65, comm: 2.44, attn: 1.30, hc: 1.23, idx: 0.51, router: 0.39, other: 1.34 } },
       takeaway: 'At <strong>b = 8</strong>, Neon stays <strong>1.08× faster</strong> (−1.29 ms), beating Claude on Dense (<code>−1.35 ms</code>), Collectives (<code>−0.75 ms</code>), and MoE (<code>−0.62 ms</code>). Claude’s sm90 CUDA <code>k1f</code> edges ahead on Attention (<code>1.30 vs 1.59 ms</code>).'
     },
     16: {
-      neon:   { wall: 19.62, sum: 21.10, calls: 1527, d: { dense: 3.65, moe: 5.84, comm: 2.72, attn: 2.13, hc: 3.47, idx: 0.48, router: 0.75, other: 2.06 } },
-      claude: { wall: 20.42, sum: 22.43, calls: 1785, d: { dense: 7.51, moe: 6.38, comm: 3.17, attn: 1.46, hc: 1.36, idx: 0.67, router: 0.47, other: 1.41 } },
+      neon:   { time: 19.62, sum: 21.10, calls: 1527, d: { dense: 3.65, moe: 5.84, comm: 2.72, attn: 2.13, hc: 3.47, idx: 0.48, router: 0.75, other: 2.06 } },
+      claude: { time: 20.42, sum: 22.43, calls: 1785, d: { dense: 7.51, moe: 6.38, comm: 3.17, attn: 1.46, hc: 1.36, idx: 0.67, router: 0.47, other: 1.41 } },
       takeaway: 'At <strong>b = 16</strong>, Neon wins total step time (<strong>19.62 vs 20.42 ms</strong>) with <strong>2.06× faster Dense GEMM</strong> (−3.86 ms), faster MoE (−0.54 ms), and faster Collectives (−0.45 ms). Claude’s genuine win is custom CUDA <code>k1f</code> Attention (<code>1.46 vs 2.13 ms</code>); <code>*</code>Neon HC CUPTI includes PDL <code>gdc_wait()</code> overlap (<code>~1.38 ms</code> isolated).'
     }
   };
@@ -968,7 +895,7 @@
     const maxSum = Math.max(row.neon.sum, row.claude.sum) * 1.04;
     const renderStack = (title, obj, col) => `
       <div class="stack-box">
-        <div class="stack-lbl"><span style="color:${col}">${title}</span><span style="font-family:var(--mono);color:${col}">${obj.wall.toFixed(2)} ms <span style="color:#64748B;font-weight:500">(${obj.sum.toFixed(1)} ms kernel sum · ${obj.calls} calls)</span></span></div>
+        <div class="stack-lbl"><span style="color:${col}">${title}</span><span style="font-family:var(--mono);color:${col}">${obj.time.toFixed(2)} ms <span style="color:#64748B;font-weight:500">(${obj.sum.toFixed(1)} ms kernel sum · ${obj.calls} calls)</span></span></div>
         <div class="stack-track">
           ${SUBS.map(s => {
             const v = obj.d[s.k], pct = (v / maxSum) * 100;
@@ -977,18 +904,18 @@
         </div>
       </div>`;
 
-    const speedup = (row.claude.wall / row.neon.wall).toFixed(2);
-    const saved = (row.claude.wall - row.neon.wall).toFixed(2);
+    const speedup = (row.claude.time / row.neon.time).toFixed(2);
+    const saved = (row.claude.time - row.neon.time).toFixed(2);
     document.getElementById('kern-summary').innerHTML = `
       <div class="k-stat-grid">
         <div class="k-stat">
           <div class="k-stat-lbl">Arc · Neon Time (b=${b})</div>
-          <div class="k-stat-val" style="color:#1D4ED8">${row.neon.wall.toFixed(2)} ms</div>
+          <div class="k-stat-val" style="color:#1D4ED8">${row.neon.time.toFixed(2)} ms</div>
           <div class="k-stat-sub">${speedup}× faster (−${saved} ms)</div>
         </div>
         <div class="k-stat">
           <div class="k-stat-lbl">Arc · Claude Time (b=${b})</div>
-          <div class="k-stat-val" style="color:#BE123C">${row.claude.wall.toFixed(2)} ms</div>
+          <div class="k-stat-val" style="color:#BE123C">${row.claude.time.toFixed(2)} ms</div>
           <div class="k-stat-sub">+${row.claude.calls - row.neon.calls} extra kernel calls</div>
         </div>
       </div>
