@@ -385,7 +385,7 @@
     </div>
     <div class="legend-top">
       <span class="dot-lbl"><span class="dot" style="background:var(--neon)"></span>Neon (neon-tp4-v5)</span>
-      <span class="dot-lbl"><span class="dot" style="background:var(--opus)"></span>Opus (frozen-1203 / k4-dp4)</span>
+      <span class="dot-lbl"><span class="dot" style="background:var(--opus)"></span>Opus (frozen-1203)</span>
       <span class="dot-lbl"><span class="dot" style="background:var(--vllm)"></span>vLLM v0.33.0</span>
     </div>
   </header>
@@ -398,7 +398,7 @@
         <span class="kpi-val">9.00 ms</span>
         <span class="kpi-badge">1.59×</span>
       </div>
-      <div class="kpi-sub"><span>Opus head / best</span><span>14.35 / 12.84 ms</span></div>
+      <div class="kpi-sub"><span>Opus</span><span>14.35 ms</span></div>
     </div>
     <div class="kpi">
       <div class="kpi-lbl">Decode · 16 Users (100k)</div>
@@ -406,15 +406,15 @@
         <span class="kpi-val">22.95 ms</span>
         <span class="kpi-badge">1.85×</span>
       </div>
-      <div class="kpi-sub"><span>Opus head / best</span><span>42.47 / 36.68 ms</span></div>
+      <div class="kpi-sub"><span>Opus</span><span>42.47 ms</span></div>
     </div>
     <div class="kpi">
       <div class="kpi-lbl">Prefill · 4,096 tok</div>
       <div class="kpi-row">
         <span class="kpi-val">123.5 ms</span>
-        <span class="kpi-badge">1.49×</span>
+        <span class="kpi-badge">1.23×</span>
       </div>
-      <div class="kpi-sub"><span>Opus CP4 / DP4</span><span>152.0 / 184.6 ms</span></div>
+      <div class="kpi-sub"><span>Opus (@0k / @184k)</span><span>152.0 / 179.8 ms</span></div>
     </div>
     <div class="kpi">
       <div class="kpi-lbl">GSM8K · 1,319 Questions</div>
@@ -437,9 +437,8 @@
         <thead>
           <tr>
             <th>Metric</th>
-            <th class="num">Opus · frozen-1203<span class="muted">Gated head (Dec 3)</span></th>
-            <th class="num">Opus · k4-dp4<span class="muted">Fastest (Dec 4, ungated)</span></th>
-            <th class="num">Neon · neon-tp4-v5<span class="muted">Gated (Dec 4)</span></th>
+            <th class="num">Opus<span class="muted">frozen-1203 (gated)</span></th>
+            <th class="num">Neon<span class="muted">neon-tp4-v5 (gated)</span></th>
             <th class="num">vLLM v0.33.0<span class="muted">Published ref</span></th>
           </tr>
         </thead>
@@ -447,34 +446,29 @@
           <tr>
             <td><strong>Parallelism &amp; KV Memory</strong></td>
             <td class="num mono">CP4+EP4 · gmu 0.85</td>
-            <td class="num mono">DP4+EP4 · gmu 0.85</td>
             <td class="num mono c-neon">TP4+EP4 · gmu 0.93</td>
             <td class="num mono">TP4</td>
           </tr>
           <tr>
             <td><strong>Decode step (1 user @ 100k)</strong></td>
             <td class="num mono c-opus">14.35 ms</td>
-            <td class="num mono">12.84 ms</td>
-            <td class="num mono c-neon">9.00 ms</td>
+            <td class="num mono c-neon">9.00 ms <span class="muted">1.59× faster</span></td>
             <td class="num mono">—</td>
           </tr>
           <tr>
             <td><strong>Decode step (16 users @ 100k)</strong></td>
             <td class="num mono c-opus">42.47 ms</td>
-            <td class="num mono">36.68 ms</td>
-            <td class="num mono c-neon">22.95 ms</td>
+            <td class="num mono c-neon">22.95 ms <span class="muted">1.85× faster</span></td>
             <td class="num mono">—</td>
           </tr>
           <tr>
             <td><strong>Prefill chunk (4,096 tok)</strong></td>
             <td class="num mono">152.0 ms @0k<span class="muted">179.8 ms @184k</span></td>
-            <td class="num mono">184.6 ms @0k</td>
             <td class="num mono c-neon">123.5 ms @0k<span class="muted">147.6 ms @98k</span></td>
             <td class="num mono">—</td>
           </tr>
           <tr>
             <td><strong>AgentX · 1 user</strong><span class="muted">Throughput/GPU · p90 speed · p90 TTFT</span></td>
-            <td class="num mono">—</td>
             <td class="num mono">—</td>
             <td class="num mono c-neon">7,826 tok/s · 328.6 · 0.30 s<span class="muted">600 s run (1.39× vLLM)</span></td>
             <td class="num mono">5,635 tok/s · 312.5 · 0.56 s<span class="muted">3,600 s ref</span></td>
@@ -482,14 +476,12 @@
           <tr>
             <td><strong>AgentX · 16 users</strong><span class="muted">Throughput/GPU · p90 speed · p90 TTFT</span></td>
             <td class="num mono c-opus">18,206 · 42.0 · 1.93 s<span class="muted">3,600 s (0.69× vLLM)</span></td>
-            <td class="num mono">21,208 · 60.0 · 1.49 s<span class="muted">3,600 s (0.80× vLLM)</span></td>
             <td class="num mono c-neon">25,050 steady · 64.0 · 1.80 s<span class="muted">600 s avg 16,231 · 3,600 s running</span></td>
             <td class="num mono">26,463 · 114.3 · 0.73 s<span class="muted">3,600 s ref</span></td>
           </tr>
           <tr class="neon-row">
             <td><strong>GSM8K Quality Gate (1,319 Q)</strong></td>
             <td class="num mono">96.58% (1,274)<span class="muted">2 truncated</span></td>
-            <td class="num mono">Not gated<span class="muted">quality job did not start</span></td>
             <td class="num mono c-neon">97.19% (1,282)<span class="muted">0 truncated · 99.39% ref agree</span></td>
             <td class="num mono">96.89% (1,278)<span class="muted">1 truncated</span></td>
           </tr>
@@ -598,7 +590,7 @@
               <tr><td><span class="sw" style="background:var(--c-hc);margin-right:7px"></span>Hyper-connections</td><td class="num mono">7.983 ms</td><td class="num mono">2.120 ms</td><td class="num mono">1.965 ms</td><td class="num mono">163</td><td>TF32 HC tensor cores</td></tr>
               <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE bookkeeping</td><td class="num mono">5.571 ms</td><td class="num mono">0.764 ms</td><td class="num mono c-neon">0.452 ms</td><td class="num mono">82</td><td>Fused deterministic align</td></tr>
               <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, sampling &amp; glue</td><td class="num mono">2.694 ms</td><td class="num mono">4.870 ms</td><td class="num mono">3.558 ms</td><td class="num mono">970</td><td>v3 fused valid_rows + PDL cut wall 24.84 → 22.97 ms</td></tr>
-              <tr class="total"><td>Direct b=16 Wall Step</td><td class="num mono c-opus">42.47 ms<span class="muted">k4-dp4: 36.68 ms</span></td><td class="num mono">28.50 ms</td><td class="num mono c-neon">24.84 ms<span class="muted">v5: 22.95 ms</span></td><td class="num mono">2,135</td><td class="mono c-neon">1.85× vs Opus head · 1.60× vs k4-dp4</td></tr>
+              <tr class="total"><td>Direct b=16 Wall Step</td><td class="num mono c-opus">42.47 ms</td><td class="num mono">28.50 ms</td><td class="num mono c-neon">24.84 ms<span class="muted">v5: 22.95 ms</span></td><td class="num mono">2,135</td><td class="mono c-neon">1.85× vs Opus</td></tr>
             </tbody>
           </table>
         </div>
@@ -649,7 +641,7 @@
               <tr><td><span class="sw" style="background:var(--c-idx);margin-right:7px"></span>Sparse indexer (MQA + DeepSelect)</td><td class="num mono">4.643 ms</td><td class="num mono">0.587 ms</td><td class="num mono">0.838 ms</td><td class="num mono">9.405 ms</td><td>v5 TP4 sharded: 3.90× @262k, 3.91× @524k (−235.6 ms)</td></tr>
               <tr><td><span class="sw" style="background:var(--c-router);margin-right:7px"></span>Router &amp; MoE bookkeeping</td><td class="num mono">3.720 ms</td><td class="num mono">1.833 ms</td><td class="num mono">1.982 ms</td><td class="num mono c-neon">1.972 ms</td><td>1.89× faster than Opus P2</td></tr>
               <tr><td><span class="sw" style="background:var(--c-other);margin-right:7px"></span>Norms, Engram &amp; glue</td><td class="num mono">5.997 ms</td><td class="num mono">31.178 ms</td><td class="num mono">25.547 ms</td><td class="num mono">26.402 ms</td><td>7.93 ms Engram lookup overlapped on side stream</td></tr>
-              <tr class="total"><td>GPU Sum / Wall Chunk</td><td class="num mono c-opus">142.0 / 179.8 ms<span class="muted">DP4 @0k: 184.6 ms</span></td><td class="num mono">143.4 / 211.9 ms</td><td class="num mono">106.0 / 161.4 ms</td><td class="num mono c-neon">116.0 / 147.6 ms<span class="muted">v5 @0k: 123.5 ms</span></td><td class="mono c-neon">Host gap: 65.7 → 31.7 ms</td></tr>
+              <tr class="total"><td>GPU Sum / Wall Chunk</td><td class="num mono c-opus">142.0 / 179.8 ms<span class="muted">@0k: 152.0 ms</span></td><td class="num mono">143.4 / 211.9 ms</td><td class="num mono">106.0 / 161.4 ms</td><td class="num mono c-neon">116.0 / 147.6 ms<span class="muted">v5 @0k: 123.5 ms</span></td><td class="mono c-neon">Host gap: 65.7 → 31.7 ms</td></tr>
             </tbody>
           </table>
         </div>
@@ -668,7 +660,7 @@
         <thead>
           <tr>
             <th>Component</th>
-            <th>Opus (frozen-1203 / k4-dp4)</th>
+            <th>Opus (frozen-1203)</th>
             <th>Neon (neon-tp4-v5)</th>
             <th class="num">Measured Impact</th>
           </tr>
@@ -676,7 +668,7 @@
         <tbody>
           <tr>
             <td><strong>Parallelism</strong></td>
-            <td>CP4+EP4 or DP4+EP4 · gmu 0.85</td>
+            <td>CP4+EP4 · gmu 0.85</td>
             <td>TP4+EP4 · 1 shared KV pool · gmu 0.93</td>
             <td class="num mono c-neon">1.77× dense · 1.84× attn · 0 A2A</td>
           </tr>
@@ -694,15 +686,15 @@
           </tr>
           <tr>
             <td><strong>Dense FP8 GEMM</strong></td>
-            <td>Triton <code>_block32</code>; k4 Humming without min-size guard</td>
+            <td>Triton <code>_block32</code> + per-step BF16 dequant</td>
             <td>Ordered Humming (<code>N×K ≥ 10M</code>) + <code>_block32</code> below</td>
-            <td class="num mono c-neon">1.21× on small projections</td>
+            <td class="num mono c-neon">1.77× dense (b=1)</td>
           </tr>
           <tr>
             <td><strong>Router &amp; Align</strong></td>
-            <td>335 calls in frozen-1203; fused align in k4-dp4</td>
+            <td>335 calls/step</td>
             <td>Fused router TC + deterministic align (86 calls)</td>
-            <td class="num mono c-neon">3.89× vs frozen-1203</td>
+            <td class="num mono c-neon">3.89×</td>
           </tr>
           <tr>
             <td><strong>Prefill Hyper-Connections</strong></td>
@@ -854,7 +846,7 @@
       ]
     },
     {
-      title: 'Opus · b=16 (Wall)', sub: 'frozen-1203 (k4-dp4: 36.68)', color: 'var(--opus-dark)',
+      title: 'Opus · b=16 (Wall)', sub: 'frozen-1203 · CP4+EP4', color: 'var(--opus-dark)',
       tot: '42.47 ms', subTot: '1.00× base',
       segs: [{ k: 'moe', n: 'Opus b=16 wall', v: 42.47 }]
     },
@@ -925,8 +917,7 @@
     const X = b => pL + (xs.indexOf(b) / 4) * (W - pL - pR);
     const Y = v => H - pB - (v / 46) * (H - pT - pB);
     const series = [
-      { lbl: 'Opus head', end: '42.5 ms', color: '#E11D48', dash: '5,4', pts: [[1,14.35],[16,42.47]] },
-      { lbl: 'Opus best', end: '36.7 ms', color: '#FB7185', dash: '3,3', pts: [[1,12.84],[16,36.68]] },
+      { lbl: 'Opus', end: '42.5 ms', color: '#E11D48', dash: '5,4', pts: [[1,14.35],[16,42.47]] },
       { lbl: 'Neon v2', end: '24.8 ms', color: '#6EE7B7', dash: '', pts: [[1,9.83],[2,11.10],[4,13.25],[8,17.37],[16,24.84]] },
       { lbl: 'Neon v5', end: '23.0 ms', color: '#059669', dash: '', w: 3, pts: [[1,9.00],[16,22.95]] },
     ];
@@ -942,7 +933,7 @@
       p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w||2}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`;
       s.pts.forEach(pt => p += `<circle cx="${X(pt[0])}" cy="${Y(pt[1])}" r="${s.w?4:3}" fill="${s.color}" stroke="#fff" stroke-width="1.3"/>`);
       const last = s.pts[s.pts.length - 1];
-      const dy = i === 2 ? -5 : (i === 3 ? 11 : 4);
+      const dy = i === 1 ? -5 : (i === 2 ? 11 : 4);
       p += `<text x="${X(last[0])+7}" y="${Y(last[1])+dy}" font-size="10.5" font-weight="600" fill="${s.color}">${s.end} · ${s.lbl}</text>`;
     });
     document.getElementById('svg-decode').innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#D4D4D8"/>${p}</svg>`;
