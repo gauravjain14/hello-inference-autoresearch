@@ -75,6 +75,7 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
     const milestones: Any[] = forge.milestones || [];
     const proposals: Any[] = forge.proposals || [];
     const oracleHistory: Any[] = ov.oracle_history || [];
+    const cycles: Any[] = ov.cycles || [];
     const playbooks: Any[] = ov.playbooks || [];
     const rules: Any[] = ov.rules || [];
     const auditLog: Any[] = ov.rule_audit_log || [];
@@ -334,6 +335,34 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
                         h('td', { class: 'n' }, c.bit_exact ? pill('green', '0 ULP') : Number(c.max_abs_diff || 0).toExponential(1)),
                         h('td', { class: 'n' }, pill(c.graph_eq && c.replay_self_eq ? 'green' : 'red', c.graph_eq && c.replay_self_eq ? 'Exact' : 'Fail'))))))))));
 
+    // Section 4b: Live Autonomous Forge Coding-Agent Cycles
+    const secCycles = h('section', null,
+      h('h2', null, h('span', { class: 'stage' }, 'Autonomous'), 'Live Coding-Agent Forge Cycles (Isolated Git Worktrees)'),
+      h('p', { class: 'sub' }, 'Headless coding agents (agy / codex / claude) independently synthesize kernel diffs in isolated worktrees, pass Tier-0 & Tier-1 Oracle checks, and self-debug failures before touching main.'),
+      cycles.length === 0
+        ? h('div', { class: 'callout', style: 'margin-top:14px' }, 'No autonomous agent cycles executed yet.')
+        : h('div', { class: 'card', style: 'margin-top:14px' },
+            h('table', null,
+              h('thead', null,
+                h('tr', null,
+                  h('th', null, 'Cycle ID'),
+                  h('th', null, 'Proposal / Milestone'),
+                  h('th', null, 'Backend'),
+                  h('th', { class: 'n' }, 'Attempts / Diff'),
+                  h('th', { class: 'n' }, 'Status'))),
+              h('tbody', null,
+                ...cycles.map((cy: Any) => {
+                  const atts: Any[] = cy.attempts || [];
+                  const diffLines = atts.reduce((acc, a) => Math.max(acc, Number(a.diff_lines || 0)), 0);
+                  const tone = cy.status === 'oracle_passed' || cy.status === 'tier0_passed' ? 'green' : cy.status === 'dry_run_ready' ? 'grey' : 'red';
+                  return h('tr', null,
+                    h('td', null, h('code', null, cy.cycle_id), cy.branch ? h('div', { class: 'muted', style: 'font-size:11.5px' }, cy.branch) : null),
+                    h('td', null, pill('blue', cy.milestone || 'M?'), ' ', h('strong', null, cy.proposal_id)),
+                    h('td', null, h('code', null, cy.backend || 'auto')),
+                    h('td', { class: 'n' }, cy.dry_run ? 'dry-run' : `${atts.length} att · ${diffLines} diff lines`),
+                    h('td', { class: 'n' }, pill(tone, String(cy.status || 'unknown').replace(/_/g, ' '))));
+                })))));
+
     // Section 5: 4-Tier Tractable Verification Ladder + 8 Reusable Optimization Playbooks
     const secLadderPlaybooks = h('section', null,
       h('h2', null, h('span', { class: 'stage' }, 'Tractability'), '4-Tier Verification Ladder & Encoded Optimization Playbooks'),
@@ -380,7 +409,7 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
         ? h('p', { class: 'details' }, `Rule audit log: ${auditLog.length} recorded transition(s).`)
         : null);
 
-    const content: Child[] = [hero, secStages, secRoof, secForge, secOracle, secLadderPlaybooks, secRules];
+    const content: Child[] = [hero, secStages, secRoof, secForge, secOracle, secCycles, secLadderPlaybooks, secRules];
     root.replaceChildren(
       h('div', { class: 'v2' },
         h('div', { class: 'screen' },

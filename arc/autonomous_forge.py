@@ -34,7 +34,7 @@ FORGE_RUNS_DIR = ROOT / "runs" / "forge-cycles"
 AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "agy": {
         "candidates": [os.environ.get("ARC_AGY", ""), "/home/gaurav/.local/bin/agy", shutil.which("agy") or ""],
-        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "--prompt", prompt],
+        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "--print", "--mode", "accept-edits", prompt],
     },
     "codex": {
         "candidates": [
@@ -42,7 +42,9 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
             "/home/gaurav/.nvm/versions/node/v22.14.0/bin/codex",
             shutil.which("codex") or "",
         ],
-        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "exec", "--cd", str(cwd), prompt],
+        "build_cmd": lambda bin_path, prompt, cwd: [
+            bin_path, "exec", "--sandbox", "workspace-write", "--cd", str(cwd), prompt
+        ],
     },
     "claude": {
         "candidates": [os.environ.get("ARC_CLAUDE", ""), "/home/gaurav/.local/bin/claude", shutil.which("claude") or ""],
