@@ -776,9 +776,9 @@ class DeepSeekV41CudaRunner(CudaRunner):
             raise ValueError(
                 "coordinated mixed steps merge FFN rows (mixed_forward='fused')"
             )
-        if groups.replica.size != 1:
+        if groups.cp.size != 1 or groups.attn_replication.size != 1:
             raise ValueError(
-                "coordinated mixed steps require one rank per attention replica"
+                "coordinated mixed steps do not support context parallelism or replicated attention"
             )
 
     def _configure_mixed_ffn_graphs(self):
@@ -2567,8 +2567,8 @@ class DeepSeekV41CudaRunner(CudaRunner):
             for slot, count in enumerate(tokens)
         ]
         groups = context.groups
-        assert groups.drivers is not None  # one rank per replica (constructor)
-        if context.mixed_rows[groups.drivers.local_rank] != (
+        replica_rank = groups.attn_dp.local_rank
+        if context.mixed_rows[replica_rank] != (
             decode_rows,
             len(tokens),
             tokens[0] if tokens else 0,

@@ -1325,6 +1325,21 @@ class Transformer(nn.Module):
                 and is_hopper(sources[0].weight.device)
             ):
                 self.mtp_wkv = PreparedLinear(*sources)
+            if flag("fused_markov") and self.tp.enabled:
+                markov = stages[-1].markov_head
+                if markov.embed.tensor_parallel.enabled and markov.embed.weight.is_cuda:
+                    import torch.distributed as dist
+
+                    local_emb = markov.embed.weight.detach().bfloat16().contiguous()
+                    full_emb = torch.empty(
+                        (self.tp.size * local_emb.shape[0], local_emb.shape[1]),
+                        dtype=torch.bfloat16,
+                        device=local_emb.device,
+                    )
+                    dist.all_gather_into_tensor(
+                        full_emb, local_emb, group=markov.embed.tensor_parallel.process_group
+                    )
+                    markov.register_buffer("_full_embed", full_emb, persistent=False)
 
     def forward_experts_empty(self, *, stage="target", prefill=False):
         hooks = (
@@ -1966,28 +1981,53 @@ class Transformer(nn.Module):
         if isinstance(pre, HCLazyPost):
             hidden, pre = materialize(hidden, pre), pre.pre
         hidden = Block.collapse(hidden, pre)
-        logits = self.head(last.norm(hidden), full_logits=True)
         previous, outputs = anchor_ids.flatten(), []
         from resin_models_cuda.deepseek_v41.lane_m import flag
 
         markov = last.markov_head
-        fused = (
+        fused_tp = (
             flag("fused_markov")
-            and logits.is_cuda
-            and not markov.embed.tensor_parallel.enabled
+            and hidden.is_cuda
+            and self.head.tensor_parallel.enabled
+            and markov.embed.tensor_parallel.enabled
+            and getattr(markov, "_full_embed", None) is not None
+            and hasattr(self.head, "forward_local")
             and markov.head.weight.dtype == torch.bfloat16
         )
-        for i in range(width):
-            if fused:
-                from resin_models_cuda.deepseek_v41.lane_m_draft import markov_step
+        if fused_tp:
+            from resin_models_cuda.deepseek_v41.lane_m_draft import markov_step_tp
 
-                previous = markov_step(
-                    logits[:, i], markov.embed.weight, markov.head.weight, previous
+            local_logits = self.head.forward_local(last.norm(hidden), full_logits=True)
+            vocab_offset = markov.embed.vocab_start_idx
+            for i in range(width):
+                previous = markov_step_tp(
+                    local_logits[:, i],
+                    markov._full_embed,
+                    markov.head.weight,
+                    previous,
+                    vocab_offset,
+                    self.head.tensor_parallel,
                 )
-            else:
-                bias, _ = markov(previous)
-                previous = (logits[:, i] + bias).argmax(-1)
-            outputs.append(previous)
+                outputs.append(previous)
+        else:
+            logits = self.head(last.norm(hidden), full_logits=True)
+            fused = (
+                flag("fused_markov")
+                and logits.is_cuda
+                and not markov.embed.tensor_parallel.enabled
+                and markov.head.weight.dtype == torch.bfloat16
+            )
+            for i in range(width):
+                if fused:
+                    from resin_models_cuda.deepseek_v41.lane_m_draft import markov_step
+
+                    previous = markov_step(
+                        logits[:, i], markov.embed.weight, markov.head.weight, previous
+                    )
+                else:
+                    bias, _ = markov(previous)
+                    previous = (logits[:, i] + bias).argmax(-1)
+                outputs.append(previous)
         drafts = torch.stack(outputs, -1)
         if not confidence:
             return drafts

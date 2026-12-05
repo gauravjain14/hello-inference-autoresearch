@@ -232,10 +232,13 @@ class PreparedVocabHead(PreparedLinear):
         )
         self.tensor_parallel = source.tensor_parallel
 
-    def forward(self, value, *, full_logits=False):
+    def forward_local(self, value, *, full_logits=False):
         if not full_logits:
             value = value[:, -1]
-        logits = super().forward(value.bfloat16())
+        return super().forward(value.bfloat16())
+
+    def forward(self, value, *, full_logits=False):
+        logits = self.forward_local(value, full_logits=full_logits)
         if self.tensor_parallel.enabled:
             import torch.distributed as dist
 

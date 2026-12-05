@@ -611,6 +611,20 @@ class RoutedExperts(nn.Module):
         """Run local experts for replicated rows (masking padding rows past valid_rows) without all-reduce."""
         rows = hidden.shape[0]
         valid_rows = self.dispatch._valid_rows if self.dispatch is not None else None
+        if self.use_vllm and rows:
+            out_dtype = (
+                hidden.dtype
+                if (self.replicated_bf16 and self.replicated_group is not None and not rows_are_distinct())
+                or not self.dispatch
+                else torch.float32
+            )
+            return self.vllm_experts(
+                hidden,
+                indices,
+                weights,
+                out_dtype=out_dtype,
+                valid_rows=valid_rows,
+            )
         if valid_rows is not None and rows:
             active = torch.arange(rows, device=indices.device) < valid_rows
             indices = torch.where(active[:, None], indices, self.num_experts)

@@ -254,9 +254,10 @@ def _scatter_sorted_routes(skeys_ptr, offset_ptr, sorted_ids_ptr, numel, num_loc
 
 
 @triton.jit
-def _align_small(Ids, Map, Counts, Cursor, Sorted, Blocks, Total, Scatter, numel, num_experts, max_padded, max_blocks,
-                 NUM_LOCAL: tl.constexpr, LOCAL_PAD: tl.constexpr, BLOCK_SIZE: tl.constexpr, ROUTE_PAD: tl.constexpr,
-                 SORT_PAD: tl.constexpr, HAS_SCATTER: tl.constexpr):
+def _align_small(Ids, Map, Counts, Cursor, Sorted, Blocks, Total, Scatter, ValidRows, numel, num_experts, max_padded,
+                 max_blocks, NUM_LOCAL: tl.constexpr, LOCAL_PAD: tl.constexpr, BLOCK_SIZE: tl.constexpr,
+                 ROUTE_PAD: tl.constexpr, SORT_PAD: tl.constexpr, HAS_SCATTER: tl.constexpr,
+                 TOP_K: tl.constexpr, HAS_VALID_ROWS: tl.constexpr):
     """RESIN_M_FUSED_ALIGN: the three kernels above and the buffer fills in one program whose threads meet at
     barriers. Deterministic: bitonic-sorts (local_expert, route_index) so routes inside each expert's segment appear in
     strictly ascending route order (zero atomic scatter jitter, required for ordered stream-K Humming CUDA graphs)."""
@@ -266,8 +267,13 @@ def _align_small(Ids, Map, Counts, Cursor, Sorted, Blocks, Total, Scatter, numel
     tl.debug_barrier()
     routes = tl.arange(0, ROUTE_PAD)
     in_range = routes < numel
-    ids = tl.load(Ids + routes, mask=in_range, other=-1)
-    local = tl.load(Map + ids, mask=in_range & (ids >= 0) & (ids < num_experts), other=-1)
+    if HAS_VALID_ROWS:
+        vr = tl.load(ValidRows).to(tl.int32)
+        active = in_range & ((routes // TOP_K) < vr)
+    else:
+        active = in_range
+    ids = tl.load(Ids + routes, mask=active, other=-1)
+    local = tl.load(Map + ids, mask=active & (ids >= 0) & (ids < num_experts), other=-1)
     valid = local >= 0
     tl.atomic_add(Counts + local, 1, mask=valid)
     if HAS_SCATTER:
@@ -299,7 +305,7 @@ FUSED_ALIGN_ROUTES = 2048  # RESIN_M_FUSED_ALIGN: the most routes the one-progra
 
 
 def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_local, *, return_scatter_idx=False,
-                         fused=None):
+                         fused=None, valid_rows=None):
     """vLLM's moe_align_block_size(topk_ids, block_size, num_experts, expert_map, ignore_invalid_experts=True,
     return_scatter_idx) with the same buffer sizes. topk_ids [rows, top_k] int32 global ids; expert_map [num_experts]
     int32 global -> local id, -1 for other ranks' experts. ``fused`` (default RESIN_M_FUSED_ALIGN) runs it as one
@@ -319,15 +325,24 @@ def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_loca
         sorted_ids, expert_ids, num_padded, counts, cursor = small.split(
             (max_padded, max_blocks, 1, num_local, num_local))
         scatter_idx = torch.empty(numel, 1, dtype=torch.int32, device=device) if return_scatter_idx else None
+        vr_tensor = (
+            valid_rows
+            if isinstance(valid_rows, torch.Tensor)
+            else (torch.tensor(valid_rows, dtype=torch.int32, device=device) if valid_rows is not None else None)
+        )
         _align_small[(1,)](topk_ids, expert_map, counts, cursor, sorted_ids, expert_ids, num_padded, scatter_idx,
-                           numel, num_experts, max_padded, max_blocks, NUM_LOCAL=num_local,
+                           vr_tensor, numel, num_experts, max_padded, max_blocks, NUM_LOCAL=num_local,
                            LOCAL_PAD=max(2, triton.next_power_of_2(num_local)), BLOCK_SIZE=block_size,
                            ROUTE_PAD=max(2, triton.next_power_of_2(numel)),
                            SORT_PAD=max(2, triton.next_power_of_2(max_padded)),
-                           HAS_SCATTER=return_scatter_idx, num_warps=8)
+                           HAS_SCATTER=return_scatter_idx, TOP_K=int(topk_ids.shape[-1]),
+                           HAS_VALID_ROWS=vr_tensor is not None, num_warps=8)
         if return_scatter_idx:
             return sorted_ids, expert_ids, num_padded, scatter_idx
         return sorted_ids, expert_ids, num_padded
+    if valid_rows is not None and topk_ids.shape[0]:
+        active = torch.arange(topk_ids.shape[0], device=device) < valid_rows
+        topk_ids = torch.where(active[:, None], topk_ids, num_experts)
     sorted_ids = torch.full((max_padded,), numel, dtype=torch.int32, device=device)
     expert_ids = torch.full((triton.cdiv(max_padded, block_size),), -1, dtype=torch.int32, device=device)
     num_padded = torch.empty(1, dtype=torch.int32, device=device)
@@ -379,8 +394,7 @@ def _moe_fused_mul_sum_kernel(
     # without a valid id is written as zeros (vLLM returns early and leaves it untouched), so the output needs no
     # separate zero fill.
     pid_m = tl.program_id(0)
-    if has_num_valid and pid_m >= tl.load(num_valid_tokens_ptr).to(tl.int32):
-        return
+    row_valid = (pid_m < tl.load(num_valid_tokens_ptr).to(tl.int32)) if has_num_valid else True
     w_row = topk_weights_ptr + pid_m * top_k
 
     takes = ()
@@ -388,7 +402,7 @@ def _moe_fused_mul_sum_kernel(
     if has_topk_ids:
         for n in tl.static_range(top_k):
             id_val = tl.load(top_ids_ptr + pid_m * top_k + n)
-            valid = (id_val >= 0) & (id_val < num_experts)
+            valid = row_valid & (id_val >= 0) & (id_val < num_experts)
             take = valid
             if has_expert_map:
                 local_id = tl.load(expert_map_ptr + tl.where(valid, id_val, 0))
@@ -397,7 +411,7 @@ def _moe_fused_mul_sum_kernel(
             weights += (tl.load(w_row + n).to(tl.float32),)
     else:
         for n in tl.static_range(top_k):
-            takes += (True,)
+            takes += (row_valid,)
             weights += (tl.load(w_row + n).to(tl.float32),)
 
     n_tiles: tl.constexpr = (hidden_size + BLOCK_K - 1) // BLOCK_K
@@ -428,16 +442,22 @@ def _mul_sum_launch_config(hidden_size, element_size, device_index):
     return block_k, num_warps, 3
 
 
-def moe_fused_mul_sum(inputs, topk_weights, outputs, topk_ids, expert_map, num_experts):
+def moe_fused_mul_sum(inputs, topk_weights, outputs, topk_ids, expert_map, num_experts, *, valid_rows=None):
     """outputs[t] = sum over local slots n of topk_weights[t, n] * inputs[t, n] (fp32 accumulation).
-    inputs [tokens, top_k, hidden]; expert_map None when every expert is local; ids outside [0, num_experts) are
-    skipped."""
+    inputs [tokens, top_k, hidden]; expert_map None when every expert is local; ids outside [0, num_experts) or
+    rows >= valid_rows are skipped (written as 0)."""
     tokens, top_k, hidden_size = inputs.shape
     block_k, num_warps, num_stages = _mul_sum_launch_config(hidden_size, inputs.element_size(),
                                                             inputs.device.index or 0)
+    vr_tensor = (
+        valid_rows
+        if isinstance(valid_rows, torch.Tensor)
+        else (torch.tensor(valid_rows, dtype=torch.int32, device=inputs.device) if valid_rows is not None else None)
+    )
     _moe_fused_mul_sum_kernel[(tokens,)](
-        inputs, topk_weights, outputs, topk_ids, expert_map, None, top_k * hidden_size, num_experts, True,
-        expert_map is not None, False, top_k, hidden_size, block_k, num_warps=num_warps, num_stages=num_stages)
+        inputs, topk_weights, outputs, topk_ids, expert_map, vr_tensor, top_k * hidden_size, num_experts, True,
+        expert_map is not None, vr_tensor is not None, top_k, hidden_size, block_k, num_warps=num_warps,
+        num_stages=num_stages)
     return outputs
 
 
@@ -623,28 +643,32 @@ class VllmHummingExperts(nn.Module):
         ids = indices.to(torch.int32)
         return int(((ids >= self.start) & (ids < self.start + self.num_local)).sum().item())
 
-    def plan(self, indices: torch.Tensor) -> RoutePlan:
+    def plan(self, indices: torch.Tensor, *, valid_rows=None) -> RoutePlan:
         """HummingIndexedExperts.prepare_humming_moe_kwargs: tuning-entry block sizes and the per-expert route plans
         for both GEMMs (one plan when their block sizes agree)."""
         rows, top_k = indices.shape
         numel = rows * top_k
         # vLLM: estimate_local_valid_shape_m, used only to pick tuning entries.
         valid_shape_m = math.ceil(numel * self.num_local / self.num_experts)
+        topk_ids = indices.to(torch.int32).contiguous()
         if self.tile_rows == "routed":
             if torch.cuda.is_current_stream_capturing():
                 self.padded_in_capture += 1
             else:
-                valid_shape_m = max(1, self.local_routes(indices))
+                if valid_rows is not None and rows:
+                    active = torch.arange(rows, device=topk_ids.device) < valid_rows
+                    topk_ids = torch.where(active[:, None], topk_ids, self.num_experts)
+                    valid_rows = None
+                valid_shape_m = max(1, self.local_routes(topk_ids))
         block_13 = self._block_size(self.w13_tuning, valid_shape_m)
         block_2 = self._block_size(self.w2_tuning, valid_shape_m)
         # vLLM passes an expert map only under EP; a rank that owns every expert (TP) passes none.
         partial = self.num_local != self.num_experts
         use_scatter = partial and numel > 2 * self.num_sms
-        topk_ids = indices.to(torch.int32).contiguous()
         align = moe_align_block_size(topk_ids, block_13, self.num_experts, self.expert_map, self.num_local,
-                                     return_scatter_idx=use_scatter)
+                                     return_scatter_idx=use_scatter, valid_rows=valid_rows)
         plan_2 = align[:3] if block_2 == block_13 else moe_align_block_size(
-            topk_ids, block_2, self.num_experts, self.expert_map, self.num_local)
+            topk_ids, block_2, self.num_experts, self.expert_map, self.num_local, valid_rows=valid_rows)
         return RoutePlan(topk_ids=topk_ids, valid_shape_m=valid_shape_m, w13=align[:3], w2=plan_2,
                          scatter_idx=align[3] if use_scatter else None, partial=partial)
 
@@ -691,20 +715,21 @@ class VllmHummingExperts(nn.Module):
                             tuning_config=self.w2_tuning_json)
         return down
 
-    def combine(self, down: torch.Tensor, weights: torch.Tensor, plan: RoutePlan, out_dtype) -> torch.Tensor:
+    def combine(self, down: torch.Tensor, weights: torch.Tensor, plan: RoutePlan, out_dtype, *,
+                valid_rows=None) -> torch.Tensor:
         """Step 6: fp32 sum of routing weight x expert output over each token's local experts (rows without one are
         written as 0)."""
         rows, top_k = plan.topk_ids.shape
         output = torch.empty(rows, self.hidden, dtype=out_dtype, device=down.device)
         return moe_fused_mul_sum(down.view(rows, top_k, self.hidden), weights.contiguous(), output, plan.topk_ids,
-                                 self.expert_map if plan.partial else None, self.num_experts)
+                                 self.expert_map if plan.partial else None, self.num_experts, valid_rows=valid_rows)
 
-    def forward(self, hidden, indices, weights, *, out_dtype=torch.float32):
+    def forward(self, hidden, indices, weights, *, out_dtype=torch.float32, valid_rows=None):
         """hidden [rows, dim] BF16, indices [rows, top_k] global expert ids, weights [rows, top_k] ->
         [rows, dim] out_dtype: the sum over this rank's experts (rows with no local expert are 0)."""
         if not indices.shape[0]:
             return torch.zeros(0, self.hidden, dtype=out_dtype, device=hidden.device)
-        plan = self.plan(indices)
+        plan = self.plan(indices, valid_rows=valid_rows)
         _, _, gate_up = self.gate_up(hidden, plan)
         act, act_scale = self.activate(gate_up, plan)
-        return self.combine(self.down(act, act_scale, plan), weights, plan, out_dtype)
+        return self.combine(self.down(act, act_scale, plan), weights, plan, out_dtype, valid_rows=valid_rows)
