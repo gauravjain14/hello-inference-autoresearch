@@ -332,30 +332,32 @@ def _make_mini_checkpoint(root: Path):
 def _init_random_weights(model, device):
     """Initialize all model parameters/buffers to finite small values matching FP8/FP4 checkpoint layouts."""
     g = torch.Generator(device=device).manual_seed(77)
+    fp4_dtype = getattr(torch, "float4_e2m1fn_x2", None)
+    e8m0_dtype = getattr(torch, "float8_e8m0fnu", None)
     with torch.no_grad():
         for name, p in model.named_parameters():
             if p.dtype == torch.float8_e4m3fn:
                 p.copy_((torch.randn(p.shape, device=device, generator=g) * 0.25).clamp(-2, 2).to(torch.float8_e4m3fn))
-            elif p.dtype == torch.uint8:
+            elif p.dtype == fp4_dtype or p.dtype == torch.uint8:
                 if "scale" in name:
-                    p.fill_(125)
+                    p.view(torch.uint8).fill_(125)
                 else:
-                    p.copy_(torch.randint(0, 256, p.shape, dtype=torch.uint8, device=device, generator=g))
-            elif p.dtype == getattr(torch, "float8_e8m0fnu", None):
+                    p.view(torch.uint8).copy_(torch.randint(0, 256, p.shape, dtype=torch.uint8, device=device, generator=g))
+            elif p.dtype == e8m0_dtype:
                 p.view(torch.uint8).fill_(125)
-            elif "norm" in name or "weight" in name and p.ndim == 1:
+            elif "norm" in name or ("weight" in name and p.ndim == 1):
                 p.fill_(1.0)
             else:
                 p.copy_((torch.randn(p.shape, device=device, generator=g) * 0.02).to(p.dtype))
         for name, b in model.named_buffers():
             if b is None or not b.is_cuda:
                 continue
-            if b.dtype == torch.uint8:
+            if b.dtype == fp4_dtype or b.dtype == torch.uint8:
                 if "scale" in name:
-                    b.fill_(125)
+                    b.view(torch.uint8).fill_(125)
                 elif "weight" in name:
-                    b.copy_(torch.randint(0, 256, b.shape, dtype=torch.uint8, device=device, generator=g))
-            elif b.dtype == getattr(torch, "float8_e8m0fnu", None):
+                    b.view(torch.uint8).copy_(torch.randint(0, 256, b.shape, dtype=torch.uint8, device=device, generator=g))
+            elif b.dtype == e8m0_dtype:
                 b.view(torch.uint8).fill_(125)
 
 
