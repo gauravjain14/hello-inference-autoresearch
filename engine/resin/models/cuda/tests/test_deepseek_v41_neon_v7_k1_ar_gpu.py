@@ -192,8 +192,14 @@ def test_3_m2_fp8_prequant_graph_us(monkeypatch):
 
     device = torch.device("cuda:0")
     g = torch.Generator(device=device).manual_seed(42)
-    for label, m, n, k in (("wq_a+wkv", 96, 2112, 5120), ("shared.w13", 96, 1152, 5120), ("shared.w2", 96, 5120, 576)):
-        xq = (torch.randn(m, k, device=device, dtype=torch.float32, generator=g) * 0.5).to(torch.float8_e4m3fn)
+    for label, m, n, k in (
+        ("wq_a+wkv", 96, 2112, 5120),
+        ("shared.w13", 96, 1152, 5120),
+        ("wkv_b", 96, 8192, 512),
+        ("shared.w2", 96, 5120, 576),
+    ):
+        xbf = (torch.randn(m, k, device=device, dtype=torch.float32, generator=g) * 0.5).to(torch.bfloat16)
+        xq = xbf.to(torch.float8_e4m3fn)
         xs = torch.full((m, k // 32), 127, dtype=torch.uint8, device=device)
         w = (torch.randn(n, k, device=device, dtype=torch.float32, generator=g) * 0.25).to(torch.float8_e4m3fn)
         ws = torch.full(((n + 31) // 32, k // 32), 127, dtype=torch.uint8, device=device).view(torch.float8_e8m0fnu)
@@ -230,3 +236,33 @@ def test_3_m2_fp8_prequant_graph_us(monkeypatch):
             "tol_rel": 0.02,
             "notes": f"GRAPH_US PREQUANT=True ({m},{n},{k})",
         })
+
+        # Candidate B: Ordered Humming W8A16 directly on BF16 input (when K%128==0)
+        if k % 128 == 0:
+            monkeypatch.setenv("RESIN_M_FP8_MANY_ROWS", "0")
+            monkeypatch.setenv("RESIN_M_FP8_HUMMING", "1")
+            monkeypatch.setenv("RESIN_M_FP8_HUMMING_MIN_NK", "1000000")
+            monkeypatch.setenv("RESIN_M_FP8_HUMMING_INVARIANT", "0")
+            monkeypatch.setenv("RESIN_M_FP8_HUMMING_ORDERED", "1")
+            monkeypatch.setenv("RESIN_M_FP8_HUMMING_MAX_ROWS", "512")
+            lane_m.flag.cache_clear()
+            gh = Fp8Block32Gemm(w.clone(), ws.clone())
+            hum_us, got_h = _bench_graph_us(lambda: gh(xbf))
+            got_h = got_h.clone()
+            ref_bf = (xbf.float() @ w.float().T).to(torch.bfloat16)
+            diff_h = (got_h.float() - ref_bf.float()).abs()
+            _emit_oracle({
+                "name": f"v7_fp8_humming_graph_{label}_m{m}",
+                "op_family": "dense_fp8",
+                "baseline_us": round(base_us, 2),
+                "candidate_us": round(hum_us, 2),
+                "bytes_moved": m * k * 2 + n * k + m * n * 2,
+                "max_abs_diff": round(float(diff_h.max().item()), 6),
+                "rel_l2_diff": round(float(diff_h.norm().item() / max(ref_bf.float().norm().item(), 1e-6)), 6),
+                "bit_exact": False,
+                "graph_eq": True,
+                "replay_self_eq": True,
+                "tol_abs": 0.25,
+                "tol_rel": 0.02,
+                "notes": f"GRAPH_US Humming W8A16 vs exact BF16 matmul ({m},{n},{k})",
+            })

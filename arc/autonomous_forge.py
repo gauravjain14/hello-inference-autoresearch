@@ -35,7 +35,7 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "agy": {
         "candidates": [os.environ.get("ARC_AGY", ""), "/home/gaurav/.local/bin/agy", shutil.which("agy") or ""],
         "build_cmd": lambda bin_path, prompt, cwd: [
-            bin_path, "--print", "--mode", "accept-edits", "--effort", "high", prompt
+            bin_path, "--mode", "accept-edits", "--effort", "high", f"--print={prompt}"
         ],
     },
     "codex": {
@@ -178,9 +178,10 @@ Target estimated savings: **-{proposal['est_save_ms']} ms** at `{proposal['regim
 
 def _run_tier0_gate(wt_dir: Path) -> tuple[bool, str]:
     """Run <5s Tier-0 syntax + Forge system unit tests inside `wt_dir` without relying on global pytest."""
+    env = {**os.environ, "ARC_HOME": str(ROOT)}
     py = shutil.which("pytest")
     if py:
-        proc = subprocess.run([py, "-q", "arc/tests/test_forge_system.py"], cwd=str(wt_dir), capture_output=True, text=True, timeout=60)
+        proc = subprocess.run([py, "-q", "arc/tests/test_forge_system.py"], cwd=str(wt_dir), env=env, capture_output=True, text=True, timeout=60)
         return proc.returncode == 0, (proc.stdout + "\n" + proc.stderr)[-800:]
     code = (
         "import arc.tests.test_forge_system as t\n"
@@ -188,7 +189,7 @@ def _run_tier0_gate(wt_dir: Path) -> tuple[bool, str]:
         "  if n.startswith('test_'): getattr(t, n)()\n"
         "print('TIER0_OK')\n"
     )
-    proc = subprocess.run(["python3", "-c", code], cwd=str(wt_dir), capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(["python3", "-c", code], cwd=str(wt_dir), env=env, capture_output=True, text=True, timeout=60)
     return proc.returncode == 0, (proc.stdout + "\n" + proc.stderr)[-800:]
 
 
