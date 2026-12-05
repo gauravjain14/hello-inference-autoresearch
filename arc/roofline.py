@@ -663,17 +663,28 @@ def version_stages_status(
     """Explicit v0 -> v0.5 -> v1 -> v2 -> v3 -> v4 autonomous optimization lifecycle state."""
     from arc import forge_megakernel, rule_engine, verification_ladder
 
+    par = plan_parallelism(model_id, hw_name, max_gpus=max_gpus, interconnect=interconnect)
+    ladder = deepseek_version_ladder(hw_name, model_id=model_id, max_gpus=max_gpus)
+    latest_neon = next(
+        (v for v in reversed(ladder.get("versions") or []) if str(v.get("version") or "").startswith("neon-tp4-v")),
+        None,
+    )
+    active_setting = str((latest_neon or {}).get("version") or "neon-tp4-v8")
     fg = forge_megakernel.build_fusion_graph(
-        setting_name="neon-tp4-v7",
+        setting_name=active_setting,
         model_id=model_id,
         hw_name=hw_name,
         max_gpus=max_gpus,
         interconnect=interconnect,
     )
-    par = plan_parallelism(model_id, hw_name, max_gpus=max_gpus, interconnect=interconnect)
-    ladder = deepseek_version_ladder(hw_name, model_id=model_id, max_gpus=max_gpus)
     rules = rule_engine.load_rules()
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
+    v2_summary = (
+        f"Latest {active_setting}: b1={latest_neon.get('b1_wall_ms')}ms, b16={latest_neon.get('b16_wall_ms')}ms "
+        f"(vs vLLM 9.34/20.96ms). v5 hit 24,046 tok/s/GPU official c16 & 97.19% GSM8K."
+        if (is_ds and latest_neon)
+        else f"Auto-synthesized {len(fg['milestones'])} model- & hardware-specific M1..M10 progressive milestones from {model_id} architecture."
+    )
     return {
         "model": model_id,
         "models_supported": sorted(MODEL_SPECS.keys()),
@@ -713,11 +724,7 @@ def version_stages_status(
                 "version": "v2",
                 "title": "Kernel Search, Fusion & Megakernels",
                 "state": "in_progress" if is_ds else "pending",
-                "summary": (
-                    "v5 hit 9.00ms b1, 24,046 tok/s/GPU official c16, 97.19% GSM8K. v7 adds 4.48x TP4-sharded decode indexer (-1.47ms b16, 0 ULP) + M>64 HC_QUANT skip."
-                    if is_ds else
-                    f"Auto-synthesized {len(fg['milestones'])} model- & hardware-specific M1..M10 progressive milestones from {model_id} architecture."
-                ),
+                "summary": v2_summary,
             },
             {
                 "version": "v3",

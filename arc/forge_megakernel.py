@@ -253,6 +253,27 @@ def _short_kernel(name: str) -> str:
     return str(name or "").split("(")[0][:68]
 
 
+def _locate_kernel_source(kernel_name: str) -> list[str]:
+    """Dynamically find the Resin CUDA/Triton source file(s) defining `kernel_name` (model-agnostic)."""
+    sym = str(kernel_name or "").split("(")[0].strip()
+    if not sym or len(sym) < 3 or " " in sym:
+        return []
+    cuda_root = ROOT / "engine" / "resin" / "models" / "cuda" / "resin_models_cuda"
+    if not cuda_root.exists():
+        return []
+    hits: list[str] = []
+    needle = f"def {sym}"
+    for p in sorted(cuda_root.rglob("*.py")):
+        try:
+            if needle in p.read_text(errors="ignore"):
+                hits.append(str(p.relative_to(ROOT)))
+                if len(hits) >= 2:
+                    break
+        except OSError:
+            continue
+    return hits
+
+
 _OVERHEAD_TOKENS = (
     "dequant", "fake_quant", "quant", "splitkreduce", "direct_copy", "copy_kernel",
     "transpose", "cat", "fill", "memset", "align", "mask_", "convert_", "indexselect",
@@ -695,13 +716,15 @@ def build_fusion_graph(
     """Build an actionable CUPTI Operator Fusion Graph and dynamically synthesized M1..M10 backlog."""
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
     all_profs = _all_completed_profiles() if is_ds else []
-    prof = (profile_path or (all_profs[0] if all_profs else None)) if is_ds else profile_path
+    setting_prof = next((p for p in all_profs if p.name.startswith(f"{setting_name}-profile-")), None)
+    prof = (profile_path or setting_prof or (all_profs[0] if all_profs else None)) if is_ds else profile_path
+    prev_profs = [p for p in all_profs if prof is not None and p != prof and p.stat().st_mtime <= prof.stat().st_mtime]
     setting = _load_setting(setting_name) if is_ds else {}
     env = dict(setting.get("env") or {})
     proposals: list[FusionProposal] = []
     regimes_summary: dict[str, Any] = {}
     oracle_lessons = extract_oracle_lessons()
-    anomalies_report = analyze_cupti_anomalies(prof, all_profs, oracle_lessons)
+    anomalies_report = analyze_cupti_anomalies(prof, prev_profs, oracle_lessons)
 
     def _dead_ends_for(op_family: str) -> list[str]:
         out_de: list[str] = []
@@ -794,10 +817,26 @@ def build_fusion_graph(
                 )
             elif kind == "dominant_superlinear_kernel":
                 kn = anom["kernel"]
+                knl = kn.lower()
+                if "k1" in knl or "attn" in knl or "mla" in knl or "flash" in knl:
+                    ms_id, op_fam = "M7", "sparse_mla_decode"
+                    prop_id = "forge_m7_k1_pipelined_packed_h16" if "k1" in knl else f"forge_m7_dominant_{knl[:20]}"
+                elif "hc" in knl or "norm" in knl or "sinkhorn" in knl:
+                    ms_id, op_fam = "M5", "hc_megakernel"
+                    prop_id = f"forge_m5_dominant_{knl[:22]}"
+                elif "gemm" in knl or "block32" in knl or "humming" in knl:
+                    ms_id, op_fam = "M2", "dense_fp8"
+                    prop_id = f"forge_m2_dominant_{knl[:22]}"
+                else:
+                    ms_id, op_fam = "M7", "unknown"
+                    prop_id = f"forge_m7_dominant_{knl[:22]}"
+                src_files = _locate_kernel_source(kn)
+                if not src_files and is_ds and "k1" in knl:
+                    src_files = ["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k1_sparse_mla.py"]
                 proposals.append(
                     FusionProposal(
-                        proposal_id="forge_m7_k1_pipelined_packed_h16" if "k1" in kn.lower() else f"forge_m7_dominant_{kn.lower()[:20]}",
-                        milestone="M7",
+                        proposal_id=prop_id,
+                        milestone=ms_id,
                         title=f"Optimize Dominant {anom['share_of_wall_pct']}%-Wall Kernel `{kn}` ({anom['scaling_factor']}x Batch Scaling)",
                         severity=anom["severity"],
                         regime=anom["regime"],
@@ -805,15 +844,15 @@ def build_fusion_graph(
                         est_save_ms=anom["est_save_ms"],
                         calls_eliminated=0,
                         kernels_targeted=[kn],
-                        target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k1_sparse_mla.py"] if (is_ds and "k1" in kn.lower()) else [],
+                        target_files=src_files,
                         mechanism=anom["summary"],
                         config_patch={},
                         oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
                         status="ready",
                         anomaly_kind=kind,
                         evidence=anom,
-                        falsified_dead_ends=_dead_ends_for("sparse_mla_decode"),
-                        confirmed_oracle_wins=_wins_for("sparse_mla_decode"),
+                        falsified_dead_ends=_dead_ends_for(op_fam),
+                        confirmed_oracle_wins=_wins_for(op_fam),
                     )
                 )
             elif kind == "collective_skew_vs_fabric":
