@@ -510,7 +510,7 @@ def _mixed_tp4_worker(rank: int, world: int, port: int, ckpt_dir: str, out_queue
                 "mixed_count": mixed_count,
                 "decode_count": decode_count,
                 "prefill_count": prefill_count,
-                "out_lens": [len(r.output_token_ids) for r in results],
+                "out_lens": [len(getattr(r, "output_token_ids", r)) for r in results],
                 "fused_markov_active": getattr(runner._model.mtp[-1].markov_head, "_full_embed", None) is not None,
             })
         finally:
