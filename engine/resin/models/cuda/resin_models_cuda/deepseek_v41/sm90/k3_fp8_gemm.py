@@ -687,6 +687,7 @@ class Fp8Block32Gemm:
         self.humming = None
         self.humming_min_rows = 0
         self.humming_max_rows = None
+        self.weight_bf16 = None
         from resin_models_cuda.deepseek_v41.lane_m import flag
 
         if flag("fp8_humming") and groups == 1 and not invariant and k % 128 == 0:
@@ -698,6 +699,16 @@ class Fp8Block32Gemm:
                 self.humming_max_rows = cap if (cap and (k < HUMMING_CAP_K or adaptive)) else None
                 keep_src = adaptive or (self.humming_max_rows is not None)
                 self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=keep_src)
+        # Neon v8: cache exact BF16 dequantized weights ONCE at load for small non-Humming projections
+        # (shared.w13, shared.w2, wo_a: ~1.48 GB total per H200 across all 43 layers), eliminating 123-164
+        # _dequant_weight_kernel launches/step at M>64 (b=16 decode & prefill) while keeping FP8 _block32 at M<=64.
+        if flag("fp8_cache_small_bf16") and self.humming is None and not invariant and groups * n * k <= 10_000_000:
+            w_bf16 = torch.empty(groups, n, k, dtype=torch.bfloat16, device=self.weight.device)
+            bk = 128 if k % 128 == 0 else 32
+            _dequant_weight_kernel[(groups, triton.cdiv(n, 32), k // bk)](
+                self.weight, self.scale, w_bf16, n, k, BLOCK_K=bk, num_warps=4,
+            )
+            self.weight_bf16 = w_bf16
         slots = groups * triton.cdiv(n, 64)
         if invariant:  # cross-CTA split-K over several M tiles (CROSS_CTA_SPLIT_MAX_TILES_PER_SM)
             slots = max(slots, CROSS_CTA_SPLIT_MAX_TILES_PER_SM * self.num_sms)
@@ -780,29 +791,48 @@ class Fp8Block32Gemm:
         """BF16 copies of the block-32 activation values and of the scaled weights, then DeepGEMM's bf16_gemm_nt per
         group (cuBLASLt, or DeepGEMM's sm90 kernel under its deterministic mode; FP32 accumulation either way): the
         same math, at BF16 tensor-core rate for many rows."""
+        import os
         import deep_gemm
+        from resin_models_cuda.deepseek_v41.lane_m import flag
 
         m, groups, k = rows.shape
         n = self.n
-        values = torch.empty(groups, m, k, dtype=torch.bfloat16, device=rows.device)
-        _fake_quant_kernel[(triton.cdiv(m, 64), k // 32, groups)](
-            rows, xs, values, m, k, rows.stride(0), rows.stride(1),
-            xs.stride(0) if prequant else 0, xs.stride(1) if prequant else 0,
-            BLOCK_R=64, PREQUANT=prequant, XS_UE8M0=xs_ue8m0, num_warps=4,
-        )
-        weight = torch.empty(groups, n, k, dtype=torch.bfloat16, device=rows.device)
-        block_k = 128 if k % 128 == 0 else 32  # K % 32 == 0 is checked at construction
-        _dequant_weight_kernel[(groups, triton.cdiv(n, 32), k // block_k)](
-            self.weight, self.scale, weight, n, k, BLOCK_K=block_k, num_warps=4,
-        )
+        skip_fq = flag("fp8_skip_fake_quant") and not prequant and self.weight_bf16 is not None
+        if skip_fq:
+            values = rows.transpose(0, 1)  # [G, M, K] view (zero-copy for G=1 and G>1 bmm)
+        else:
+            values = torch.empty(groups, m, k, dtype=torch.bfloat16, device=rows.device)
+            _fake_quant_kernel[(triton.cdiv(m, 64), k // 32, groups)](
+                rows, xs, values, m, k, rows.stride(0), rows.stride(1),
+                xs.stride(0) if prequant else 0, xs.stride(1) if prequant else 0,
+                BLOCK_R=64, PREQUANT=prequant, XS_UE8M0=xs_ue8m0, num_warps=4,
+            )
+        if self.weight_bf16 is not None:
+            weight = self.weight_bf16
+        else:
+            weight = torch.empty(groups, n, k, dtype=torch.bfloat16, device=rows.device)
+            block_k = 128 if k % 128 == 0 else 32  # K % 32 == 0 is checked at construction
+            _dequant_weight_kernel[(groups, triton.cdiv(n, 32), k // block_k)](
+                self.weight, self.scale, weight, n, k, BLOCK_K=block_k, num_warps=4,
+            )
         if groups == 1 and n % 16 == 0:
-            deep_gemm.bf16_gemm_nt(values[0], weight[0], out.view(m, n))
+            v0 = values[0] if values[0].is_contiguous() else values[0].contiguous()
+            if os.environ.get("RESIN_M_FP8_CUBLAS_MM", "0") == "1":
+                torch.mm(v0, weight[0].t(), out=out.view(m, n))
+            else:
+                deep_gemm.bf16_gemm_nt(v0, weight[0], out.view(m, n))
+            return out
+        if os.environ.get("RESIN_M_FP8_GROUPED_BMM", "0") == "1" and self.weight_bf16 is not None:
+            # Single batched cuBLAS GEMM over all G groups; transpose back to [M, G, N]
+            bmm_out = torch.bmm(values, weight.transpose(1, 2))
+            out.copy_(bmm_out.transpose(0, 1))
             return out
         # DeepGEMM writes rows with a 32-byte aligned stride: stage per group, then copy into [M, G, N].
         width = triton.cdiv(n, 16) * 16
         staged = torch.empty(groups, m, width, dtype=torch.bfloat16, device=rows.device)
         for g in range(groups):
-            deep_gemm.bf16_gemm_nt(values[g], weight[g], staged[g].as_strided((m, n), (width, 1)))
+            vg = values[g] if values[g].is_contiguous() else values[g].contiguous()
+            deep_gemm.bf16_gemm_nt(vg, weight[g], staged[g].as_strided((m, n), (width, 1)))
         out.copy_(staged[..., :n].transpose(0, 1))
         return out
 

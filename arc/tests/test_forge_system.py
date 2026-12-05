@@ -167,3 +167,20 @@ def test_dynamic_hf_config_and_milestone_synthesizer():
     assert any("ROCm" in m["name"] for m in ms_llama)
     assert any("Dense GEMM" in m["name"] for m in ms_llama)
     assert ms_ds[0]["done"] is True and ms_ds[3]["done"] is True
+
+
+def test_cupti_anomaly_engine_and_oracle_feedback():
+    """Generic CUPTI anomaly detectors discover overlap inflation, batch dispatch cliffs, dominant scaling, and collective skew without hardcoding."""
+    fg = forge_megakernel.build_fusion_graph(setting_name="neon-tp4-v7")
+    kinds = {a["kind"] for a in (fg.get("anomalies") or [])}
+    assert "overlap_contention_inflation" in kinds
+    assert "batch_dispatch_cliff" in kinds
+    assert "dominant_superlinear_kernel" in kinds
+    assert "collective_skew_vs_fabric" in kinds
+    # Oracle feedback must load prior verdicts and expose falsified dead-ends on proposals
+    ol = fg.get("oracle_lessons_summary") or {}
+    assert ol.get("verdicts_scanned", 0) >= 2
+    assert ol.get("falsified_dead_ends", 0) >= 5
+    # Verify proposals do NOT hardcode disproven flags in config_patch
+    for p in fg["proposals"]:
+        assert p.get("config_patch") == {}

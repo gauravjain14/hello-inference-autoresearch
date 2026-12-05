@@ -46,13 +46,15 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
         ],
         "build_cmd": lambda bin_path, prompt, cwd: [
             bin_path, "exec", "--sandbox", "workspace-write",
-            *(["-m", os.environ["ARC_CODEX_MODEL"]] if os.environ.get("ARC_CODEX_MODEL") else ["-m", "gpt-5.1-codex"]),
+            *(["-m", os.environ["ARC_CODEX_MODEL"]] if os.environ.get("ARC_CODEX_MODEL") else ["-m", "gpt-5.5"]),
             "--cd", str(cwd), prompt,
         ],
     },
     "claude": {
         "candidates": [os.environ.get("ARC_CLAUDE", ""), "/home/gaurav/.local/bin/claude", shutil.which("claude") or ""],
-        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "-p", prompt, "--output-format", "stream-json"],
+        "build_cmd": lambda bin_path, prompt, cwd: [
+            bin_path, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "text"
+        ],
     },
 }
 
@@ -148,31 +150,58 @@ def detect_backends() -> dict[str, str | None]:
 
 
 def build_coding_brief(proposal: dict[str, Any], *, hw_name: str = "H200") -> str:
-    """Generate a ForgeMegakernel-grade autonomous agent brief with Roofline floor, KB rules & Oracle contract."""
+    """Generate an evidence-driven, non-prescriptive ForgeMegakernel brief with CUPTI anomaly evidence,
+    Roofline floor, falsified Tier-1 Oracle dead-ends, active rules & Oracle verification contract."""
     sol = roofline.deepseek_version_ladder(hw_name)
     rules = [r for r in (rule_engine.load_rules().get("rules") or []) if r.get("status") == "active"]
     rules_txt = "\n".join(f"- [{r['rule_id']} v{r['version']}]: {r['description']}" for r in rules)
-    return f"""# Arc Neon Autonomous Forge Task: {proposal['proposal_id']} ({proposal['milestone']})
+    dead_ends = proposal.get("falsified_dead_ends") or []
+    dead_txt = (
+        "\n".join(f"- DO NOT REPEAT: {d}" for d in dead_ends)
+        if dead_ends
+        else "- None recorded for this op family yet."
+    )
+    wins = proposal.get("confirmed_oracle_wins") or []
+    wins_txt = (
+        "\n".join(f"- PROVEN WIN: {w}" for w in wins)
+        if wins
+        else "- None recorded for this op family yet."
+    )
+    ev = proposal.get("evidence") or {}
+    ev_txt = json.dumps(ev, indent=2)[:1800] if ev else "{}"
+    return f"""# Arc Neon Autonomous Forge Investigation: {proposal['proposal_id']} ({proposal['milestone']})
 
-## Objective
+## Problem Statement (Derived from CUPTI Physics — Diagnose Root Cause From First Principles)
 {proposal['title']}
-Target estimated savings: **-{proposal['est_save_ms']} ms** at `{proposal['regime']}` (eliminating ~{proposal['calls_eliminated']} kernel launches/step).
+Estimated recoverable latency: **~{proposal['est_save_ms']} ms** at `{proposal['regime']}` (current: {proposal['current_ms']} ms, anomaly kind: `{proposal.get('anomaly_kind') or 'cupti_bottleneck'}`).
 
 ## Hardware Speed-of-Light Roofline ({hw_name})
 - b=1 SoL floor: {sol['sol_b1']['total_sol_ms']} ms | b=16 SoL floor: {sol['sol_b16']['total_sol_ms']} ms
-- Target files: {', '.join(proposal.get('target_files') or [])}
+- Candidate source files to inspect: {', '.join(proposal.get('target_files') or [])}
 - Targeted CUPTI kernels: {', '.join(proposal.get('kernels_targeted') or [])}
 
-## Mechanism & Optimization Strategy
+## Quantitative CUPTI Evidence
 {proposal['mechanism']}
+
+```json
+{ev_txt}
+```
+
+## Confirmed Tier-1 CUDA-Graph Oracle Wins in Kernel Factory (Leverage Where Applicable!)
+{wins_txt}
+
+## Falsified / Dead-End Approaches from Past Tier-1 CUDA-Graph Oracles (DO NOT REPEAT!)
+{dead_txt}
 
 ## Active Self-Updating Rules (Must Respect; Propose Rule Update via arc/rule_engine.py If Evidence Contradicts)
 {rules_txt}
 
-## Mandatory Verification Contract (4-Tier Tractable Ladder — DO NOT run 3600s benchmarks!)
-1. Tier 0 (<5s): Run syntax + unit tests (`pytest -q arc/tests/`).
-2. Tier 1 (30s): Emit `[FORGE_ORACLE] {{"name": ..., "op_family": ..., "baseline_us": ..., "candidate_us": ..., "bytes_moved": ..., "max_abs_diff": ..., "bit_exact": ..., "graph_eq": ..., "replay_self_eq": ...}}` from `{proposal.get('oracle_test')}` and pass `arc.midstate_oracle` with `graph_eq=True` & geomean speedup >= 1.03x.
-3. Preserve every existing optimized kernel; change ONLY the targeted path behind an explicit feature flag.
+## Your Mandate (First-Principles Engineering — No Shortcuts!)
+1. Read the candidate source files and any existing Kernel Factory primitives/flags already present in the repo.
+2. Diagnose the exact physical root cause of the CUPTI anomaly above (do not guess; cite exact lines and math).
+3. Either select/tune an existing Kernel Factory capability OR implement a new clean, flag-gated kernel/schedule fix AND update the targeted Tier-1 CUDA-graph Oracle test (`{proposal.get('oracle_test')}`) to emit `[FORGE_ORACLE]` JSON lines using `_bench_graph_us`.
+4. Run Tier 0 (<5s): `pytest -q arc/tests/test_forge_system.py` and syntax-check every modified file.
+5. Keep changes tightly scoped, preserve every existing optimized kernel, and NEVER run 3,600s benchmarks.
 """
 
 
@@ -213,7 +242,7 @@ def run_autonomous_cycle(
     avail = detect_backends()
     chosen = backend
     if chosen == "auto":
-        for cand in ("agy", "codex", "claude"):
+        for cand in ("claude", "codex", "agy"):
             if avail.get(cand):
                 chosen = cand
                 break
@@ -263,7 +292,10 @@ def run_autonomous_cycle(
         timed_out = False
         with open(log_path, "wb") as lf:
             try:
-                proc = subprocess.run(cmd, cwd=str(wt_dir), stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s)
+                proc = subprocess.run(
+                    cmd, cwd=str(wt_dir), stdin=subprocess.DEVNULL,
+                    stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s,
+                )
                 rc = proc.returncode
             except subprocess.TimeoutExpired:
                 timed_out = True

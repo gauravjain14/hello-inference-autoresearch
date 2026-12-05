@@ -134,25 +134,372 @@ class FusionProposal:
     config_patch: dict[str, Any] = field(default_factory=dict)
     oracle_test: str = ""
     status: str = "ready"  # "ready" | "implemented" | "verified"
+    anomaly_kind: str = ""
+    evidence: dict[str, Any] = field(default_factory=dict)
+    falsified_dead_ends: list[str] = field(default_factory=list)
+    confirmed_oracle_wins: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def _latest_profile(model_tag: str = "neon-tp4") -> Path | None:
+def _all_completed_profiles(model_tag: str = "neon-tp4") -> list[Path]:
     d = STATE_ROOT / "runs" / "neon-dsv41"
     if not d.exists():
-        return None
-    profs = sorted(d.glob(f"{model_tag}*-profile-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for p in profs:
+        return []
+    out: list[Path] = []
+    for p in sorted(d.glob(f"{model_tag}*-profile-*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
         try:
             raw = json.loads(p.read_text())
             regs = ((raw.get("result") or {}).get("step") or {}).get("regimes") or []
             if any(isinstance(r, dict) and r.get("kernels") for r in regs):
-                return p
+                out.append(p)
         except (OSError, ValueError):
             continue
+    return out
+
+
+def _latest_profile(model_tag: str = "neon-tp4") -> Path | None:
+    profs = _all_completed_profiles(model_tag)
     return profs[0] if profs else None
+
+
+def extract_oracle_lessons() -> dict[str, Any]:
+    """Read ALL persisted Tier-1 CUDA-graph Oracle verdicts (forge_state + resin_gpu_tests)
+    to separate confirmed wins from falsified dead-ends and extract isolated per-op baselines."""
+    records: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if FORGE_STATE_PATH.exists():
+        try:
+            st = json.loads(FORGE_STATE_PATH.read_text())
+            for h in st.get("oracle_history") or []:
+                cid = str(h.get("candidate_id") or "")
+                if cid and cid not in seen_ids:
+                    seen_ids.add(cid)
+                    records.append(h)
+        except (OSError, ValueError):
+            pass
+    gt_dir = STATE_ROOT / "state" / "resin_gpu_tests"
+    if gt_dir.exists():
+        for p in sorted(gt_dir.glob("*oracle*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+            try:
+                raw = json.loads(p.read_text())
+                rep = raw.get("report") or []
+                if not rep:
+                    continue
+                cid = p.stem
+                if cid in seen_ids:
+                    continue
+                seen_ids.add(cid)
+                checks = [midstate_oracle.MidStateCheck(**{
+                    k: v for k, v in r.items() if k in midstate_oracle.MidStateCheck.__dataclass_fields__
+                }) for r in rep if isinstance(r, dict) and "name" in r]
+                if checks:
+                    v = midstate_oracle.evaluate_midstates(cid, checks)
+                    records.append(v.to_dict())
+            except Exception:
+                continue
+
+    winners: list[dict[str, Any]] = []
+    dead_ends: list[dict[str, Any]] = []
+    isolated_by_family: dict[str, list[dict[str, Any]]] = {}
+    for rec in records:
+        cid = str(rec.get("candidate_id") or "")
+        for c in rec.get("checks") or []:
+            notes = str(c.get("notes") or "")
+            is_graph = ("GRAPH_US" in notes) or ("v7" in cid) or ("v8" in cid)
+            fam = str(c.get("op_family") or "unknown")
+            sp = float(c.get("speedup") or 0.0)
+            acc = bool(c.get("accuracy_ok", True))
+            det = bool(c.get("determinism_ok", True))
+            entry = {
+                "oracle_id": cid,
+                "name": c.get("name"),
+                "op_family": fam,
+                "baseline_us": c.get("baseline_us"),
+                "candidate_us": c.get("candidate_us"),
+                "speedup": round(sp, 3),
+                "max_abs_diff": c.get("max_abs_diff"),
+                "accuracy_ok": acc,
+                "determinism_ok": det,
+                "is_graph_timed": is_graph,
+                "notes": notes,
+            }
+            if is_graph and c.get("baseline_us"):
+                isolated_by_family.setdefault(fam, []).append(entry)
+            if acc and det and sp >= 1.03 and is_graph:
+                winners.append(entry)
+            elif (not acc) or (not det) or (is_graph and sp < 0.99):
+                dead_ends.append(entry)
+
+    winners.sort(key=lambda x: -(x.get("baseline_us", 0) - x.get("candidate_us", 0)))
+    return {
+        "verdicts_scanned": len(records),
+        "confirmed_winners": winners,
+        "falsified_dead_ends": dead_ends,
+        "isolated_by_family": isolated_by_family,
+    }
+
+
+def _short_kernel(name: str) -> str:
+    return str(name or "").split("(")[0][:68]
+
+
+_OVERHEAD_TOKENS = (
+    "dequant", "fake_quant", "quant", "splitkreduce", "direct_copy", "copy_kernel",
+    "transpose", "cat", "fill", "memset", "align", "mask_", "convert_", "indexselect",
+)
+
+
+def _is_overhead_kernel(name: str) -> bool:
+    nl = str(name or "").lower()
+    return any(tok in nl for tok in _OVERHEAD_TOKENS)
+
+
+def analyze_cupti_anomalies(
+    profile_path: Path | None,
+    prev_profiles: list[Path] | None = None,
+    oracle_lessons: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Model- & hardware-agnostic first-principles CUPTI anomaly analyzer.
+
+    Discovers real optimization bottlenecks purely from CUPTI physics + historical diffs +
+    isolated CUDA-graph Oracle comparisons (never hardcoding solutions or kernel flags):
+      1. Overlap / SM-contention inflation (gpu_busy_ms > wall_ms + per-kernel regressions vs earlier runs / Oracle)
+      2. Batch-scaling dispatch cliffs (high-call kernels vanishing between b_lo and b_hi replaced by overhead kernels)
+      3. Dominant super-linear bottlenecks (high-share kernels scaling poorly from b=1 -> max batch)
+      4. Collective skew vs isolated fabric latency (full-model collective us/call vs isolated Oracle us/call)
+      5. Launch-count storms (total kernel calls/step driving barrier & dispatch tax)
+    """
+    if not profile_path or not profile_path.exists():
+        return {"anomalies": [], "regimes": {}}
+
+    raw = json.loads(profile_path.read_text())
+    step = (raw.get("result") or {}).get("step") or {}
+    regs = [r for r in (step.get("regimes") or []) if isinstance(r, dict) and "batch" in r and r.get("kernels")]
+    if not regs:
+        return {"anomalies": [], "regimes": {}}
+    regs.sort(key=lambda r: int(r["batch"]))
+    by_batch = {int(r["batch"]): r for r in regs}
+    max_b = max(by_batch.keys())
+    min_b = min(by_batch.keys())
+    r_max = by_batch[max_b]
+    r_min = by_batch[min_b]
+
+    # Build previous-profile kernel baseline per batch (use earliest/fastest non-regressed peer for regression diffs)
+    prev_k_by_name: dict[str, tuple[float, float, str]] = {}  # short_name -> (min_us_per_step, us_per_call, setting)
+    for pp in (prev_profiles or []):
+        if pp == profile_path or not pp.exists():
+            continue
+        try:
+            praw = json.loads(pp.read_text())
+            pset = str(praw.get("setting") or pp.stem)
+            pregs = ((praw.get("result") or {}).get("step") or {}).get("regimes") or []
+            pr_max = next((r for r in pregs if isinstance(r, dict) and int(r.get("batch") or -1) == max_b), None)
+            if not pr_max:
+                continue
+            for k in pr_max.get("kernels") or []:
+                sn = _short_kernel(k.get("name"))
+                us = float(k.get("us_per_step") or 0.0)
+                calls = max(float(k.get("calls") or 1.0), 1e-6)
+                if us <= 0 or sn == "other":
+                    continue
+                if sn not in prev_k_by_name or us < prev_k_by_name[sn][0]:
+                    prev_k_by_name[sn] = (us, us / calls, pset)
+        except (OSError, ValueError):
+            continue
+
+    lessons = oracle_lessons or extract_oracle_lessons()
+    anomalies: list[dict[str, Any]] = []
+
+    # ---- Anomaly 1: Overlap / SM-Contention Inflation (gpu_busy_ms > wall_ms + cross-run kernel inflation) ----
+    wall_max = float(r_max.get("wall_ms") or 0.0)
+    busy_max = float(r_max.get("gpu_busy_ms") or 0.0)
+    overlap_excess_ms = round(busy_max - wall_max, 3)
+    inflated_kernels: list[dict[str, Any]] = []
+    for k in r_max.get("kernels") or []:
+        sn = _short_kernel(k.get("name"))
+        us = float(k.get("us_per_step") or 0.0)
+        calls = float(k.get("calls") or 0.0)
+        if sn == "other" or us < 400.0 or calls < 10.0:
+            continue
+        prev = prev_k_by_name.get(sn)
+        if prev and (us - prev[0]) >= 350.0 and (us / max(prev[0], 1.0)) >= 1.25:
+            inflated_kernels.append({
+                "kernel": sn,
+                "current_ms": round(us / 1000.0, 3),
+                "prev_best_ms": round(prev[0] / 1000.0, 3),
+                "prev_setting": prev[2],
+                "delta_ms": round((us - prev[0]) / 1000.0, 3),
+                "us_per_call": round(us / max(calls, 1.0), 2),
+                "calls": round(calls, 1),
+            })
+    if overlap_excess_ms >= 1.0 and inflated_kernels:
+        inflated_kernels.sort(key=lambda x: -x["delta_ms"])
+        tot_delta = round(sum(x["delta_ms"] for x in inflated_kernels), 2)
+        tot_cur = round(sum(x["current_ms"] for x in inflated_kernels), 2)
+        inf_str = ", ".join(f"{x['kernel']} +{x['delta_ms']}ms" for x in inflated_kernels[:3])
+        anomalies.append({
+            "kind": "overlap_contention_inflation",
+            "severity": "critical" if tot_delta >= 1.5 else "high",
+            "regime": f"b{max_b}",
+            "current_ms": tot_cur,
+            "est_save_ms": round(min(tot_delta * 0.75, overlap_excess_ms), 2),
+            "overlap_excess_ms": overlap_excess_ms,
+            "wall_ms": round(wall_max, 3),
+            "gpu_busy_ms": round(busy_max, 3),
+            "kernels": inflated_kernels[:6],
+            "summary": (
+                f"GPU busy time ({busy_max:.2f} ms) exceeds wall time ({wall_max:.2f} ms) by +{overlap_excess_ms:.2f} ms "
+                f"at b={max_b}, while {len(inflated_kernels)} kernels inflated by +{tot_delta:.2f} ms vs earlier best "
+                f"({inf_str}). "
+                "Indicates concurrent-kernel SM contention, premature PDL dependent launch spin-wait, or excessive wave count."
+            ),
+        })
+
+    # ---- Anomaly 2: Batch-Scaling Dispatch Cliff (adjacent batch kernel disappearance + overhead surge) ----
+    batches = sorted(by_batch.keys())
+    for b_lo, b_hi in zip(batches, batches[1:]):
+        k_lo = {_short_kernel(k.get("name")): k for k in (by_batch[b_lo].get("kernels") or []) if _short_kernel(k.get("name")) != "other"}
+        k_hi = {_short_kernel(k.get("name")): k for k in (by_batch[b_hi].get("kernels") or []) if _short_kernel(k.get("name")) != "other"}
+        vanished = [
+            {"kernel": sn, "ms_at_lo": round(float(k["us_per_step"]) / 1000.0, 3), "calls": round(float(k["calls"]), 1)}
+            for sn, k in k_lo.items()
+            if sn not in k_hi and float(k.get("calls") or 0) >= 20 and float(k.get("us_per_step") or 0) >= 500
+        ]
+        appeared_overhead = [
+            {"kernel": sn, "ms_at_hi": round(float(k["us_per_step"]) / 1000.0, 3), "calls": round(float(k["calls"]), 1)}
+            for sn, k in k_hi.items()
+            if sn not in k_lo and _is_overhead_kernel(sn) and float(k.get("us_per_step") or 0) >= 100
+        ]
+        if vanished and appeared_overhead:
+            ov_ms = round(sum(x["ms_at_hi"] for x in appeared_overhead), 3)
+            ov_calls = int(round(sum(x["calls"] for x in appeared_overhead)))
+            if ov_ms >= 0.4:
+                van_str = ", ".join(f"{v['kernel']} ({v['calls']} calls, {v['ms_at_lo']}ms)" for v in vanished[:2])
+                app_str = ", ".join(f"{a['kernel']} {a['ms_at_hi']}ms" for a in appeared_overhead[:4])
+                anomalies.append({
+                    "kind": "batch_dispatch_cliff",
+                    "severity": "critical" if ov_ms >= 1.0 else "high",
+                    "regime": f"b{b_hi}",
+                    "b_lo": b_lo,
+                    "b_hi": b_hi,
+                    "current_ms": ov_ms,
+                    "est_save_ms": round(ov_ms * 0.80, 2),
+                    "calls_eliminated": ov_calls,
+                    "vanished": vanished,
+                    "appeared_overhead": appeared_overhead,
+                    "summary": (
+                        f"Dispatch threshold cliff between b={b_lo} and b={b_hi}: "
+                        f"{van_str} "
+                        f"disappeared and overhead kernels appeared ({ov_ms:.2f} ms across {ov_calls} calls: "
+                        f"{app_str}). "
+                        "Inspect M/NK dispatch thresholds, per-step weight/activation unpacks, and grouped copy/transpose fallbacks."
+                    ),
+                })
+
+    # ---- Anomaly 3: Dominant Super-Linear Kernel Bottleneck (b_min -> b_max scaling) ----
+    k_min_map = {_short_kernel(k.get("name")): float(k.get("us_per_step") or 0.0) for k in (r_min.get("kernels") or [])}
+    for k in (r_max.get("kernels") or [])[:6]:
+        sn = _short_kernel(k.get("name"))
+        if sn == "other" or _is_overhead_kernel(sn) or "allreduce" in sn.lower() or "humming" in sn.lower():
+            continue
+        if any(sn == x["kernel"] for x in inflated_kernels):
+            continue
+        us_max = float(k.get("us_per_step") or 0.0)
+        calls_max = max(float(k.get("calls") or 1.0), 1.0)
+        if us_max < 1800.0:
+            continue
+        us_min = k_min_map.get(sn, 0.0)
+        scale = round(us_max / us_min, 2) if us_min > 0 else 0.0
+        share_pct = round(100.0 * us_max / max(wall_max * 1000.0, 1.0), 1)
+        anomalies.append({
+            "kind": "dominant_superlinear_kernel",
+            "severity": "critical" if share_pct >= 14.0 else "high",
+            "regime": "both" if us_min >= 500 else f"b{max_b}",
+            "kernel": sn,
+            "current_ms": round(us_max / 1000.0, 3),
+            "min_batch_ms": round(us_min / 1000.0, 3),
+            "scaling_factor": scale,
+            "share_of_wall_pct": share_pct,
+            "us_per_call": round(us_max / calls_max, 2),
+            "calls": round(calls_max, 1),
+            "est_save_ms": round((us_max / 1000.0) * 0.30, 2),
+            "summary": (
+                f"Dominant kernel `{sn}` consumes {us_max/1000:.2f} ms ({share_pct}% of b={max_b} wall, "
+                f"{us_max/calls_max:.1f} us/call) and scaled {scale}x from b={min_b} ({us_min/1000:.2f} ms) -> b={max_b}. "
+                "Investigate load vectorization (128-bit LDG), wave/SM occupancy, shared-data packing across tokens, and MMA tile fill."
+            ),
+        })
+
+    # ---- Anomaly 4: Collective Skew vs Isolated Fabric Oracle ----
+    ar_ms, ar_calls, ar_names = _match_kernels(r_max.get("kernels") or [], ("allreduce", "mnnvl", "nccldevkernel"))
+    if ar_ms >= 1.2 and ar_calls >= 10:
+        full_us_per_call = round((ar_ms * 1000.0) / ar_calls, 2)
+        iso_ar = lessons.get("isolated_by_family", {}).get("nvlink_allreduce") or []
+        iso_us = min((float(x["baseline_us"]) for x in iso_ar if x.get("baseline_us")), default=0.0)
+        skew_us = round(max(0.0, full_us_per_call - iso_us), 2) if iso_us > 0 else 0.0
+        anomalies.append({
+            "kind": "collective_skew_vs_fabric",
+            "severity": "high",
+            "regime": "both",
+            "current_ms": ar_ms,
+            "calls": ar_calls,
+            "full_us_per_call": full_us_per_call,
+            "isolated_fabric_us": iso_us or None,
+            "estimated_skew_us": skew_us or None,
+            "est_save_ms": round((skew_us * ar_calls / 1000.0) * 0.45 if skew_us > 0 else ar_ms * 0.25, 2),
+            "kernels": ar_names,
+            "summary": (
+                f"Collectives ({', '.join(ar_names[:2])}) take {ar_ms:.2f} ms ({full_us_per_call:.1f} us/call across {ar_calls:.0f} calls)"
+                + (f", whereas isolated CUDA-graph fabric latency is only {iso_us:.2f} us -> ~{skew_us:.1f} us/call is cross-rank barrier skew!" if iso_us > 0 else ".")
+            ),
+        })
+
+    return {
+        "profile_source": str(profile_path.relative_to(ROOT)) if profile_path.is_relative_to(ROOT) else str(profile_path),
+        "setting": raw.get("setting"),
+        "batches_analyzed": batches,
+        "anomalies": anomalies,
+    }
+
+
+def reconcile_rules_from_oracle(lessons: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Auto-update active rules in `state/rules.json` via the <1s KB regression-replay gate
+    whenever Tier-1 CUDA-graph Oracle verdicts falsify an existing rule's assumptions."""
+    from arc import rule_engine
+
+    lessons = lessons or extract_oracle_lessons()
+    dead = lessons.get("falsified_dead_ends") or []
+    updates: list[dict[str, Any]] = []
+
+    # Check if `zero_dequant_fp8_above_64_rows` still prescribes disproven `fp8_many_rows` / `humming_adaptive`
+    cur_rule = rule_engine.get_rule("zero_dequant_fp8_above_64_rows")
+    if isinstance(cur_rule, dict) and "fp8_many_rows" in (cur_rule.get("prefer") or []):
+        fp8_dead = [d for d in dead if d.get("op_family") == "dense_fp8" and ("preq" in str(d.get("name")) or "humming" in str(d.get("name")))]
+        if fp8_dead:
+            res = rule_engine.propose_rule_update(
+                "zero_dequant_fp8_above_64_rows",
+                {
+                    "min_rows": 65,
+                    "policy": "empirical_per_shape_cuda_graph_oracle",
+                    "avoid_without_oracle_win": ["fp8_many_rows", "unverified_humming_small_nk"],
+                },
+                rationale=(
+                    f"Auto-reconciled from {len(fp8_dead)} Tier-1 CUDA-graph Oracle falsifications: "
+                    "cast-once fp8_many_rows lost to cuBLASLt at M=96 on small shapes (29.9 vs 17.7 us), while "
+                    "M-adaptive Humming failed accuracy on shared.w13 (max_abs=1.125). Dispatch above M=64 must be "
+                    "selected empirically per (M, N, K) via CUDA-graph Oracle."
+                ),
+                evidence_ids=[str(d.get("oracle_id")) for d in fp8_dead[:3]],
+                category="precision",
+                description=(
+                    "For dense FP8 above M=64, never assume a single fallback backend: select per-(M,N,K) dispatch "
+                    "empirically via Tier-1 CUDA-graph Oracle (retiring blanket fp8_many_rows/humming_adaptive preference)."
+                ),
+            )
+            updates.append(res)
+    return updates
 
 
 def _load_setting(setting_name: str) -> dict[str, Any]:
@@ -339,11 +686,29 @@ def build_fusion_graph(
 ) -> dict[str, Any]:
     """Build an actionable CUPTI Operator Fusion Graph and dynamically synthesized M1..M10 backlog."""
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
-    prof = (profile_path or _latest_profile()) if is_ds else profile_path
+    all_profs = _all_completed_profiles() if is_ds else []
+    prof = (profile_path or (all_profs[0] if all_profs else None)) if is_ds else profile_path
     setting = _load_setting(setting_name) if is_ds else {}
     env = dict(setting.get("env") or {})
     proposals: list[FusionProposal] = []
     regimes_summary: dict[str, Any] = {}
+    oracle_lessons = extract_oracle_lessons()
+    anomalies_report = analyze_cupti_anomalies(prof, all_profs, oracle_lessons)
+
+    def _dead_ends_for(op_family: str) -> list[str]:
+        out_de: list[str] = []
+        for d in oracle_lessons.get("falsified_dead_ends") or []:
+            if d.get("op_family") == op_family:
+                tag = "FAIL_ACC" if not d["accuracy_ok"] else ("FAIL_DET" if not d["determinism_ok"] else f"SLOWER {d['speedup']}x")
+                out_de.append(f"{d['name']} ({tag}: {d['candidate_us']}us vs {d['baseline_us']}us, max_abs={d['max_abs_diff']})")
+        return out_de[:8]
+
+    def _wins_for(op_family: str) -> list[str]:
+        out_w: list[str] = []
+        for w in oracle_lessons.get("confirmed_winners") or []:
+            if w.get("op_family") == op_family:
+                out_w.append(f"{w['name']} ({w['speedup']}x: {w['baseline_us']}->{w['candidate_us']}us, max_abs={w['max_abs_diff']}, {w['notes']})")
+        return out_w[:8]
 
     if prof and prof.exists():
         raw = json.loads(prof.read_text())
@@ -365,40 +730,113 @@ def build_fusion_graph(
         k16 = (by_batch.get(16) or {}).get("kernels") or []
         k1 = (by_batch.get(1) or {}).get("kernels") or []
 
-        # 1. Detect FP8 weight dequantization & fake-quant fallback at b=16 (M=96 > SWAP_AB_MAX_ROWS=64)
-        deq_ms, deq_calls, deq_names = _match_kernels(
-            k16, ("_dequant_weight_kernel", "_fake_quant_kernel", "splitkreduce")
-        )
-        if deq_ms >= 0.4 and env.get("RESIN_M_FP8_MANY_ROWS") != "1":
-            proposals.append(
-                FusionProposal(
-                    proposal_id="forge_m2_zero_dequant_fp8_b16",
-                    milestone="M2",
-                    title="Eliminate b=16 FP8 Weight Dequantization + Fake-Quant Fallback",
-                    severity="critical",
-                    regime="b16",
-                    current_ms=deq_ms,
-                    est_save_ms=round(deq_ms * 0.85, 2),
-                    calls_eliminated=int(round(deq_calls)),
-                    kernels_targeted=deq_names,
-                    target_files=[
-                        "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py",
-                        "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/sgl_block32_gemm.py",
-                    ],
-                    mechanism=(
-                        "At b=16 (M=96 verify rows > SWAP_AB_MAX_ROWS=64) with RESIN_M_FP8_MANY_ROWS=0, "
-                        "plan() falls back to dequant=True: unpacking FP8 weights to BF16 every step "
-                        f"({deq_ms:.2f} ms across {int(round(deq_calls))} calls). Enabling cast-once FP8 MMA "
-                        "(RESIN_M_FP8_MANY_ROWS=1) and M-adaptive ordered Humming eliminates BF16 dequant copies."
-                    ),
-                    config_patch={"env": {"RESIN_M_FP8_MANY_ROWS": "1", "RESIN_M_FP8_HUMMING_ADAPTIVE": "1"}},
-                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
-                    status="ready",
+        # Map first-principles CUPTI anomalies directly into evidence-backed, non-prescriptive proposals
+        for anom in anomalies_report.get("anomalies") or []:
+            kind = anom["kind"]
+            if kind == "batch_dispatch_cliff":
+                ov_names = [x["kernel"] for x in anom.get("appeared_overhead") or []]
+                proposals.append(
+                    FusionProposal(
+                        proposal_id="forge_m2_zero_dequant_fp8_b16",
+                        milestone="M2",
+                        title=f"Eliminate b={anom['b_lo']}->b={anom['b_hi']} Dispatch Cliff ({anom['current_ms']:.2f} ms Overhead)",
+                        severity=anom["severity"],
+                        regime=anom["regime"],
+                        current_ms=anom["current_ms"],
+                        est_save_ms=anom["est_save_ms"],
+                        calls_eliminated=int(anom.get("calls_eliminated") or 0),
+                        kernels_targeted=ov_names,
+                        target_files=[
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py",
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/hopper.py",
+                        ] if is_ds else [],
+                        mechanism=anom["summary"],
+                        config_patch={},
+                        oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
+                        status="ready",
+                        anomaly_kind=kind,
+                        evidence=anom,
+                        falsified_dead_ends=_dead_ends_for("dense_fp8"),
+                        confirmed_oracle_wins=_wins_for("dense_fp8"),
+                    )
                 )
-            )
+            elif kind == "overlap_contention_inflation":
+                inf_names = [x["kernel"] for x in anom.get("kernels") or []]
+                proposals.append(
+                    FusionProposal(
+                        proposal_id="forge_m5_single_launch_hc_megakernel",
+                        milestone="M4/M5",
+                        title=f"Resolve +{anom['overlap_excess_ms']:.2f} ms GPU-Busy Overlap & Contention Inflation",
+                        severity=anom["severity"],
+                        regime=anom["regime"],
+                        current_ms=anom["current_ms"],
+                        est_save_ms=anom["est_save_ms"],
+                        calls_eliminated=0,
+                        kernels_targeted=inf_names,
+                        target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py"] if is_ds else [],
+                        mechanism=anom["summary"],
+                        config_patch={},
+                        oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
+                        status="ready",
+                        anomaly_kind=kind,
+                        evidence=anom,
+                        falsified_dead_ends=_dead_ends_for("hc_megakernel"),
+                        confirmed_oracle_wins=_wins_for("hc_megakernel"),
+                    )
+                )
+            elif kind == "dominant_superlinear_kernel":
+                kn = anom["kernel"]
+                proposals.append(
+                    FusionProposal(
+                        proposal_id="forge_m7_k1_pipelined_packed_h16" if "k1" in kn.lower() else f"forge_m7_dominant_{kn.lower()[:20]}",
+                        milestone="M7",
+                        title=f"Optimize Dominant {anom['share_of_wall_pct']}%-Wall Kernel `{kn}` ({anom['scaling_factor']}x Batch Scaling)",
+                        severity=anom["severity"],
+                        regime=anom["regime"],
+                        current_ms=anom["current_ms"],
+                        est_save_ms=anom["est_save_ms"],
+                        calls_eliminated=0,
+                        kernels_targeted=[kn],
+                        target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k1_sparse_mla.py"] if (is_ds and "k1" in kn.lower()) else [],
+                        mechanism=anom["summary"],
+                        config_patch={},
+                        oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
+                        status="ready",
+                        anomaly_kind=kind,
+                        evidence=anom,
+                        falsified_dead_ends=_dead_ends_for("sparse_mla_decode"),
+                        confirmed_oracle_wins=_wins_for("sparse_mla_decode"),
+                    )
+                )
+            elif kind == "collective_skew_vs_fabric":
+                proposals.append(
+                    FusionProposal(
+                        proposal_id="forge_m6_nvlink_ar_hc_megakernel",
+                        milestone="M6",
+                        title=f"Cut Collective Barrier Skew ({anom['full_us_per_call']} us full vs {anom.get('isolated_fabric_us') or '?'} us fabric)",
+                        severity=anom["severity"],
+                        regime=anom["regime"],
+                        current_ms=anom["current_ms"],
+                        est_save_ms=anom["est_save_ms"],
+                        calls_eliminated=int(round(anom.get("calls") or 0)),
+                        kernels_targeted=anom.get("kernels") or [],
+                        target_files=[
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/nvlink_allreduce.py",
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py",
+                        ] if is_ds else [],
+                        mechanism=anom["summary"],
+                        config_patch={},
+                        oracle_test="models/cuda/tests/test_deepseek_v41_neon_v7_nvlink_ar_gpu.py" if is_ds else "",
+                        status="ready",
+                        anomaly_kind=kind,
+                        evidence=anom,
+                        falsified_dead_ends=_dead_ends_for("nvlink_allreduce"),
+                        confirmed_oracle_wins=_wins_for("nvlink_allreduce"),
+                    )
+                )
 
-        # 1b. Detect replicated decode sparse indexer across TP ranks (b=16 paged_mqa_logits >= 1.0 ms)
-        idx_ms16, idx_calls16, idx_names16 = _match_kernels(k16, ("paged_mqa_logits", "topk_kernel"))
+        # Fallback: detect replicated decode sparse indexer if still >= 1.0 ms (not yet sharded)
+        idx_ms16, _, idx_names16 = _match_kernels(k16, ("paged_mqa_logits", "topk_kernel"))
         if idx_ms16 >= 1.0 and env.get("RESIN_M_TP_DECODE_INDEXER") != "1":
             proposals.append(
                 FusionProposal(
@@ -411,105 +849,19 @@ def build_fusion_graph(
                     est_save_ms=round(idx_ms16 * 0.70, 2),
                     calls_eliminated=0,
                     kernels_targeted=idx_names16,
-                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/vllm_indexer.py"],
+                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/vllm_indexer.py"] if is_ds else [],
                     mechanism=(
-                        f"Decode sparse indexer ({idx_ms16:.2f} ms at b=16) computes identical top-512 indices on all "
-                        "TP ranks redundantly. Sharding sequences evenly across TP ranks and all-gathering compact "
-                        "[rows, 512] int32 indices (~196 KB over NVLink) is 0-ULP bit-exact and CUDA-graph safe."
+                        f"Sparse indexer ({idx_ms16:.2f} ms at b=16) appears replicated across TP ranks. "
+                        "Inspect whether sequence-sharded indexing + compact AllGather preserves 0-ULP output."
                     ),
-                    config_patch={"env": {"RESIN_M_TP_DECODE_INDEXER": "1"}},
-                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
+                    config_patch={},
+                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
                     status="ready",
+                    anomaly_kind="replicated_tp_compute",
                 )
             )
 
-        # 2. Detect #1 kernel at b=16: unpipelined H=16 _k1_main (num_stages=1, num_warps=8)
-        k1_ms16, k1_calls16, k1_names16 = _match_kernels(k16, ("_k1_main", "_k1_combine"))
-        k1_ms1, _, _ = _match_kernels(k1, ("_k1_main", "_k1_combine"))
-        if k1_ms16 >= 2.0 and int(env.get("RESIN_M_K1_STAGES") or "1") <= 1:
-            proposals.append(
-                FusionProposal(
-                    proposal_id="forge_m7_k1_pipelined_packed_h16",
-                    milestone="M7",
-                    title="Software-Pipelined & Multi-Row Packed H=16 Sparse MLA Decode (_k1_main)",
-                    severity="critical",
-                    regime="both",
-                    current_ms=k1_ms16,
-                    est_save_ms=round(k1_ms16 * 0.35, 2),
-                    calls_eliminated=int(round(k1_calls16)) if k1_ms1 > 0 else 0,
-                    kernels_targeted=k1_names16,
-                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k1_sparse_mla.py"],
-                    mechanism=(
-                        f"_k1_main is the #1 kernel at b=16 ({k1_ms16:.2f} ms) and runs with num_stages=1 "
-                        "(zero software pipelining on HBM page gathers), num_warps=8 (over-provisioned for H=16), "
-                        "and 1 query row/CTA (25% Hopper m64 WGMMA fill). Multi-stage pipelining (num_stages=2..3, "
-                        "warps=4) + multi-row Q-packing directly boosts H200 MBU and WGMMA utilization."
-                    ),
-                    config_patch={"env": {"RESIN_M_K1_STAGES": "2", "RESIN_M_K1_WARPS": "4", "RESIN_M_K1_PACKED": "1"}},
-                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
-                    status="ready",
-                )
-            )
-
-        # 3. Detect sequential HBM round-trip: _hc_transition_a -> _hc_transition_b
-        hc_ms16, hc_calls16, hc_names16 = _match_kernels(k16, ("_hc_transition_a", "_hc_transition_b"))
-        hc_ms1, hc_calls1, _ = _match_kernels(k1, ("_hc_transition_a", "_hc_transition_b"))
-        if hc_ms16 >= 1.2 and env.get("RESIN_M_HC_FUSED") != "1":
-            proposals.append(
-                FusionProposal(
-                    proposal_id="forge_m5_single_launch_hc_megakernel",
-                    milestone="M5",
-                    title="Single-Launch Fused HC Megakernel (Collapse HC_A + Sinkhorn + HC_B + RMSNorm)",
-                    severity="high",
-                    regime="both",
-                    current_ms=hc_ms16,
-                    est_save_ms=round(hc_ms16 * 0.45, 2),
-                    calls_eliminated=int(round(hc_calls16 / 2)),
-                    kernels_targeted=hc_names16,
-                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py"],
-                    mechanism=(
-                        f"HC currently launches 2 separate kernels ({int(round(hc_calls16))} calls/step, "
-                        f"{hc_ms16:.2f} ms at b=16, {hc_ms1:.2f} ms at b=1), writing/reading [R, 5120] val_ptr "
-                        "and [grid_d, R, 24] partials through HBM on every sub-layer. A 1-CTA-per-row fused "
-                        "megakernel keeps partials, Sinkhorn, and RMSNorm in registers/SMEM — cutting launches in half."
-                    ),
-                    config_patch={"env": {"RESIN_M_HC_FUSED": "1"}},
-                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
-                    status="ready",
-                )
-            )
-
-        # 4. Detect collective-compute boundary: AllReduce -> HC
-        ar_ms16, ar_calls16, ar_names16 = _match_kernels(k16, ("allreduce", "mnnvl"))
-        if ar_ms16 >= 1.5 and env.get("RESIN_M_AR_HC_FUSED") != "1":
-            proposals.append(
-                FusionProposal(
-                    proposal_id="forge_m6_nvlink_ar_hc_megakernel",
-                    milestone="M6",
-                    title="NVLink Collective-Compute Megakernel (Fuse Symm-Mem AR into HC Prologue)",
-                    severity="high",
-                    regime="both",
-                    current_ms=round(ar_ms16 + hc_ms16, 3),
-                    est_save_ms=round(ar_ms16 * 0.35 + 0.35, 2),
-                    calls_eliminated=int(round(ar_calls16)),
-                    kernels_targeted=ar_names16 + hc_names16,
-                    target_files=[
-                        "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/nvlink_allreduce.py",
-                        "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py",
-                    ],
-                    mechanism=(
-                        f"84 two-shot NVLink AllReduces ({ar_ms16:.2f} ms at b=16) immediately feed HC_A "
-                        f"({hc_ms16:.2f} ms), writing [R, 5120] BF16 to HBM just to read it back 2 us later. "
-                        "Fusing PyTorch symmetric-memory peer loads directly into the fused HC prologue eliminates "
-                        "both the extra HBM write/read and 84 launches per step."
-                    ),
-                    config_patch={"env": {"RESIN_M_AR_HC_FUSED": "1"}},
-                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
-                    status="ready",
-                )
-            )
-
-        # 5. Launch storm -> Persistent SM instruction-stream megakernel (M9)
+        # Launch storm -> Persistent SM instruction-stream megakernel (M9)
         total_calls_16 = regimes_summary.get("b16", {}).get("total_calls", 0)
         if total_calls_16 > 1200 and env.get("RESIN_M_PERSISTENT_DECODE") != "1":
             proposals.append(
@@ -523,16 +875,16 @@ def build_fusion_graph(
                     est_save_ms=1.1,
                     calls_eliminated=450,
                     kernels_targeted=["elementwise_kernel", "quackrmsnorm", "_per_token_group_quant_fp8_ue8m0"],
-                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py"],
+                    target_files=["engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py"] if is_ds else [],
                     mechanism=(
-                        f"Decode still dispatches {int(total_calls_16)} kernels/step at b=16 "
+                        f"Decode dispatches {int(total_calls_16)} kernels/step at b=16 "
                         f"({int(regimes_summary.get('b1', {}).get('total_calls', 0))} at b=1). "
-                        "Per ForgeMegakernel (arXiv:2609.12379), chaining adjacent elementwise/norm/quant/router "
-                        "ops into persistent CTA work queues with dependency counters eliminates inter-kernel barriers."
+                        "Investigate chaining adjacent elementwise/norm/quant/router ops into persistent CTA work queues."
                     ),
-                    config_patch={"env": {"RESIN_M_PERSISTENT_DECODE": "1"}},
-                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v6_forge_gpu.py",
+                    config_patch={},
+                    oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
                     status="ready",
+                    anomaly_kind="launch_overhead_storm",
                 )
             )
 
@@ -564,6 +916,12 @@ def build_fusion_graph(
         "milestones_done": sum(1 for m in milestones_view if m["state"] == "done"),
         "milestones_total": len(milestones_view),
         "proposals": [p.to_dict() for p in proposals],
+        "anomalies": anomalies_report.get("anomalies") or [],
+        "oracle_lessons_summary": {
+            "verdicts_scanned": oracle_lessons["verdicts_scanned"],
+            "confirmed_winners": len(oracle_lessons["confirmed_winners"]),
+            "falsified_dead_ends": len(oracle_lessons["falsified_dead_ends"]),
+        },
         "total_recoverable_ms_b16": round(sum(p.est_save_ms for p in proposals if p.regime in ("b16", "both")), 2),
         "total_calls_eliminable": sum(p.calls_eliminated for p in proposals),
         "oracle_history": saved_state.get("oracle_history") or [],

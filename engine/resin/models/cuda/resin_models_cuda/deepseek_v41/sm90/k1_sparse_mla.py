@@ -69,7 +69,8 @@ def _e2m1_bits_to_f32(n):
 
 @triton.jit
 def _load_kv(cache, idx, valid, page_stride, row_stride,
-             TOK: tl.constexpr, FP4: tl.constexpr, ALIGN: tl.constexpr, BK: tl.constexpr):
+             TOK: tl.constexpr, FP4: tl.constexpr, ALIGN: tl.constexpr, BK: tl.constexpr,
+             VEC32: tl.constexpr = False):
     """Gather BK cache rows and dequantize them exactly -> (even plane, odd plane), each [BK, 256] BF16.
     Invalid keys read nothing and come out as zero rows."""
     safe = tl.where(valid, idx, 0)
@@ -78,25 +79,46 @@ def _load_kv(cache, idx, valid, page_stride, row_stride,
         base = tl.multiple_of(base, 16)
     m3 = valid[:, None, None]
     if FP4:
-        blk = tl.arange(0, 32)                                                   # 32 blocks of 16 values = 8 bytes
-        v3 = (blk * 8)[:, None] + tl.arange(0, 8)[None, :]
-        raw = tl.load(cache + base[:, None, None] + v3[None, :, :], mask=m3, other=0).to(tl.uint32)
-        sb = tl.load(cache + base[:, None] + 256 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
+        if VEC32 and ALIGN:
+            # 128-bit coalesced uint32 loads: 64 uint32 = 256 bytes of packed FP4 + 8 uint32 = 32 e4m3 scale bytes.
+            c32 = cache.to(tl.pointer_type(tl.uint32))
+            b32 = base // 4
+            w_raw = tl.load(c32 + b32[:, None] + tl.arange(0, 64)[None, :], mask=valid[:, None], other=0)
+            s_raw = tl.load(c32 + b32[:, None] + 64 + tl.arange(0, 8)[None, :], mask=valid[:, None], other=0)
+            shifts = (tl.arange(0, 4) * 8).to(tl.uint32)
+            raw = tl.reshape((w_raw[:, :, None] >> shifts[None, None, :]) & 0xFF, (BK, 32, 8))
+            sb = tl.reshape((s_raw[:, :, None] >> shifts[None, None, :]) & 0xFF, (BK, 32))
+        else:
+            blk = tl.arange(0, 32)                                                   # 32 blocks of 16 values = 8 bytes
+            v3 = (blk * 8)[:, None] + tl.arange(0, 8)[None, :]
+            raw = tl.load(cache + base[:, None, None] + v3[None, :, :], mask=m3, other=0).to(tl.uint32)
+            sb = tl.load(cache + base[:, None] + 256 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
         scale = (_e4m3_bits_to_f32(sb) * _P120)[:, :, None]                      # exact e4m3 scale
         ke = tl.reshape(_e2m1_bits_to_f32(raw & 15) * _P126 * scale, (BK, 256))
         ko = tl.reshape(_e2m1_bits_to_f32(raw >> 4) * _P126 * scale, (BK, 256))
     else:
         blk = tl.arange(0, 16)                                                   # 16 blocks of 32 values = 16 words
         w3 = (blk * 16)[:, None] + tl.arange(0, 16)[None, :]
-        if ALIGN:
+        if VEC32 and ALIGN:
+            c32 = cache.to(tl.pointer_type(tl.uint32))
+            b32 = base // 4
+            w_raw = tl.load(c32 + b32[:, None] + tl.arange(0, 128)[None, :], mask=valid[:, None], other=0)
+            e_raw = tl.load(c32 + b32[:, None] + 128 + tl.arange(0, 4)[None, :], mask=valid[:, None], other=0)
+            lo16 = tl.reshape(tl.join(w_raw & 0xFF, (w_raw >> 16) & 0xFF), (BK, 16, 16))
+            hi16 = tl.reshape(tl.join((w_raw >> 8) & 0xFF, (w_raw >> 24) & 0xFF), (BK, 16, 16))
+            lo, hi = lo16, hi16
+            shifts = (tl.arange(0, 4) * 8).to(tl.uint32)
+            eb = tl.reshape((e_raw[:, :, None] >> shifts[None, None, :]) & 0xFF, (BK, 16))
+        elif ALIGN:
             words = tl.load(cache.to(tl.pointer_type(tl.uint16)) + (base // 2)[:, None, None] + w3[None, :, :],
                             mask=m3, other=0).to(tl.uint32)
             lo = words & 0xFF
             hi = words >> 8
+            eb = tl.load(cache + base[:, None] + 512 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
         else:
             lo = tl.load(cache + base[:, None, None] + 2 * w3[None, :, :], mask=m3, other=0).to(tl.uint32)
             hi = tl.load(cache + base[:, None, None] + 2 * w3[None, :, :] + 1, mask=m3, other=0).to(tl.uint32)
-        eb = tl.load(cache + base[:, None] + 512 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
+            eb = tl.load(cache + base[:, None] + 512 + blk[None, :], mask=valid[:, None], other=0).to(tl.uint32)
         scale = (eb << 23).to(tl.float32, bitcast=True)[:, :, None]              # 2^(e - 127)
         ke = tl.reshape(_e4m3_bits_to_f32(lo) * _P120 * scale, (BK, 256))
         ko = tl.reshape(_e4m3_bits_to_f32(hi) * _P120 * scale, (BK, 256))
@@ -154,7 +176,8 @@ def _k1_main(q, q_s0, q_s1, pos, cos_sin, cs_s0, qr,
              H: tl.constexpr, USE_QR: tl.constexpr,
              WTOK: tl.constexpr, ETOK: tl.constexpr, EXT: tl.constexpr, WP2: tl.constexpr, EP2: tl.constexpr,
              WALIGN: tl.constexpr, EALIGN: tl.constexpr,
-             SPLIT: tl.constexpr, BK: tl.constexpr, UNCHAIN: tl.constexpr, PDL: tl.constexpr):
+             SPLIT: tl.constexpr, BK: tl.constexpr, UNCHAIN: tl.constexpr, PDL: tl.constexpr,
+             VEC32: tl.constexpr = False):
     r = tl.program_id(0)
     sp = tl.program_id(1)
     h = tl.arange(0, H)
@@ -204,14 +227,14 @@ def _k1_main(q, q_s0, q_s1, pos, cos_sin, cs_s0, qr,
         key = t * BK + kk
         idx = tl.load(wrow + key * wi_s1, mask=key < W, other=-1)
         valid = idx >= 0
-        ke, ko = _load_kv(win, idx, valid, win_ps, win_rs, WTOK, False, WALIGN, BK)
+        ke, ko = _load_kv(win, idx, valid, win_ps, win_rs, WTOK, False, WALIGN, BK, VEC32)
         m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, H, UNCHAIN)
     if EXT != 0:                                                         # extra tiles (1: FP4, 2: FP8)
         for t in range(tl.maximum(t_lo, NWT), t_hi):
             key = (t - NWT) * BK + kk
             idx = tl.load(erow + key * ei_s1, mask=key < E, other=-1)
             valid = idx >= 0
-            ke, ko = _load_kv(ext, idx, valid, ext_ps, ext_rs, ETOK, EXT == 1, EALIGN, BK)
+            ke, ko = _load_kv(ext, idx, valid, ext_ps, ext_rs, ETOK, EXT == 1, EALIGN, BK, VEC32)
             m, l, acc_e, acc_o = _attend_tile(qe, qo, ke, ko, valid, m, l, acc_e, acc_o, qk_scale, rt_nz, H, UNCHAIN)
     if PDL:
         _gdc_launch()
@@ -462,7 +485,9 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
     extra = {"maxnreg": maxnreg} if maxnreg else {}
     num_warps = int(os.environ.get("RESIN_M_K1_WARPS", str(NUM_WARPS)))
     num_stages = int(os.environ.get("RESIN_M_K1_STAGES", "1"))
-    unchain = UNCHAIN if heads >= 64 else False
+    vec32 = os.environ.get("RESIN_M_K1_VEC32", "0") == "1"
+    unchain_env = os.environ.get("RESIN_M_K1_UNCHAIN", "")
+    unchain = (unchain_env == "1") if unchain_env in ("0", "1") else (UNCHAIN if heads >= 64 else False)
     _k1_main[(rows, n_split)](
         q, q.stride(0), q.stride(1), positions, cos_sin, cos_sin.stride(0), qr,
         win_cache, win_cache.stride(0), win_cache.stride(1), win_idx, win_idx.stride(0), win_idx.stride(1), W,
@@ -475,7 +500,7 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
         WTOK=win_cache.shape[1], ETOK=ext_cache.shape[1], EXT=EXT,
         WP2=max(16, triton.next_power_of_2(W)), EP2=max(16, triton.next_power_of_2(E)),
         WALIGN=_aligned16(win_cache), EALIGN=_aligned16(ext_cache),
-        SPLIT=split, BK=BK, UNCHAIN=unchain, PDL=pdl, num_warps=num_warps, num_stages=num_stages, **extra)
+        SPLIT=split, BK=BK, UNCHAIN=unchain, PDL=pdl, VEC32=vec32, num_warps=num_warps, num_stages=num_stages, **extra)
     if split:
         hb = min(COMBINE_HB, heads)
         _k1_combine[(rows, heads // hb)](

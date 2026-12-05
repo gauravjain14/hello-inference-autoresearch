@@ -80,6 +80,10 @@ _FLAGS = {
     "hc_fused": ("RESIN_M_HC_FUSED", "0"),
     # Neon v6 ForgeMegakernel: M-adaptive Humming dense FP8 (use _block32 for M<=64, ordered Humming for M>64).
     "fp8_humming_adaptive": ("RESIN_M_FP8_HUMMING_ADAPTIVE", "0"),
+    # Neon v8 ForgeMegakernel: cache pre-dequantized BF16 weights for small (<MIN_NK) FP8 projections at M>64.
+    "fp8_cache_small_bf16": ("RESIN_M_FP8_CACHE_SMALL_BF16", "0"),
+    # Neon v8 ForgeMegakernel: skip BF16->FP8->BF16 fake quant on cached-BF16 small dense projections (matches Humming W8A16).
+    "fp8_skip_fake_quant": ("RESIN_M_FP8_SKIP_FAKE_QUANT", "0"),
 }
 
 
@@ -248,12 +252,28 @@ def _hc_transition_a_rows(
     gdc_launch_dependents()
 
 
+def _hc_pdl_enabled() -> bool:
+    raw = os.environ.get("RESIN_M_HC_PDL", "").strip().lower()
+    if raw in ("0", "false", "off"):
+        return False
+    if raw in ("1", "true", "on"):
+        return _HAS_GDC
+    return pdl_enabled()
+
+
+def _launch_hc(kernel, grid, *args, **kwargs):
+    if _hc_pdl_enabled():
+        return kernel[grid](*args, launch_pdl=True, **kwargs)
+    return kernel[grid](*args, **kwargs)
+
+
 @triton.jit
 def _hc_transition_a(
     out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr,
     newres_ptr, val_ptr, pmix_ptr, psq_ptr, pcsq_ptr,
     R, D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr,
     BLOCK_R: tl.constexpr, BLOCK_D: tl.constexpr, HAS_SHARED: tl.constexpr, PREC: tl.constexpr = "ieee",
+    LAZY_FN: tl.constexpr = False,
 ):
     pid_d = tl.program_id(0)
     pid_r = tl.program_id(1)
@@ -263,12 +283,15 @@ def _hc_transition_a(
     mix = tl.arange(0, NMIX_P2)
     mmask = mix < NMIX
     rows64 = rows.to(tl.int64)
-    # Prologue: this chunk's prenorm weights (FP32, [NMIX, 4 * D] row-major) do not depend on the predecessor.
     fbase = fn_ptr + mix[None, :] * (4 * D) + cols[:, None]
-    fn0 = tl.load(fbase + 0 * D, mask=mmask[None, :], other=0.0)
-    fn1 = tl.load(fbase + 1 * D, mask=mmask[None, :], other=0.0)
-    fn2 = tl.load(fbase + 2 * D, mask=mmask[None, :], other=0.0)
-    fn3 = tl.load(fbase + 3 * D, mask=mmask[None, :], other=0.0)
+    if not LAZY_FN:
+        # Prologue: this chunk's prenorm weights (FP32, [NMIX, 4 * D] row-major) do not depend on the predecessor.
+        fn0 = tl.load(fbase + 0 * D, mask=mmask[None, :], other=0.0)
+        fn1 = tl.load(fbase + 1 * D, mask=mmask[None, :], other=0.0)
+        fn2 = tl.load(fbase + 2 * D, mask=mmask[None, :], other=0.0)
+        fn3 = tl.load(fbase + 3 * D, mask=mmask[None, :], other=0.0)
+    else:
+        fn0 = tl.load(fbase + 0 * D, mask=mmask[None, :], other=0.0)
     gdc_wait()
     rbase = res_ptr + rows64[:, None] * (4 * D) + cols[None, :]
     x0 = tl.load(rbase + 0 * D, mask=rmask[:, None], other=0.0).to(tl.float32)
@@ -281,16 +304,21 @@ def _hc_transition_a(
             o = _moe_sum(o, tl.load(shared_ptr + rows64[:, None] * D + cols[None, :], mask=rmask[:, None], other=0.0))
     else:
         o = x0
-    gdc_launch_dependents()
     acc = tl.zeros((BLOCK_R, NMIX_P2), dtype=tl.float32)
     sq = tl.zeros((BLOCK_R,), dtype=tl.float32)
     val = tl.zeros((BLOCK_R, BLOCK_D), dtype=tl.float32)
     acc, sq, val = _hc_stream(0, x0, x1, x2, x3, o, fn0, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
                               acc, sq, val, D, HAS_POST, PREC)
+    if LAZY_FN:
+        fn1 = tl.load(fbase + 1 * D, mask=mmask[None, :], other=0.0)
     acc, sq, val = _hc_stream(1, x0, x1, x2, x3, o, fn1, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
                               acc, sq, val, D, HAS_POST, PREC)
+    if LAZY_FN:
+        fn2 = tl.load(fbase + 2 * D, mask=mmask[None, :], other=0.0)
     acc, sq, val = _hc_stream(2, x0, x1, x2, x3, o, fn2, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
                               acc, sq, val, D, HAS_POST, PREC)
+    if LAZY_FN:
+        fn3 = tl.load(fbase + 3 * D, mask=mmask[None, :], other=0.0)
     acc, sq, val = _hc_stream(3, x0, x1, x2, x3, o, fn3, comb_ptr, post_ptr, pre_ptr, newres_ptr, rows64, rmask, cols,
                               acc, sq, val, D, HAS_POST, PREC)
     vb = val.to(tl.bfloat16)
@@ -301,6 +329,7 @@ def _hc_transition_a(
     tl.store(pmix_ptr + (pbase + rows64[:, None]) * NMIX_P2 + mix[None, :], acc, mask=rmask[:, None])
     tl.store(psq_ptr + pbase + rows64, sq, mask=rmask)
     tl.store(pcsq_ptr + pbase + rows64, csq, mask=rmask)
+    gdc_launch_dependents()
 
 
 @triton.jit
@@ -628,18 +657,29 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             comb_new.view(*lead, 4, 4),
         )
 
-    large = rows >= 512 and hc_precision() == "tf32" and os.environ.get("RESIN_M_HC_LARGE", "1") != "0"
+    hc_block_d = int(os.environ.get("RESIN_M_HC_BLOCK_D", str(HC_BLOCK_D)) or HC_BLOCK_D)
+    if dim % hc_block_d != 0:
+        hc_block_d = HC_BLOCK_D
+    hc_block_b = int(os.environ.get("RESIN_M_HC_BLOCK_B", str(HC_BLOCK_B)) or HC_BLOCK_B)
+    if dim % hc_block_b != 0:
+        hc_block_b = HC_BLOCK_B
+    hc_large_min = int(os.environ.get("RESIN_M_HC_LARGE_MIN_ROWS", "512") or 512)
+    hc_a_warps = int(os.environ.get("RESIN_M_HC_A_WARPS", "4") or 4)
+    hc_b_warps = int(os.environ.get("RESIN_M_HC_B_WARPS", "2") or 2)
+    lazy_fn = os.environ.get("RESIN_M_HC_LAZY_FN", "1" if hc_block_d >= 128 else "0") == "1"
+
+    large = rows >= hc_large_min and hc_precision() == "tf32" and os.environ.get("RESIN_M_HC_LARGE", "1") != "0"
     if large:
         import deep_gemm
 
         chunks = 16
-        chunks_csq = dim // HC_BLOCK_B
+        chunks_csq = dim // hc_block_b
         pmix_stride = nmix
         pmix = torch.empty((chunks, rows, nmix), dtype=torch.float32, device=device)
         psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
         pcsq = torch.empty((chunks_csq, rows), dtype=torch.float32, device=device)
     else:
-        chunks = dim // HC_BLOCK_D
+        chunks = dim // hc_block_d
         chunks_csq = chunks
         pmix_stride = 32
         pmix = torch.empty((chunks, rows, 32), dtype=torch.float32, device=device)
@@ -652,24 +692,24 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
     shared = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
     if small:
         out = output.reshape(rows, dim).contiguous() if has_post else value
-        _launch(
+        _launch_hc(
             _hc_transition_a_rows, (chunks,),
             out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
-            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_D=HC_BLOCK_D, HAS_SHARED=parts is not None,
+            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_D=hc_block_d, HAS_SHARED=parts is not None,
             num_warps=4,
         )
     elif large:
         out = output.reshape(rows, dim) if has_post else value
         if parts is not None:
             out = out.contiguous()
-        _launch(
+        _launch_hc(
             _hc_expand_collapse_large, (rows, chunks_csq),
             out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), new_res, value, pcsq,
-            rows, D=dim, HAS_POST=has_post, BLOCK=HC_BLOCK_B, HAS_SHARED=parts is not None, num_warps=4,
+            rows, D=dim, HAS_POST=has_post, BLOCK=hc_block_b, HAS_SHARED=parts is not None, num_warps=4,
         )
         deep_gemm.tf32_hc_prenorm_gemm(new_res.view(rows, hc * dim), fn, pmix, psq, chunks)
     elif rows:
@@ -677,26 +717,26 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         if parts is not None:
             out = out.contiguous()
         block_r = 32 if rows >= 64 else HC_BLOCK_R
-        _launch(
+        _launch_hc(
             _hc_transition_a, (chunks, triton.cdiv(rows, block_r)),
             out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
-            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=block_r, BLOCK_D=HC_BLOCK_D,
-            HAS_SHARED=parts is not None, PREC=hc_precision(), num_warps=4,
+            rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=block_r, BLOCK_D=hc_block_d,
+            HAS_SHARED=parts is not None, PREC=hc_precision(), LAZY_FN=lazy_fn, num_warps=hc_a_warps,
         )
     # At rows > 64 without fp8_many_rows, downstream projections use BF16 (Humming / cuBLASLt), so skip unused FP8 writes.
     quant = quant and rows > 0 and (rows <= 64 or flag("fp8_many_rows"))
     codes = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant else value
     scales = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant else value
     if rows:
-        _launch(
-            _hc_transition_b, (rows, dim // HC_BLOCK_B),
+        _launch_hc(
+            _hc_transition_b, (rows, dim // hc_block_b),
             value, norm_weight, pmix, psq, pcsq, scale, base, pre_new, post_new, comb_new, codes, scales,
             rows, chunks, chunks_csq, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
             D=dim, PMIX_STRIDE=pmix_stride, NCH_P2=max(2, triton.next_power_of_2(chunks)),
-            NCH_CSQ_P2=max(2, triton.next_power_of_2(chunks_csq)), ITERS=iters, BLOCK=HC_BLOCK_B,
-            QUANT=quant, num_warps=2,
+            NCH_CSQ_P2=max(2, triton.next_power_of_2(chunks_csq)), ITERS=iters, BLOCK=hc_block_b,
+            QUANT=quant, num_warps=hc_b_warps,
         )
     value = value.view(*lead, dim)
     if quant:
