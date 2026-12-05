@@ -679,12 +679,18 @@ def version_stages_status(
     )
     rules = rule_engine.load_rules()
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
+    has_prof = bool(fg.get("regimes"))
     v2_summary = (
         f"Latest {active_setting}: b1={(latest_neon.get('b1') or {}).get('measured_ms')}ms, "
         f"b16={(latest_neon.get('b16') or {}).get('measured_ms')}ms "
         f"(vs vLLM 9.34/20.96ms). v5 hit 24,046 tok/s/GPU official c16 & 97.19% GSM8K."
         if (is_ds and latest_neon)
-        else f"Auto-synthesized {len(fg['milestones'])} model- & hardware-specific M1..M10 progressive milestones from {model_id} architecture."
+        else (
+            f"CUPTI profiled {model_id.split('/')[-1]} ({len(fg.get('proposals') or [])} autonomous anomalies queued); "
+            f"synthesized {len(fg['milestones'])} M1..M10 milestones."
+            if has_prof
+            else f"Auto-synthesized {len(fg['milestones'])} model- & hardware-specific M1..M10 progressive milestones from {model_id} architecture."
+        )
     )
     return {
         "model": model_id,
@@ -694,11 +700,14 @@ def version_stages_status(
             {
                 "version": "v0",
                 "title": "Bring-Up & Fixed Benchmark",
-                "state": "done" if is_ds else "pending",
+                "state": "done" if (is_ds or has_prof) else "pending",
                 "summary": (
                     "DeepSeek-V4.1-Flash running on Resin 4x H200; InferenceX AgentX (synthetic_al=3.51) & 1,319-Q GSM8K locked."
-                    if is_ds else
-                    f"{model_id} architecture auto-parsed from HF config; ready for Resin bring-up / port lane + reference baseline."
+                    if is_ds else (
+                        f"{model_id} running on Resin ({max_gpus}x {hw_name}) with measured CUPTI decode regimes."
+                        if has_prof else
+                        f"{model_id} architecture auto-parsed from HF config; ready for Resin bring-up / port lane + reference baseline."
+                    )
                 ),
             },
             {
@@ -713,12 +722,15 @@ def version_stages_status(
             {
                 "version": "v1",
                 "title": "Multi-Scenario Deep Profiling",
-                "state": "done" if is_ds else "pending",
+                "state": "done" if (is_ds or has_prof) else "pending",
                 "summary": (
                     "CUPTI profiled b1..b16 @100k + prefill @0k/32k/98k. "
                     f"Exposed {fg['total_recoverable_ms_b16']}ms recoverable at b16 & {fg['total_calls_eliminable']} eliminable launches."
-                    if is_ds else
-                    f"Awaiting v1 CUPTI + ncu multi-scenario profiling on {max_gpus}x {hw_name} to calibrate v0.5 SoL floors."
+                    if is_ds else (
+                        f"CUPTI profiled {model_id.split('/')[-1]} on {max_gpus}x {hw_name}; discovered {len(fg.get('anomalies') or [])} physics anomalies ({fg['total_recoverable_ms_b16']}ms recoverable)."
+                        if has_prof else
+                        f"Awaiting v1 CUPTI + ncu multi-scenario profiling on {max_gpus}x {hw_name} to calibrate v0.5 SoL floors."
+                    )
                 ),
             },
             {
@@ -796,7 +808,20 @@ def deepseek_version_ladder(
                 versions.append((setting, round(b1_w, 2) if b1_w else None, round(b16_w, 2) if b16_w else None, 4, 4))
         versions.append(("vllm-v0.33.0 (ref)", 9.34, 20.96, 4, 4))
     else:
-        versions = [(f"{model_id.split('/')[-1]} (SoL target)", sol_b1["total_sol_ms"], sol_b16["total_sol_ms"], tp, ep)]
+        slug = model_id.replace("/", "__").replace(" ", "_")
+        m_dir = (ledger.ROOT if (ledger.ROOT / "runs").exists() else ROOT) / "runs" / "neon-models" / slug
+        if m_dir.exists():
+            for p in sorted(m_dir.glob("*-profile-*.json"), key=lambda x: x.stat().st_mtime):
+                try:
+                    raw = json.loads(p.read_text())
+                    regs = ((raw.get("result") or {}).get("step") or {}).get("regimes") or []
+                    by_b = {int(r["batch"]): r.get("wall_ms") for r in regs if isinstance(r, dict) and "batch" in r and r.get("wall_ms")}
+                    if by_b:
+                        tag = str(raw.get("setting") or raw.get("tag") or p.stem)
+                        versions.append((tag, round(by_b[1], 2) if 1 in by_b else None, round(by_b[16], 2) if 16 in by_b else None, tp, ep))
+                except (OSError, ValueError):
+                    continue
+        versions.append((f"{model_id.split('/')[-1]} (SoL target)", sol_b1["total_sol_ms"], sol_b16["total_sol_ms"], tp, ep))
     rows = [score_version_against_sol(model_id, hw_name, v, b1, b16, tp=t, ep=e) for v, b1, b16, t, e in versions]
     return {
         "model": model_id,

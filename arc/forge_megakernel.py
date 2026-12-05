@@ -143,12 +143,28 @@ class FusionProposal:
         return asdict(self)
 
 
-def _all_completed_profiles(model_tag: str = "neon-tp4") -> list[Path]:
-    d = STATE_ROOT / "runs" / "neon-dsv41"
-    if not d.exists():
-        return []
+def _model_slug(model_id: str) -> str:
+    return model_id.replace("/", "__").replace(" ", "_")
+
+
+def _all_completed_profiles(
+    model_tag: str = "neon-tp4",
+    *,
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+) -> list[Path]:
+    is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
+    dirs: list[Path] = []
+    if is_ds:
+        dirs.append(STATE_ROOT / "runs" / "neon-dsv41")
+    dirs.append(STATE_ROOT / "runs" / "neon-models" / _model_slug(model_id))
+    candidates: list[Path] = []
+    for d in dirs:
+        if not d.exists():
+            continue
+        pat = f"{model_tag}*-profile-*.json" if (is_ds and d.name == "neon-dsv41") else "*-profile-*.json"
+        candidates.extend(d.glob(pat))
     out: list[Path] = []
-    for p in sorted(d.glob(f"{model_tag}*-profile-*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+    for p in sorted(candidates, key=lambda x: x.stat().st_mtime, reverse=True):
         try:
             raw = json.loads(p.read_text())
             regs = ((raw.get("result") or {}).get("step") or {}).get("regimes") or []
@@ -715,9 +731,9 @@ def build_fusion_graph(
 ) -> dict[str, Any]:
     """Build an actionable CUPTI Operator Fusion Graph and dynamically synthesized M1..M10 backlog."""
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
-    all_profs = _all_completed_profiles() if is_ds else []
+    all_profs = _all_completed_profiles(model_id=model_id)
     setting_prof = next((p for p in all_profs if p.name.startswith(f"{setting_name}-profile-")), None)
-    prof = (profile_path or setting_prof or (all_profs[0] if all_profs else None)) if is_ds else profile_path
+    prof = profile_path or setting_prof or (all_profs[0] if all_profs else None)
     prev_profs = [p for p in all_profs if prof is not None and p != prof and p.stat().st_mtime <= prof.stat().st_mtime]
     setting = _load_setting(setting_name) if is_ds else {}
     env = dict(setting.get("env") or {})
