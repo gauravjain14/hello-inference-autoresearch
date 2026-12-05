@@ -98,6 +98,19 @@
     margin-top: 2px;
   }
 
+  /* Body cells */
+  table.scorecard tbody td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: middle;
+  }
+  table.scorecard tbody tr.cat-end td {
+    border-bottom: 1px solid var(--rule-cat);
+  }
+  table.scorecard tbody tr.last-row td {
+    border-bottom: 1px solid var(--rule-cat);
+  }
+
   /* Featured blue column frame (Arc · Neon) */
   table.scorecard thead th.feat {
     border-top: 1.5px solid var(--blue-frame);
@@ -112,26 +125,13 @@
     border-bottom: 1.5px solid var(--blue-frame);
   }
 
-  /* Body cells */
-  table.scorecard tbody td {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--rule);
-    vertical-align: middle;
-  }
-  table.scorecard tbody tr.cat-end td {
-    border-bottom: 1px solid var(--rule-cat);
-  }
-  table.scorecard tbody tr.last-row td {
-    border-bottom: 1px solid var(--rule-cat);
-  }
-
   /* Category column */
-  td.cat {
+  table.scorecard tbody td.cat {
     font-size: 13px;
     font-weight: 400;
     color: var(--muted);
     vertical-align: top;
-    padding-top: 13px;
+    padding-top: 12px;
     padding-left: 4px;
     padding-right: 14px;
     border-bottom: 1px solid var(--rule-cat);
