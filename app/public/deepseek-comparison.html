@@ -333,6 +333,90 @@
   .det-body { padding: 14px; }
   .sym { font-family: var(--mono); font-size: 11.5px; word-break: break-word; }
 
+  /* Clickable Diff Rows (Section 3) */
+  tr.diff-row {
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  tr.diff-row:hover td { background: #F4F4F5; }
+  tr.diff-row.open td { background: #F0FDF9; border-bottom-color: #D1FAE5; }
+  .diff-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 4px;
+    border: 1px solid var(--border-2);
+    background: var(--card);
+    color: var(--ink-2);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    margin-right: 8px;
+    vertical-align: -1px;
+    flex-shrink: 0;
+  }
+  tr.diff-row.open .diff-toggle {
+    background: var(--neon);
+    border-color: var(--neon);
+    color: #fff;
+  }
+  tr.diff-detail { display: none; }
+  tr.diff-detail.open { display: table-row; }
+  tr.diff-detail td {
+    background: #FAFAFA;
+    padding: 0;
+    border-bottom: 1px solid var(--border-2);
+  }
+  .diff-panel {
+    padding: 14px 18px 16px 38px;
+    display: grid;
+    grid-template-columns: 1.1fr 1.6fr 1fr 1fr;
+    gap: 14px;
+    border-left: 3px solid var(--neon);
+  }
+  .dp-col strong {
+    display: block;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-3);
+    margin-bottom: 4px;
+  }
+  .dp-col p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink);
+    line-height: 1.5;
+  }
+  .dp-col code {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: #EFEFF2;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .toggle-all-btn {
+    appearance: none;
+    border: 1px solid var(--border-2);
+    background: var(--card);
+    color: var(--ink-2);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .toggle-all-btn:hover { background: var(--subtle); color: var(--ink); }
+  @media (max-width: 900px) {
+    .diff-panel { grid-template-columns: 1fr 1fr; padding-left: 16px; }
+  }
+  @media (max-width: 560px) {
+    .diff-panel { grid-template-columns: 1fr; }
+  }
+
   /* Charts */
   .grid-2 {
     display: grid;
@@ -652,11 +736,14 @@
   <!-- 3. KERNEL-LEVEL COMPARISON TABLE -->
   <section>
     <div class="sec-head">
-      <h2>3. Kernel &amp; System Diff (Opus vs. Neon)</h2>
-      <span class="sec-note">Measured on 4× H200 SXM · All Neon kernels verified bit-exact / 0 mismatches</span>
+      <div>
+        <h2>3. Kernel &amp; System Diff (Opus vs. Neon)</h2>
+        <span class="sec-note">Click any row to inspect exact config flags, underlying mechanism, vLLM comparison &amp; code paths</span>
+      </div>
+      <button class="toggle-all-btn" id="diff-toggle-all">Expand all</button>
     </div>
     <div class="tbl-wrap">
-      <table>
+      <table id="diff-table">
         <thead>
           <tr>
             <th>Component</th>
@@ -665,74 +752,7 @@
             <th class="num">Measured Impact</th>
           </tr>
         </thead>
-        <tbody>
-          <tr>
-            <td><strong>Parallelism</strong></td>
-            <td>CP4+EP4 · 85% VRAM</td>
-            <td>TP4+EP4 · 1 shared KV pool · 93% VRAM</td>
-            <td class="num mono c-neon">1.77× dense · 1.84× attn · 0 A2A</td>
-          </tr>
-          <tr>
-            <td><strong>MoE Experts (FP4)</strong></td>
-            <td>Non-ordered deterministic Humming</td>
-            <td>Ordered stream-K + deterministic <code>tl.sort</code></td>
-            <td class="num mono c-neon">1.29× at b=16 (−1.59 ms)</td>
-          </tr>
-          <tr>
-            <td><strong>MoE + Shared-Expert Add</strong></td>
-            <td>Separate BF16 residual add per layer</td>
-            <td>Fused inside <code>_moe_fused_mul_sum_kernel</code></td>
-            <td class="num mono c-neon">1.32× (1.10 → 0.83 ms, 0 ULP)</td>
-          </tr>
-          <tr>
-            <td><strong>Dense FP8 GEMM</strong></td>
-            <td>Triton <code>_block32</code> + per-step BF16 dequant</td>
-            <td>Ordered Humming (<code>N×K ≥ 10M</code>) + <code>_block32</code> below</td>
-            <td class="num mono c-neon">1.77× dense (b=1)</td>
-          </tr>
-          <tr>
-            <td><strong>Router &amp; Align</strong></td>
-            <td>335 calls/step</td>
-            <td>Fused router TC + deterministic align (86 calls)</td>
-            <td class="num mono c-neon">3.89×</td>
-          </tr>
-          <tr>
-            <td><strong>Prefill Hyper-Connections</strong></td>
-            <td>Triton HC (17.5 ms in P2)</td>
-            <td>DeepGEMM <code>sm90_tf32_hc_prenorm_gemm</code> (M ≥ 512)</td>
-            <td class="num mono c-neon">2.69× (30.05 → 11.17 ms)</td>
-          </tr>
-          <tr>
-            <td><strong>Prefill Sparse Indexer</strong></td>
-            <td>Replicated 4,096 rows on all 4 GPUs</td>
-            <td>TP4-sharded (1,024 rows/GPU) + padded DeepSelect</td>
-            <td class="num mono c-neon">3.91× @524k (−235.6 ms/chunk)</td>
-          </tr>
-          <tr>
-            <td><strong>Decode Sparse Indexer</strong></td>
-            <td>vLLM indexer</td>
-            <td>DeepGEMM 32-head paged MQA (verified over shared-K)</td>
-            <td class="num mono c-neon">1.78–2.28× vs shared-K</td>
-          </tr>
-          <tr>
-            <td><strong>All-Reduce Collectives</strong></td>
-            <td>Standard NCCL</td>
-            <td>FlashInfer MNNVL 48 MB direct NVLink</td>
-            <td class="num mono c-neon">1.69–2.07× (25.5 → 15.1 ms prefill)</td>
-          </tr>
-          <tr>
-            <td><strong>Speculative Markov Draft</strong></td>
-            <td>Full-vocab NCCL AllGatherV</td>
-            <td>TP4 fused local-argmax drafting</td>
-            <td class="num mono c-neon">2.16× b1 / 1.98× b16 (0 diff)</td>
-          </tr>
-          <tr>
-            <td><strong>Launch &amp; Stream Overlap</strong></td>
-            <td>Decode overlap off · no PDL · no Engram prefetch</td>
-            <td>Decode overlap + Hopper PDL + side-stream Engram</td>
-            <td class="num mono c-neon">−99 mask calls · 0 ms host gap</td>
-          </tr>
-        </tbody>
+        <tbody id="diff-tbody"></tbody>
       </table>
     </div>
   </section>
@@ -909,6 +929,163 @@
       btn.classList.add('active');
       document.getElementById(btn.dataset.tab).classList.add('active');
     });
+  });
+
+  // Section 3: Clickable Kernel & System Diff rows
+  const DIFF_ROWS = [
+    {
+      comp: 'Parallelism & KV Memory',
+      opus: 'CP4+EP4 · 85% VRAM',
+      neon: 'TP4+EP4 · 1 shared KV pool · 93% VRAM',
+      impact: '1.77× dense · 1.84× attn · 0 A2A',
+      flags: 'Opus: <code>attn_dp=1, cp=4, ep=4, gmu=0.85</code><br/>Neon: <code>attn_dp=1, attn_tp=4, cp=1, ep=4, gmu=0.93</code>',
+      why: 'Under CP4, every GPU holds full dense weights and all 64 attention heads, and prefill chunks incur 67.5 ms of cross-GPU MoE all-to-all transfers. TP4 splits dense weights and attention heads 4 ways (16 heads/GPU), removes prefill all-to-all completely, and raises VRAM utilization to 93% (17,064 KV slabs, cutting evictions 133 → 59).',
+      vllm: 'Matches vLLM’s TP4 topology; vLLM also avoids CP4 prefill all-to-all.',
+      proof: '<code>cuda.py</code>, <code>attention.py</code>, <code>linear.py</code><br/>0.0 diff 4-GPU graph replay (<code>ap-sfNy8r</code>)'
+    },
+    {
+      comp: 'MoE Experts (FP4)',
+      opus: 'Batch-invariant non-stream-K Humming',
+      neon: 'Ordered stream-K + deterministic <code>tl.sort</code>',
+      impact: '1.29× vs Opus at b=16 (−1.59 ms)',
+      flags: 'Opus: <code>ARC_HOPPER_MOE_DETERMINISTIC=1</code> (<code>use_batch_invariant=True</code>)<br/>Neon: <code>RESIN_M_MOE_ORDERED=1</code> (<code>use_batch_invariant=False</code> + ordered epilogue)',
+      why: 'Resin checks that CUDA graph replay matches eager execution bit-for-bit. To keep Humming deterministic, Opus kept batch-invariant mode on, which disables stream-K load balancing across H200 SMs (leaving SMs idle on uneven expert batches). Neon turns on fast stream-K and injects a slice-ordered C++ epilogue reduction + deterministic <code>tl.sort</code> so stream-K stays 100% deterministic.',
+      vllm: 'Brings Neon up to default vLLM’s fast stream-K MoE speed (vLLM runs stream-K unless <code>VLLM_BATCH_INVARIANT=1</code> is set), while preserving bit-exact graph checks.',
+      proof: '<code>vllm_moe.py</code>, <code>sm90/k3_fp8_gemm.py:571</code> (<code>humming_ordered_include</code>)<br/>b=16 MoE: 7.01 → 5.42 ms (<code>ap-3srnPN</code>)'
+    },
+    {
+      comp: 'MoE + Shared-Expert Add',
+      opus: 'Separate BF16 residual add per layer',
+      neon: 'Fused inside <code>_moe_fused_mul_sum_kernel</code>',
+      impact: '1.32× (1.10 → 0.83 ms, 0 ULP)',
+      flags: 'Opus: separate <code>out += shared_out</code> launch after MoE combine<br/>Neon: <code>residual</code> + <code>residual_stream</code> fused into Triton combine kernel',
+      why: 'Every MoE layer adds the shared-expert output back into the routed-expert sum. Running that as a separate BF16 kernel adds 43 decode / 40 prefill launches and an extra HBM read-modify-write pass. Fusing it into the weighted-sum combine kernel (with <code>record_stream</code> preserving overlap) eliminates the round-trip bit-for-bit.',
+      vllm: 'Goes beyond standard separate residual add; verified <code>torch.equal</code> (0 ULP) in eager and CUDA graph replay.',
+      proof: '<code>vllm_moe.py:376-445</code>, <code>experts.py:273-316</code><br/>b1 × 43 layers: 1.102 → 0.834 ms (<code>ap-gfVO7c</code>)'
+    },
+    {
+      comp: 'Dense FP8 GEMM',
+      opus: 'Triton <code>_block32</code> + BF16 dequant',
+      neon: 'Ordered Humming (<code>N×K ≥ 10M</code>) + <code>_block32</code>',
+      impact: '1.77× dense (b=1, incl. TP4)',
+      flags: 'Opus: <code>ARC_HOPPER_FP8_GEMM=native</code><br/>Neon: <code>RESIN_M_FP8_HUMMING=1</code>, <code>ORDERED=1</code>, <code>MAX_ROWS=512</code>, <code>MIN_NK=10000000</code>',
+      why: 'Unordered stream-K dense Humming breaks CUDA graph replay (Opus’s <code>frozen-1203-k</code> hit 281/352 mismatches). Using slice-ordered Humming fixes determinism, and gating it to <code>N×K ≥ 10M</code> keeps smaller projections (<code>wq_a+wkv</code>, <code>shared.w13</code>) on Triton <code>_block32</code>, which microbenchmarked 1.21× faster (51.2 vs 61.7 µs at M=6).',
+      vllm: 'Matches vLLM on large FP8 shapes while avoiding Humming launch overhead on small TP4-sharded projections.',
+      proof: '<code>sm90/k3_fp8_gemm.py</code>, <code>sm90/sgl_block32_gemm.py</code>, <code>linear.py</code><br/>0.0 diff at M=160, 192 (<code>ap-nGnuQW</code>, <code>ap-3srnPN</code>)'
+    },
+    {
+      comp: 'Router & Align',
+      opus: '335 routing/bookkeeping calls/step',
+      neon: 'Fused router TC + deterministic align (86 calls)',
+      impact: '3.89× vs Opus (1.12 → 0.29 ms)',
+      flags: 'Opus: default multi-kernel routing &amp; alignment<br/>Neon: <code>RESIN_M_ROUTER_TC=1</code>, <code>RESIN_M_FUSED_ALIGN=1</code>',
+      why: 'DeepSeek runs routing across 40 MoE + 3 draft layers every step. Opus launched 335 small kernels/step for gating, top-k, and block alignment (1.12 ms at b=1, 5.57 ms at b=32). Fusing the router matmul on Tensor Cores and replacing scatter-align with a single deterministic align kernel cut launches nearly 4×.',
+      vllm: 'Replaces standard multi-step align/sort glue with fused Hopper-tuned Triton kernels.',
+      proof: '<code>lane_m.py</code>, <code>router.py</code>, <code>vllm_moe.py</code><br/>b1: 1.121 → 0.288 ms (335 → 86 calls)'
+    },
+    {
+      comp: 'Prefill Hyper-Connections',
+      opus: 'Triton HC (17.5 ms in P2)',
+      neon: 'DeepGEMM <code>sm90_tf32_hc_prenorm_gemm</code>',
+      impact: '2.69× prefill HC (30.05 → 11.17 ms)',
+      flags: 'Opus: <code>RESIN_KF_HC_QUANT=1</code>, <code>RESIN_STACK_PREFILL_HC=1</code><br/>Neon: + <code>RESIN_M_HC_TF32=1</code>, <code>RESIN_M_HC_LARGE=1</code> (M ≥ 512)',
+      why: 'DeepSeek-V4.1 uses multi-stream hyper-connections (HC) at every layer. For 4,096-token prefill chunks, Triton HC kernels took 30.05 ms in Neon v1 (17.5 ms in Opus P2). Switching large-M prefill HC to DeepGEMM TF32 Tensor Core pre-norm GEMM cut HC time by 18.88 ms per chunk.',
+      vllm: 'Hopper-specific DeepGEMM TF32 kernel path for DeepSeek-V4.1’s hyper-connection layers.',
+      proof: '<code>lane_m.py</code>, <code>hc.py</code><br/>Prefill 4096 HC: 30.05 → 11.17 ms (<code>ap-n1L3Fv</code>)'
+    },
+    {
+      comp: 'Prefill Sparse Indexer',
+      opus: 'Replicated 4,096 rows on all 4 GPUs',
+      neon: 'TP4-sharded (1,024 rows/GPU) + padded DeepSelect',
+      impact: '3.91× @524k (−235.6 ms/chunk)',
+      flags: 'Opus: full 4,096-row indexer run redundantly on every rank<br/>Neon: <code>RESIN_M_TP_PREFILL_INDEXER=1</code> + 256-col padded DeepSelect',
+      why: 'Before sparse attention runs on long prompts, 11 layers score every cached token (up to 524k keys) to select the top 2,048 per query token. Under TP4, all 4 GPUs were doing identical work. Sharding the 4,096 query rows 4 ways (1,024/GPU) and gathering compact <code>int32</code> indices scales nearly linearly (3.90× at 262k, 3.91× at 524k), cutting 16-user p90 TTFT by 32% (2.65 → 1.80 s).',
+      vllm: 'Goes beyond standard replicated TP4 indexing; verified <code>torch.equal</code> bit-exact across 4× H200.',
+      proof: '<code>vllm_indexer.py:628-678</code>, <code>cuda.py:697-701</code><br/>@262k: 14.51→3.72 ms/layer · @524k: 28.78→7.35 ms/layer (<code>ap-gfVO7c</code>)'
+    },
+    {
+      comp: 'Decode Sparse Indexer',
+      opus: 'Default vLLM indexer (75 calls/step)',
+      neon: 'DeepGEMM 32-head paged MQA + FP32 Top-K',
+      impact: '1.78–2.28× vs shared-K (17 calls)',
+      flags: 'Opus: <code>ARC_HOPPER_INDEXER=vllm</code><br/>Neon: <code>ARC_HOPPER_INDEXER=vllm</code>, <code>RESIN_M_SHARED_K_LOGITS=0</code>',
+      why: 'We tested a custom shared-K decode indexer (<code>RESIN_M_SHARED_K_LOGITS=1</code>) against DeepGEMM’s 32-head FP8 paged MQA kernel across b=1..16 on H200. DeepGEMM won at every single batch size (24.8 vs 54.9 µs at b=1; 158.9 vs 283.2 µs at b=16), cutting b=16 indexer time by −0.82 ms.',
+      vllm: 'Uses the same fast DeepGEMM 32-head paged MQA kernel as vLLM after empirically ruling out custom Triton shared-K.',
+      proof: '<code>vllm_indexer.py</code>, <code>shared_k_logits.py</code><br/><code>V2_INDEX_DECODE</code> sweep (<code>ap-n1L3Fv</code>)'
+    },
+    {
+      comp: 'All-Reduce Collectives',
+      opus: 'Standard NCCL (1.27 ms b1; 67.5 ms prefill A2A)',
+      neon: 'FlashInfer MNNVL 48 MB direct NVLink',
+      impact: '1.69–2.07× (25.5 → 15.1 ms prefill)',
+      flags: 'Opus: default NCCL all-reduce + CP4 MoE all-to-all<br/>Neon: <code>RESIN_M_NVLINK_ALLREDUCE=auto</code> (48 MB symmetric buffer)',
+      why: 'NCCL adds heavy launch overhead on tiny b=1 tensors (71.1 µs vs 40.6 µs on FlashInfer MNNVL; 7.8 µs/call inside CUDA graph). Raising the MNNVL workspace to 48 MB also covers full 4,096-token (42 MB) prefill tensors, dropping prefill all-reduce time from 25.53 → 15.07 ms.',
+      vllm: 'Matches/beats custom all-reduce on Hopper NVLink with verified 0.0 max diff across 12-op chained graph replays.',
+      proof: '<code>nvlink_allreduce.py</code><br/><code>V2_ALLREDUCE_4GPU</code> (<code>ap-HgtfLM</code>, <code>ap-nGnuQW</code>)'
+    },
+    {
+      comp: 'Speculative Markov Draft',
+      opus: 'Full-vocab NCCL AllGatherV (6× per step)',
+      neon: 'TP4 fused local-argmax drafting',
+      impact: '2.16× b1 / 1.98× b16 (0 diff)',
+      flags: 'Opus: gather full vocab logits across ranks on every draft token<br/>Neon: <code>RESIN_M_FUSED_MARKOV=1</code>',
+      why: 'Greedy speculative drafting only needs the winning token ID, not all 128k logits on every GPU. Computing local (max, argmax) on each TP shard and reducing tiny scalars eliminates 6 full-vocab NCCL AllGatherVs (0.51 ms at b=16) and 5 embedding AllReduces — cutting total draft latency 1,961 → 909 µs at b=1 and 1,927 → 972 µs at b=16 with 0 token mismatches.',
+      vllm: 'Goes beyond standard full-vocab all-gather drafting; major driver of Neon beating vLLM at 1 user (9.00 vs 9.34 ms).',
+      proof: '<code>lane_m_draft.py</code>, <code>cuda.py</code>, <code>speculation.py</code><br/><code>V3_TP4_MARKOV</code>: 0 mismatches (<code>ap-RXNNBM</code>)'
+    },
+    {
+      comp: 'Launch & Stream Overlap',
+      opus: 'Decode overlap off · no PDL · no Engram prefetch',
+      neon: 'Decode overlap + Hopper PDL + side-stream Engram',
+      impact: '−99 mask calls · 0 ms host gap',
+      flags: 'Opus: <code>RESIN_STACK_TURN_OVERLAP</code> off<br/>Neon: <code>TURN_OVERLAP=1</code>, <code>RESIN_M_PDL=1</code>, <code>MASK/SOURCE_TO_LENGTH=1</code>, <code>ENGRAM_PREFETCH=1</code>',
+      why: 'Opus left 0.61 ms of CPU host gap in every b=1 step (and 65.7 ms in P2 prefill) and ran per-layer masking kernels. Enabling decode turn overlap closes the decode host gap to 0.00 ms; fused <code>valid_rows</code> + Hopper Programmatic Dependent Launch (PDL) eliminates 99 masking launches/step; async Engram prefetch hides 7.93 ms of table lookups on a side CUDA stream.',
+      vllm: 'Key advantage over vLLM’s heavier Python loop at low concurrency (b=1 host gap = 0.00 ms).',
+      proof: '<code>lane_m.py</code>, <code>engram.py</code>, <code>cuda.py</code><br/><code>V3_VALID_ROWS</code> + <code>V2_ENGRAM_PREFETCH</code> (<code>ap-RXNNBM</code>, <code>ap-3srnPN</code>)'
+    }
+  ];
+
+  const diffTbody = document.getElementById('diff-tbody');
+  diffTbody.innerHTML = DIFF_ROWS.map((r, i) => `
+    <tr class="diff-row" data-idx="${i}">
+      <td><span class="diff-toggle">+</span><strong>${r.comp}</strong></td>
+      <td>${r.opus}</td>
+      <td>${r.neon}</td>
+      <td class="num mono c-neon">${r.impact}</td>
+    </tr>
+    <tr class="diff-detail" data-detail="${i}">
+      <td colspan="4">
+        <div class="diff-panel">
+          <div class="dp-col"><strong>Exact Config / Flags</strong><p>${r.flags}</p></div>
+          <div class="dp-col"><strong>Why It Matters (Mechanism)</strong><p>${r.why}</p></div>
+          <div class="dp-col"><strong>vs. vLLM</strong><p>${r.vllm}</p></div>
+          <div class="dp-col"><strong>Code &amp; 4× H200 Proof</strong><p>${r.proof}</p></div>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+
+  function setRowOpen(idx, open) {
+    const row = diffTbody.querySelector(`tr.diff-row[data-idx="${idx}"]`);
+    const det = diffTbody.querySelector(`tr.diff-detail[data-detail="${idx}"]`);
+    row.classList.toggle('open', open);
+    det.classList.toggle('open', open);
+    row.querySelector('.diff-toggle').textContent = open ? '−' : '+';
+  }
+
+  diffTbody.querySelectorAll('tr.diff-row').forEach(row => {
+    row.addEventListener('click', () => {
+      const idx = row.dataset.idx;
+      setRowOpen(idx, !row.classList.contains('open'));
+    });
+  });
+
+  const toggleAllBtn = document.getElementById('diff-toggle-all');
+  let allOpen = false;
+  toggleAllBtn.addEventListener('click', () => {
+    allOpen = !allOpen;
+    DIFF_ROWS.forEach((_, i) => setRowOpen(i, allOpen));
+    toggleAllBtn.textContent = allOpen ? 'Collapse all' : 'Expand all';
   });
 
   // SVG 1: Decode scaling
