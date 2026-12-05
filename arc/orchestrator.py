@@ -2082,10 +2082,35 @@ class Orchestrator:
             except Exception as e:  # noqa: BLE001
                 self.log(f"checkpoint metadata staging warning: {type(e).__name__}: {str(e)[:200]}")
         files = sorted(p.name for p in meta_dir.iterdir() if p.is_file() and not p.name.startswith("."))
-        if not files:
+        ref_code_dir = meta_dir / "reference_code"
+        has_modeling = any(f.startswith("modeling_") and f.endswith(".py") for f in files)
+        ref_files = sorted(str(p.relative_to(ref_code_dir)) for p in ref_code_dir.rglob("*.py")) if ref_code_dir.is_dir() else []
+        if not has_modeling and not ref_files and (meta_dir / "config.json").is_file():
+            engs = [r for r in self.read("reference") if r.get("kind") == "reference_engine" and r.get("image")]
+            img = engs[-1]["image"] if engs else None
+            if img:
+                try:
+                    self.log(f"extracting reference modeling source from {img} (0 GPUs)...")
+                    env = {**os.environ, "ARC_REF_IMAGE": img, "ARC_JOB_APP": f"neon-arc-refcode-{self.rid[:24]}"}
+                    p = subprocess.run(
+                        [PY, "-m", "infra.launcher.extract_ref_code",
+                         "--config", str(meta_dir / "config.json"),
+                         "--out", str(ref_code_dir)],
+                        cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=360,
+                    )
+                    if p.returncode != 0:
+                        self.log(f"reference code extraction warning (rc={p.returncode}): {(p.stderr or p.stdout)[-300:]}")
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"reference code extraction warning: {type(e).__name__}: {str(e)[:200]}")
+            ref_files = sorted(str(p.relative_to(ref_code_dir)) for p in ref_code_dir.rglob("*.py")) if ref_code_dir.is_dir() else []
+        if not files and not ref_files:
             return None
         shown = ", ".join(files[:20]) + (f", +{len(files) - 20} more" if len(files) > 20 else "")
-        return f"checkpoint metadata & reference code staged read-only at {meta_dir} ({shown})"
+        note = f"checkpoint metadata staged read-only at {meta_dir} ({shown})"
+        if ref_files:
+            rshown = ", ".join(ref_files[:15]) + (f", +{len(ref_files) - 15} more" if len(ref_files) > 15 else "")
+            note += f"; reference engine modeling source extracted read-only at {ref_code_dir} ({rshown})"
+        return note
 
     def p_engine(self) -> tuple[dict, str]:
         if self.spec.stage == "v2":
@@ -3353,7 +3378,15 @@ class Orchestrator:
         integ, _ = self.integration()
         base = agents.head(integ)
         started = []
-        named = [(f"{pk['lane']}-r{self.round_no}-{i + 1}", pk) for i, pk in enumerate(picks)]
+        existing_done = {r.get("agent") for r in self.read("agents") if r.get("kind") == "agent_done"}
+        named = []
+        for i, pk in enumerate(picks):
+            idx = i + 1
+            cand = f"{pk['lane']}-r{self.round_no}-{idx}"
+            while cand in existing_done and not self.resume_cut_off(cand):
+                idx += 1
+                cand = f"{pk['lane']}-r{self.round_no}-{idx}"
+            named.append((cand, pk))
         for name, pk in self.steer.propose_lanes(self.round_no, named):  # `lane-<agent>`: the owner may veto or edit
             wt, branch = agents.lane_clone(self.rid, name, base, sparse=self.sparse)
             if self.resume_cut_off(name):  # the model API cut its last session off: that session continues
@@ -4253,7 +4286,7 @@ class Orchestrator:
                 return self._start_kar(req, launch)
             except Exception as e:  # noqa: BLE001
                 res = {"rc": None, "minutes": 0, "status": "failed", "log_tail": f"{type(e).__name__}: {e}"[:400]}
-        lever = next((r.get("lever") for r in self.read("agents") if r.get("kind") == "agent_start"
+        lever = next((r.get("lever") for r in reversed(self.read("agents")) if r.get("kind") == "agent_start"
                       and r.get("agent") == req["agent"]), None)
         self.rec("kar", "kar_verdict", request=req["request"], agent=req["agent"],
                  **{k: v for k, v in res.items() if k not in ("kind", "task")}, task=Path(req["task"]).name,
@@ -4261,7 +4294,7 @@ class Orchestrator:
         return res
 
     def _start_kar(self, req: dict, launch: Path) -> None:
-        start = next(r for r in self.read("agents") if r.get("kind") == "agent_start" and r["agent"] == req["agent"])
+        start = next(r for r in reversed(self.read("agents")) if r.get("kind") == "agent_start" and r["agent"] == req["agent"])
         clone = Path(start["worktree"]).resolve()
         rel = os.path.relpath(req["task"], clone)
         run_dir = self.dir / "kar" / req["agent"] / f"{Path(req['task']).name}-{req['request']}"

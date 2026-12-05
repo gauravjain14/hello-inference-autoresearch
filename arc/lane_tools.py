@@ -184,7 +184,7 @@ def spool(rid: str, agent: str, cmd: str, args: dict) -> int:
 
 
 def _agent(rid: str, agent: str) -> dict:
-    for r in ledger.read(rid, "agents"):
+    for r in reversed(ledger.read(rid, "agents")):
         if r.get("kind") == "agent_start" and r.get("agent") == agent:
             return r
     sys.exit(f"unknown agent {agent!r} in run {rid!r}")
@@ -416,7 +416,7 @@ def _paused(st: dict) -> None:
 
 def _direction_for(rid: str, agent: str) -> tuple[dict | None, list[dict]]:
     from arc import steering
-    rec = next((r for r in ledger.read(rid, "agents") if r.get("kind") == "agent_start" and r.get("agent") == agent),
+    rec = next((r for r in reversed(ledger.read(rid, "agents")) if r.get("kind") == "agent_start" and r.get("agent") == agent),
                None)
     return rec, [n for n in steering.nudges(rid, verify=False) if rec and steering.reaches(n, rec)]
 
