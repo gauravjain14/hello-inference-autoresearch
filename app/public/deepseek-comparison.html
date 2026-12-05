@@ -444,28 +444,28 @@
         </thead>
         <tbody>
           <tr>
-            <td><strong>Parallelism &amp; KV Memory</strong></td>
-            <td class="num mono">CP4+EP4 · gmu 0.85</td>
-            <td class="num mono c-neon">TP4+EP4 · gmu 0.93</td>
+            <td><strong>Parallelism &amp; GPU Memory</strong></td>
+            <td class="num mono">CP4+EP4 · 85% VRAM</td>
+            <td class="num mono c-neon">TP4+EP4 · 93% VRAM</td>
             <td class="num mono">TP4</td>
           </tr>
           <tr>
-            <td><strong>Decode step (1 user @ 100k)</strong></td>
-            <td class="num mono c-opus">14.35 ms</td>
-            <td class="num mono c-neon">9.00 ms <span class="muted">1.59× faster</span></td>
-            <td class="num mono">—</td>
+            <td><strong>Decode step (1 user)</strong></td>
+            <td class="num mono c-opus">14.35 ms<span class="muted">13.85 ms live p50</span></td>
+            <td class="num mono c-neon">9.00 ms<span class="muted">1.59× vs Opus · beats vLLM</span></td>
+            <td class="num mono">9.34 ms<span class="muted">live AgentX p50</span></td>
           </tr>
           <tr>
-            <td><strong>Decode step (16 users @ 100k)</strong></td>
-            <td class="num mono c-opus">42.47 ms</td>
-            <td class="num mono c-neon">22.95 ms <span class="muted">1.85× faster</span></td>
-            <td class="num mono">—</td>
+            <td><strong>Decode step (16 users)</strong></td>
+            <td class="num mono c-opus">42.47 ms<span class="muted">45.74 ms live p50</span></td>
+            <td class="num mono c-neon">22.95 ms<span class="muted">1.85× vs Opus</span></td>
+            <td class="num mono">20.96 ms<span class="muted">live AgentX p50</span></td>
           </tr>
           <tr>
             <td><strong>Prefill chunk (4,096 tok)</strong></td>
             <td class="num mono">152.0 ms @0k<span class="muted">179.8 ms @184k</span></td>
             <td class="num mono c-neon">123.5 ms @0k<span class="muted">147.6 ms @98k</span></td>
-            <td class="num mono">—</td>
+            <td class="num mono">Not profiled<span class="muted">no prefill histogram</span></td>
           </tr>
           <tr>
             <td><strong>AgentX · 1 user</strong><span class="muted">Throughput/GPU · p90 speed · p90 TTFT</span></td>
@@ -668,8 +668,8 @@
         <tbody>
           <tr>
             <td><strong>Parallelism</strong></td>
-            <td>CP4+EP4 · gmu 0.85</td>
-            <td>TP4+EP4 · 1 shared KV pool · gmu 0.93</td>
+            <td>CP4+EP4 · 85% VRAM</td>
+            <td>TP4+EP4 · 1 shared KV pool · 93% VRAM</td>
             <td class="num mono c-neon">1.77× dense · 1.84× attn · 0 A2A</td>
           </tr>
           <tr>
@@ -766,7 +766,8 @@
           Settings: <code>infra/launcher/deepseek_v41.json</code><br/>
           Ledger: <code>runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/ledger/benchmark.jsonl</code><br/>
           CUPTI: <code>runs/profile-dsv41-h200x4-1203/profile/B-1/{D1..D4}.json</code>, <code>P-overlap/P2.json</code><br/>
-          GSM8K: <code>runs/bench-1203/</code>
+          GSM8K: <code>runs/bench-1203/</code><br/>
+          vLLM live step timings: <code>runs/fixedbench-deepseek-v4-1-flash-h200x4-1203/analysis/time_accounting_c16_ours_frozen1203_vs_vllm.json</code>
         </div>
         <div>
           <strong style="color:var(--ink)">Neon (<code>/home/gaurav/Work/Compilers/arc-neon</code>)</strong><br/>
@@ -920,6 +921,7 @@
       { lbl: 'Opus', end: '42.5 ms', color: '#E11D48', dash: '5,4', pts: [[1,14.35],[16,42.47]] },
       { lbl: 'Neon v2', end: '24.8 ms', color: '#6EE7B7', dash: '', pts: [[1,9.83],[2,11.10],[4,13.25],[8,17.37],[16,24.84]] },
       { lbl: 'Neon v5', end: '23.0 ms', color: '#059669', dash: '', w: 3, pts: [[1,9.00],[16,22.95]] },
+      { lbl: 'vLLM p50', end: '21.0 ms', color: '#475569', dash: '2,3', pts: [[1,9.34],[2,11.06],[4,13.64],[8,17.32],[16,20.96]] },
     ];
     let g = '';
     [0,10,20,30,40].forEach(v => {
@@ -928,13 +930,13 @@
     });
     xs.forEach(b => g += `<text x="${X(b)}" y="${H-12}" text-anchor="middle" font-size="11" fill="#52525B">b=${b}</text>`);
     let p = '';
+    const labelOffsets = [4, -9, 3, 15];
     series.forEach((s, i) => {
       const d = s.pts.map((pt, j) => `${j===0?'M':'L'}${X(pt[0]).toFixed(1)},${Y(pt[1]).toFixed(1)}`).join(' ');
       p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w||2}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/>`;
       s.pts.forEach(pt => p += `<circle cx="${X(pt[0])}" cy="${Y(pt[1])}" r="${s.w?4:3}" fill="${s.color}" stroke="#fff" stroke-width="1.3"/>`);
       const last = s.pts[s.pts.length - 1];
-      const dy = i === 1 ? -5 : (i === 2 ? 11 : 4);
-      p += `<text x="${X(last[0])+7}" y="${Y(last[1])+dy}" font-size="10.5" font-weight="600" fill="${s.color}">${s.end} · ${s.lbl}</text>`;
+      p += `<text x="${X(last[0])+7}" y="${Y(last[1])+labelOffsets[i]}" font-size="10.5" font-weight="600" fill="${s.color}">${s.end} · ${s.lbl}</text>`;
     });
     document.getElementById('svg-decode').innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}<line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="#D4D4D8"/>${p}</svg>`;
   })();
