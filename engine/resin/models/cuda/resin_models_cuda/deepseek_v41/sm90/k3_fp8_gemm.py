@@ -685,13 +685,19 @@ class Fp8Block32Gemm:
         self.invariant = invariant
         self.invariant_config = invariant_plan(n, k, groups, self.num_sms, invariant) if invariant else None
         self.humming = None
+        self.humming_min_rows = 0
         self.humming_max_rows = None
         from resin_models_cuda.deepseek_v41.lane_m import flag
 
-        if flag("fp8_humming") and groups == 1 and not invariant and n * k >= humming_min_nk() and k % 128 == 0:
-            cap = humming_max_rows()
-            self.humming_max_rows = cap if cap and k < HUMMING_CAP_K else None
-            self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=self.humming_max_rows is not None)
+        if flag("fp8_humming") and groups == 1 and not invariant and k % 128 == 0:
+            min_nk = humming_min_nk()
+            adaptive = flag("fp8_humming_adaptive") and 4_000_000 <= n * k < min_nk
+            if n * k >= min_nk or adaptive:
+                cap = humming_max_rows()
+                self.humming_min_rows = SWAP_AB_MAX_ROWS + 1 if adaptive else 0
+                self.humming_max_rows = cap if (cap and (k < HUMMING_CAP_K or adaptive)) else None
+                keep_src = adaptive or (self.humming_max_rows is not None)
+                self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=keep_src)
         slots = groups * triton.cdiv(n, 64)
         if invariant:  # cross-CTA split-K over several M tiles (CROSS_CTA_SPLIT_MAX_TILES_PER_SM)
             slots = max(slots, CROSS_CTA_SPLIT_MAX_TILES_PER_SM * self.num_sms)
@@ -713,8 +719,8 @@ class Fp8Block32Gemm:
         out = torch.empty(m, groups, n, dtype=torch.bfloat16, device=x.device)
         if m == 0:
             return out.view(out_shape)
-        if self.humming is not None and config is None and (self.humming_max_rows is None
-                                                             or m <= self.humming_max_rows):  # BF16 inputs, exact
+        if (self.humming is not None and config is None and m >= self.humming_min_rows
+                and (self.humming_max_rows is None or m <= self.humming_max_rows)):  # BF16 inputs, exact
             if x_scale is not None:
                 xs_ = x_scale.reshape(m, 1, k // 32)
                 sx = (_pow2_from_biased_t(xs_.view(torch.uint8)) if xs_.dtype in _UE8M0_DTYPES else xs_.float())

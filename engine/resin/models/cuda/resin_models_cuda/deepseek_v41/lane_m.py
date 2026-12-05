@@ -76,6 +76,10 @@ _FLAGS = {
     "fp8_humming": ("RESIN_M_FP8_HUMMING", "0"),
     # Neon: routed-expert partial sums stored in BF16 (16-warp BLOCK_K=4096 combine + half all-reduce bytes).
     "moe_reduce_bf16": ("RESIN_M_MOE_REDUCE_BF16", "0"),
+    # Neon v6 ForgeMegakernel: single-launch 1-CTA-per-row fused HC (HC_A + Sinkhorn + HC_B + RMSNorm + block32 quant).
+    "hc_fused": ("RESIN_M_HC_FUSED", "0"),
+    # Neon v6 ForgeMegakernel: M-adaptive Humming dense FP8 (use _block32 for M<=64, ordered Humming for M>64).
+    "fp8_humming_adaptive": ("RESIN_M_FP8_HUMMING_ADAPTIVE", "0"),
 }
 
 
@@ -425,7 +429,129 @@ def _hc_transition_b(
     gdc_launch_dependents()
 
 
+@triton.jit
+def _hc_transition_fused(
+    out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr, w_ptr,
+    scale_ptr, base_ptr,
+    newres_ptr, val_ptr, pre_out, post_out, comb_out, q_ptr, qs_ptr,
+    R, eps_norm, hc_eps, fp8_max_inv,
+    D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr,
+    BLOCK_D: tl.constexpr, ITERS: tl.constexpr, HAS_SHARED: tl.constexpr, QUANT: tl.constexpr,
+):
+    """Neon v6 ForgeMegakernel (M5): Single-launch 1-CTA-per-row fused HC transition.
+
+    Collapses _hc_transition_a + Sinkhorn + _hc_transition_b + RMSNorm + optional block-32 FP8 cast
+    into ONE kernel launch with ZERO pmix/psq/pcsq global buffers and L1/L2-resident val_ptr reuse.
+    """
+    row = tl.program_id(0).to(tl.int64)
+    if row >= R:
+        return
+    mix = tl.arange(0, NMIX_P2)
+    mmask = mix < NMIX
+    offs = tl.arange(0, BLOCK_D)
+
+    gdc_wait()
+
+    if HAS_POST:
+        pb = post_ptr + row * 4
+        p0, p1, p2, p3 = tl.load(pb + 0), tl.load(pb + 1), tl.load(pb + 2), tl.load(pb + 3)
+        cb = comb_ptr + row * 16
+        c00, c10, c20, c30 = tl.load(cb + 0), tl.load(cb + 4), tl.load(cb + 8), tl.load(cb + 12)
+        c01, c11, c21, c31 = tl.load(cb + 1), tl.load(cb + 5), tl.load(cb + 9), tl.load(cb + 13)
+        c02, c12, c22, c32 = tl.load(cb + 2), tl.load(cb + 6), tl.load(cb + 10), tl.load(cb + 14)
+        c03, c13, c23, c33 = tl.load(cb + 3), tl.load(cb + 7), tl.load(cb + 11), tl.load(cb + 15)
+    prb = pre_ptr + row * 4
+    pr0, pr1, pr2, pr3 = tl.load(prb + 0), tl.load(prb + 1), tl.load(prb + 2), tl.load(prb + 3)
+
+    acc = tl.zeros((NMIX_P2,), dtype=tl.float32)
+    sq = tl.zeros((), dtype=tl.float32)
+    csq = tl.zeros((), dtype=tl.float32)
+
+    rb_row = res_ptr + row * (4 * D)
+    nb_row = newres_ptr + row * (4 * D)
+    ob_row = out_ptr + row * D
+    sb_row = shared_ptr + row * D
+    vb_row = val_ptr + row * D
+
+    for ch in range(0, D // BLOCK_D):
+        cols = ch * BLOCK_D + offs
+        x0 = tl.load(rb_row + 0 * D + cols).to(tl.float32)
+        x1 = tl.load(rb_row + 1 * D + cols).to(tl.float32)
+        x2 = tl.load(rb_row + 2 * D + cols).to(tl.float32)
+        x3 = tl.load(rb_row + 3 * D + cols).to(tl.float32)
+        if HAS_POST:
+            o = tl.load(ob_row + cols).to(tl.float32)
+            if HAS_SHARED:
+                o = _moe_sum(o, tl.load(sb_row + cols))
+            v0b = (p0 * o + (c00 * x0 + c10 * x1 + c20 * x2 + c30 * x3)).to(tl.bfloat16)
+            v1b = (p1 * o + (c01 * x0 + c11 * x1 + c21 * x2 + c31 * x3)).to(tl.bfloat16)
+            v2b = (p2 * o + (c02 * x0 + c12 * x1 + c22 * x2 + c32 * x3)).to(tl.bfloat16)
+            v3b = (p3 * o + (c03 * x0 + c13 * x1 + c23 * x2 + c33 * x3)).to(tl.bfloat16)
+            tl.store(nb_row + 0 * D + cols, v0b)
+            tl.store(nb_row + 1 * D + cols, v1b)
+            tl.store(nb_row + 2 * D + cols, v2b)
+            tl.store(nb_row + 3 * D + cols, v3b)
+            x0, x1, x2, x3 = v0b.to(tl.float32), v1b.to(tl.float32), v2b.to(tl.float32), v3b.to(tl.float32)
+
+        fbase = fn_ptr + mix[:, None] * (4 * D) + cols[None, :]
+        fn0 = tl.load(fbase + 0 * D, mask=mmask[:, None], other=0.0)
+        acc, sq = _hc_row_stream(fn0, x0, acc, sq)
+        fn1 = tl.load(fbase + 1 * D, mask=mmask[:, None], other=0.0)
+        acc, sq = _hc_row_stream(fn1, x1, acc, sq)
+        fn2 = tl.load(fbase + 2 * D, mask=mmask[:, None], other=0.0)
+        acc, sq = _hc_row_stream(fn2, x2, acc, sq)
+        fn3 = tl.load(fbase + 3 * D, mask=mmask[:, None], other=0.0)
+        acc, sq = _hc_row_stream(fn3, x3, acc, sq)
+
+        vb = (pr0 * x0 + pr1 * x1 + pr2 * x2 + pr3 * x3).to(tl.bfloat16)
+        tl.store(vb_row + cols, vb)
+        vf = vb.to(tl.float32)
+        csq += tl.sum(vf * vf, axis=0)
+
+    rstd = 1.0 / tl.sqrt_rn(sq / (4 * D) + eps_norm)
+    acc_norm = acc * rstd
+    j = tl.arange(0, 4)
+    k = tl.arange(0, 16)
+    m_pre = tl.sum(tl.where(mix[:, None] == j[None, :], acc_norm[:, None], 0.0), axis=0)
+    m_post = tl.sum(tl.where(mix[:, None] == (4 + j[None, :]), acc_norm[:, None], 0.0), axis=0)
+    m_comb = tl.sum(tl.where(mix[:, None] == (8 + k[None, :]), acc_norm[:, None], 0.0), axis=0)
+    s0 = tl.load(scale_ptr + 0)
+    s1 = tl.load(scale_ptr + 1)
+    s2 = tl.load(scale_ptr + 2)
+    pre = tl.sigmoid(m_pre * s0 + tl.load(base_ptr + j)) + hc_eps
+    post = 2.0 * tl.sigmoid(m_post * s1 + tl.load(base_ptr + 4 + j))
+    comb = tl.reshape(m_comb * s2 + tl.load(base_ptr + 8 + k), (4, 4))
+    comb = tl.exp(comb - tl.max(comb, axis=1)[:, None])
+    comb = comb / tl.sum(comb, axis=1)[:, None] + hc_eps
+    comb = comb / (tl.sum(comb, axis=0)[None, :] + hc_eps)
+    for _ in tl.static_range(ITERS - 1):
+        comb = comb / (tl.sum(comb, axis=1)[:, None] + hc_eps)
+        comb = comb / (tl.sum(comb, axis=0)[None, :] + hc_eps)
+    tl.store(pre_out + row * 4 + j, pre)
+    tl.store(post_out + row * 4 + j, post)
+    tl.store(comb_out + row * 16 + k, tl.reshape(comb, (16,)))
+
+    rstd_c = 1.0 / tl.sqrt_rn(csq / D + eps_norm)
+    q_row = q_ptr + row * D
+    qs_row = qs_ptr + row * (D // 32)
+    for ch in range(0, D // BLOCK_D):
+        cols = ch * BLOCK_D + offs
+        x = tl.load(vb_row + cols).to(tl.float32)
+        w = tl.load(w_ptr + cols).to(tl.float32)
+        y = ((x * rstd_c) * w).to(tl.bfloat16)
+        tl.store(vb_row + cols, y)
+        if QUANT:
+            codes, exps = _block32_cast(tl.reshape(y.to(tl.float32), (BLOCK_D // 32, 32)), fp8_max_inv)
+            tl.store(q_row + cols, tl.reshape(codes, (BLOCK_D,)))
+            tl.store(qs_row + ch * (BLOCK_D // 32) + tl.arange(0, BLOCK_D // 32), exps)
+
+    gdc_launch_dependents()
+
+
 HC_BLOCK_D = 64
+HC_FUSED_BLOCK_D = 128
+HC_FUSED_MIN_ROWS = 32
+HC_FUSED_MAX_ROWS = 256
 HC_BLOCK_R = 16
 HC_BLOCK_B = 512
 HC_ROWS = 16  # rows up to this use the per-row kernel A
@@ -465,6 +591,43 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         res = res.contiguous()
     new_res = torch.empty_like(res) if has_post else res
     value = torch.empty((rows, dim), dtype=torch.bfloat16, device=device)
+    pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
+    post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
+    comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
+
+    fused_min = int(os.environ.get("RESIN_M_HC_FUSED_MIN_ROWS", str(HC_FUSED_MIN_ROWS)))
+    fused_max = int(os.environ.get("RESIN_M_HC_FUSED_MAX_ROWS", str(HC_FUSED_MAX_ROWS)))
+    if flag("hc_fused") and fused_min <= rows <= fused_max and dim % HC_FUSED_BLOCK_D == 0:
+        out_t = output.reshape(rows, dim).contiguous() if has_post else value
+        shared_t = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
+        quant_f = bool(quant and rows > 0)
+        codes_f = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant_f else value
+        scales_f = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant_f else value
+        fused_bd = int(os.environ.get("RESIN_M_HC_FUSED_BLOCK_D", str(HC_FUSED_BLOCK_D)))
+        fused_warps = int(os.environ.get("RESIN_M_HC_FUSED_WARPS", "4"))
+        _launch(
+            _hc_transition_fused, (rows,),
+            out_t, shared_t, res,
+            post.reshape(rows, 4).contiguous() if has_post else pre_new,
+            comb.reshape(rows, 16).contiguous() if has_post else comb_new,
+            pre_shift.reshape(rows, 4).contiguous(), fn, norm_weight, scale, base,
+            new_res, value, pre_new, post_new, comb_new, codes_f, scales_f,
+            rows, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
+            D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32,
+            BLOCK_D=fused_bd, ITERS=iters, HAS_SHARED=parts is not None, QUANT=quant_f,
+            num_warps=fused_warps,
+        )
+        value = value.view(*lead, dim)
+        if quant_f:
+            attach_block32(value, codes_f, scales_f)
+        return (
+            value,
+            new_res.view(*lead, hc, dim),
+            pre_new.view(*lead, 4),
+            post_new.view(*lead, 4),
+            comb_new.view(*lead, 4, 4),
+        )
+
     large = rows >= 512 and hc_precision() == "tf32" and os.environ.get("RESIN_M_HC_LARGE", "1") != "0"
     if large:
         import deep_gemm
@@ -482,9 +645,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         pmix = torch.empty((chunks, rows, 32), dtype=torch.float32, device=device)
         psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
         pcsq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
-    pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
-    post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
-    comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
+    # pre_new/post_new/comb_new allocated above (shared with fused path).
     # RESIN_M_HC_TF32: the tiled kernel A with the mixes product on TF32 tensor cores at every row count (faster than
     # the per-row kernel from 6 rows up: 13.0 against 13.4 us at 6, 23.5 against 52.9 at 96; runs/k3-many-rows-1204b)
     small = 0 < rows <= HC_ROWS and hc_precision() != "tf32"

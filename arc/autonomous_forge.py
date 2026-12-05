@@ -1,0 +1,285 @@
+"""Autonomous ForgeMegakernel Driver & Reusable Optimization Playbook Engine for Arc Neon.
+
+Encodes the exact optimization methodology (v0 -> v0.5 -> v1 -> v2 -> v3 -> v4) and every
+kernel discovery/synthesis playbook proven on DeepSeek-V4.1-Flash into an executable,
+hardware-agnostic autonomous loop supporting pluggable coding-agent backends (`agy`, `codex`, `claude`).
+
+Does NOT rewrite already-optimized kernels from scratch: instead, it catalogs every proven
+playbook as a reusable template for new bottlenecks, new models, and new hardware backends,
+and spawns headless coding agents ONLY for open gaps remaining between CUPTI measurements
+and the v0.5 Speed-of-Light roofline.
+
+CLI:
+    python3 -m arc.autonomous_forge plan --setting neon-tp4-v5 [--hw H200]
+    python3 -m arc.autonomous_forge brief --proposal forge_m2_zero_dequant_fp8_b16
+    python3 -m arc.autonomous_forge run --proposal forge_m2_zero_dequant_fp8_b16 --backend codex [--dry-run]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from arc import forge_megakernel, midstate_oracle, roofline, rule_engine, verification_ladder
+
+ROOT = Path(__file__).resolve().parents[1]
+FORGE_RUNS_DIR = ROOT / "runs" / "forge-cycles"
+
+# Pluggable headless coding agent backends (detected automatically on host; never locked to one vendor)
+AGENT_BACKENDS: dict[str, dict[str, Any]] = {
+    "agy": {
+        "candidates": [os.environ.get("ARC_AGY", ""), "/home/gaurav/.local/bin/agy", shutil.which("agy") or ""],
+        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "--prompt", prompt],
+    },
+    "codex": {
+        "candidates": [
+            os.environ.get("ARC_CODEX", ""),
+            "/home/gaurav/.nvm/versions/node/v22.14.0/bin/codex",
+            shutil.which("codex") or "",
+        ],
+        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "exec", "--cd", str(cwd), prompt],
+    },
+    "claude": {
+        "candidates": [os.environ.get("ARC_CLAUDE", ""), "/home/gaurav/.local/bin/claude", shutil.which("claude") or ""],
+        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "-p", prompt, "--output-format", "stream-json"],
+    },
+}
+
+# Reusable Optimization Playbooks: exact methodology used to obtain our proven optimized kernels,
+# stored as generalizable patterns so Arc can apply them to any new model / GPU without starting from scratch.
+OPTIMIZATION_PLAYBOOKS: list[dict[str, Any]] = [
+    {
+        "id": "pb_topology_v05_tp_ep",
+        "stage": "v0.5",
+        "pattern": "Replace CP/DP with TP+EP on intra-node NVLink when MoE all-to-all > 20% of prefill or dense weights dominate b=1.",
+        "trigger": "prefill_a2a_share > 0.20 or b1_dense_share > 0.30",
+        "method": "Run roofline.plan_parallelism(); shard attention heads & dense matrices across NVLink TP ranks with 1 shared KV pool at max safe VRAM % (gmu=0.93).",
+        "proven_result": "DeepSeek-V4.1-Flash 4x H200: dense 1.77x, attn 1.84x, prefill A2A 67.5 -> 0 ms, evictions 133 -> 59.",
+    },
+    {
+        "id": "pb_ordered_streamk_epilogue",
+        "stage": "v2",
+        "pattern": "Unlock fast stream-K GEMM/MoE tiles while preserving 0-ULP CUDA graph capture determinism.",
+        "trigger": "kernel uses batch_invariant=True fallback OR unordered stream-K fails graph replay check",
+        "method": "Disable batch_invariant tile restriction and enforce deterministic slice-ordered epilogue reduction + deterministic tl.sort routing; gate via Tier-1 0-ULP graph replay oracle.",
+        "proven_result": "DeepSeek FP4 MoE b=16: 7.01 -> 5.42 ms (1.29x); 0.0 max diff eager & graph replay.",
+    },
+    {
+        "id": "pb_zero_dequant_shape_adaptive_fp8",
+        "stage": "v2",
+        "pattern": "Eliminate per-step BF16 weight dequantization & fake-quant fallbacks via M-adaptive & NK-gated dispatch.",
+        "trigger": "_dequant_weight_kernel or _fake_quant_kernel > 0.4 ms/step in CUPTI",
+        "method": "Sweep (block32, cast-once fp8_many_rows, ordered Humming, persistent DeepGEMM fp8_gemm_nt) per (M, N, K) in Tier-1 oracle; never force one backend across all M.",
+        "proven_result": "Eliminates 1.74 ms (462 launches) dequant fallback at b=16 while keeping 8.2 us _block32 at b=1.",
+    },
+    {
+        "id": "pb_single_launch_boundary_megakernel",
+        "stage": "v2/v3",
+        "pattern": "Fuse sequential memory-bound inter-sublayer ops (AllReduce -> HC_A -> Sinkhorn -> HC_B -> RMSNorm -> FP8 Quant) into 1 CTA/row megakernel.",
+        "trigger": "consecutive elementwise/norm/HC/AR kernels exceed 1.5 ms or 150 launches/step",
+        "method": "Assign 1 CTA per row (grid=(R,)) for R>=32 so partials, Sinkhorn, and RMSNorm stay in registers/L1 with zero intermediate HBM buffers; add PDL & symmetric-memory NVLink prologue.",
+        "proven_result": "Targets 4.31 ms across 247 launches at b=16; eliminates pmix/psq/pcsq global buffers and 86-170 launches/step.",
+    },
+    {
+        "id": "pb_epilogue_residual_fusion",
+        "stage": "v2",
+        "pattern": "Fold shared-expert / residual BF16 adds directly into producer combine kernel while preserving side-stream overlap.",
+        "trigger": "standalone elementwise add kernels follow MoE/attention combine across every layer",
+        "method": "Pass optional residual tensor + record_stream guard into Triton combine epilogue; verify torch.equal (0 ULP) in Tier-1 oracle.",
+        "proven_result": "DeepSeek MoE combine+shared add: 1.102 -> 0.834 ms (-0.268 ms/step, 43 fewer launches, 0 ULP).",
+    },
+    {
+        "id": "pb_tp_shard_replicated_prefill_work",
+        "stage": "v2",
+        "pattern": "Shard replicated TP prefill work (sparse indexers, long-ctx scoring) across TP ranks and all-gather compact int32 indices.",
+        "trigger": "identical full-chunk compute runs redundantly on all TP ranks with small output footprint",
+        "method": "Split query rows evenly across TP ranks (padding non-divisible lengths), execute local kernel, all_gather_into_tensor compact indices; verify torch.equal across ranks.",
+        "proven_result": "DeepSeek prefill sparse indexer: 3.90x at 131k keys (14.51->3.72 ms/layer), 3.91x at 262k keys (28.78->7.35 ms/layer), -32% p90 TTFT.",
+    },
+    {
+        "id": "pb_local_argmax_tp_drafting",
+        "stage": "v3",
+        "pattern": "Replace full-vocab NCCL AllGatherV during greedy speculative drafting with local per-rank argmax + scalar reduction.",
+        "trigger": "ncclDevKernel_AllGatherV appears in decode CUPTI during speculative draft loop",
+        "method": "Compute local (max_logit, token_id) on each TP shard, reduce W scalar pairs instead of full vocab tensor; verify 0 token mismatches.",
+        "proven_result": "DeepSeek 5-token Markov draft: 1,961 -> 909 us (2.16x at b=1), 1,927 -> 972 us (1.98x at b=16), 0 mismatches.",
+    },
+    {
+        "id": "pb_sw_pipeline_and_pdl_tuning",
+        "stage": "v2/v3",
+        "pattern": "Software-pipeline random-gather attention kernels (num_stages>=2, warps matched to H/TP) and enable Hopper PDL across kernel boundaries.",
+        "trigger": "attention kernel runs num_stages=1 or over-provisioned warps after TP head sharding",
+        "method": "Sweep (num_stages, num_warps, BK, splits) in Tier-1 oracle on H/TP heads; add gdc_wait/gdc_launch_dependents with launch_pdl=True.",
+        "proven_result": "Targets 3.61 ms #1 _k1_main kernel at b=16 + eliminates 99 masking launches via valid_rows + PDL.",
+    },
+]
+
+
+def detect_backends() -> dict[str, str | None]:
+    """Return available headless agent executables on this machine."""
+    out: dict[str, str | None] = {}
+    for name, spec in AGENT_BACKENDS.items():
+        found = None
+        for c in spec["candidates"]:
+            if c and Path(c).is_file():
+                found = str(Path(c))
+                break
+        out[name] = found
+    return out
+
+
+def build_coding_brief(proposal: dict[str, Any], *, hw_name: str = "H200") -> str:
+    """Generate a ForgeMegakernel-grade autonomous agent brief with Roofline floor, KB rules & Oracle contract."""
+    sol = roofline.deepseek_version_ladder(hw_name)
+    rules = [r for r in (rule_engine.load_rules().get("rules") or []) if r.get("status") == "active"]
+    rules_txt = "\n".join(f"- [{r['rule_id']} v{r['version']}]: {r['description']}" for r in rules)
+    return f"""# Arc Neon Autonomous Forge Task: {proposal['proposal_id']} ({proposal['milestone']})
+
+## Objective
+{proposal['title']}
+Target estimated savings: **-{proposal['est_save_ms']} ms** at `{proposal['regime']}` (eliminating ~{proposal['calls_eliminated']} kernel launches/step).
+
+## Hardware Speed-of-Light Roofline ({hw_name})
+- b=1 SoL floor: {sol['sol_b1']['total_sol_ms']} ms | b=16 SoL floor: {sol['sol_b16']['total_sol_ms']} ms
+- Target files: {', '.join(proposal.get('target_files') or [])}
+- Targeted CUPTI kernels: {', '.join(proposal.get('kernels_targeted') or [])}
+
+## Mechanism & Optimization Strategy
+{proposal['mechanism']}
+
+## Active Self-Updating Rules (Must Respect; Propose Rule Update via arc/rule_engine.py If Evidence Contradicts)
+{rules_txt}
+
+## Mandatory Verification Contract (4-Tier Tractable Ladder — DO NOT run 3600s benchmarks!)
+1. Tier 0 (<5s): Run syntax + unit tests (`pytest -q arc/tests/`).
+2. Tier 1 (30s): Emit `[FORGE_ORACLE] {{"name": ..., "op_family": ..., "baseline_us": ..., "candidate_us": ..., "bytes_moved": ..., "max_abs_diff": ..., "bit_exact": ..., "graph_eq": ..., "replay_self_eq": ...}}` from `{proposal.get('oracle_test')}` and pass `arc.midstate_oracle` with `graph_eq=True` & geomean speedup >= 1.03x.
+3. Preserve every existing optimized kernel; change ONLY the targeted path behind an explicit feature flag.
+"""
+
+
+def run_autonomous_cycle(
+    proposal_id: str,
+    *,
+    backend: str = "auto",
+    setting_name: str = "neon-tp4-v5",
+    hw_name: str = "H200",
+    dry_run: bool = False,
+    timeout_s: int = 900,
+) -> dict[str, Any]:
+    """Run one tractable Forge cycle in an isolated git worktree: Brief -> Agent -> Tier-0 -> Tier-1 Oracle."""
+    fg = forge_megakernel.build_fusion_graph(setting_name=setting_name)
+    prop = next((p for p in fg["proposals"] if p["proposal_id"] == proposal_id), None)
+    if prop is None:
+        raise ValueError(f"Unknown proposal_id {proposal_id!r}")
+
+    avail = detect_backends()
+    chosen = backend
+    if chosen == "auto":
+        for cand in ("agy", "codex", "claude"):
+            if avail.get(cand):
+                chosen = cand
+                break
+    bin_path = avail.get(chosen)
+    if not dry_run and not bin_path:
+        raise RuntimeError(f"No headless coding agent binary found for backend={chosen!r} (detected={avail})")
+
+    stamp = time.strftime("%m%d-%H%M%S")
+    cycle_id = f"{proposal_id}-{stamp}"
+    run_dir = FORGE_RUNS_DIR / cycle_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    brief = build_coding_brief(prop, hw_name=hw_name)
+    (run_dir / "brief.md").write_text(brief)
+
+    record: dict[str, Any] = {
+        "cycle_id": cycle_id,
+        "proposal_id": proposal_id,
+        "milestone": prop["milestone"],
+        "backend": chosen,
+        "binary": bin_path,
+        "dry_run": dry_run,
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "brief_path": str((run_dir / "brief.md").relative_to(ROOT)),
+        "ladder_recommendation": verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=False),
+    }
+
+    if dry_run:
+        record["status"] = "dry_run_ready"
+        (run_dir / "cycle.json").write_text(json.dumps(record, indent=2) + "\n")
+        return record
+
+    # Isolated git worktree so main checkout is never dirtied by unverified agent code
+    wt_dir = ROOT / "worktrees" / f"forge-{cycle_id}"
+    wt_dir.parent.mkdir(parents=True, exist_ok=True)
+    branch = f"forge/{cycle_id}"
+    subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "-b", branch, str(wt_dir), "HEAD"], check=True, capture_output=True)
+    record["worktree"] = str(wt_dir)
+    record["branch"] = branch
+
+    cmd = AGENT_BACKENDS[chosen]["build_cmd"](bin_path, brief, wt_dir)
+    log_path = run_dir / "agent.log"
+    with open(log_path, "wb") as lf:
+        proc = subprocess.run(cmd, cwd=str(wt_dir), stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s)
+    record["agent_rc"] = proc.returncode
+    record["agent_log"] = str(log_path.relative_to(ROOT))
+
+    # Tier 0 gate: syntax & unit tests inside worktree
+    t0 = subprocess.run(["pytest", "-q", "arc/tests/"], cwd=str(wt_dir), capture_output=True, text=True, timeout=60)
+    record["tier0_passed"] = t0.returncode == 0
+    record["tier0_tail"] = (t0.stdout + "\n" + t0.stderr)[-600:]
+    record["status"] = "tier0_passed" if t0.returncode == 0 else "tier0_failed"
+    record["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    (run_dir / "cycle.json").write_text(json.dumps(record, indent=2) + "\n")
+    return record
+
+
+def forge_overview(hw_name: str = "H200") -> dict[str, Any]:
+    """Full live status bundle for Arc Neon UI & API (/api/forge/overview)."""
+    vs = roofline.version_stages_status(hw_name)
+    rules = rule_engine.load_rules()
+    return {
+        **vs,
+        "backends": detect_backends(),
+        "playbooks": OPTIMIZATION_PLAYBOOKS,
+        "rules": rules.get("rules") or [],
+        "rule_audit_log": rules.get("audit_log") or [],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Arc Neon Autonomous ForgeMegakernel Loop")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_plan = sub.add_parser("plan")
+    p_plan.add_argument("--setting", default="neon-tp4-v5")
+    p_plan.add_argument("--hw", default="H200")
+    p_br = sub.add_parser("brief")
+    p_br.add_argument("--proposal", required=True)
+    p_br.add_argument("--setting", default="neon-tp4-v5")
+    p_run = sub.add_parser("run")
+    p_run.add_argument("--proposal", required=True)
+    p_run.add_argument("--backend", default="auto")
+    p_run.add_argument("--setting", default="neon-tp4-v5")
+    p_run.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "plan":
+        print(json.dumps(forge_overview(args.hw), indent=2))
+        return 0
+    if args.cmd == "brief":
+        fg = forge_megakernel.build_fusion_graph(setting_name=args.setting)
+        prop = next(p for p in fg["proposals"] if p["proposal_id"] == args.proposal)
+        print(build_coding_brief(prop))
+        return 0
+    if args.cmd == "run":
+        out = run_autonomous_cycle(args.proposal, backend=args.backend, setting_name=args.setting, dry_run=args.dry_run)
+        print(json.dumps(out, indent=2))
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

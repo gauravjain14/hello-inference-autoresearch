@@ -436,10 +436,18 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
     E = ext_idx.shape[1]
     EXT = 0 if E == 0 else (1 if ext_cache.shape[-1] == 288 else 2)
     sms, BK, pdl = _device_info(device)
+    bk_env = int(os.environ.get("RESIN_M_K1_BK", "0") or "0")
+    if bk_env in (16, 32, 64):
+        BK = bk_env
     nwt = triton.cdiv(W, BK)
     n_tiles = nwt + (triton.cdiv(E, BK) if EXT else 0)
     _PLANNED = True
-    n_split, tps = _select_plan(rows, max(n_tiles, 1), sms)
+    split_env = int(os.environ.get("RESIN_M_K1_SPLIT", "0") or "0")
+    if split_env > 0:
+        tps = triton.cdiv(max(n_tiles, 1), split_env)
+        n_split = triton.cdiv(max(n_tiles, 1), tps)
+    else:
+        n_split, tps = _select_plan(rows, max(n_tiles, 1), sms)
     split = n_split > 1
     use_qr = heads >= 64
     qr = torch.empty(rows, 2, heads, 256, dtype=torch.bfloat16, device=device) if use_qr else q

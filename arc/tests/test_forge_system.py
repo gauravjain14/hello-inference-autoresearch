@@ -1,0 +1,136 @@
+"""Tier-0 unit tests for Arc Neon's Autonomous ForgeMegakernel, v0->v4 Roofline, Rule Engine, and Verification Ladder."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from arc import (
+    autonomous_forge,
+    forge_megakernel,
+    midstate_oracle,
+    roofline,
+    rule_engine,
+    verification_ladder,
+)
+
+MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+
+
+def test_roofline_multi_hardware_and_parallelism_v05():
+    """v0.5 roofline & multi-axis parallelism planner works across hardware backends and interconnects."""
+    for hw in ("H200", "H100", "B200", "MI300X", "TPUv6e"):
+        sol_b1 = roofline.estimate_decode_sol(MODEL, hw, batch=1, tp=4, ep=4)
+        sol_b16 = roofline.estimate_decode_sol(MODEL, hw, batch=16, tp=4, ep=4)
+        assert sol_b1["total_sol_ms"] > 0
+        assert sol_b16["total_sol_ms"] > sol_b1["total_sol_ms"]
+        assert set(sol_b1["subsystems"]) == {"dense", "moe", "attention", "collectives", "hc_norms", "indexer"}
+
+    # B200 must have a strictly lower HBM-bound SoL floor than H200
+    h200_b1 = roofline.estimate_decode_sol(MODEL, "H200", batch=1, tp=4, ep=4)["total_sol_ms"]
+    b200_b1 = roofline.estimate_decode_sol(MODEL, "B200", batch=1, tp=4, ep=4)["total_sol_ms"]
+    assert b200_b1 < h200_b1
+
+    # On 4x H200 NVLink, TP4+EP4 must beat CP4+EP4 and DP4+EP4
+    plan_nv = roofline.plan_parallelism(MODEL, "H200", max_gpus=4, interconnect="nvlink")
+    assert plan_nv["recommended"]["label"] == "TP4+EP4"
+    # On 72x B200 NVLink-72, WideEP / DeepEP must be enumerated
+    plan_72 = roofline.plan_parallelism(MODEL, "B200", max_gpus=72, interconnect="nvlink72")
+    assert any("WideEP72" in c["label"] or "DeepEP72" in c["label"] for c in plan_72["candidates"])
+
+
+def test_version_lifecycle_v0_to_v4():
+    """v0 -> v0.5 -> v1 -> v2 -> v3 -> v4 progression stages are tracked explicitly."""
+    vs = roofline.version_stages_status("H200")
+    versions = [s["version"] for s in vs["stages"]]
+    assert versions == ["v0", "v0.5", "v1", "v2", "v3", "v4"]
+    assert vs["roofline"]["versions"][-2]["version"] == "neon-tp4-v5"
+
+
+def test_rule_engine_kb_replay_regression_gate():
+    """Rule engine blocks rules that contradict verified KB entries without re-running full benchmarks."""
+    rules = rule_engine.load_rules()
+    assert len(rules["rules"]) >= 6
+    assert rule_engine.get_rule("allow_invent_on_synthetic_al") is True
+
+    # Proposing chunk_floor=2048 must be blocked by KB replay (known -18% TTFT regression)
+    gate_chunk = rule_engine.replay_regression_gate("min_prefill_chunk_floor", 2048)
+    assert gate_chunk["passed"] is False
+    assert len(gate_chunk["conflicts"]) >= 1
+
+    # Disabling mixed-step eager guard must be blocked by KB replay (known 60->140ms stall)
+    gate_mixed = rule_engine.replay_regression_gate("forbid_eager_mixed_steps_without_captured_graphs", False)
+    assert gate_mixed["passed"] is False
+    assert len(gate_mixed["conflicts"]) >= 1
+
+
+def test_verification_ladder_tractability():
+    """Verification ladder enforces fast Tier 0/1/2 progression and reserves Tier 3 for milestones."""
+    assert verification_ladder.recommend_tier(change_kind="rule_update", tier0_passed=False)["next_tier"] == 0
+    assert verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=True)["next_tier"] == 1
+    assert verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=True, tier1_speedup=1.00)["next_tier"] == -1
+    assert verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=True, tier1_speedup=1.35)["next_tier"] == 2
+    assert verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=True, tier1_speedup=1.35, tier2_b16_delta_pct=-2.0, beats_reference=False)["next_tier"] == 1
+    assert verification_ladder.recommend_tier(change_kind="megakernel", tier0_passed=True, tier1_speedup=1.35, tier2_b16_delta_pct=-9.5, beats_reference=True)["next_tier"] == 3
+
+
+def test_midstate_oracle_parser_and_verdict():
+    """Independent Mid-State Oracle evaluates bit-exactness, graph determinism, speedup, and MBU%."""
+    import tempfile
+
+    log = "\n".join([
+        "noise line",
+        "[FORGE_ORACLE] " + json.dumps({
+            "name": "m5_hc_fused_r96",
+            "op_family": "hc_megakernel",
+            "baseline_us": 24.0,
+            "candidate_us": 10.0,
+            "bytes_moved": 12_000_000,
+            "max_abs_diff": 0.0,
+            "rel_l2_diff": 0.0,
+            "bit_exact": True,
+            "graph_eq": True,
+            "replay_self_eq": True,
+        }),
+    ])
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "mock_oracle.json"
+        p.write_text(json.dumps({"rc": 0, "report": log}))
+        verdict = midstate_oracle.parse_gpu_test_artifact(p, candidate_id="m5_test")
+    assert verdict.passed is True
+    assert verdict.geomean_speedup >= 2.39
+    assert verdict.mean_mbu_pct > 20.0
+
+    # Non-deterministic CUDA graph replay must fail the oracle immediately
+    bad_checks = [
+        midstate_oracle.MidStateCheck(
+            name="bad_graph",
+            op_family="dense_fp8",
+            baseline_us=20.0,
+            candidate_us=10.0,
+            bytes_moved=4_000_000,
+            max_abs_diff=0.0,
+            rel_l2_diff=0.0,
+            bit_exact=True,
+            graph_eq=False,
+            replay_self_eq=True,
+        )
+    ]
+    bad_verdict = midstate_oracle.evaluate_midstates("bad_test", bad_checks)
+    assert bad_verdict.passed is False
+
+
+def test_forge_fusion_graph_and_dry_run_cycle():
+    """CUPTI fusion graph discovers real b=16 bottlenecks and dry-run autonomous cycle builds a complete brief."""
+    fg = forge_megakernel.build_fusion_graph(setting_name="neon-tp4-v5")
+    assert fg["total_recoverable_ms_b16"] >= 5.0
+    assert fg["total_calls_eliminable"] >= 500
+    assert len(fg["proposals"]) >= 4
+
+    top_id = fg["proposals"][0]["proposal_id"]
+    rec = autonomous_forge.run_autonomous_cycle(top_id, dry_run=True)
+    assert rec["status"] == "dry_run_ready"
+    brief_path = Path(autonomous_forge.ROOT) / rec["brief_path"]
+    assert brief_path.is_file()
+    txt = brief_path.read_text()
+    assert "Speed-of-Light Roofline" in txt
+    assert "[FORGE_ORACLE]" in txt

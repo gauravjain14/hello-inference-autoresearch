@@ -634,7 +634,9 @@ def compute(rid: str, model: str, load: int, done: dict, read, d: dict | None, r
     if not d or not d.get("sides"):
         return []
     pt = (done.get("points") or [{}])[0]
-    if done.get("diagnostic") or done.get("scored") is False or pt.get("valid") is False or done.get("synthetic_al"):
+    from arc import rule_engine as _re
+    allow_synth = bool(_re.get_rule("allow_invent_on_synthetic_al", False))
+    if done.get("diagnostic") or done.get("scored") is False or pt.get("valid") is False or (done.get("synthetic_al") and not allow_synth):
         return []
     from arc import invent_replay as ir
     homes = homes if homes is not None else ir.homes()
