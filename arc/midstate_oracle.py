@@ -202,10 +202,16 @@ def evaluate_midstates(
 
 
 def parse_gpu_test_artifact(path: Path, candidate_id: str | None = None) -> OracleVerdict:
-    """Parse `[FORGE_ORACLE] {...}` JSON lines out of a `state/resin_gpu_tests/*.json` report."""
+    """Parse `[FORGE_ORACLE] {...}` JSON lines (and ARC_OPTEST_REPORT dicts) out of `state/resin_gpu_tests/*.json`."""
     data = json.loads(path.read_text())
-    txt = str(data.get("report") or "") + "\n" + str(data.get("tail") or "")
-    checks: list[MidStateCheck] = []
+    objs: list[dict[str, Any]] = []
+    rep = data.get("report")
+    if isinstance(rep, list):
+        for item in rep:
+            if isinstance(item, dict) and "baseline_us" in item and "candidate_us" in item:
+                objs.append(item)
+    txt = (rep if isinstance(rep, str) else "") + "\n" + str(data.get("tail") or "")
+    seen_names = {str(o.get("name")) for o in objs}
     for line in txt.splitlines():
         if "[FORGE_ORACLE]" not in line:
             continue
@@ -214,6 +220,11 @@ def parse_gpu_test_artifact(path: Path, candidate_id: str | None = None) -> Orac
             obj = json.loads(raw)
         except json.JSONDecodeError:
             continue
+        if str(obj.get("name")) not in seen_names:
+            objs.append(obj)
+            seen_names.add(str(obj.get("name")))
+    checks: list[MidStateCheck] = []
+    for obj in objs:
         checks.append(
             MidStateCheck(
                 name=str(obj.get("name", "check")),
@@ -256,22 +267,25 @@ def run_modal_oracle(
     selector: str | None = None,
     timeout_s: int = 900,
 ) -> OracleVerdict:
-    """Dispatch an isolated Modal H200 mid-state oracle test suite and parse its verdict."""
-    gpu_spec = f"H200:{max(1, min(4, int(gpus)))}"
+    """Dispatch an isolated Modal H200 mid-state oracle test suite via `infra.launcher.resin_gpu_tests`."""
+    n_gpus = max(1, min(4, int(gpus)))
     cmd = [
         sys.executable,
         "-m",
-        "infra.bench.run_gpu_tests",
-        "--gpu",
-        gpu_spec,
+        "infra.launcher.resin_gpu_tests",
         "--label",
         label,
-        "--paths",
+        "--gpu",
+        "H200",
+        "--gpus",
+        str(n_gpus),
+        "--timeout",
+        str(timeout_s),
         test_path,
     ]
     if selector:
         cmd += ["-k", selector]
-    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s)
+    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s + 120)
     # Locate the newest matching JSON in state/resin_gpu_tests/
     test_dir = ledger.ROOT / "state" / "resin_gpu_tests"
     matches = sorted(test_dir.glob(f"{label}-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -283,6 +297,6 @@ def run_modal_oracle(
             geomean_speedup=0.0,
             total_saved_us=0.0,
             mean_mbu_pct=None,
-            reasons=[f"no test artifact produced (rc={proc.returncode})", proc.stderr[-400:]],
+            reasons=[f"no test artifact produced (rc={proc.returncode})", (proc.stdout + "\n" + proc.stderr)[-600:]],
         )
     return parse_gpu_test_artifact(matches[0], candidate_id=label)

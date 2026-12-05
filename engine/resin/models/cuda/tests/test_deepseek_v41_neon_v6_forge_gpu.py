@@ -24,7 +24,12 @@ import torch
 
 
 def _emit_oracle(payload: dict) -> None:
-    print(f"[FORGE_ORACLE] {json.dumps(payload)}", flush=True)
+    line = json.dumps(payload)
+    print(f"[FORGE_ORACLE] {line}", flush=True)
+    rep = os.environ.get("ARC_OPTEST_REPORT")
+    if rep:
+        with open(rep, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
 
 
 def _bench_us(fn, *, warmup: int = 8, iters: int = 40) -> float:
