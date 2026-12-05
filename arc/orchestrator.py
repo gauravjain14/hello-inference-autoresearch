@@ -312,11 +312,34 @@ class Orchestrator:
         """The spec's timeline plus every operator extension (arc/runs.extend_timeline), read now."""
         return runs.timeline_h(self.rid, self.spec.timeline_h)
 
+    def paused_s(self) -> float:
+        """Seconds the run sat stopped/failed between a terminal control record and the next orchestrator_start."""
+        from datetime import datetime
+        paused = 0.0
+        ended_ts: float | None = None
+        stop_kinds = {"run_failed", "run_stopped", "run_timeline", "run_budget", "run_review_blocked"}
+        for r in self.read("control"):
+            k = r.get("kind")
+            ts_str = r.get("t")
+            if not ts_str:
+                continue
+            try:
+                ts = datetime.fromisoformat(ts_str).timestamp()
+            except ValueError:
+                continue
+            if k in stop_kinds and ended_ts is None:
+                ended_ts = ts
+            elif k == "orchestrator_start" and ended_ts is not None:
+                if ts > ended_ts:
+                    paused += ts - ended_ts
+                ended_ts = None
+        return paused
+
     @property
     def deadline(self) -> float:
-        """When the timeline ends, extensions included (a fixed one when set: stand-ins in tests)."""
+        """When the timeline ends, extensions and paused intervals included (a fixed one when set: stand-ins in tests)."""
         fixed = self.__dict__.get("_deadline")
-        return fixed if fixed is not None else self.created + self.timeline_h() * 3600
+        return fixed if fixed is not None else self.created + self.paused_s() + self.timeline_h() * 3600
 
     @deadline.setter
     def deadline(self, when: float) -> None:
@@ -326,7 +349,7 @@ class Orchestrator:
         if self.dry:  # simulated: GPU job minutes plus agent working time
             agents_min = 20 * sum(1 for r in self.read("agents") if r.get("kind") == "agent_start")
             return (self.sim_minutes() + agents_min) / 60
-        return (time.time() - self.created) / 3600
+        return max(0.0, time.time() - self.created - self.paused_s()) / 3600
 
     def reload_now(self, lease: str, gpus: int, label: str, name: str, tag: str) -> None:
         """An operator's reload request (arc/runs.py request_reload), carried out at a job boundary: this job's GPU lease
