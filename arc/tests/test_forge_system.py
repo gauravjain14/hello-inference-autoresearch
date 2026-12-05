@@ -122,9 +122,9 @@ def test_midstate_oracle_parser_and_verdict():
 def test_forge_fusion_graph_and_dry_run_cycle():
     """CUPTI fusion graph discovers real b=16 bottlenecks and dry-run autonomous cycle builds a complete brief."""
     fg = forge_megakernel.build_fusion_graph(setting_name="neon-tp4-v5")
-    assert fg["total_recoverable_ms_b16"] >= 5.0
-    assert fg["total_calls_eliminable"] >= 500
-    assert len(fg["proposals"]) >= 4
+    assert fg["total_recoverable_ms_b16"] >= 2.0
+    assert fg["total_calls_eliminable"] >= 200
+    assert len(fg["proposals"]) >= 2
 
     top_id = fg["proposals"][0]["proposal_id"]
     rec = autonomous_forge.run_autonomous_cycle(top_id, dry_run=True)

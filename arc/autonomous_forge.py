@@ -35,7 +35,7 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "agy": {
         "candidates": [os.environ.get("ARC_AGY", ""), "/home/gaurav/.local/bin/agy", shutil.which("agy") or ""],
         "build_cmd": lambda bin_path, prompt, cwd: [
-            bin_path, "--mode", "accept-edits", "--effort", "high", f"--print={prompt}"
+            bin_path, "--dangerously-skip-permissions", "--effort", "high", f"--print={prompt}"
         ],
     },
     "codex": {
