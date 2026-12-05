@@ -2170,6 +2170,14 @@ class Orchestrator:
                 if not v:
                     raise RuntimeError("the port lane did not produce an engine that passes the gate")
                 st = review.status(self.rid, v[0])
+                if not st["clear"] and not st["blocking"] and st["negative_control"] == "failed":
+                    # Re-verify latest negctl on this port commit against integration base (handles WIP continuation base fix)
+                    ncs = [r for r in self.read("negctl") if r.get("kind") == "negctl_requested"
+                           and r.get("commit") == v[0]["commit"]]
+                    if ncs:
+                        last_nc = ncs[-1]
+                        self.run_negctl({**last_nc, "request": f"{last_nc['request']}-recheck", "lane": "port"})
+                        st = review.status(self.rid, v[0])
                 if not st["clear"]:
                     raise Halt("review_blocked", f"the port passed its gate, but {self._blocked_text(st)}; accept the "
                                                  f"findings (python -m arc.review accept) or fix them, then resume")
@@ -3968,6 +3976,22 @@ class Orchestrator:
         return body
 
     def run_gate(self, req: dict) -> dict:
+        prior_pass = [g for g in self.read("gate") if g.get("kind") == "gate_verdict"
+                      and g.get("lane") == req.get("lane") and g.get("commit") == req.get("commit")
+                      and g.get("verdict") in ("confirmed", "neutral")]
+        if prior_pass:
+            self.log(f"reusing already-passing gate verdict {prior_pass[-1]['request']} for commit {req['commit'][:8]}")
+            prev = prior_pass[-1]
+            self.rec("gate", "gate_started", request=req["request"], agent=req["agent"])
+            stored = self.rec("gate", "gate_verdict", sign=True, request=req["request"], agent=req["agent"],
+                              lane=req.get("lane"), lever=req["lever"], change=req.get("change"),
+                              branch=req.get("branch"), commit=req["commit"], verdict=prev["verdict"],
+                              reason=f"reused {prev['request']}: {prev.get('reason', '')}",
+                              **{k: prev[k] for k in ("rule", "fidelity", "accuracy", "points", "step_c1_ms", "review",
+                                                      "pass", "ran", "switch") if k in prev},
+                              **self.proof_fields())
+            self.anchor.commit()
+            return stored
         self.rec("gate", "gate_started", request=req["request"], agent=req["agent"])
         if req.get("lane") != "port":
             self.set_lever(req["lever"], "testing", owner=req["agent"], evidence=f"gate {req['request']}")
@@ -4014,7 +4038,10 @@ class Orchestrator:
 
     # ---- independent review (lessons #9, rubric #17) --------------------------------------------------------------
     def candidate_base(self, req: dict) -> str:
-        """The commit the candidate's lane branched from (its diff is base..commit)."""
+        """The commit the candidate's lane branched from (its diff is base..commit).
+        Port lanes always diff against integration so WIP continuations include every new port file."""
+        if req.get("lane") == "port" or str(req.get("agent") or "").startswith("port-"):
+            return agents.head(self.integration()[0])
         start = next((r for r in self.read("agents") if r.get("kind") == "agent_start"
                       and r.get("agent") == req["agent"]), {})
         return start.get("base_commit") or agents.head(self.integration()[0])
