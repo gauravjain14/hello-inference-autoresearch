@@ -101,8 +101,11 @@ class ApiMeter:
         return self.agent_cap
 
     def run_cap_for(self, agent: str | None = None) -> float:
-        if agent and agent.startswith("port-"):
-            return max(self.run_cap, self.cap_for(agent) + self.agent_cap)
+        has_port = (bool(agent) and agent.startswith("port-")) or any(
+            k.startswith("port-") for k in self.by_agent
+        )
+        if has_port:
+            return max(self.run_cap, self.run_cap + self.cap_for("port-"))
         return self.run_cap
 
     def reserve(self, agent: str, amount: float) -> str | None:

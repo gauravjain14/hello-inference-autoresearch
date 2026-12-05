@@ -280,7 +280,8 @@ def _request(a, cmd: str, args: dict) -> None:
 
 def cmd_gate(a) -> None:
     rec = _agent(a.run, a.agent)
-    _request(a, "gate", {"lever": a.lever, "note": a.note, "commit": _check_cwd(rec)})
+    _request(a, "gate", {"lever": str(a.lever)[:600], "note": str(a.note)[:2000] if a.note is not None else None,
+                         "commit": _check_cwd(rec)})
 
 
 def cmd_kar(a) -> None:
@@ -379,8 +380,24 @@ def cmd_propose(a) -> None:
     if not isinstance(items, list):
         sys.exit("propose takes a JSON list of levers")
     refused = [{"lever": str(it.get("lever"))[:200], "lane": it.get("lane"),
-                "why": f"lane must be one of {LEVER_LANES}"} for it in items if it.get("lane") not in LEVER_LANES]
-    ok = [it for it in items if it.get("lane") in LEVER_LANES]
+                "why": f"lane must be one of {LEVER_LANES}"} for it in items
+               if not isinstance(it, dict) or it.get("lane") not in LEVER_LANES]
+    ok = []
+    for it in items:
+        if not isinstance(it, dict) or it.get("lane") not in LEVER_LANES:
+            continue
+        norm = dict(it)
+        if isinstance(norm.get("lever"), str):
+            norm["lever"] = norm["lever"].strip()[:600]
+        if isinstance(norm.get("phase"), str):
+            norm["phase"] = norm["phase"].strip()[:100]
+        if isinstance(norm.get("regime"), str):
+            norm["regime"] = norm["regime"].strip()[:100]
+        if isinstance(norm.get("evidence"), str):
+            norm["evidence"] = norm["evidence"].strip()[:4000]
+        if isinstance(norm.get("provides"), list):
+            norm["provides"] = [str(x)[:80] for x in norm["provides"][:5]]
+        ok.append(norm)
     seq = spool(a.run, a.agent, "propose", {"items": ok})
     print(json.dumps({"spooled": len(ok), "refused": refused, "spool_seq": seq}))
 

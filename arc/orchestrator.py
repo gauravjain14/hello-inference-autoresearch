@@ -3309,17 +3309,21 @@ class Orchestrator:
                 self.set_lever(lever, "parked", evidence=f"lane {lane} is disabled in this run's spec" +
                                (" (quantization needs the owner's fidelity.lossy)" if lane == "quant" else ""))
                 continue
+            est = st.get("est_gain_pct")
+            if isinstance(est, (int, float)) and est <= 0:
+                self.set_lever(lever, "parked", evidence=f"zero estimated gain ({est}%): not staffed")
+                continue
             cand = [r for r in rows if not r.get("total") and r["phase"] == st.get("phase")]
             if st.get("regime"):
                 cand = [r for r in cand if r["regime"] == st["regime"]] or cand
             if cand:
                 gap = max(cand, key=lambda r: r["gap_ms"])
                 w = weight(gap["regime"])
-                gain_ms = (st.get("est_gain_pct") or 20) / 100 * gap["gap_ms"]
+                gain_ms = (20 if est is None else est) / 100 * gap["gap_ms"]
                 score = gain_ms * w / max(1e-6, (tops.get(gap["regime"]) or gap)["measured_ms"])
                 gap_ms, regime = gap["gap_ms"], gap["regime"]
             else:  # no accounting row for it (traffic, TTFT): its estimate against the top regime's step
-                score = (st.get("est_gain_pct") or 10) / 100 * 0.3
+                score = (10 if est is None else est) / 100 * 0.3
                 gap_ms, regime = None, st.get("regime")
             score *= boost.get(lane, 1.0) * (moe_boost if "moe" in lever.lower() or "expert" in lever.lower() else 1.0)
             prior, why = kb.lever_prior(lever, have, **scope)
@@ -3658,7 +3662,7 @@ class Orchestrator:
             return c
 
         if cmd == "gate":
-            need(text(args.get("lever"), 300) and text(args.get("note"), 2000, optional=True), "lever or note invalid")
+            need(text(args.get("lever"), 600) and text(args.get("note"), 2000, optional=True), "lever or note invalid")
             c = commit_on_branch()
             lever = start.get("lever") if start.get("lane") not in ("port", "winner") and start.get("lever") \
                 else args["lever"]
@@ -3702,18 +3706,24 @@ class Orchestrator:
             need(isinstance(items, list) and len(items) <= 50, "items must be a list of at most 50 levers")
             known, out = set(self.lever_states()), []
             for it in items:
-                need(isinstance(it, dict) and text(it.get("lever"), 200) and it.get("lane") in LEVER_LANES
-                     and text(it.get("phase"), 60, optional=True) and text(it.get("regime"), 60, optional=True)
-                     and text(it.get("evidence"), 1000, optional=True)
+                need(isinstance(it, dict) and isinstance(it.get("lever"), str) and it.get("lane") in LEVER_LANES
+                     and (it.get("phase") is None or isinstance(it.get("phase"), str))
+                     and (it.get("regime") is None or isinstance(it.get("regime"), str))
+                     and (it.get("evidence") is None or isinstance(it.get("evidence"), str))
                      and (it.get("est_gain_pct") is None or isinstance(it.get("est_gain_pct"), (int, float)))
                      and isinstance(it.get("provides") or [], list)
-                     and all(text(x, 60) for x in it.get("provides") or []), f"lever {str(it)[:80]} invalid")
-                if it["lever"].strip() and it["lever"] not in known:
-                    known.add(it["lever"])
+                     and all(isinstance(x, str) for x in it.get("provides") or []), f"lever {str(it)[:80]} invalid")
+                lv = it["lever"].strip()[:600]
+                if lv and lv not in known:
+                    known.add(lv)
+                    ph = it["phase"].strip()[:100] if isinstance(it.get("phase"), str) else None
+                    rg = it["regime"].strip()[:100] if isinstance(it.get("regime"), str) else None
+                    ev = it["evidence"].strip()[:4000] if isinstance(it.get("evidence"), str) else None
                     out.append(("levers", "lever_proposed", dict(
-                        lever=it["lever"].strip(), lane=it["lane"], phase=it.get("phase"), regime=it.get("regime"),
-                        est_gain_pct=it.get("est_gain_pct"), evidence=it.get("evidence"),
-                        provides=list(it.get("provides") or [])[:5], status="proposed", source=agent)))
+                        lever=lv, lane=it["lane"], phase=ph, regime=rg,
+                        est_gain_pct=it.get("est_gain_pct"), evidence=ev,
+                        provides=[x.strip()[:80] for x in (it.get("provides") or [])[:5]],
+                        status="proposed", source=agent)))
             return out
         need(text(args.get("summary"), 4000), "summary invalid")
         return [("agents", "agent_report", dict(agent=agent, lane=start["lane"], summary=args["summary"]))]
@@ -4433,8 +4443,37 @@ class Orchestrator:
                      op=lever or Path(req["task"]).name)
 
     def reconcile(self) -> None:
-        """On (re)entering the loop: park advisor observations that were proposed as levers, and requeue levers whose
-        agent is gone without a verdict (an interrupted run), so every lever can still be closed."""
+        """On (re)entering the loop: park advisor observations that were proposed as levers, recover any winner-pass
+        proposals previously refused on strict field-length caps, and requeue levers whose agent is gone without a
+        verdict (an interrupted run), so every lever can still be closed."""
+        starts = {r["agent"]: r for r in self.read("agents") if r.get("kind") == "agent_start"}
+        existing_sources = {r.get("source") for r in self.read("levers") if r.get("kind") == "lever_proposed"}
+        recovered = False
+        for r in self.read("spool"):
+            if r.get("kind") != "spool_refused" or not str(r.get("request") or "").startswith("p-"):
+                continue
+            ag, seq = r.get("agent"), int(r.get("seq") or 0)
+            if not ag or ag in existing_sources or seq <= 0:
+                continue
+            f = self.dir / "spool" / ag / "requests.jsonl"
+            if not f.is_file():
+                continue
+            lines = [ln for ln in f.read_text(errors="replace").splitlines() if ln.strip()]
+            if seq > len(lines):
+                continue
+            try:
+                item = json.loads(lines[seq - 1])
+                recs = self._validate(ag, starts.get(ag), seq, item, r.get("request"))
+            except (ValueError, SpoolRefused):
+                continue
+            for stream, kind, kw in recs:
+                self.rec(stream, kind, **kw, via="spool")
+            self.rec("spool", "spool_ingested", agent=ag, seq=seq, cmd="propose", request=r.get("request"))
+            existing_sources.add(ag)
+            recovered = True
+        if recovered:
+            self.log("recovered real winner-pass levers from spool; parking fallback seed-catalog levers")
+        has_real_winner = any(isinstance(s, str) and s.startswith("winner-") for s in existing_sources)
         info = set()
         for r in self.read("accounting"):
             if r.get("kind") == "signals":
@@ -4444,7 +4483,9 @@ class Orchestrator:
         judged = {r["request"] for r in g if r.get("kind") == "gate_verdict"}
         pending = {r["lever"] for r in g if r.get("kind") == "gate_requested" and r["request"] not in judged}
         for lever, st in self.lever_states().items():
-            if lever in info and st.get("status") not in CLOSED:
+            if has_real_winner and str(st.get("source") or "").startswith("seed catalog") and st.get("status") not in CLOSED:
+                self.set_lever(lever, "parked", evidence="superseded by real winner-pass levers recovered from spool")
+            elif lever in info and st.get("status") not in CLOSED:
                 self.set_lever(lever, "parked", evidence="an inference-observe observation (status info), not a lever")
             elif st.get("status") in ("staffed", "testing") and st.get("owner") not in live and lever not in pending:
                 self.set_lever(lever, "proposed", evidence=f"requeued: agent {st.get('owner')} ended without a verdict")
