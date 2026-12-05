@@ -1151,30 +1151,6 @@ def audit_profile_kernels(prof_doc: dict | None) -> list[dict]:
                 "kill_if": "eager vs graph parity fails or step time regresses",
             },
         })
-    # 5. Replicated TP prefill sparse indexer sharding check.
-    cp = int(topo.get("cp") or 1)
-    if tp > 1 and cp == 1 and e.get("ARC_HOPPER_INDEXER") == "vllm" and e.get("RESIN_M_TP_PREFILL_INDEXER") != "1":
-        findings.append({
-            "code": "tp_replicated_prefill_indexer",
-            "severity": "high",
-            "title": f"All {tp} GPUs repeat the exact same sparse-indexer scoring during prompt reading",
-            "plain_summary": (
-                f"With TP{tp} and CP1, all {tp} GPUs compute identical FP8 sparse-indexer logits and top-k selection "
-                f"across every prompt row (up to ~50-60 ms/chunk at long context). Sharding prompt rows across the "
-                f"{tp} GPUs (RESIN_M_TP_PREFILL_INDEXER=1) and gathering compact int32 indices is {tp}× faster and bit-exact."
-            ),
-            "lever": {
-                "lever": f"Shard prefill sparse indexer across {tp} TP GPUs (RESIN_M_TP_PREFILL_INDEXER=1)",
-                "lane": "kernels",
-                "phase": "prefill",
-                "rule": f"attn_tp={tp} > 1, cp=1, ARC_HOPPER_INDEXER=vllm with RESIN_M_TP_PREFILL_INDEXER != 1",
-                "prediction": f"~{tp}× faster prefill indexer (~7 ms/chunk saved at 98k context, ~45 ms/chunk at 645k)",
-                "targets": {"p90_ttft": "down", "tput_per_gpu": "up", "config:RESIN_M_TP_PREFILL_INDEXER": "1"},
-                "config_patch": {"env": {"RESIN_M_TP_PREFILL_INDEXER": "1"}},
-                "kill_if": "prefill indexer output differs from full-row baseline",
-            },
-        })
-
     return findings
 
 

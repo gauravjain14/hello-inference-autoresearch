@@ -60,3 +60,14 @@ def test_full_closed_loop_v2_to_v3_regression_to_v4(tmp_path, monkeypatch):
     assert s4["env"]["RESIN_M_FUSED_MARKOV"] == "1"
     assert s4["env"]["RESIN_M_PDL"] == "1"
     assert s4["env"]["RESIN_M_MOE_ORDERED"] == "1"
+
+    # 4. If v4 AgentX run exists, planning from v4 must autonomously synthesize v5 (TP4 prefill indexer + decode_turns=6:1).
+    v4_run = repo / "runs" / "neon-dsv41" / "neon-tp4-v4-agentx-1204-185520.json"
+    if v4_run.is_file():
+        p5 = neon_autoloop.plan_next_iteration("deepseek-ai/DeepSeek-V4.1-Flash", setting="neon-tp4-v4", root=repo)
+        assert p5["changed"] is True
+        assert p5["next_setting"] == "neon-tp4-v5"
+        assert "tp_replicated_prefill_indexer" in p5["applied_codes"]
+        assert "decode_turns_ttft_stretch" in p5["applied_codes"]
+        assert p5["setting_spec"]["env"]["RESIN_M_TP_PREFILL_INDEXER"] == "1"
+        assert p5["setting_spec"]["decode_turns"] == [6, True]
