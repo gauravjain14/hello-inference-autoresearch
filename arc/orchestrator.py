@@ -2136,9 +2136,27 @@ class Orchestrator:
                     reg.get("missing_summary") and f"missing: {reg['missing_summary']}",
                     meta_note,
                 ) if x)
-                v = self.staff_and_gate([{"lever": f"Port {self.spec.model} to Resin on {self.spec.hardware.gpu}",
-                                          "lane": "port", "phase": None, "regime": None, "bringup": True}],
-                                        port_reason=reason)
+                pick = {"lever": f"Port {self.spec.model} to Resin on {self.spec.hardware.gpu}",
+                        "lane": "port", "phase": None, "regime": None, "bringup": True}
+                prior_wip = [g for g in self.read("gate") if g.get("kind") == "gate_verdict"
+                             and g.get("lane") == "port" and g.get("commit")]
+                if prior_wip:
+                    last = prior_wip[-1]
+                    chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", last["commit"]],
+                                         cwd=str(ROOT), capture_output=True)
+                    if chk.returncode == 0:
+                        pick["base_commit"] = last["commit"]
+                        pick["port_fix"] = (
+                            f"**CONTINUING PRIOR PORT WIP:** Your clone already starts from the latest gated port "
+                            f"commit `{last['commit'][:8]}` (from `{last.get('agent')}`). Do NOT rewrite from scratch — "
+                            f"inspect what is already built in your worktree. Its last gate failed with: "
+                            f"`{str(last.get('reason') or '')[:400]}`. Note: the GPU job launcher (`infra/launcher/`) "
+                            f"always runs from the main repo (not your clone), so keep your edits in `engine/resin/` "
+                            f"and `docs/ports/`, verify `negctl` if you change tested code, and submit `gate` to "
+                            f"continue bring-up."
+                        )
+                        self.log(f"continuing port lane from prior gated WIP commit {last['commit'][:8]} ({last.get('agent')})")
+                v = self.staff_and_gate([pick], port_reason=reason)
             if v is not None:  # None: the inherited port was reviewed clear and is merged already
                 v = passing_verdict(v)
                 if not v:
@@ -3323,7 +3341,8 @@ class Orchestrator:
                "ACC_EVAL": self.spec.fidelity.accuracy_eval, "ACC_N": self.gsm8k_n(),
                "ACC_TOL": self.spec.fidelity.accuracy_tol, "ACC_REF": (ref.get("accuracy") or {}).get("acc"),
                "RUNNER": (feas.get("resin") or {}).get("name") or "none yet (port lane)", "AGENT": name, "LANE": lane,
-               "WT": str(wt), "BRANCH": branch, "LT": agents.LANE_TOOLS, "ITERS": self.spec.lanes.max_iterations,
+               "WT": str(wt), "BRANCH": branch, "LT": agents.LANE_TOOLS,
+               "ITERS": max(self.spec.lanes.max_iterations, 6) if lane == "port" else self.spec.lanes.max_iterations,
                "LEVER": lever.get("lever"), "PHASE": lever.get("phase"), "REGIME": row.get("regime") or lever.get("regime"),
                "GAP": row.get("gap_ms"), "FLOOR": row.get("floor_ms"), "MEASURED": row.get("measured_ms"),
                "ACCOUNTING": self._table(rows), "CC": GPUS[self.spec.hardware.gpu]["cc"],
@@ -3389,7 +3408,7 @@ class Orchestrator:
                 cand = f"{pk['lane']}-r{self.round_no}-{idx}"
             named.append((cand, pk))
         for name, pk in self.steer.propose_lanes(self.round_no, named):  # `lane-<agent>`: the owner may veto or edit
-            wt, branch = agents.lane_clone(self.rid, name, base, sparse=self.sparse)
+            wt, branch = agents.lane_clone(self.rid, name, pk.get("base_commit") or base, sparse=self.sparse)
             if self.resume_cut_off(name):  # the model API cut its last session off: that session continues
                 started.append(name)
                 continue
