@@ -15,10 +15,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from arc import ledger
 from arc.kb import store as kb_store
 
 ROOT = Path(__file__).resolve().parents[1]
-RULES_PATH = ROOT / "state" / "rules.json"
+STATE_ROOT = ledger.ROOT if (ledger.ROOT / "state").exists() else ROOT
+RULES_PATH = STATE_ROOT / "state" / "rules.json"
 
 
 @dataclass

@@ -34,7 +34,9 @@ FORGE_RUNS_DIR = ROOT / "runs" / "forge-cycles"
 AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "agy": {
         "candidates": [os.environ.get("ARC_AGY", ""), "/home/gaurav/.local/bin/agy", shutil.which("agy") or ""],
-        "build_cmd": lambda bin_path, prompt, cwd: [bin_path, "--print", "--mode", "accept-edits", prompt],
+        "build_cmd": lambda bin_path, prompt, cwd: [
+            bin_path, "--print", "--mode", "accept-edits", "--effort", "high", prompt
+        ],
     },
     "codex": {
         "candidates": [
@@ -43,7 +45,9 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
             shutil.which("codex") or "",
         ],
         "build_cmd": lambda bin_path, prompt, cwd: [
-            bin_path, "exec", "--sandbox", "workspace-write", "--cd", str(cwd), prompt
+            bin_path, "exec", "--sandbox", "workspace-write",
+            *(["-m", os.environ["ARC_CODEX_MODEL"]] if os.environ.get("ARC_CODEX_MODEL") else ["-m", "gpt-5.1-codex"]),
+            "--cd", str(cwd), prompt,
         ],
     },
     "claude": {
@@ -208,7 +212,7 @@ def run_autonomous_cycle(
     avail = detect_backends()
     chosen = backend
     if chosen == "auto":
-        for cand in ("codex", "agy", "claude"):
+        for cand in ("agy", "codex", "claude"):
             if avail.get(cand):
                 chosen = cand
                 break

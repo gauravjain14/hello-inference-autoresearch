@@ -24,11 +24,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from arc import midstate_oracle
+from arc import ledger, midstate_oracle
 from arc.kb import store as kb_store
 
 ROOT = Path(__file__).resolve().parents[1]
-FORGE_STATE_PATH = ROOT / "state" / "forge_state.json"
+STATE_ROOT = ledger.ROOT if (ledger.ROOT / "runs").exists() else ROOT
+FORGE_STATE_PATH = STATE_ROOT / "state" / "forge_state.json"
 
 # ForgeMegakernel (arXiv:2609.12379) 10 progressive milestones adapted for 4x H200 MoE+MLA
 FORGE_MILESTONES: list[dict[str, Any]] = [
@@ -139,7 +140,7 @@ class FusionProposal:
 
 
 def _latest_profile(model_tag: str = "neon-tp4") -> Path | None:
-    d = ROOT / "runs" / "neon-dsv41"
+    d = STATE_ROOT / "runs" / "neon-dsv41"
     if not d.exists():
         return None
     profs = sorted(d.glob(f"{model_tag}*-profile-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
