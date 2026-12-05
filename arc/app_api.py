@@ -50,7 +50,7 @@ COLLECTOR = "http://127.0.0.1:18210"
 
 app = FastAPI(title="arc app API", version="1")
 app.add_middleware(CORSMiddleware, allow_origin_regex=r"https?://(127\.0\.0\.1|localhost)(:\d+)?",
-                   allow_methods=["GET"], allow_headers=["*"])
+                   allow_methods=["GET", "POST"], allow_headers=["*"])
 app.add_middleware(accounts.Guard)  # members and roles, when accounts are on (arc/accounts.py, docs/accounts.md)
 
 
@@ -1345,6 +1345,102 @@ def live() -> dict:
     return {"board": {"url": BOARD, "up": _up(BOARD + "/")},
             "collector": {"url": COLLECTOR, "up": _up(COLLECTOR + "/")},
             "view": f"{BOARD}/?ws=ws://127.0.0.1:18210/ws", "now": time.time()}
+
+
+@app.get("/app/forge/overview")
+def forge_overview(hw: str = Query("H200")) -> dict:
+    """Live v0->v4 lifecycle, SoL roofline, 10-milestone ForgeMegakernel, Oracle verdicts, Playbooks & Rule Engine."""
+    from arc import autonomous_forge, forge_megakernel
+
+    try:
+        ov = autonomous_forge.forge_overview(hw)
+    except KeyError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    oracle_history = []
+    if forge_megakernel.FORGE_STATE_PATH.exists():
+        try:
+            oracle_history = json.loads(forge_megakernel.FORGE_STATE_PATH.read_text()).get("oracle_history") or []
+        except (OSError, ValueError):
+            oracle_history = []
+    # Also include recent Forge coding-agent cycles
+    cycles = []
+    if autonomous_forge.FORGE_RUNS_DIR.exists():
+        for p in sorted(autonomous_forge.FORGE_RUNS_DIR.glob("*/cycle.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:12]:
+            try:
+                cycles.append(json.loads(p.read_text()))
+            except (OSError, ValueError):
+                pass
+    return {**ov, "oracle_history": oracle_history, "cycles": cycles, "now": time.time()}
+
+
+@app.get("/app/forge/parallelism")
+def forge_parallelism(
+    hw: str = Query("H200"),
+    gpus: int = Query(4, ge=1, le=256),
+    interconnect: str = Query("nvlink"),
+    context_tokens: int = Query(100_000, ge=1024, le=1_048_576),
+    decode_batch: int = Query(16, ge=1, le=512),
+) -> dict:
+    """Interactive v0.5 multi-axis parallelism planner (TP/CP/SP/DP/EP/Wide-EP/Deep-EP) across accelerators."""
+    from arc import roofline
+
+    try:
+        return roofline.plan_parallelism(
+            "deepseek-ai/DeepSeek-V4.1-Flash",
+            hw,
+            max_gpus=gpus,
+            interconnect=interconnect,
+            context_tokens=context_tokens,
+            decode_batch=decode_batch,
+        )
+    except KeyError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/app/forge/rules")
+def forge_rules() -> dict:
+    """Active versioned declarative rules and audit log."""
+    from arc import rule_engine
+
+    return rule_engine.load_rules()
+
+
+@app.post("/app/forge/rules/test")
+async def forge_rules_test(req: Request) -> dict:
+    """Test (or apply, if apply=true) a rule update against the <1s targeted KB regression-replay gate."""
+    from arc import rule_engine
+
+    body = await req.json()
+    rule_id = str(body.get("rule_id") or "").strip()
+    if not rule_id:
+        raise HTTPException(400, "rule_id is required")
+    new_value = body.get("new_value")
+    if body.get("apply"):
+        return rule_engine.propose_rule_update(
+            rule_id,
+            new_value,
+            reason=str(body.get("reason") or "UI/agent verified proposal"),
+            evidence=list(body.get("evidence") or ["ui_verified"]),
+            actor=str(body.get("actor") or "arc_ui"),
+        )
+    gate = rule_engine.replay_regression_gate(rule_id, new_value)
+    return {"rule_id": rule_id, "new_value": new_value, "applied": False, "gate": gate}
+
+
+@app.get("/app/forge/brief")
+def forge_brief(
+    proposal: str = Query(...),
+    hw: str = Query("H200"),
+    setting: str = Query("neon-tp4-v5"),
+) -> dict:
+    """Generate the complete autonomous ForgeMegakernel agent brief for a CUPTI-discovered proposal."""
+    from arc import autonomous_forge, forge_megakernel
+
+    fg = forge_megakernel.build_fusion_graph(setting_name=setting)
+    prop = next((p for p in fg["proposals"] if p["proposal_id"] == proposal), None)
+    if prop is None:
+        raise HTTPException(404, f"unknown proposal {proposal!r}")
+    return {"proposal": prop, "brief": autonomous_forge.build_coding_brief(prop, hw_name=hw)}
 
 
 def main() -> None:

@@ -31,16 +31,19 @@ import { operationsPage } from './pages/operations-page';
 import { researchPage } from './pages/research-page';
 import { homePage } from './pages/home-page';
 import { deploymentV2, deploymentsV2, homeV2, researchV2, rooflineV2, settingsV2, runV2 } from './v2/screens';
+import { forgeV2 } from './v2/forge-page';
 import './v2/v2.css';
 import { flagsReady } from './flags';
 
 const navHome = link('/home', 'Home');
+const navForge = link('/forge', 'Forge · SoL');
 const navRuns = link('/runs', 'Runs');
 const navModels = link('/models', 'Models');
 const navInsights = link('/insights', 'Insights');
 const navDeployments = link('/deployments', 'Deployments');
 const navSettings = link('/settings', 'Settings');
 const navAlerts = link('/alerts', 'Alerts');
+const navCompare = h('a', { href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Comparison ↗');
 const header = h('header', { class: 'shell-header' },
   h('div', { class: 'shell-header-inner' },
     (() => {
@@ -50,7 +53,7 @@ const header = h('header', { class: 'shell-header' },
       b.setAttribute('aria-label', `${PRODUCT.name}, home`);
       return b;
     })(),
-    h('nav', { class: 'nav', 'aria-label': 'Main' }, navHome, navModels, navRuns, navDeployments, navSettings),   // the owner's v2 (Dec 4)
+    h('nav', { class: 'nav', 'aria-label': 'Main' }, navHome, navModels, navForge, navRuns, navDeployments, navSettings, navCompare),   // the owner's v2 (Dec 4) + Forge SoL
     h('div', { class: 'spacer' }),
     themeToggle(),
     button({ label: 'Launch a model', icon: 'plus', variant: 'primary', href: '/launch', attrs: { 'data-act': 'new-run' } })));
@@ -83,6 +86,7 @@ route('/next/runs', 'runs', runsPage);  // the run list: the same page as /runs
 route('/next/runs/:id/:stage', 'next', nextStagePage);  // a stage's own page (v0.5 first)
 route('/next/runs/:id', 'next', nextRunPage);  // the stage-based run page: a mockup until the lead approves it
 route('/home', 'home', homeV2);   // Screen 1 (the approved v2); the earlier Home stays at /home/v1
+route('/forge', 'forge', forgeV2); // Arc Neon Autonomous ForgeMegakernel, v0->v4 Roofline, Rules & Oracle
 route('/home/v1', 'home', homePage);
 route('/deployments', 'v2dep', deploymentsV2);
 route('/settings', 'v2set', settingsV2);   // your workspace: needs you, your models, running now (the landing page)
@@ -117,6 +121,7 @@ await flagsReady;  // before the first page: controls must not show for a moment
 start(main, (name) => {
   document.title = name === 'new' ? `New run · ${PRODUCT.name}` : PRODUCT.name;
   navHome.setAttribute('aria-current', name === 'home' ? 'page' : 'false');
+  navForge.setAttribute('aria-current', name === 'forge' ? 'page' : 'false');
   navRuns.setAttribute('aria-current', name === 'runs' || name === 'run' || name === 'live' ? 'page' : 'false');
   navModels.setAttribute('aria-current', name === 'models' ? 'page' : 'false');
   navInsights.setAttribute('aria-current', name === 'insights' ? 'page' : 'false');

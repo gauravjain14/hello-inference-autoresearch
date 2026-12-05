@@ -549,7 +549,7 @@ def _hc_transition_fused(
 
 
 HC_BLOCK_D = 64
-HC_FUSED_BLOCK_D = 128
+HC_FUSED_BLOCK_D = 256
 HC_FUSED_MIN_ROWS = 32
 HC_FUSED_MAX_ROWS = 256
 HC_BLOCK_R = 16
@@ -604,7 +604,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         codes_f = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant_f else value
         scales_f = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant_f else value
         fused_bd = int(os.environ.get("RESIN_M_HC_FUSED_BLOCK_D", str(HC_FUSED_BLOCK_D)))
-        fused_warps = int(os.environ.get("RESIN_M_HC_FUSED_WARPS", "4"))
+        fused_warps = int(os.environ.get("RESIN_M_HC_FUSED_WARPS", "8"))
         _launch(
             _hc_transition_fused, (rows,),
             out_t, shared_t, res,
