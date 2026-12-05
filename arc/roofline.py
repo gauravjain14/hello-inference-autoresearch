@@ -138,43 +138,58 @@ class ModelArchSpec:
 
 
 def spec_from_hf_config(model_id: str, cfg: dict[str, Any]) -> ModelArchSpec:
-    """Auto-build a first-principles ModelArchSpec from any HuggingFace config.json dict."""
-    num_layers = int(cfg.get("num_hidden_layers") or cfg.get("n_layer") or 32)
-    hidden = int(cfg.get("hidden_size") or cfg.get("d_model") or 4096)
-    n_heads = int(cfg.get("num_attention_heads") or cfg.get("n_head") or 32)
-    n_kv_heads = int(cfg.get("num_key_value_heads") or n_heads)
-    head_dim = int(cfg.get("head_dim") or (hidden // max(1, n_heads)))
-    inter = int(cfg.get("intermediate_size") or hidden * 4)
+    """Auto-build a first-principles ModelArchSpec from any HuggingFace config.json dict (including VLM text_config)."""
+    top_qcfg = cfg.get("quantization_config") or {}
+    tc = cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) else {}
+    c = {**cfg, **tc}
+    if top_qcfg and not c.get("quantization_config"):
+        c["quantization_config"] = top_qcfg
 
-    # Detect MLA vs GQA and sparse attention
-    kv_lora = int(cfg.get("kv_lora_rank") or 0)
-    q_lora = int(cfg.get("q_lora_rank") or 0)
-    sparse_topk = int(cfg.get("index_topk") or cfg.get("sparse_topk") or 0)
-    sparse_win = int(cfg.get("sliding_window") or cfg.get("sparse_window") or 0)
+    layer_types = c.get("layer_types") if isinstance(c.get("layer_types"), list) else []
+    num_layers = int(c.get("num_hidden_layers") or c.get("n_layer") or len(layer_types) or 32)
+    hidden = int(c.get("hidden_size") or c.get("d_model") or 4096)
+    n_heads = int(c.get("num_attention_heads") or c.get("n_head") or 32)
+    n_kv_heads = int(c.get("num_key_value_heads") or n_heads)
+    head_dim = int(c.get("head_dim") or (hidden // max(1, n_heads)))
+    inter = int(c.get("intermediate_size") or hidden * 4)
+
+    # Detect MLA vs GDN hybrid vs GQA and sparse attention / indexer
+    kv_lora = int(c.get("kv_lora_rank") or 0)
+    q_lora = int(c.get("q_lora_rank") or 0)
+    sparse_topk = int(c.get("index_topk") or c.get("sparse_topk") or c.get("indexer_budget") or 0)
+    sparse_win = int(c.get("sliding_window") or c.get("sparse_window") or 0)
+    has_linear_attn = any("linear" in str(t).lower() or "gdn" in str(t).lower() or "mamba" in str(t).lower() for t in layer_types)
     is_mla = kv_lora > 0
-    attn_kind = "sparse_mla" if (is_mla and sparse_topk > 0) else ("mla" if is_mla else "gqa")
+    if is_mla and sparse_topk > 0:
+        attn_kind = "sparse_mla"
+    elif is_mla:
+        attn_kind = "mla"
+    elif has_linear_attn:
+        attn_kind = "gdn_hybrid"
+    else:
+        attn_kind = "gqa"
 
     # Detect MoE parameters across DeepSeek / Qwen / Mixtral / Llama-4 HF config conventions
     n_experts = int(
-        cfg.get("n_routed_experts")
-        or cfg.get("num_local_experts")
-        or cfg.get("num_experts")
+        c.get("n_routed_experts")
+        or c.get("num_local_experts")
+        or c.get("num_experts")
         or 0
     )
-    moe_topk = int(cfg.get("num_experts_per_tok") or cfg.get("moe_top_k") or (2 if n_experts else 0))
-    moe_inter = int(cfg.get("moe_intermediate_size") or (inter if n_experts else 0))
-    shared_inter = int(cfg.get("n_shared_experts") or 0) * moe_inter
-    if cfg.get("shared_expert_intermediate_size"):
-        shared_inter = int(cfg["shared_expert_intermediate_size"])
-    moe_layers = int(cfg.get("moe_layers") or (num_layers if n_experts > 0 else 0))
+    moe_topk = int(c.get("num_experts_per_tok") or c.get("moe_top_k") or (2 if n_experts else 0))
+    moe_inter = int(c.get("moe_intermediate_size") or (inter if n_experts else 0))
+    shared_inter = int(c.get("n_shared_experts") or 0) * moe_inter
+    if c.get("shared_expert_intermediate_size"):
+        shared_inter = int(c["shared_expert_intermediate_size"])
+    moe_layers = int(c.get("moe_layers") or (num_layers if n_experts > 0 else 0))
 
     # Detect quantization / dtype
-    qcfg = cfg.get("quantization_config") or {}
-    qmethod = str(qcfg.get("quant_method") or cfg.get("torch_dtype") or "bf16").lower()
+    qcfg = c.get("quantization_config") or {}
+    qmethod = str(qcfg.get("quant_method") or c.get("torch_dtype") or c.get("dtype") or "bf16").lower()
     if "fp4" in qmethod or "mxfp4" in qmethod:
         w_dtype = "fp8_fp4"
         dense_bpe, moe_bpe = 1.05, 0.5625
-    elif "fp8" in qmethod:
+    elif "fp8" in qmethod or "fp8" in model_id.lower():
         w_dtype = "fp8"
         dense_bpe, moe_bpe = 1.05, 1.05
     else:
@@ -190,15 +205,20 @@ def spec_from_hf_config(model_id: str, cfg: dict[str, Any]) -> ModelArchSpec:
     else:
         attn_params = hidden * (n_heads + 2 * n_kv_heads) * head_dim + n_heads * head_dim * hidden
         kv_latent = n_kv_heads * head_dim
-        kv_bytes = int(2 * n_kv_heads * head_dim * (1.05 if w_dtype != "bf16" else 2.0))
+        full_frac = (sum(1 for t in layer_types if "full" in str(t).lower()) / len(layer_types)) if layer_types else 1.0
+        kv_bytes = int(2 * n_kv_heads * head_dim * max(0.25, full_frac) * (1.05 if w_dtype != "bf16" else 2.0))
 
     dense_mlp_params = (3 * hidden * shared_inter) if n_experts > 0 else (3 * hidden * inter)
     dense_bytes = int((attn_params + dense_mlp_params) * dense_bpe)
     moe_expert_bytes = int(3 * hidden * moe_inter * moe_bpe) if n_experts > 0 else 0
 
-    hc_mult = int(cfg.get("hc_mult") or cfg.get("num_residual_streams") or 1)
-    draft_layers = int(cfg.get("num_nextn_predict_layers") or 0)
-    indexer_layers = int(cfg.get("indexer_layers") or (max(1, num_layers // 5) if sparse_topk > 0 else 0))
+    hc_mult = int(c.get("hc_mult") or c.get("hc_count") or c.get("num_residual_streams") or 1)
+    draft_layers = int(c.get("num_nextn_predict_layers") or c.get("mtp_num_hidden_layers") or 0)
+    full_attn_layers = sum(1 for t in layer_types if "full" in str(t).lower()) if layer_types else 0
+    indexer_layers = int(
+        c.get("indexer_layers")
+        or (full_attn_layers if (sparse_topk > 0 and full_attn_layers > 0) else (max(1, num_layers // 5) if sparse_topk > 0 else 0))
+    )
 
     return ModelArchSpec(
         model_id=model_id,
