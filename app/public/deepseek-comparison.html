@@ -356,10 +356,10 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Context-Length Scaling · Prefill (0k → 98k Context)</h2>
-          <p class="card-sub">Arc · Neon 4,096-token chunk GPU kernel breakdown &amp; total step time across context depths</p>
+          <h2 class="card-title">Context-Length Scaling · Prefill (0k → 98k Cached Prefix)</h2>
+          <p class="card-sub">Arc · Neon prefilling 4,096 new tokens after 0k / 32k / 98k cached prefix tokens</p>
         </div>
-        <span class="badge-blue">+4.8 ms GPU (0k → 98k)</span>
+        <span class="badge-blue">+4.8 ms GPU (0k → 98k prefix)</span>
       </div>
       <div id="svg-context"></div>
     </div>
@@ -697,19 +697,19 @@
   (function() {
     const W = 560, H = 272, pL = 52, pR = 20, pT = 46, pB = 46;
     const depths = [
-      { lbl: '0k context',  total: 141.8, gpu: 100.9, segs: [
+      { lbl: '0k cached prefix',  totCtx: '4k total', total: 141.8, gpu: 100.9, segs: [
         { k: 'MoE', c: '#EA580C', v: 24.1 }, { k: 'Dense', c: '#2563EB', v: 16.3 },
         { k: 'Comm', c: '#D97706', v: 15.1 }, { k: 'FlashMLA', c: '#0D9488', v: 11.7 },
         { k: 'HC', c: '#7C3AED', v: 9.6 }, { k: 'TP4 Idx', c: '#0284C7', v: 0.8 },
         { k: 'Other', c: '#94A3B8', v: 23.3 }
       ]},
-      { lbl: '32k context', total: 149.3, gpu: 102.8, segs: [
+      { lbl: '32k cached prefix', totCtx: '36k total', total: 149.3, gpu: 102.8, segs: [
         { k: 'MoE', c: '#EA580C', v: 22.8 }, { k: 'Dense', c: '#2563EB', v: 16.3 },
         { k: 'Comm', c: '#D97706', v: 16.1 }, { k: 'FlashMLA', c: '#0D9488', v: 12.5 },
         { k: 'HC', c: '#7C3AED', v: 9.4 }, { k: 'TP4 Idx', c: '#0284C7', v: 1.8 },
         { k: 'Other', c: '#94A3B8', v: 23.9 }
       ]},
-      { lbl: '98k context', total: 151.9, gpu: 105.7, segs: [
+      { lbl: '98k cached prefix', totCtx: '102k total', total: 151.9, gpu: 105.7, segs: [
         { k: 'MoE', c: '#EA580C', v: 22.2 }, { k: 'Dense', c: '#2563EB', v: 16.3 },
         { k: 'Comm', c: '#D97706', v: 16.6 }, { k: 'FlashMLA', c: '#0D9488', v: 12.5 },
         { k: 'HC', c: '#7C3AED', v: 9.6 }, { k: 'TP4 Idx', c: '#0284C7', v: 4.3 },
@@ -755,9 +755,9 @@
         acc += s.v;
       });
       bars += `<text x="${cx}" y="${Y(d.gpu) - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">GPU ${d.gpu.toFixed(1)} ms</text>`;
-      bars += `<text x="${cx}" y="${H - 22}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F172A">${d.lbl}</text>`;
+      bars += `<text x="${cx}" y="${H - 22}" text-anchor="middle" font-size="11.2" font-weight="700" fill="#0F172A">${d.lbl}</text>`;
       const idxSeg = d.segs.find(s => s.k === 'TP4 Idx');
-      bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#0284C7" font-weight="600">Idx: ${idxSeg.v.toFixed(1)} ms</text>`;
+      bars += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="9.8" fill="#0284C7" font-weight="600">${d.totCtx} · Idx ${idxSeg.v.toFixed(1)} ms</text>`;
       totPts.push([cx, Y(d.total), d.total]);
     });
 
