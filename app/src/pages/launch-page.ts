@@ -9,14 +9,21 @@ import { h } from '../dom';
 import { navigate } from '../router';
 
 const STAGES: [string, string, string][] = [
-  ['full', 'Everything', 'From whether the engine runs the model to benchmarks and live traffic'],
-  ['v0', 'Does it run', 'The engine runs the model, and what had to be added'],
-  ['v0.5', 'Hardware and layout', 'What the hardware can do, and the parallel layout to use'],
-  ['v1', 'Profiles and gaps', 'Where the time goes, and the largest gaps'],
-  ['v2', 'Kernels and fusions', 'How close the GPU work is to its speed of light'],
-  ['v3', 'CPU and runtime', 'The time per step that is not GPU work'],
+  ['full', 'Everything (v0 → v4)', 'Bring-up, v0.5 SoL layout, v1 profiling, autonomous Forge optimization & serving gate'],
+  ['v0', 'v0 · Bring-up', 'Run the model on Resin and lock the fixed representative benchmark'],
+  ['v0.5', 'v0.5 · Roofline & layout', 'Hardware Speed-of-Light analysis and multi-axis parallelism winner'],
+  ['v1', 'v1 · Profile & gaps', 'Multi-scenario CUPTI profiling across b=1..max and context lengths'],
+  ['v2', 'v2 · Kernels & fusion', 'Autonomous ForgeMegakernel cycles gated by Tier-1 CUDA-Graph Oracle'],
+  ['v3', 'v3 · Runtime & graphs', 'Zero CPU/Python overhead, persistent CUDA graphs & deployment'],
 ];
 const COUNTS = [1, 2, 4, 8];
+const QUICK_MODELS = [
+  'deepseek-ai/DeepSeek-V4.1-Flash',
+  'Qwen/Qwen3-235B-A22B-FP8',
+  'Qwen/Qwen3-30B-A3B-Instruct',
+  'meta-llama/Llama-3.3-70B-Instruct',
+  'openai/gpt-oss-20b',
+];
 
 /** A segmented choice; an option the backend cannot run yet is shown, disabled, with why (never offered as a choice). */
 function seg<T extends string | number>(label: string, options: [T, string, string?][], value: T, on: (v: T) => void): HTMLElement {
@@ -37,6 +44,8 @@ export function launchPage(root: HTMLElement): () => void {
   root.append(page);
   let alive = true, timer = 0, ctl: AbortController | null = null;
   const spec = { model: '', hardware: { gpu: 'H200', count: 1 }, reference: 'vllm', stage: 'full', budget_usd: 100, timeline_h: 8, priority: 'lane', note: '', dry_run: false };
+  let contributePolicy: 'ask' | 'auto' | 'private' = 'ask';
+  let modelInput: HTMLInputElement | null = null;
   const side = h('aside', { class: 'fx-launch-side', 'aria-live': 'polite' }, h('p', { class: 'fx-small' }, 'Name a model to see what the launcher would do.'));
   const start = h('button', { class: 'fx-btn', type: 'button', disabled: true }, 'Start run') as HTMLButtonElement;
   const msg = h('div', { class: 'fx-act-msg', role: 'status' });
@@ -77,7 +86,21 @@ export function launchPage(root: HTMLElement): () => void {
         h('p', { class: 'fx-lede' }, h('span', { class: 'fx-lede-2' }, 'The run makes the engine serve the model, measures it against the reference engine on the same GPUs, and works on the largest gaps to the hardware\u2019s limit.'))),
       h('div', { class: 'fx-launch' },
         h('div', { class: 'fx-form' },
-          row('Model', 'as on Hugging Face', field({ type: 'text', placeholder: 'organisation/model', 'aria-label': 'Model', autocomplete: 'off', spellcheck: 'false' }, (v) => { spec.model = v; })),
+          row('Model', 'paste any Hugging Face ID, or pick a preset',
+            (() => {
+              const inp = field({ type: 'text', placeholder: 'organisation/model', 'aria-label': 'Model', autocomplete: 'off', spellcheck: 'false' }, (v) => { spec.model = v; });
+              modelInput = inp;
+              return h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+                inp,
+                h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+                  ...QUICK_MODELS.map((m) =>
+                    h('button', {
+                      type: 'button',
+                      class: 'fx-btn is-quiet',
+                      style: 'font-size:12px;padding:4px 9px',
+                      onclick: () => { spec.model = m; if (modelInput) modelInput.value = m; ask(); },
+                    }, m.split('/').pop() || m))));
+            })()),
           row('GPU', `${cap != null ? `this operator runs ${cap} at a time` : ''}`,
             seg('GPU type', [...gpus.map((g) => [g.type, `${g.type} \u00b7 ${g.mem_gb} GB`] as [string, string]),
               ...later.map((g) => [g.type, g.type, 'not available yet'] as [string, string, string])], spec.hardware.gpu, (v) => { spec.hardware.gpu = v; ask(); }),
@@ -89,6 +112,15 @@ export function launchPage(root: HTMLElement): () => void {
             field({ type: 'number', min: '0.5', max: '168', step: '0.5', value: String(spec.timeline_h), 'aria-label': 'Time in hours' }, (v) => { spec.timeline_h = Number(v) || 0; }), h('span', null, 'hours'))),
           row('Priority', 'when GPUs are short', seg('Priority', [['lane', 'Normal'], ['low', 'Low']], spec.priority, (v) => { spec.priority = v; ask(); })),
           row('Note', 'for the record', field({ type: 'text', placeholder: 'Why this run', 'aria-label': 'Note' }, (v) => { spec.note = v; })),
+          row('Kernel Factory', 'when Arc discovers a verified speedup for your model',
+            seg('Kernel Factory contribution', [
+              ['ask', 'Ask before contributing to main'],
+              ['auto', 'Auto-contribute verified kernels'],
+              ['private', 'Keep private in workspace'],
+            ] as ['ask' | 'auto' | 'private', string][], contributePolicy, (v) => {
+              contributePolicy = v;
+              spec.note = `[kernel_factory:${v}] ${spec.note.replace(/^\[kernel_factory:\w+\]\s*/, '')}`.trim();
+            })),
           row('Dry run', 'simulated: no GPU, nothing spent', seg('Dry run', [['no', 'Real run'], ['yes', 'Dry run']], 'no', (v) => { spec.dry_run = v === 'yes'; ask(); })),
           h('div', { class: 'fx-form-go' }, start, msg)),
         side)));
@@ -126,9 +158,12 @@ function stagePicker(on: (v: string) => void): HTMLElement {
   return list;
 }
 
-/** What the launcher says it would do with this spec, in plain words. */
-function preview(p: Preview, spec: { hardware: { gpu: string; count: number }; budget_usd: number; dry_run: boolean }): HTMLElement[] {
+/** What the launcher says it would do with this spec, in plain words — plus live v0.5 SoL & M1->M10 preview. */
+function preview(p: Preview, spec: { model: string; hardware: { gpu: string; count: number }; budget_usd: number; dry_run: boolean }): HTMLElement[] {
   const f = p.feasibility;
+  const anyP = p as Preview & { refusal?: string | null; v05_plan?: Record<string, any> | null; milestones?: Record<string, any>[] | null };
+  const win = anyP.v05_plan?.recommended;
+  const ms = anyP.milestones || [];
   return [
     h('div', { class: `fx-launch-fit ${f.fits ? 'is-ok' : 'is-no'}` }, h('b', null, f.fits ? `Fits on ${spec.hardware.count}× ${spec.hardware.gpu}` : 'Does not fit'),
       h('span', null, f.verdict)),
@@ -136,7 +171,17 @@ function preview(p: Preview, spec: { hardware: { gpu: string; count: number }; b
       h('dt', null, 'Cost'), h('dd', null, spec.dry_run ? 'nothing: a dry run' : `$${p.usd_per_h.toFixed(2)} per hour; the budget lasts ${p.budget_hours} hours`),
       f.weights_gb != null ? h('dt', null, 'Weights') : null, f.weights_gb != null ? h('dd', null, `${f.weights_gb} GB${f.per_gpu_weights_gb != null ? `, ${f.per_gpu_weights_gb} GB per GPU` : ''}`) : null,
       f.max_context != null ? h('dt', null, 'Longest prompt') : null, f.max_context != null ? h('dd', null, `${f.max_context.toLocaleString('en-US')} tokens of cache per GPU`) : null,
+      win ? h('dt', null, 'v0.5 Layout') : null, win ? h('dd', null, `${win.label} · b=1 SoL ${win.b1_sol_ms} ms · b=16 SoL ${win.b16_sol_ms} ms`) : null,
       h('dt', null, 'GPUs'), h('dd', null, p.queue?.queues ? `will wait: ${p.queue.reasons.join('; ')}` : 'start when free')),
-    (p as Preview & { refusal?: string | null }).refusal ? h('p', { class: 'fx-small' }, String((p as Preview & { refusal?: string | null }).refusal)) : h('span'),
+    ms.length ? h('div', { style: 'margin-top:12px;padding-top:10px;border-top:1px solid var(--line, #e2e8f0)' },
+      h('div', { style: 'font-size:12px;font-weight:600;margin-bottom:6px' }, `Auto-Synthesized Roadmap (${ms.length} Milestones)`),
+      h('ul', { style: 'margin:0;padding-left:16px;font-size:12px;line-height:1.45;opacity:.88' },
+        ...ms.slice(0, 5).map((m) => h('li', null, `${m.id}: ${m.name}`))),
+      h('div', { style: 'margin-top:8px' },
+        h('a', {
+          href: `/forge?model=${encodeURIComponent(spec.model)}&hw=${encodeURIComponent(spec.hardware.gpu)}&gpus=${spec.hardware.count}`,
+          style: 'font-size:12px;font-weight:600',
+        }, 'Open full v0.5 SoL & M1 → M10 in Forge →'))) : h('span'),
+    anyP.refusal ? h('p', { class: 'fx-small' }, String(anyP.refusal)) : h('span'),
   ];
 }

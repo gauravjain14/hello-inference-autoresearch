@@ -202,6 +202,8 @@ def extract_oracle_lessons() -> dict[str, Any]:
 
     winners: list[dict[str, Any]] = []
     dead_ends: list[dict[str, Any]] = []
+    seen_w: set[tuple[str, str]] = set()
+    seen_d: set[tuple[str, str]] = set()
     isolated_by_family: dict[str, list[dict[str, Any]]] = {}
     for rec in records:
         cid = str(rec.get("candidate_id") or "")
@@ -209,12 +211,13 @@ def extract_oracle_lessons() -> dict[str, Any]:
             notes = str(c.get("notes") or "")
             is_graph = ("GRAPH_US" in notes) or ("v7" in cid) or ("v8" in cid)
             fam = str(c.get("op_family") or "unknown")
+            cname = str(c.get("name") or "")
             sp = float(c.get("speedup") or 0.0)
             acc = bool(c.get("accuracy_ok", True))
             det = bool(c.get("determinism_ok", True))
             entry = {
                 "oracle_id": cid,
-                "name": c.get("name"),
+                "name": cname,
                 "op_family": fam,
                 "baseline_us": c.get("baseline_us"),
                 "candidate_us": c.get("candidate_us"),
@@ -227,10 +230,15 @@ def extract_oracle_lessons() -> dict[str, Any]:
             }
             if is_graph and c.get("baseline_us"):
                 isolated_by_family.setdefault(fam, []).append(entry)
+            key = (fam, cname)
             if acc and det and sp >= 1.03 and is_graph:
-                winners.append(entry)
+                if key not in seen_w:
+                    seen_w.add(key)
+                    winners.append(entry)
             elif (not acc) or (not det) or (is_graph and sp < 0.99):
-                dead_ends.append(entry)
+                if key not in seen_d:
+                    seen_d.add(key)
+                    dead_ends.append(entry)
 
     winners.sort(key=lambda x: -(x.get("baseline_us", 0) - x.get("candidate_us", 0)))
     return {

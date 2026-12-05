@@ -1358,11 +1358,12 @@ def forge_overview(
     interconnect: str = Query("nvlink"),
 ) -> dict:
     """Live v0->v4 lifecycle, SoL roofline, dynamic M1..M10 milestones, Oracle verdicts, Playbooks & Rule Engine."""
-    from arc import autonomous_forge, forge_megakernel, midstate_oracle
+    from arc import autonomous_forge, forge_megakernel, midstate_oracle, roofline
 
     try:
+        roofline.ensure_model_registered(model)
         ov = autonomous_forge.forge_overview(hw, model_id=model, max_gpus=gpus, interconnect=interconnect)
-    except KeyError as exc:
+    except (KeyError, ValueError, LookupError) as exc:
         raise HTTPException(400, str(exc)) from exc
     oracle_history = []
     if forge_megakernel.FORGE_STATE_PATH.exists():
@@ -1448,6 +1449,82 @@ async def forge_run_cycle(req: Request) -> dict:
     return {"started": True, "cycle": stub}
 
 
+@app.post("/app/forge/register-model")
+async def forge_register_model(req: Request) -> dict:
+    """Register ANY HuggingFace model live from its config.json and return instant v0.5 SoL + parallelism + M1..M10 plan."""
+    from dataclasses import asdict
+    from arc import forge_megakernel, roofline
+
+    body = await req.json()
+    model_id = str(body.get("model") or "").strip()
+    if not model_id or "/" not in model_id:
+        raise HTTPException(400, "model must be a HuggingFace repo ID like organisation/model")
+    hw = str(body.get("hw") or "H200").strip()
+    gpus = max(1, min(256, int(body.get("gpus", 4))))
+    interconnect = str(body.get("interconnect") or "nvlink").strip()
+    cfg = body.get("config")
+    try:
+        spec = (
+            roofline.register_model_from_hf(model_id, cfg, persist=True)
+            if isinstance(cfg, dict)
+            else roofline.ensure_model_registered(model_id)
+        )
+        par = roofline.plan_parallelism(model_id, hw, max_gpus=gpus, interconnect=interconnect)
+        milestones = forge_megakernel.synthesize_milestones(
+            model_id=model_id, hw_name=hw, max_gpus=gpus, interconnect=interconnect
+        )
+    except (KeyError, ValueError, LookupError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "model": model_id,
+        "spec": asdict(spec),
+        "parallelism": par,
+        "milestones": milestones,
+        "models_supported": sorted(roofline.MODEL_SPECS.keys()),
+    }
+
+
+@app.get("/app/forge/cycle-diff")
+def forge_cycle_diff(cycle_id: str = Query(...)) -> dict:
+    """Inspect an autonomous Forge cycle's exact git diff, agent reasoning log, and brief."""
+    from arc import autonomous_forge
+
+    if "/" in cycle_id or ".." in cycle_id:
+        raise HTTPException(400, "invalid cycle_id")
+    try:
+        return autonomous_forge.get_cycle_artifacts(cycle_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/app/forge/promote-cycle")
+async def forge_promote_cycle(req: Request) -> dict:
+    """Promote a verified worktree patch onto the checkout with automatic Tier-0 re-check & auto-revert on failure."""
+    from arc import autonomous_forge
+
+    body = await req.json()
+    cycle_id = str(body.get("cycle_id") or "").strip()
+    if not cycle_id or "/" in cycle_id or ".." in cycle_id:
+        raise HTTPException(400, "valid cycle_id is required")
+    return autonomous_forge.promote_cycle(cycle_id)
+
+
+@app.post("/app/forge/contribute")
+async def forge_contribute_to_main(req: Request) -> dict:
+    """User-approved contribution of a verified agent kernel patch to `main` (shared Kernel Factory + KB)."""
+    from arc import autonomous_forge
+
+    body = await req.json()
+    cycle_id = str(body.get("cycle_id") or "").strip()
+    if not cycle_id or "/" in cycle_id or ".." in cycle_id:
+        raise HTTPException(400, "valid cycle_id is required")
+    return autonomous_forge.contribute_to_kernel_factory(
+        cycle_id,
+        contributor=str(body.get("contributor") or "user_deployment"),
+        notes=str(body.get("notes") or ""),
+    )
+
+
 @app.get("/app/forge/parallelism")
 def forge_parallelism(
     model: str = Query("deepseek-ai/DeepSeek-V4.1-Flash"),
@@ -1461,6 +1538,7 @@ def forge_parallelism(
     from arc import roofline
 
     try:
+        roofline.ensure_model_registered(model)
         return roofline.plan_parallelism(
             model,
             hw,
@@ -1469,7 +1547,7 @@ def forge_parallelism(
             context_tokens=context_tokens,
             decode_batch=decode_batch,
         )
-    except KeyError as exc:
+    except (KeyError, ValueError, LookupError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 

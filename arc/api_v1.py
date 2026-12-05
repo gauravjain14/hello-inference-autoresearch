@@ -74,14 +74,30 @@ def plan(req: plan_api.PlanRequest) -> dict:
 
 @router.post("/preview")
 def preview(spec: RunSpec) -> dict:
-    """What launching this spec would do, without launching: the fit check, cost per hour and the phase plan."""
+    """What launching this spec would do, without launching: the fit check, cost per hour, v0.5 SoL/parallelism plan, and M1..M10 roadmap."""
     feas = _feas(spec)
     refusal = None if spec.dry_run else over_cap(spec.hardware.count)
+    v05_plan = None
+    milestones = None
+    try:
+        from arc import forge_megakernel, roofline
+
+        roofline.ensure_model_registered(spec.model)
+        interconnect = "nvlink72" if spec.hardware.count >= 16 else "nvlink"
+        v05_plan = roofline.plan_parallelism(
+            spec.model, spec.hardware.gpu, max_gpus=spec.hardware.count, interconnect=interconnect
+        )
+        milestones = forge_megakernel.synthesize_milestones(
+            model_id=spec.model, hw_name=spec.hardware.gpu, max_gpus=spec.hardware.count, interconnect=interconnect
+        )
+    except Exception:  # noqa: BLE001
+        pass
     return {"spec": spec.model_dump(exclude={"workload": {"trace_jsonl"}}), "feasibility": feas,
             "would_refuse": not feas.get("fits") or refusal is not None, "refusal": refusal, "usd_per_h": spec.usd_per_hour(),
             "budget_hours": round(spec.budget_usd / spec.usd_per_hour(), 2),
             "phases": [{"name": n, "title": PHASE_TITLES[n]} for n in PHASES], "stop_rule": STOP_RULE,
-            "queue": _queue(spec), "evals": eval_sizes(spec, ROOT)}
+            "queue": _queue(spec), "evals": eval_sizes(spec, ROOT),
+            "v05_plan": v05_plan, "milestones": milestones}
 
 
 def _queue(spec: RunSpec) -> dict:

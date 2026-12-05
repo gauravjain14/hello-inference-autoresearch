@@ -460,8 +460,12 @@ def kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sin
     EXT = 0 if E == 0 else (1 if ext_cache.shape[-1] == 288 else 2)
     sms, BK, pdl = _device_info(device)
     bk_env = int(os.environ.get("RESIN_M_K1_BK", "0") or "0")
+    bk_large = int(os.environ.get("RESIN_M_K1_BK_LARGE", "0") or "0")
+    bk_large_min = int(os.environ.get("RESIN_M_K1_BK_LARGE_MIN_ROWS", "64") or "64")
     if bk_env in (16, 32, 64):
         BK = bk_env
+    elif bk_large in (16, 32, 64) and rows >= bk_large_min:
+        BK = bk_large
     nwt = triton.cdiv(W, BK)
     n_tiles = nwt + (triton.cdiv(E, BK) if EXT else 0)
     _PLANNED = True

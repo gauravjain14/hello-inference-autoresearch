@@ -184,3 +184,16 @@ def test_cupti_anomaly_engine_and_oracle_feedback():
     # Verify proposals do NOT hardcode disproven flags in config_patch
     for p in fg["proposals"]:
         assert p.get("config_patch") == {}
+
+
+def test_model_registration_and_kernel_factory_flow():
+    """Pre-registered and custom HF models resolve cleanly, and Kernel Factory contribution state is well-formed."""
+    sp = roofline.ensure_model_registered("openai/gpt-oss-20b")
+    assert sp.num_layers == 24 and sp.moe_routed_experts == 32
+    sp2 = roofline.ensure_model_registered("Qwen/Qwen3-30B-A3B-Instruct")
+    assert sp2.moe_routed_experts == 128 and sp2.attention_kind == "gqa"
+    kf = autonomous_forge.list_kernel_factory()
+    assert isinstance(kf, list)
+    ol = forge_megakernel.extract_oracle_lessons()
+    win_keys = [(w["op_family"], w["name"]) for w in ol["confirmed_winners"]]
+    assert len(win_keys) == len(set(win_keys)), "Oracle confirmed winners must be deduplicated"

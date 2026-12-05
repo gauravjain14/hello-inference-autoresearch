@@ -225,12 +225,60 @@ def spec_from_hf_config(model_id: str, cfg: dict[str, Any]) -> ModelArchSpec:
     )
 
 
-def register_model_from_hf(model_id: str, cfg_or_path: dict[str, Any] | Path | str) -> ModelArchSpec:
+def register_model_from_hf(model_id: str, cfg_or_path: dict[str, Any] | Path | str, *, persist: bool = False) -> ModelArchSpec:
     """Register any model into MODEL_SPECS from a HuggingFace config.json dict or file path."""
     cfg = json.loads(Path(cfg_or_path).read_text()) if isinstance(cfg_or_path, (str, Path)) else dict(cfg_or_path)
     spec = spec_from_hf_config(model_id, cfg)
     MODEL_SPECS[model_id] = spec
+    if persist:
+        reg_path = _registered_models_path()
+        reg_path.parent.mkdir(parents=True, exist_ok=True)
+        cur: dict[str, Any] = {}
+        if reg_path.exists():
+            try:
+                cur = json.loads(reg_path.read_text())
+            except (OSError, ValueError):
+                cur = {}
+        cur[model_id] = cfg
+        reg_path.write_text(json.dumps(cur, indent=2) + "\n")
     return spec
+
+
+def _registered_models_path() -> Path:
+    from arc import ledger
+
+    base = ledger.ROOT if (ledger.ROOT / "state").exists() else ROOT
+    return base / "state" / "registered_models.json"
+
+
+def _load_persisted_models() -> None:
+    p = _registered_models_path()
+    if not p.exists():
+        return
+    try:
+        raw = json.loads(p.read_text())
+        if isinstance(raw, dict):
+            for mid, cfg in raw.items():
+                if mid not in MODEL_SPECS and isinstance(cfg, dict):
+                    MODEL_SPECS[mid] = spec_from_hf_config(mid, cfg)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def ensure_model_registered(model_id: str) -> ModelArchSpec:
+    """Return ModelArchSpec for `model_id`, auto-fetching config.json from HuggingFace if unseen."""
+    _load_persisted_models()
+    if model_id in MODEL_SPECS:
+        return MODEL_SPECS[model_id]
+    # Live anonymous HuggingFace config.json fetch (supports any public HF model at beta launch!)
+    from arc import feasibility
+
+    cfg, meta = feasibility._fetch(model_id, None)
+    if not cfg:
+        if meta.get("gated"):
+            raise ValueError(f"{model_id} is gated on Hugging Face; provide a local config.json or open model.")
+        raise ValueError(f"Could not read config.json for {model_id}")
+    return register_model_from_hf(model_id, cfg, persist=True)
 
 
 MODEL_SPECS: dict[str, ModelArchSpec] = {
@@ -283,6 +331,34 @@ MODEL_SPECS: dict[str, ModelArchSpec] = {
             "num_key_value_heads": 8,
             "head_dim": 128,
             "intermediate_size": 28672,
+            "torch_dtype": "bfloat16",
+        },
+    ),
+    "openai/gpt-oss-20b": spec_from_hf_config(
+        "openai/gpt-oss-20b",
+        {
+            "num_hidden_layers": 24,
+            "hidden_size": 2880,
+            "num_attention_heads": 64,
+            "num_key_value_heads": 8,
+            "head_dim": 64,
+            "num_local_experts": 32,
+            "num_experts_per_tok": 4,
+            "intermediate_size": 2880,
+            "quantization_config": {"quant_method": "mxfp4"},
+        },
+    ),
+    "Qwen/Qwen3-30B-A3B-Instruct": spec_from_hf_config(
+        "Qwen/Qwen3-30B-A3B-Instruct",
+        {
+            "num_hidden_layers": 48,
+            "hidden_size": 2048,
+            "num_attention_heads": 32,
+            "num_key_value_heads": 4,
+            "head_dim": 128,
+            "num_experts": 128,
+            "num_experts_per_tok": 8,
+            "moe_intermediate_size": 768,
             "torch_dtype": "bfloat16",
         },
     ),

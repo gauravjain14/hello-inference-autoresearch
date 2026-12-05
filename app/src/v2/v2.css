@@ -93,3 +93,7 @@
 [data-theme="dark"] .v2 .card,[data-theme="dark"] .v2 .btn,[data-theme="dark"] .v2 input,[data-theme="dark"] .v2 textarea,[data-theme="dark"] .v2 select,[data-theme="dark"] .v2 .chat{background:#141720;color:var(--ink)}
 [data-theme="dark"] .v2 .btn.primary{background:#f1f2f6;color:#0f1116;border-color:#f1f2f6}
 [data-theme="dark"] .v2 .btn.blue{background:var(--blue);color:#fff;border-color:var(--blue)}
+.v2 .tab-btn{background:transparent;border:none;border-bottom:2px solid transparent;padding:10px 4px;font:500 14px/1.2 -apple-system,Inter,sans-serif;color:var(--ink2);cursor:pointer;transition:color .12s,border-color .12s}
+.v2 .tab-btn:hover{color:var(--ink)}
+.v2 .tab-btn.on{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
+.v2 .forge-hf-input{padding:7px 11px;font-size:13px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}

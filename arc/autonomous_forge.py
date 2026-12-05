@@ -29,6 +29,7 @@ from arc import forge_megakernel, midstate_oracle, roofline, rule_engine, verifi
 
 ROOT = Path(__file__).resolve().parents[1]
 FORGE_RUNS_DIR = ROOT / "runs" / "forge-cycles"
+KERNEL_FACTORY_PATH = ROOT / "state" / "kernel_factory.json"
 
 # Pluggable headless coding agent backends (detected automatically on host; never locked to one vendor)
 AGENT_BACKENDS: dict[str, dict[str, Any]] = {
@@ -230,6 +231,7 @@ def run_autonomous_cycle(
     hw_name: str = "H200",
     dry_run: bool = False,
     run_oracle: bool = False,
+    auto_promote: bool = False,
     max_attempts: int = 2,
     timeout_s: int = 900,
 ) -> dict[str, Any]:
@@ -344,9 +346,147 @@ def run_autonomous_cycle(
         "oracle_passed" if (oracle_verdict and oracle_verdict.get("passed"))
         else ("tier0_passed" if tier0_ok else "tier0_failed")
     )
+    record["promoted"] = False
+    if auto_promote and tier0_ok and (not run_oracle or (oracle_verdict and oracle_verdict.get("passed"))):
+        last_att = record["attempts"][-1] if record["attempts"] else {}
+        if int(last_att.get("diff_lines") or 0) > 0:
+            promo = promote_cycle(cycle_id)
+            record["promotion"] = promo
+            record["promoted"] = bool(promo.get("promoted"))
+            if record["promoted"]:
+                record["status"] = "promoted"
     record["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     (run_dir / "cycle.json").write_text(json.dumps(record, indent=2) + "\n")
     return record
+
+
+def get_cycle_artifacts(cycle_id: str) -> dict[str, Any]:
+    """Read a Forge cycle's record, latest patch diff, and agent reasoning log tail."""
+    run_dir = FORGE_RUNS_DIR / cycle_id
+    if not run_dir.exists():
+        raise FileNotFoundError(f"Unknown cycle_id {cycle_id!r}")
+    rec = json.loads((run_dir / "cycle.json").read_text()) if (run_dir / "cycle.json").exists() else {"cycle_id": cycle_id}
+    diffs = sorted(run_dir.glob("patch_attempt*.diff"))
+    logs = sorted(run_dir.glob("agent_attempt*.log"))
+    diff_txt = diffs[-1].read_text(errors="replace") if diffs else ""
+    log_txt = logs[-1].read_text(errors="replace") if logs else ""
+    brief_txt = (run_dir / "brief.md").read_text(errors="replace") if (run_dir / "brief.md").exists() else ""
+    return {
+        "cycle": rec,
+        "brief": brief_txt,
+        "diff": diff_txt[:40_000],
+        "log_tail": log_txt[-12_000:],
+    }
+
+
+def promote_cycle(cycle_id: str) -> dict[str, Any]:
+    """Safely apply a verified isolated-worktree patch onto the active checkout, re-running Tier-0 and auto-reverting on any failure."""
+    run_dir = FORGE_RUNS_DIR / cycle_id
+    if not run_dir.exists():
+        return {"promoted": False, "reason": f"unknown cycle_id {cycle_id!r}"}
+    diffs = sorted(run_dir.glob("patch_attempt*.diff"))
+    if not diffs:
+        return {"promoted": False, "reason": "no patch diff found"}
+    diff_path = diffs[-1]
+    if not diff_path.read_text().strip():
+        return {"promoted": False, "reason": "patch diff is empty"}
+    chk = subprocess.run(["git", "-C", str(ROOT), "apply", "--check", str(diff_path)], capture_output=True, text=True)
+    if chk.returncode != 0:
+        return {"promoted": False, "reason": f"git apply --check failed: {chk.stderr.strip()[:300]}"}
+    ap = subprocess.run(["git", "-C", str(ROOT), "apply", str(diff_path)], capture_output=True, text=True)
+    if ap.returncode != 0:
+        return {"promoted": False, "reason": f"git apply failed: {ap.stderr.strip()[:300]}"}
+    ok, tail = _run_tier0_gate(ROOT)
+    if not ok:
+        subprocess.run(["git", "-C", str(ROOT), "apply", "-R", str(diff_path)], capture_output=True, text=True)
+        return {"promoted": False, "auto_reverted": True, "reason": f"Tier-0 failed after apply; auto-reverted: {tail[-300:]}"}
+    if (run_dir / "cycle.json").exists():
+        rec = json.loads((run_dir / "cycle.json").read_text())
+        rec["promoted"] = True
+        rec["status"] = "promoted"
+        rec["promoted_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        (run_dir / "cycle.json").write_text(json.dumps(rec, indent=2) + "\n")
+    return {"promoted": True, "cycle_id": cycle_id, "patch": str(diff_path.relative_to(ROOT)), "tier0_passed": True}
+
+
+def list_kernel_factory() -> list[dict[str, Any]]:
+    """Catalog of verified Kernel Factory primitives (seed + user-contributed to main)."""
+    seed = [
+        {"id": "kf_tp_decode_indexer", "milestone": "M8", "op": "sparse_indexer", "hw": "H200", "status": "in_main",
+         "summary": "TP4-sharded decode sparse indexer with 0-ULP AllGather (4.48x faster b=16, -1.47 ms/step)", "source": "built-in"},
+        {"id": "kf_ordered_streamk_moe", "milestone": "M3", "op": "fp4_moe", "hw": "H200", "status": "in_main",
+         "summary": "Deterministic slice-ordered stream-K Humming FP4 MoE + tl.sort alignment (1.29x b=16, 0-ULP graph)", "source": "built-in"},
+        {"id": "kf_small_dense_bf16_bmm", "milestone": "M2", "op": "dense_fp8", "hw": "H200", "status": "in_main",
+         "summary": "Cached small-projection BF16 weights + grouped torch.bmm for M>64 (1.86x across 4 shapes, -1.39 ms/step)", "source": "built-in"},
+        {"id": "kf_hc_deepgemm_pdl", "milestone": "M4/M5", "op": "hc_transition", "hw": "H200", "status": "in_main",
+         "summary": "End-of-kernel PDL launch + DeepGEMM tf32_hc_prenorm_gemm for M>=64 + BB=1024 (1.57x isolated)", "source": "built-in"},
+        {"id": "kf_k1_vec32_bk64", "milestone": "M7", "op": "sparse_mla", "hw": "H200", "status": "in_main",
+         "summary": "128-bit LDG.E.128 uint32 KV unpack (0-ULP everywhere) + BK=64 tile mode (1.51x b=16, -1.11 ms/step)", "source": "built-in"},
+    ]
+    contributed: list[dict[str, Any]] = []
+    if KERNEL_FACTORY_PATH.exists():
+        try:
+            raw = json.loads(KERNEL_FACTORY_PATH.read_text())
+            contributed = list(raw.get("contributions") or [])
+        except (OSError, ValueError):
+            contributed = []
+    return contributed + seed
+
+
+def contribute_to_kernel_factory(
+    cycle_id: str,
+    *,
+    contributor: str = "user_deployment",
+    notes: str = "",
+) -> dict[str, Any]:
+    """Promote a user-approved verified agent kernel patch to `main` and register it in the shared Kernel Factory + KB."""
+    from arc.kb import store as kb_store
+
+    promo = promote_cycle(cycle_id)
+    if not promo.get("promoted"):
+        return {"contributed": False, **promo}
+    art = get_cycle_artifacts(cycle_id)
+    cy = art.get("cycle") or {}
+    entry = {
+        "id": f"kf_contrib_{cycle_id}",
+        "cycle_id": cycle_id,
+        "milestone": cy.get("milestone") or "Forge",
+        "op": cy.get("proposal_id") or "kernel",
+        "hw": "H200",
+        "status": "contributed_to_main",
+        "source": contributor,
+        "summary": notes or f"User-contributed verified patch from {cy.get('proposal_id')} ({len(art.get('diff', '').splitlines())} diff lines, Tier-0 passed)",
+        "patch": promo.get("patch"),
+        "contributed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    data: dict[str, Any] = {"contributions": []}
+    if KERNEL_FACTORY_PATH.exists():
+        try:
+            data = json.loads(KERNEL_FACTORY_PATH.read_text())
+        except (OSError, ValueError):
+            data = {"contributions": []}
+    contribs = [c for c in (data.get("contributions") or []) if c.get("cycle_id") != cycle_id]
+    contribs.insert(0, entry)
+    data["contributions"] = contribs
+    KERNEL_FACTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    KERNEL_FACTORY_PATH.write_text(json.dumps(data, indent=2) + "\n")
+    try:
+        kb_store.add(kb_store.Finding(
+            id=f"kf-contrib-{cycle_id}",
+            claim=entry["summary"],
+            kind="fact",
+            scope={"hardware": "H200", "engine": "resin"},
+            evidence=[{"kind": "code", "path": str(promo.get("patch") or ""), "quote": cycle_id}],
+            date=time.strftime("%Y-%m-%d"),
+            confidence="high",
+            measured_by=f"kernel_factory:{contributor}",
+            source="ours",
+            topics=["kernels", "kernel_factory"],
+            structured={"cycle_id": cycle_id, "proposal_id": cy.get("proposal_id"), "contributed_to_main": True},
+        ))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"contributed": True, "entry": entry, **promo}
 
 
 def forge_overview(
@@ -363,6 +503,7 @@ def forge_overview(
         **vs,
         "backends": detect_backends(),
         "playbooks": OPTIMIZATION_PLAYBOOKS,
+        "kernel_factory": list_kernel_factory(),
         "rules": rules.get("rules") or [],
         "rule_audit_log": rules.get("audit_log") or [],
     }
