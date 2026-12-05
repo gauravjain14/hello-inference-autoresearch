@@ -260,14 +260,21 @@ def run_autonomous_cycle(
     for attempt in range(1, max(1, max_attempts) + 1):
         cmd = AGENT_BACKENDS[chosen]["build_cmd"](bin_path, prompt, wt_dir)
         log_path = run_dir / f"agent_attempt{attempt}.log"
+        timed_out = False
         with open(log_path, "wb") as lf:
-            proc = subprocess.run(cmd, cwd=str(wt_dir), stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s)
+            try:
+                proc = subprocess.run(cmd, cwd=str(wt_dir), stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s)
+                rc = proc.returncode
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                rc = 124
         tier0_ok, t0_tail = _run_tier0_gate(wt_dir)
         diff = subprocess.run(["git", "-C", str(wt_dir), "diff"], capture_output=True, text=True).stdout
         (run_dir / f"patch_attempt{attempt}.diff").write_text(diff)
         att_rec: dict[str, Any] = {
             "attempt": attempt,
-            "agent_rc": proc.returncode,
+            "agent_rc": rc,
+            "timed_out": timed_out,
             "agent_log": str(log_path.relative_to(ROOT)),
             "diff_lines": len(diff.splitlines()),
             "tier0_passed": tier0_ok,
@@ -310,9 +317,15 @@ def run_autonomous_cycle(
     return record
 
 
-def forge_overview(hw_name: str = "H200") -> dict[str, Any]:
+def forge_overview(
+    hw_name: str = "H200",
+    *,
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    max_gpus: int = 4,
+    interconnect: str = "nvlink",
+) -> dict[str, Any]:
     """Full live status bundle for Arc Neon UI & API (/api/forge/overview)."""
-    vs = roofline.version_stages_status(hw_name)
+    vs = roofline.version_stages_status(hw_name, model_id=model_id, max_gpus=max_gpus, interconnect=interconnect)
     rules = rule_engine.load_rules()
     return {
         **vs,

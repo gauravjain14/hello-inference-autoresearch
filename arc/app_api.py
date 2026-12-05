@@ -1347,13 +1347,21 @@ def live() -> dict:
             "view": f"{BOARD}/?ws=ws://127.0.0.1:18210/ws", "now": time.time()}
 
 
+_running_forge_cycles: dict[str, dict] = {}
+
+
 @app.get("/app/forge/overview")
-def forge_overview(hw: str = Query("H200")) -> dict:
-    """Live v0->v4 lifecycle, SoL roofline, 10-milestone ForgeMegakernel, Oracle verdicts, Playbooks & Rule Engine."""
-    from arc import autonomous_forge, forge_megakernel
+def forge_overview(
+    hw: str = Query("H200"),
+    model: str = Query("deepseek-ai/DeepSeek-V4.1-Flash"),
+    gpus: int = Query(4, ge=1, le=256),
+    interconnect: str = Query("nvlink"),
+) -> dict:
+    """Live v0->v4 lifecycle, SoL roofline, dynamic M1..M10 milestones, Oracle verdicts, Playbooks & Rule Engine."""
+    from arc import autonomous_forge, forge_megakernel, midstate_oracle
 
     try:
-        ov = autonomous_forge.forge_overview(hw)
+        ov = autonomous_forge.forge_overview(hw, model_id=model, max_gpus=gpus, interconnect=interconnect)
     except KeyError as exc:
         raise HTTPException(400, str(exc)) from exc
     oracle_history = []
@@ -1362,31 +1370,99 @@ def forge_overview(hw: str = Query("H200")) -> dict:
             oracle_history = json.loads(forge_megakernel.FORGE_STATE_PATH.read_text()).get("oracle_history") or []
         except (OSError, ValueError):
             oracle_history = []
-    # Also include recent Forge coding-agent cycles
-    cycles = []
+    # Auto-ingest any recent Tier-1 Mid-State Oracle artifacts from state/resin_gpu_tests/
+    seen_art = {h.get("source_artifact") for h in oracle_history if isinstance(h, dict)}
+    gpu_test_dir = ROOT / "state" / "resin_gpu_tests"
+    if gpu_test_dir.exists():
+        for p in sorted(gpu_test_dir.glob("neon-*oracle*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:8]:
+            rel = str(p.relative_to(ROOT))
+            if rel in seen_art:
+                continue
+            try:
+                v = midstate_oracle.parse_gpu_test_artifact(p)
+                if v.checks:
+                    oracle_history.insert(0, {**v.to_dict(), "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(p.stat().st_mtime))})
+                    seen_art.add(rel)
+            except Exception:  # noqa: BLE001
+                continue
+    # Include live & completed Forge coding-agent cycles
+    cycles = list(_running_forge_cycles.values())
+    seen_cid = {c.get("cycle_id") for c in cycles}
     if autonomous_forge.FORGE_RUNS_DIR.exists():
         for p in sorted(autonomous_forge.FORGE_RUNS_DIR.glob("*/cycle.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:12]:
             try:
-                cycles.append(json.loads(p.read_text()))
+                rec = json.loads(p.read_text())
+                if rec.get("cycle_id") not in seen_cid:
+                    cycles.append(rec)
             except (OSError, ValueError):
                 pass
     return {**ov, "oracle_history": oracle_history, "cycles": cycles, "now": time.time()}
 
 
+@app.post("/app/forge/run-cycle")
+async def forge_run_cycle(req: Request) -> dict:
+    """Launch an autonomous ForgeMegakernel coding-agent cycle in an isolated git worktree."""
+    from arc import autonomous_forge
+
+    body = await req.json()
+    proposal = str(body.get("proposal") or "").strip()
+    if not proposal:
+        raise HTTPException(400, "proposal is required")
+    backend = str(body.get("backend") or "auto").strip()
+    setting = str(body.get("setting") or "neon-tp4-v5").strip()
+    dry_run = bool(body.get("dry_run", False))
+    run_oracle = bool(body.get("run_oracle", False))
+    max_attempts = max(1, min(3, int(body.get("max_attempts", 1))))
+
+    if dry_run:
+        return autonomous_forge.run_autonomous_cycle(
+            proposal, backend=backend, setting_name=setting, dry_run=True
+        )
+
+    job_id = f"{proposal}-{time.strftime('%m%d-%H%M%S')}"
+    stub = {
+        "cycle_id": job_id,
+        "proposal_id": proposal,
+        "milestone": "Forge",
+        "backend": backend,
+        "dry_run": False,
+        "status": "running",
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "attempts": [],
+    }
+    _running_forge_cycles[job_id] = stub
+
+    def _worker() -> None:
+        try:
+            res = autonomous_forge.run_autonomous_cycle(
+                proposal, backend=backend, setting_name=setting,
+                dry_run=False, run_oracle=run_oracle, max_attempts=max_attempts,
+            )
+            _running_forge_cycles.pop(job_id, None)
+            _running_forge_cycles[res["cycle_id"]] = res
+        except Exception as exc:  # noqa: BLE001
+            stub["status"] = "error"
+            stub["error"] = str(exc)
+
+    threading.Thread(target=_worker, daemon=True, name=f"forge-{job_id}").start()
+    return {"started": True, "cycle": stub}
+
+
 @app.get("/app/forge/parallelism")
 def forge_parallelism(
+    model: str = Query("deepseek-ai/DeepSeek-V4.1-Flash"),
     hw: str = Query("H200"),
     gpus: int = Query(4, ge=1, le=256),
     interconnect: str = Query("nvlink"),
     context_tokens: int = Query(100_000, ge=1024, le=1_048_576),
     decode_batch: int = Query(16, ge=1, le=512),
 ) -> dict:
-    """Interactive v0.5 multi-axis parallelism planner (TP/CP/SP/DP/EP/Wide-EP/Deep-EP) across accelerators."""
+    """Interactive v0.5 multi-axis parallelism planner (TP/CP/SP/DP/EP/Wide-EP/Deep-EP) across models & accelerators."""
     from arc import roofline
 
     try:
         return roofline.plan_parallelism(
-            "deepseek-ai/DeepSeek-V4.1-Flash",
+            model,
             hw,
             max_gpus=gpus,
             interconnect=interconnect,

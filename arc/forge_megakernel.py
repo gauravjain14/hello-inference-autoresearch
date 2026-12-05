@@ -179,13 +179,168 @@ def _match_kernels(kernels: list[dict[str, Any]], substrings: tuple[str, ...]) -
     return round(ms, 3), round(calls, 1), matched
 
 
+def synthesize_milestones(
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    hw_name: str = "H200",
+    *,
+    max_gpus: int = 4,
+    interconnect: str = "nvlink",
+    env: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Autonomously synthesize a model- & hardware-specific M1 -> M10 progressive milestone plan.
+
+    Derives every milestone directly from the model's HF architecture (ModelArchSpec: MLA vs GQA,
+    MoE vs dense, sparse indexer, hyper-connections, weight dtype, draft layers), accelerator specs
+    (HardwareProfile: sm90/sm100 PDL, ROCm CDNA3, TPUv6e, SM count & SRAM), and v0.5 parallelism winner
+    (TP/EP/CP/DP) — never hardcoded to one model or GPU.
+    """
+    from arc import roofline
+
+    hw = roofline.get_hardware(hw_name)
+    spec = roofline.MODEL_SPECS.get(model_id)
+    if spec is None:
+        raise KeyError(f"Unknown model {model_id!r}; register via roofline.register_model_from_hf()")
+    par = roofline.plan_parallelism(model_id, hw_name, max_gpus=max_gpus, interconnect=interconnect)
+    win = par["recommended"]
+    tp, ep = int(win["layout"]["attn_tp"]), int(win["layout"]["ep"])
+    is_moe = spec.moe_routed_experts > 0
+    is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
+    env_d = dict(env or {})
+
+    # Hardware-specific M4 launch / pipeline mechanism
+    if hw.backend in ("cuda_sm90", "cuda_sm100"):
+        m4_name = f"Launch Compression & {'Blackwell' if hw.backend == 'cuda_sm100' else 'Hopper'} PDL"
+        m4_goal = f"Eliminate masking/epilogue launch storms via fused Triton kernels and {hw.backend} griddepcontrol PDL."
+    elif hw.backend == "rocm_cdna3":
+        m4_name = "Launch Compression & ROCm Wave/Barrier Tuning"
+        m4_goal = "Collapse small HIP elementwise/norm kernels and tune MFMA wave occupancy across 304 CDNA3 XCDs."
+    else:
+        m4_name = f"Launch Compression & {hw.backend.upper()} Graph Fusion"
+        m4_goal = f"Fuse small elementwise/norm/routing ops into minimal device launches on {hw.name}."
+
+    # Architecture-specific M2 precision
+    if spec.weight_dtype == "fp8_fp4":
+        m2_name = "Zero-Dequant Native FP8/FP4 Execution"
+        m2_goal = "Keep dense FP8 and MoE FP4 weights native in registers/WGMMA (zero BF16 weight unpack or dead quant writes)."
+        m2_envs = ["RESIN_M_FP8_HUMMING", "RESIN_KF_HC_QUANT"]
+    elif spec.weight_dtype == "fp8":
+        m2_name = "Native Block-Wise FP8 Tensor-Core Execution"
+        m2_goal = f"Execute W8A8/W8A16 FP8 projections natively on {hw.name} ({hw.fp8_tflops:.0f} FP8 TFLOPS) with zero BF16 fallback."
+        m2_envs = ["RESIN_M_FP8_HUMMING"]
+    else:
+        m2_name = "Aligned BF16 Tensor-Core GEMM & Epilogue Fusion"
+        m2_goal = f"Maximize BF16 Tensor-Core MFU on {hw.name} ({hw.bf16_tflops:.0f} TFLOPS) with fused QKV/Gate-Up projections."
+        m2_envs = []
+
+    # Architecture-specific M3 work splitting
+    if is_moe:
+        m3_name = f"Deterministic Ordered Stream-K MoE ({spec.moe_routed_experts}E top-{spec.moe_top_k})"
+        m3_goal = f"Full SM utilization across {spec.moe_routed_experts} routed experts (EP{ep}) via slice-ordered stream-K & deterministic sort (0-ULP graph replay)."
+        m3_envs = ["RESIN_M_MOE_ORDERED", "RESIN_M_FP8_HUMMING_ORDERED"]
+    else:
+        m3_name = "Deterministic Split-K / Stream-K Dense GEMM Work Splitting"
+        m3_goal = f"Eliminate wave quantization across {hw.num_sms} SMs at small decode batches (b=1..16) with deterministic reduction order."
+        m3_envs = []
+
+    # Architecture-specific M5 intra-sublayer fusion
+    if spec.hc_mult > 1:
+        m5_name = f"Intra-Sublayer Fusion (TF32 {spec.hc_mult}-Stream HC + Sinkhorn + Norm)"
+        m5_goal = "Keep multi-stream hyper-connection mixes on Tensor Cores (TF32) and fuse epilogue residual adds + RMSNorm."
+        m5_envs = ["RESIN_M_HC_TF32", "RESIN_KF_MOE_EPILOGUE"]
+    else:
+        m5_name = "Single-Launch Fused Residual + RMSNorm + ActQuant"
+        m5_goal = "Collapse residual add, RMSNorm, and activation quantization into 1 CTA/row keeping intermediates in registers/SMEM."
+        m5_envs = []
+
+    # Topology-specific M6 collective-compute fusion
+    if tp > 1 or ep > 1:
+        comm_label = "NVLink" if interconnect != "pcie" else "PCIe"
+        m6_name = f"{comm_label} Collective-Compute Fusion ({win['label']})"
+        m6_goal = f"Minimize {win['label']} collective barriers ({win['decode_comm_b16_ms']}ms b16 comm floor) via MNNVL/symm-mem AR+norm fusion & EP overlap."
+        m6_envs = ["RESIN_M_NVLINK_ALLREDUCE", "RESIN_M_AR_HC_FUSED"]
+    else:
+        m6_name = "Single-GPU HBM Bandwidth Saturation (Zero Comm)"
+        m6_goal = f"Eliminate cross-kernel HBM round-trips to approach {hw.hbm_bw_gbs:.0f} GB/s peak bandwidth on 1x {hw.name}."
+        m6_envs = []
+
+    # Attention-specific M7
+    if spec.attention_kind == "sparse_mla":
+        m7_name = f"Sparse MLA Decode ({spec.num_heads // max(1, tp)} Heads/GPU, SWA {spec.sparse_window}+Top-{spec.sparse_topk})"
+        m7_goal = "Per-row optimal split-KV planning + multi-row verify Q-packing to saturate Hopper WGMMA m64 tiles over native FP8/FP4 KV cache."
+        m7_envs = ["ARC_K1_PLAN", "RESIN_M_K1_PACKED"]
+    elif spec.attention_kind == "mla":
+        m7_name = f"Paged MLA Decode (Latent {spec.kv_latent_dim}, {spec.num_heads // max(1, tp)} Heads/GPU)"
+        m7_goal = "Absorb KV up-projection into latent space and run split-KV FlashMLA with zero HBM KV expansion."
+        m7_envs = []
+    else:
+        m7_name = f"Split-KV Paged GQA FlashDecoding ({spec.num_heads // max(1, tp)} Q Heads/GPU)"
+        m7_goal = "Auto-tuned split-KV FlashDecoding with FP8 KV cache and persistent SM scheduling across short & 100k+ contexts."
+        m7_envs = []
+
+    # Distributed long-context & drafting M8
+    if spec.indexer_layers > 0 or spec.draft_layers > 0:
+        m8_name = "Distributed Sparse Indexing & Local-Argmax Drafting"
+        m8_goal = (
+            f"TP{tp}-shard replicated prefill & decode sparse indexers ({spec.indexer_layers} layers, 0-ULP all-gather) "
+            f"and replace full-vocab AllGatherV with local-argmax drafting ({spec.draft_layers} draft layers)."
+        )
+        m8_envs = ["RESIN_M_TP_PREFILL_INDEXER", "RESIN_M_TP_DECODE_INDEXER", "RESIN_M_FUSED_MARKOV"]
+    else:
+        m8_name = "Long-Context Prefix & Speculative Acceleration"
+        m8_goal = "Zero-copy prefix KV sharing, context-parallel long-prompt chunking, and local-argmax speculative drafting."
+        m8_envs = []
+
+    raw_milestones = [
+        {"id": "M1", "name": "CUPTI Roofline & Launch Attribution", "area": "profiling", "default_done": is_ds,
+         "goal": f"Exact per-kernel ms, call counts, host gap, and {hw.name} MBU% vs {win['b1_sol_ms']}/{win['b16_sol_ms']}ms SoL floor.", "check_env": []},
+        {"id": "M2", "name": m2_name, "area": "precision", "goal": m2_goal, "check_env": m2_envs},
+        {"id": "M3", "name": m3_name, "area": "moe_gemm" if is_moe else "dense_gemm", "goal": m3_goal, "check_env": m3_envs},
+        {"id": "M4", "name": m4_name, "area": "launch", "goal": m4_goal,
+         "check_env": ["RESIN_M_PDL", "RESIN_M_FUSED_ALIGN", "RESIN_M_MASK_TO_LENGTH"] if is_ds else []},
+        {"id": "M5", "name": m5_name, "area": "fusion", "goal": m5_goal, "check_env": m5_envs},
+        {"id": "M6", "name": m6_name, "area": "collective_fusion", "goal": m6_goal, "check_env": m6_envs},
+        {"id": "M7", "name": m7_name, "area": "attention", "goal": m7_goal, "check_env": m7_envs},
+        {"id": "M8", "name": m8_name, "area": "distributed", "goal": m8_goal, "check_env": m8_envs},
+        {"id": "M9", "name": f"Persistent SM Instruction Queue ({hw.num_sms} SMs / {hw.sram_kb_per_sm}KB SRAM)", "area": "megakernel",
+         "goal": "Persistent CTAs pull layer-op descriptors with fine-grained dependency counters and shared-memory pools across consecutive ops.",
+         "check_env": ["RESIN_M_PERSISTENT_DECODE"] if is_ds else []},
+        {"id": "M10", "name": "CUDA-Graph Mid-State Oracle + Bucketed Mixed-Step Graphs + Serving Gate", "area": "verification",
+         "goal": "Every kernel verified via CUDA-graph Mid-State Oracle, bucketed mixed-step graphs, full quality gate, and milestone AgentX > reference.",
+         "check_env": ["RESIN_M_MIXED_GRAPHS"] if is_ds else []},
+    ]
+
+    out: list[dict[str, Any]] = []
+    for m in raw_milestones:
+        envs = m.get("check_env") or []
+        done = bool(m.get("default_done")) or (
+            is_ds and bool(envs) and all(str(env_d.get(e, "0")) not in ("0", "", "false", "off") for e in envs)
+        )
+        partial = (not done) and is_ds and any(str(env_d.get(e, "0")) not in ("0", "", "false", "off") for e in envs)
+        state = "done" if done else ("in_progress" if partial else "pending")
+        out.append({
+            **m,
+            "description": m["goal"],
+            "done": done,
+            "partial": partial,
+            "state": state,
+            "synthesized_for": {"model": model_id, "hardware": hw_name, "layout": win["label"]},
+        })
+    return out
+
+
 def build_fusion_graph(
     profile_path: Path | None = None,
-    setting_name: str = "neon-tp4-v5",
+    setting_name: str = "neon-tp4-v7",
+    *,
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    hw_name: str = "H200",
+    max_gpus: int = 4,
+    interconnect: str = "nvlink",
 ) -> dict[str, Any]:
-    """Build an actionable CUPTI Operator Fusion Graph and megakernel backlog."""
-    prof = profile_path or _latest_profile()
-    setting = _load_setting(setting_name)
+    """Build an actionable CUPTI Operator Fusion Graph and dynamically synthesized M1..M10 backlog."""
+    is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
+    prof = (profile_path or _latest_profile()) if is_ds else profile_path
+    setting = _load_setting(setting_name) if is_ds else {}
     env = dict(setting.get("env") or {})
     proposals: list[FusionProposal] = []
     regimes_summary: dict[str, Any] = {}
@@ -384,18 +539,14 @@ def build_fusion_graph(
     # Sort by estimated ms savings descending
     proposals.sort(key=lambda p: -p.est_save_ms)
 
-    # Evaluate milestone completion for active setting
-    milestones_view = []
-    for m in FORGE_MILESTONES:
-        envs = m.get("check_env") or []
-        done = bool(m.get("default_done")) or (
-            bool(envs) and all(str(env.get(e, "0")) not in ("0", "", "false", "off") for e in envs)
-        )
-        partial = (not done) and any(str(env.get(e, "0")) not in ("0", "", "false", "off") for e in envs)
-        milestones_view.append({
-            **m,
-            "state": "done" if done else ("in_progress" if partial else "pending"),
-        })
+    # Synthesize model- & hardware-specific M1 -> M10 progressive milestones dynamically
+    milestones_view = synthesize_milestones(
+        model_id=model_id,
+        hw_name=hw_name,
+        max_gpus=max_gpus,
+        interconnect=interconnect,
+        env=env,
+    )
 
     # Load any persisted oracle verdicts from state/forge_state.json
     saved_state = {}

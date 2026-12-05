@@ -32,10 +32,15 @@ async function fetchJson(url: string, init?: RequestInit): Promise<Any> {
   return res.json();
 }
 
-export async function forgeV2(root: HTMLElement): Promise<void> {
+export function forgeV2(root: HTMLElement): () => void {
+  let model = 'deepseek-ai/DeepSeek-V4.1-Flash';
   let hw = 'H200';
   let gpus = 4;
   let interconnect = 'nvlink';
+  let selectedBackend = 'agy';
+  let autoRefresh = false;
+  let alive = true;
+  let timer: number | null = null;
 
   const renderLoading = () => {
     root.replaceChildren(
@@ -52,8 +57,8 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
     let par: Any;
     try {
       [ov, par] = await Promise.all([
-        fetchJson(`/api/app/forge/overview?hw=${encodeURIComponent(hw)}`),
-        fetchJson(`/api/app/forge/parallelism?hw=${encodeURIComponent(hw)}&gpus=${gpus}&interconnect=${encodeURIComponent(interconnect)}`),
+        fetchJson(`/api/app/forge/overview?model=${encodeURIComponent(model)}&hw=${encodeURIComponent(hw)}&gpus=${gpus}&interconnect=${encodeURIComponent(interconnect)}`),
+        fetchJson(`/api/app/forge/parallelism?model=${encodeURIComponent(model)}&hw=${encodeURIComponent(hw)}&gpus=${gpus}&interconnect=${encodeURIComponent(interconnect)}`),
       ]);
     } catch (err) {
       root.replaceChildren(
@@ -83,7 +88,16 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
     const backends: Record<string, string | null> = ov.backends || {};
     const activeBackends = Object.entries(backends).filter(([, p]) => Boolean(p)).map(([k]) => k);
 
-    // Controls for interactive v0.5 Hardware & Parallelism Explorer
+    // Controls for interactive v0.5 Model, Hardware & Parallelism Explorer
+    const modelSelect = h('select', {
+      style: 'width:auto;min-width:210px',
+      onchange: (e: Event) => {
+        model = (e.target as HTMLSelectElement).value;
+        void render();
+      },
+    }, ...(ov.models_supported || roof.models_supported || [model]).map((m: string) =>
+      h('option', { value: m, selected: m === model }, m.split('/').pop() || m)));
+
     const hwSelect = h('select', {
       style: 'width:auto;min-width:130px',
       onchange: (e: Event) => {
@@ -114,8 +128,36 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
       h('option', { value: 'nvlink72', selected: interconnect === 'nvlink72' }, 'NVLink-72 (rack)'),
       h('option', { value: 'pcie', selected: interconnect === 'pcie' }, 'PCIe Gen5'));
 
-    // Brief inspection box
+    const backendSelect = h('select', {
+      style: 'width:auto;min-width:110px',
+      onchange: (e: Event) => {
+        selectedBackend = (e.target as HTMLSelectElement).value;
+      },
+    },
+      ...(activeBackends.length ? activeBackends : ['agy', 'codex', 'claude']).map((b) =>
+        h('option', { value: b, selected: b === selectedBackend }, `agent: ${b}`)));
+
+    // Brief & Live Cycle Launch box
     const briefBox = h('div', { style: 'margin-top:16px' });
+    const launchCycle = async (proposalId: string) => {
+      briefBox.replaceChildren(h('div', { class: 'callout' }, `Launching autonomous ${selectedBackend} agent on ${proposalId} in isolated git worktree…`));
+      try {
+        const res = await fetchJson('/api/app/forge/run-cycle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proposal: proposalId, backend: selectedBackend, setting: 'neon-tp4-v7', max_attempts: 1 }),
+        });
+        briefBox.replaceChildren(
+          h('div', { class: 'callout' },
+            pill('blue', 'RUNNING'),
+            ' ',
+            h('strong', null, `Autonomous ${selectedBackend} cycle started: ${res.cycle?.cycle_id || proposalId}`),
+            h('p', { class: 'sub', style: 'margin:6px 0 0' }, 'Working inside an isolated git worktree with automatic Tier-0 verification. Click Refresh Live State or enable Auto 10s to watch progress.')));
+        void render();
+      } catch (e) {
+        briefBox.replaceChildren(h('div', { class: 'callout red' }, String(e)));
+      }
+    };
     const loadBrief = async (proposalId: string) => {
       briefBox.replaceChildren(h('p', { class: 'sub' }, `Generating autonomous Forge brief for ${proposalId}…`));
       try {
@@ -188,6 +230,15 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
             'Hardware-agnostic v0 → v4 iterative optimization against first-principles Speed-of-Light floors, gated by a 4-tier tractable verification ladder, independent Mid-State Oracle, and self-updating KB rule engine.')),
         h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
           h('a', { class: 'btn primary', href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Neon vs Opus Comparison ↗'),
+          h('button', {
+            class: `btn ${autoRefresh ? 'blue' : ''}`,
+            onclick: () => {
+              autoRefresh = !autoRefresh;
+              if (timer != null) { window.clearInterval(timer); timer = null; }
+              if (autoRefresh) timer = window.setInterval(() => void render(), 10_000);
+              void render();
+            },
+          }, autoRefresh ? 'Auto 10s: ON' : 'Auto 10s: OFF'),
           h('button', { class: 'btn', onclick: () => void render() }, 'Refresh Live State'))),
       h('div', { class: 'kv' },
         h('div', null, h('b', null, fmtMs(solB1.total_sol_ms)), h('span', null, `${hw} b=1 SoL Floor`)),
@@ -217,7 +268,7 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
         h('div', null,
           h('h2', null, h('span', { class: 'stage' }, 'v0.5'), 'Hardware-Agnostic Speed-of-Light & Multi-Axis Parallelism'),
           h('p', { class: 'sub' }, `First-principles roofline + TP / CP / SP / DP-Attn / EP / Wide-EP / Deep-EP planner for ${par.hardware} (${par.interconnect}).`)),
-        h('div', { class: 'ctl' }, hwSelect, gpuSelect, fabricSelect)),
+        h('div', { class: 'ctl' }, modelSelect, hwSelect, gpuSelect, fabricSelect)),
       h('div', { class: 'card', style: 'margin-top:16px' },
         h('h3', null, `${hw} Decode b=16 Speed-of-Light Breakdown (${fmtMs(solB16.total_sol_ms)} Physical Floor)`),
         solStack,
@@ -271,17 +322,23 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
       h('p', { class: 'sub' }, 'Progressive 10-milestone path from isolated kernels to fused NVLink collective-compute and persistent decode queues. Click any open gap to inspect its live autonomous coding-agent brief.'),
       h('div', { class: 'grid2', style: 'margin-top:16px' },
         h('div', { class: 'card' },
-          h('h3', null, '10 Progressive Milestones (M1 → M10)'),
+          h('h3', null, `10 Progressive Milestones (M1 → M10 · ${forge.milestones_done ?? 0}/${forge.milestones_total ?? 10} Done)`),
+          h('p', { class: 'muted', style: 'font-size:12px;margin:0 0 8px' }, `Auto-synthesized for ${model.split('/').pop()} on ${gpus}× ${hw} (${par.recommended?.label || interconnect})`),
           h('table', null,
             h('thead', null, h('tr', null, h('th', null, 'ID'), h('th', null, 'Milestone'), h('th', { class: 'n' }, 'Status'))),
             h('tbody', null,
-              ...milestones.map((m) =>
-                h('tr', null,
+              ...milestones.map((m) => {
+                const isDone = Boolean(m.done) || m.state === 'done';
+                const isPart = Boolean(m.partial) || m.state === 'in_progress';
+                return h('tr', null,
                   h('td', null, h('code', null, m.id)),
-                  h('td', null, h('strong', null, m.name), h('div', { class: 'muted', style: 'font-size:12px' }, m.description || '')),
-                  h('td', { class: 'n' }, pill(m.done ? 'green' : m.partial ? 'amber' : 'grey', m.done ? 'Done' : m.partial ? 'Partial' : 'Open'))))))),
+                  h('td', null, h('strong', null, m.name), h('div', { class: 'muted', style: 'font-size:12px;margin-top:2px' }, m.goal || m.description || '')),
+                  h('td', { class: 'n' }, pill(isDone ? 'green' : isPart ? 'amber' : 'grey', isDone ? 'Done' : isPart ? 'Partial' : 'Open')));
+              })))),
         h('div', { class: 'card' },
-          h('h3', null, `Open CUPTI Fusion Proposals (${proposals.length})`),
+          h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px' },
+            h('h3', { style: 'margin:0' }, `Open CUPTI Fusion Proposals (${proposals.length})`),
+            backendSelect),
           h('table', null,
             h('thead', null, h('tr', null, h('th', null, 'Target'), h('th', { class: 'n' }, 'Est Save'), h('th', { class: 'n' }, 'Launches'), h('th', { class: 'n' }, 'Action'))),
             h('tbody', null,
@@ -294,8 +351,9 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
                     h('div', { class: 'muted', style: 'font-size:12px;margin-top:3px' }, p.mechanism || '')),
                   h('td', { class: 'n pos' }, `-${Number(p.est_save_ms || 0).toFixed(2)} ms`),
                   h('td', { class: 'n' }, `-${p.calls_eliminated ?? 0}`),
-                  h('td', { class: 'n' },
-                    h('button', { class: 'btn sm', onclick: () => void loadBrief(p.proposal_id) }, 'Brief')))))))),
+                  h('td', { class: 'n', style: 'white-space:nowrap' },
+                    h('button', { class: 'btn sm', style: 'margin-right:6px', onclick: () => void loadBrief(p.proposal_id) }, 'Brief'),
+                    h('button', { class: 'btn sm blue', onclick: () => void launchCycle(p.proposal_id) }, 'Run')))))))),
       briefBox);
 
     // Section 4: Independent Mid-State Oracle Verdicts (Real H200 Measurements)
@@ -354,7 +412,7 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
                 ...cycles.map((cy: Any) => {
                   const atts: Any[] = cy.attempts || [];
                   const diffLines = atts.reduce((acc, a) => Math.max(acc, Number(a.diff_lines || 0)), 0);
-                  const tone = cy.status === 'oracle_passed' || cy.status === 'tier0_passed' ? 'green' : cy.status === 'dry_run_ready' ? 'grey' : 'red';
+                  const tone = cy.status === 'oracle_passed' || cy.status === 'tier0_passed' ? 'green' : cy.status === 'running' ? 'blue' : cy.status === 'dry_run_ready' ? 'grey' : 'red';
                   return h('tr', null,
                     h('td', null, h('code', null, cy.cycle_id), cy.branch ? h('div', { class: 'muted', style: 'font-size:11.5px' }, cy.branch) : null),
                     h('td', null, pill('blue', cy.milestone || 'M?'), ' ', h('strong', null, cy.proposal_id)),
@@ -409,6 +467,7 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
         ? h('p', { class: 'details' }, `Rule audit log: ${auditLog.length} recorded transition(s).`)
         : null);
 
+    if (!alive) return;
     const content: Child[] = [hero, secStages, secRoof, secForge, secOracle, secCycles, secLadderPlaybooks, secRules];
     root.replaceChildren(
       h('div', { class: 'v2' },
@@ -416,5 +475,9 @@ export async function forgeV2(root: HTMLElement): Promise<void> {
           h('div', { class: 'wrap' }, ...content))));
   };
 
-  await render();
+  void render();
+  return () => {
+    alive = false;
+    if (timer != null) window.clearInterval(timer);
+  };
 }

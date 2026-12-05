@@ -89,3 +89,7 @@
 .v2 .ratio.nm{font:500 11px/1.2 -apple-system,Inter,sans-serif;white-space:nowrap}
 .v2 .bargrp{min-width:90px}
 .v2 .bars{height:244px;margin-top:14px}
+[data-theme="dark"] .v2{--ink:#f1f2f6;--ink2:#a8aab4;--ink3:#7c7e88;--line:#262830;--bg:#0f1116;--soft:#181b23;--blue:#5b82ff;--blue-soft:#192342;--grey:#383b46;--red:#f87171;--red-soft:#35191d;--green:#4ade80;--green-soft:#152e1e;--amber:#fbbf24;--amber-soft:#332611;background:var(--bg)}
+[data-theme="dark"] .v2 .card,[data-theme="dark"] .v2 .btn,[data-theme="dark"] .v2 input,[data-theme="dark"] .v2 textarea,[data-theme="dark"] .v2 select,[data-theme="dark"] .v2 .chat{background:#141720;color:var(--ink)}
+[data-theme="dark"] .v2 .btn.primary{background:#f1f2f6;color:#0f1116;border-color:#f1f2f6}
+[data-theme="dark"] .v2 .btn.blue{background:var(--blue);color:#fff;border-color:var(--blue)}

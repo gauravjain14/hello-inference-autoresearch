@@ -102,8 +102,11 @@ export function homeV2(root: HTMLElement): () => void {
   loading(root);
   (async () => {
     const { models } = await fetch('/api/app/models').then((x) => x.json());
-    const all = await Promise.all(models.map((x: Any) => research(x.slug).then((d) => ({ x, ...d })).catch(() => null)));
-    const cap = await fetch('/api/app/capacity').then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    const [all, cap, forgeOv] = await Promise.all([
+      Promise.all(models.map((x: Any) => research(x.slug).then((d) => ({ x, ...d })).catch(() => null))),
+      fetch('/api/app/capacity').then((x) => (x.ok ? x.json() : null)).catch(() => null),
+      fetch('/api/app/forge/overview').then((x) => (x.ok ? x.json() : null)).catch(() => null),
+    ]);
     if (!alive) return;
     document.title = PRODUCT.name;
     const rs = all.filter(Boolean) as Any[];
@@ -111,10 +114,23 @@ export function homeV2(root: HTMLElement): () => void {
     const seen = new Set<string>();
     const needs = rs.flatMap((d) => d.m.needs_you?.items ?? []).filter((n: Any) => !seen.has(n.title) && (seen.add(n.title), true));
     const running = rs.flatMap((d) => (d.m.now_testing?.agents ?? []).map((a: Any) => ({ ...a, model: d.x.model.split('/').pop(), why: d.m.now_testing?.hypotheses?.[0]?.hypothesis })));
+    const forgeCard = forgeOv ? sect(null, 'Autonomous ForgeMegakernel · v0 → v4', null,
+      h('div', { class: 'card', style: 'display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap' },
+        h('div', null,
+          h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px' },
+            ...(forgeOv.stages || []).map((st: Any) => pill(st.state === 'done' ? 'green' : st.state === 'active' ? 'blue' : 'amber', `${st.version} · ${st.state.replace('_', ' ')}`))),
+          h('p', { class: 'sub', style: 'margin:0' },
+            `H200 SoL floor: b=1 ${forgeOv.roofline?.sol_b1?.total_sol_ms ?? '—'} ms · b=16 ${forgeOv.roofline?.sol_b16?.total_sol_ms ?? '—'} ms · `
+            + `${(forgeOv.playbooks || []).length} playbooks · ${(forgeOv.rules || []).length} self-updating rules · `
+            + `${(forgeOv.oracle_history || []).length} Tier-1 Oracle run(s).`)),
+        h('div', { class: 'ctl' },
+          h('a', { class: 'btn sm blue', href: '/forge' }, 'Open Forge · SoL →'),
+          h('a', { class: 'btn sm', href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Neon vs Opus ↗')))) : h('span');
     page(root,
       h('div', { class: 'eyebrow' }, 'Home'),
       h('h1', null, `${rs.length} model${rs.length === 1 ? '' : 's'} in research. ${ready ? `${ready} ready to deploy.` : 'None ready to deploy.'}`),
       h('p', { class: 'lede' }, `Goal for ${rs.length === 2 ? 'both' : 'each'}: at least vLLM's speed on InferenceX AgentX at ${(rs[0]?.m.goal?.loads ?? [1, 2, 4, 8, 16]).join(', ').replace(/, (\d+)$/, ' and $1')} users, on the same GPUs, with quality within 1 point.`),
+      forgeCard,
       needs.length ? sect(null, 'Needs you', null, ...needs.map((n: Any) => h('div', { class: 'card soft', style: 'margin-top:12px' }, h('h3', null, n.title),
         h('p', { class: 'sub' }, n.command ? 'Pause, stop, nudge and approve are refused until it exists. Run once:' : n.what_to_do),
         n.command ? h('div', { class: 'ctl' }, h('code', null, n.command), h('button', { class: 'btn sm', type: 'button', onclick: () => navigator.clipboard?.writeText(n.command) }, 'Copy command')) : null,

@@ -4301,6 +4301,61 @@ class Orchestrator:
         self.rec("decisions", "decision", summary="The reference was re-run with its A/B pass so gates use the band "
                                                   "(the user's gate: inside the reference's own A/B band).")
 
+    def forge_turn(self) -> None:
+        """Synthesize model- & hardware-specific M1..M10 ForgeMegakernel milestones + tractable verification tier.
+
+        Reads the run's model HF config (if cached) to auto-register into arc.roofline, persists
+        artifacts/forge_milestones.json, and proposes cross-op megakernel levers when rule_engine allows.
+        """
+        try:
+            from arc import forge_megakernel, roofline, rule_engine, verification_ladder
+
+            if not rule_engine.get_rule("allow_cross_op_megakernel_tasks", True):
+                return
+            model_id = self.spec.model
+            hw = self.spec.hardware.gpu
+            gpus = int(self.spec.hardware.count)
+            # Auto-register arbitrary new HF models from cached config.json if not already in MODEL_SPECS
+            if model_id not in roofline.MODEL_SPECS:
+                for cand in (
+                    self.dir / "artifacts" / "model_config.json",
+                    self.dir / "artifacts" / "config.json",
+                ):
+                    if cand.exists():
+                        roofline.register_model_from_hf(model_id, cand)
+                        break
+            if model_id not in roofline.MODEL_SPECS or hw not in roofline.HARDWARE_PROFILES:
+                return
+            fg = forge_megakernel.build_fusion_graph(
+                model_id=model_id,
+                hw_name=hw,
+                max_gpus=gpus,
+                interconnect="nvlink72" if gpus >= 16 else "nvlink",
+            )
+            art = self.dir / "artifacts" / "forge_milestones.json"
+            art.parent.mkdir(parents=True, exist_ok=True)
+            art.write_text(json.dumps({
+                "model": model_id,
+                "hardware": hw,
+                "gpus": gpus,
+                "milestones": fg["milestones"],
+                "proposals": fg["proposals"],
+                "verification_ladder": verification_ladder.ladder_summary(),
+                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            }, indent=2) + "\n")
+            if getattr(self, "round_no", 0) == 1:
+                self.rec(
+                    "decisions",
+                    "decision",
+                    summary=(
+                        f"ForgeMegakernel synthesized {len(fg['milestones'])} progressive milestones for {model_id} "
+                        f"on {gpus}x {hw} ({fg['milestones_done']}/{fg['milestones_total']} done, "
+                        f"{len(fg['proposals'])} open fusion proposals; 4-tier tractable ladder active)."
+                    ),
+                )
+        except Exception as exc:  # noqa: BLE001 - never stall orchestrator loop on optional Forge telemetry
+            self.log(f"forge_turn skipped: {type(exc).__name__}: {exc}")
+
     def p_loop(self) -> tuple[dict, str]:
         if self.spec.stage == "v2":
             return self.p_loop_v2()
@@ -4330,6 +4385,7 @@ class Orchestrator:
             try:
                 self.kloop.turn()  # one round of kernel tasks from the profile; nobody asks for them
                 self.oloop.turn()  # overhead sites from the profile phase's records, proposed as levers
+                self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
             except Halt as h:
                 if h.kind == "stopped":
                     raise

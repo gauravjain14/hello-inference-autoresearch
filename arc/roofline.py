@@ -120,19 +120,117 @@ class ModelArchSpec:
     hidden_dim: int
     hc_mult: int
     num_heads: int
-    kv_latent_dim: int          # MLA latent / head_dim*n_kv_heads
-    sparse_window: int          # SWA window tokens
-    sparse_topk: int            # Top-k long-context tokens attended per query
+    kv_latent_dim: int          # MLA latent or GQA kv_heads*head_dim
+    sparse_window: int          # SWA window tokens (0 for full dense attention)
+    sparse_topk: int            # Top-k long-context tokens attended per query (0 for full dense attention)
     moe_layers: int
     moe_routed_experts: int
     moe_top_k: int
     moe_inter_dim: int
     shared_inter_dim: int
-    dense_bytes_per_layer_fp8: int   # Dense FP8 weights per layer (full unsharded bytes)
-    moe_expert_bytes_fp4: int        # Bytes per single routed expert (w13 + w2 in FP4 + scales)
-    kv_bytes_per_token: int          # Bytes per cached KV token (FP8/FP4 compressed)
+    dense_bytes_per_layer_fp8: int   # Dense weights per layer (full unsharded bytes at active dtype)
+    moe_expert_bytes_fp4: int        # Bytes per single routed expert (w13 + w2 at active dtype)
+    kv_bytes_per_token: int          # Bytes per cached KV token (FP8/FP4/BF16)
     allreduces_per_layer: int = 2
     indexer_layers: int = 8
+    weight_dtype: str = "fp8_fp4"    # "fp8_fp4" | "fp8" | "bf16"
+    attention_kind: str = "sparse_mla"  # "sparse_mla" | "mla" | "gqa"
+
+
+def spec_from_hf_config(model_id: str, cfg: dict[str, Any]) -> ModelArchSpec:
+    """Auto-build a first-principles ModelArchSpec from any HuggingFace config.json dict."""
+    num_layers = int(cfg.get("num_hidden_layers") or cfg.get("n_layer") or 32)
+    hidden = int(cfg.get("hidden_size") or cfg.get("d_model") or 4096)
+    n_heads = int(cfg.get("num_attention_heads") or cfg.get("n_head") or 32)
+    n_kv_heads = int(cfg.get("num_key_value_heads") or n_heads)
+    head_dim = int(cfg.get("head_dim") or (hidden // max(1, n_heads)))
+    inter = int(cfg.get("intermediate_size") or hidden * 4)
+
+    # Detect MLA vs GQA and sparse attention
+    kv_lora = int(cfg.get("kv_lora_rank") or 0)
+    q_lora = int(cfg.get("q_lora_rank") or 0)
+    sparse_topk = int(cfg.get("index_topk") or cfg.get("sparse_topk") or 0)
+    sparse_win = int(cfg.get("sliding_window") or cfg.get("sparse_window") or 0)
+    is_mla = kv_lora > 0
+    attn_kind = "sparse_mla" if (is_mla and sparse_topk > 0) else ("mla" if is_mla else "gqa")
+
+    # Detect MoE parameters across DeepSeek / Qwen / Mixtral / Llama-4 HF config conventions
+    n_experts = int(
+        cfg.get("n_routed_experts")
+        or cfg.get("num_local_experts")
+        or cfg.get("num_experts")
+        or 0
+    )
+    moe_topk = int(cfg.get("num_experts_per_tok") or cfg.get("moe_top_k") or (2 if n_experts else 0))
+    moe_inter = int(cfg.get("moe_intermediate_size") or (inter if n_experts else 0))
+    shared_inter = int(cfg.get("n_shared_experts") or 0) * moe_inter
+    if cfg.get("shared_expert_intermediate_size"):
+        shared_inter = int(cfg["shared_expert_intermediate_size"])
+    moe_layers = int(cfg.get("moe_layers") or (num_layers if n_experts > 0 else 0))
+
+    # Detect quantization / dtype
+    qcfg = cfg.get("quantization_config") or {}
+    qmethod = str(qcfg.get("quant_method") or cfg.get("torch_dtype") or "bf16").lower()
+    if "fp4" in qmethod or "mxfp4" in qmethod:
+        w_dtype = "fp8_fp4"
+        dense_bpe, moe_bpe = 1.05, 0.5625
+    elif "fp8" in qmethod:
+        w_dtype = "fp8"
+        dense_bpe, moe_bpe = 1.05, 1.05
+    else:
+        w_dtype = "bf16"
+        dense_bpe, moe_bpe = 2.0, 2.0
+
+    # First-principles per-layer dense & MoE byte accounting
+    if is_mla:
+        q_dim = q_lora or hidden
+        attn_params = hidden * (q_dim + kv_lora + 64) + q_dim * n_heads * (head_dim + 64) + n_heads * head_dim * hidden
+        kv_latent = kv_lora
+        kv_bytes = int((kv_lora + 64) * (1.05 if w_dtype != "bf16" else 2.0))
+    else:
+        attn_params = hidden * (n_heads + 2 * n_kv_heads) * head_dim + n_heads * head_dim * hidden
+        kv_latent = n_kv_heads * head_dim
+        kv_bytes = int(2 * n_kv_heads * head_dim * (1.05 if w_dtype != "bf16" else 2.0))
+
+    dense_mlp_params = (3 * hidden * shared_inter) if n_experts > 0 else (3 * hidden * inter)
+    dense_bytes = int((attn_params + dense_mlp_params) * dense_bpe)
+    moe_expert_bytes = int(3 * hidden * moe_inter * moe_bpe) if n_experts > 0 else 0
+
+    hc_mult = int(cfg.get("hc_mult") or cfg.get("num_residual_streams") or 1)
+    draft_layers = int(cfg.get("num_nextn_predict_layers") or 0)
+    indexer_layers = int(cfg.get("indexer_layers") or (max(1, num_layers // 5) if sparse_topk > 0 else 0))
+
+    return ModelArchSpec(
+        model_id=model_id,
+        num_layers=num_layers,
+        draft_layers=draft_layers,
+        hidden_dim=hidden,
+        hc_mult=hc_mult,
+        num_heads=n_heads,
+        kv_latent_dim=kv_latent,
+        sparse_window=sparse_win,
+        sparse_topk=sparse_topk,
+        moe_layers=moe_layers,
+        moe_routed_experts=n_experts,
+        moe_top_k=moe_topk,
+        moe_inter_dim=moe_inter,
+        shared_inter_dim=shared_inter,
+        dense_bytes_per_layer_fp8=dense_bytes,
+        moe_expert_bytes_fp4=moe_expert_bytes,
+        kv_bytes_per_token=kv_bytes,
+        allreduces_per_layer=2,
+        indexer_layers=indexer_layers,
+        weight_dtype=w_dtype,
+        attention_kind=attn_kind,
+    )
+
+
+def register_model_from_hf(model_id: str, cfg_or_path: dict[str, Any] | Path | str) -> ModelArchSpec:
+    """Register any model into MODEL_SPECS from a HuggingFace config.json dict or file path."""
+    cfg = json.loads(Path(cfg_or_path).read_text()) if isinstance(cfg_or_path, (str, Path)) else dict(cfg_or_path)
+    spec = spec_from_hf_config(model_id, cfg)
+    MODEL_SPECS[model_id] = spec
+    return spec
 
 
 MODEL_SPECS: dict[str, ModelArchSpec] = {
@@ -158,6 +256,35 @@ MODEL_SPECS: dict[str, ModelArchSpec] = {
         kv_bytes_per_token=528,
         allreduces_per_layer=2,
         indexer_layers=8,
+        weight_dtype="fp8_fp4",
+        attention_kind="sparse_mla",
+    ),
+    # Auto-synthesized via spec_from_hf_config() to demonstrate hardware- & model-agnostic v0.5 planning:
+    "Qwen/Qwen3-235B-A22B-FP8": spec_from_hf_config(
+        "Qwen/Qwen3-235B-A22B-FP8",
+        {
+            "num_hidden_layers": 94,
+            "hidden_size": 4096,
+            "num_attention_heads": 64,
+            "num_key_value_heads": 4,
+            "head_dim": 128,
+            "num_experts": 128,
+            "num_experts_per_tok": 8,
+            "moe_intermediate_size": 1536,
+            "quantization_config": {"quant_method": "fp8"},
+        },
+    ),
+    "meta-llama/Llama-3.3-70B-Instruct": spec_from_hf_config(
+        "meta-llama/Llama-3.3-70B-Instruct",
+        {
+            "num_hidden_layers": 80,
+            "hidden_size": 8192,
+            "num_attention_heads": 64,
+            "num_key_value_heads": 8,
+            "head_dim": 128,
+            "intermediate_size": 28672,
+            "torch_dtype": "bfloat16",
+        },
     ),
 }
 
@@ -201,23 +328,27 @@ def estimate_decode_sol(
     dense_cmp_ms = dense_flops_per_gpu / fp8_flops_per_ms
     dense_sol_ms = max(dense_bw_ms, dense_cmp_ms)
 
-    # 2. MoE experts (FP4, sharded across EP ranks): expected distinct active experts per GPU
-    # Occupancy approximation: E_local * (1 - (1 - top_k / E_total)^rows)
+    # 2. MoE experts (sharded across EP ranks when MoE; 0 for dense models)
     e_total = spec.moe_routed_experts
-    e_local = e_total / max(1, ep)
-    active_local_experts = e_local * (1.0 - (1.0 - spec.moe_top_k / e_total) ** rows)
-    moe_w_bytes = active_local_experts * spec.moe_expert_bytes_fp4 * total_layers
-    # FLOPs per token routed to local experts: rows * (top_k / ep) * 2 * (4608*5120 + 5120*2304)
-    moe_flops = (rows * (spec.moe_top_k / max(1, ep))) * 2.0 * (4608 * 5120 + 5120 * 2304) * total_layers
-    moe_bw_ms = moe_w_bytes / bw_bytes_per_ms
-    moe_cmp_ms = moe_flops / fp8_flops_per_ms
-    moe_sol_ms = max(moe_bw_ms, moe_cmp_ms)
+    if e_total > 0 and spec.moe_layers > 0:
+        e_local = e_total / max(1, ep)
+        active_local_experts = e_local * (1.0 - (1.0 - spec.moe_top_k / e_total) ** rows)
+        moe_w_bytes = active_local_experts * spec.moe_expert_bytes_fp4 * (spec.moe_layers + spec.draft_layers)
+        moe_flops = (rows * (spec.moe_top_k / max(1, ep))) * 2.0 * (3 * spec.moe_inter_dim * spec.hidden_dim) * (spec.moe_layers + spec.draft_layers)
+        moe_bw_ms = moe_w_bytes / bw_bytes_per_ms
+        moe_cmp_ms = moe_flops / fp8_flops_per_ms
+        moe_sol_ms = max(moe_bw_ms, moe_cmp_ms)
+    else:
+        active_local_experts, moe_w_bytes, moe_bw_ms, moe_cmp_ms, moe_sol_ms = 0.0, 0.0, 0.0, 0.0, 0.0
 
-    # 3. Sparse MLA Attention (sharded heads H/tp, reads SWA + top-k KV pages)
-    keys_per_row = min(context_tokens, spec.sparse_window + spec.sparse_topk)
-    # Effective KV read reuse across verify tokens of same sequence (~2.5x reuse in L2/packing)
-    effective_kv_reads = batch * (spec.sparse_window + spec.sparse_topk * 1.8) * spec.kv_bytes_per_token * total_layers
-    attn_flops = 4.0 * rows * (spec.num_heads / max(1, tp)) * keys_per_row * spec.kv_latent_dim * total_layers
+    # 3. Attention (Sparse MLA vs dense MLA/GQA, sharded across TP ranks)
+    if spec.sparse_topk > 0:
+        keys_per_row = min(context_tokens, spec.sparse_window + spec.sparse_topk)
+        effective_kv_reads = batch * (spec.sparse_window + spec.sparse_topk * 1.8) * spec.kv_bytes_per_token * total_layers
+    else:
+        keys_per_row = context_tokens
+        effective_kv_reads = batch * context_tokens * (spec.kv_bytes_per_token / max(1, tp)) * total_layers
+    attn_flops = 4.0 * rows * (spec.num_heads / max(1, tp)) * keys_per_row * max(64, min(512, spec.kv_latent_dim)) * total_layers
     attn_sol_ms = max(effective_kv_reads / bw_bytes_per_ms, attn_flops / bf16_flops_per_ms)
 
     # 4. Collectives (NVLink all-reduce: 2 per layer for TP>1)
@@ -235,9 +366,8 @@ def estimate_decode_sol(
     hc_boundaries = 2 * total_layers
     hc_sol_ms = (hc_bytes_per_boundary * hc_boundaries) / bw_bytes_per_ms
 
-    # 6. Sparse indexer (8 layers, reads compressed index K over context_tokens)
-    # 128-dim FP8 keys compressed ~2:1 -> ~64 bytes/ctx-token read per active sequence
-    idx_bytes = batch * (context_tokens / 2.0) * 132.0 * spec.indexer_layers
+    # 6. Sparse indexer (only when model has sparse indexer layers)
+    idx_bytes = (batch * (context_tokens / 2.0) * 132.0 * spec.indexer_layers) if spec.indexer_layers > 0 else 0.0
     idx_sol_ms = idx_bytes / bw_bytes_per_ms
 
     subsystems = {
@@ -332,20 +462,25 @@ def plan_parallelism(
         candidates.append((1, 1, 1, 1, "Single GPU", "single"))
     else:
         # Pure TP + EP (low latency, 1 shared KV pool, zero prefill MoE A2A)
-        tp_cap = min(max_gpus, 8, spec.num_heads // 8)
+        is_moe = spec.moe_routed_experts > 0
+        tp_cap = min(max_gpus, 8, max(1, spec.num_heads // 8))
+        ep_val = max_gpus if is_moe else 1
+        ep_tag = f"+EP{ep_val}" if is_moe else ""
         if max_gpus <= 8:
-            candidates.append((tp_cap, 1, max_gpus // tp_cap, max_gpus, f"TP{tp_cap}+EP{max_gpus}", "tp_ep"))
-            candidates.append((1, max_gpus, 1, max_gpus, f"CP{max_gpus}+EP{max_gpus}", "cp_ep"))
-            candidates.append((1, 1, max_gpus, max_gpus, f"DP{max_gpus}+EP{max_gpus}", "dp_ep"))
+            candidates.append((tp_cap, 1, max_gpus // tp_cap, ep_val, f"TP{tp_cap}{ep_tag}", "tp_ep"))
+            candidates.append((1, max_gpus, 1, ep_val, f"CP{max_gpus}{ep_tag}", "cp_ep"))
+            candidates.append((1, 1, max_gpus, ep_val, f"DP{max_gpus}{ep_tag}", "dp_ep"))
             if max_gpus >= 4 and max_gpus % 2 == 0:
-                candidates.append((2, 1, max_gpus // 2, max_gpus, f"TP2+DP{max_gpus//2}+EP{max_gpus}", "hybrid_tp_dp_ep"))
+                candidates.append((2, 1, max_gpus // 2, ep_val, f"TP2+DP{max_gpus//2}{ep_tag}", "hybrid_tp_dp_ep"))
         else:
             # Large multi-node / NVLink-72: wide-EP / deep-EP + DP-Attention + TP/SP
-            ep_wide = min(max_gpus, spec.moe_routed_experts)
-            candidates.append((8, 1, max_gpus // 8, ep_wide, f"TP8+DP{max_gpus//8}+WideEP{ep_wide}", "wide_ep_tp8"))
-            candidates.append((4, 1, max_gpus // 4, ep_wide, f"TP4+DP{max_gpus//4}+WideEP{ep_wide}", "wide_ep_tp4"))
-            candidates.append((1, 1, max_gpus, ep_wide, f"DP{max_gpus}+DeepEP{ep_wide}", "deep_ep_dp"))
-            candidates.append((4, 2, max_gpus // 8, ep_wide, f"TP4+SP2+DP{max_gpus//8}+WideEP{ep_wide}", "wide_ep_sp2"))
+            ep_wide = min(max_gpus, spec.moe_routed_experts) if is_moe else 1
+            ep_wtag = f"+WideEP{ep_wide}" if is_moe else ""
+            ep_dtag = f"+DeepEP{ep_wide}" if is_moe else ""
+            candidates.append((8, 1, max_gpus // 8, ep_wide, f"TP8+DP{max_gpus//8}{ep_wtag}", "wide_ep_tp8"))
+            candidates.append((4, 1, max_gpus // 4, ep_wide, f"TP4+DP{max_gpus//4}{ep_wtag}", "wide_ep_tp4"))
+            candidates.append((1, 1, max_gpus, ep_wide, f"DP{max_gpus}{ep_dtag}", "deep_ep_dp"))
+            candidates.append((4, 2, max_gpus // 8, ep_wide, f"TP4+SP2+DP{max_gpus//8}{ep_wtag}", "wide_ep_sp2"))
 
     scored: list[dict[str, Any]] = []
     total_layers = spec.num_layers + spec.draft_layers
@@ -363,17 +498,17 @@ def plan_parallelism(
         # - EP>1 with DP>1 or CP>1: 2*L MoE dispatch+combine all-to-all (all tokens routed across EP ranks)
         ar_b1_ms = ((2 * total_layers) * max(lat_us, (2.0 * (tp - 1) / max(1, tp)) * (6 * spec.hidden_dim * 2) / (link_gbs * 1e3)) / 1000.0) if tp > 1 else 0.0
         ar_b16_ms = ((2 * total_layers) * max(lat_us, (2.0 * (tp - 1) / max(1, tp)) * (local_b16 * 6 * spec.hidden_dim * 2) / (link_gbs * 1e3)) / 1000.0) if tp > 1 else 0.0
-        # When TP == EP (e.g. TP4+EP4), all ranks hold identical token activations -> zero MoE dispatch all-to-all, only 1 AR!
-        # When DP>1 or CP>1 (ranks hold DIFFERENT tokens), MoE requires dispatch + combine all-to-all every layer!
-        a2a_b1_ms = ((2 * total_layers) * max(lat_us * 1.3, (6 * spec.hidden_dim * 2 * spec.moe_top_k / max(1, ep)) / (link_gbs * 1e3)) / 1000.0) if (dp > 1 or cp > 1) else 0.0
-        a2a_b16_ms = ((2 * total_layers) * max(lat_us * 1.5, (local_b16 * 6 * spec.hidden_dim * 2 * spec.moe_top_k / max(1, ep)) / (link_gbs * 1e3)) / 1000.0) if (dp > 1 or cp > 1) else 0.0
+        # When TP == EP (e.g. TP4+EP4) or dense (no MoE), zero MoE dispatch all-to-all!
+        has_ep_a2a = (spec.moe_routed_experts > 0) and (dp > 1 or cp > 1)
+        a2a_b1_ms = ((2 * total_layers) * max(lat_us * 1.3, (6 * spec.hidden_dim * 2 * spec.moe_top_k / max(1, ep)) / (link_gbs * 1e3)) / 1000.0) if has_ep_a2a else 0.0
+        a2a_b16_ms = ((2 * total_layers) * max(lat_us * 1.5, (local_b16 * 6 * spec.hidden_dim * 2 * spec.moe_top_k / max(1, ep)) / (link_gbs * 1e3)) / 1000.0) if has_ep_a2a else 0.0
 
         # Prefill chunk latency projection (single 4,096-token chunk wall floor):
         # Dense & attention compute scales inversely with TP (and CP splits long-ctx attn, NOT dense weights)
         pf_dense_ms = (spec.num_layers * 2.0 * prefill_chunk * (spec.dense_bytes_per_layer_fp8 / max(1, tp))) / (hw.fp8_tflops * 1e9) * 3.0
         tp_pf_comm_ms = (2 * spec.num_layers * (2.0 * (tp - 1) / tp) * (prefill_chunk * spec.hidden_dim * 2) / (link_gbs * 1e6)) if tp > 1 else 0.0
-        cp_a2a_pf_ms = (4.0 * spec.num_layers * (prefill_chunk * spec.hidden_dim * 2 * spec.moe_top_k / max(1, ep)) / (link_gbs * 1e6) * 2.5) if cp > 1 else 0.0
-        dp_ep_a2a_ms = (2.0 * spec.num_layers * (prefill_chunk * spec.hidden_dim * 2 * (spec.moe_top_k / max(1, ep))) / (link_gbs * 1e6) * 1.6) if (dp > 1 and ep > 1) else 0.0
+        cp_a2a_pf_ms = (4.0 * spec.num_layers * (prefill_chunk * spec.hidden_dim * 2 * spec.moe_top_k / max(1, ep)) / (link_gbs * 1e6) * 2.5) if (cp > 1 and spec.moe_routed_experts > 0) else 0.0
+        dp_ep_a2a_ms = (2.0 * spec.num_layers * (prefill_chunk * spec.hidden_dim * 2 * (spec.moe_top_k / max(1, ep))) / (link_gbs * 1e6) * 1.6) if (dp > 1 and ep > 1 and spec.moe_routed_experts > 0) else 0.0
         prefill_comm_ms = round(tp_pf_comm_ms + cp_a2a_pf_ms + dp_ep_a2a_ms, 2)
         prefill_chunk_floor_ms = round(pf_dense_ms + prefill_comm_ms + (spec.num_layers * spec.moe_routed_experts / max(1, ep) * spec.moe_expert_bytes_fp4) / bw_bytes_per_ms, 2)
 
@@ -443,64 +578,84 @@ def plan_parallelism(
     }
 
 
-def version_stages_status(hw_name: str = "H200") -> dict[str, Any]:
+def version_stages_status(
+    hw_name: str = "H200",
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    max_gpus: int = 4,
+    interconnect: str = "nvlink",
+) -> dict[str, Any]:
     """Explicit v0 -> v0.5 -> v1 -> v2 -> v3 -> v4 autonomous optimization lifecycle state."""
     from arc import forge_megakernel, rule_engine, verification_ladder
 
-    fg = forge_megakernel.build_fusion_graph(setting_name="neon-tp4-v5")
-    par = plan_parallelism("deepseek-ai/DeepSeek-V4.1-Flash", hw_name, max_gpus=4, interconnect="nvlink")
-    ladder = deepseek_version_ladder(hw_name)
+    fg = forge_megakernel.build_fusion_graph(
+        setting_name="neon-tp4-v7",
+        model_id=model_id,
+        hw_name=hw_name,
+        max_gpus=max_gpus,
+        interconnect=interconnect,
+    )
+    par = plan_parallelism(model_id, hw_name, max_gpus=max_gpus, interconnect=interconnect)
+    ladder = deepseek_version_ladder(hw_name, model_id=model_id, max_gpus=max_gpus)
     rules = rule_engine.load_rules()
+    is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
     return {
-        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model": model_id,
+        "models_supported": sorted(MODEL_SPECS.keys()),
         "hardware": hw_name,
         "stages": [
             {
                 "version": "v0",
                 "title": "Bring-Up & Fixed Benchmark",
-                "state": "done",
-                "summary": "DeepSeek-V4.1-Flash running on Resin 4x H200; InferenceX AgentX (synthetic_al=3.51) & 1,319-Q GSM8K locked.",
+                "state": "done" if is_ds else "pending",
+                "summary": (
+                    "DeepSeek-V4.1-Flash running on Resin 4x H200; InferenceX AgentX (synthetic_al=3.51) & 1,319-Q GSM8K locked."
+                    if is_ds else
+                    f"{model_id} architecture auto-parsed from HF config; ready for Resin bring-up / port lane + reference baseline."
+                ),
             },
             {
                 "version": "v0.5",
                 "title": "Roofline & Multi-Axis Parallelism",
                 "state": "done",
                 "summary": (
-                    f"H200 SoL floor: b1={ladder['sol_b1']['total_sol_ms']}ms, b16={ladder['sol_b16']['total_sol_ms']}ms. "
-                    f"Winner for 4x NVLink: {par['recommended']['label']} (beats CP4+EP4 & DP4+EP4)."
+                    f"{hw_name} SoL floor: b1={ladder['sol_b1']['total_sol_ms']}ms, b16={ladder['sol_b16']['total_sol_ms']}ms. "
+                    f"Winner for {max_gpus}x {interconnect}: {par['recommended']['label']}."
                 ),
             },
             {
                 "version": "v1",
                 "title": "Multi-Scenario Deep Profiling",
-                "state": "done",
+                "state": "done" if is_ds else "pending",
                 "summary": (
                     "CUPTI profiled b1..b16 @100k + prefill @0k/32k/98k. "
                     f"Exposed {fg['total_recoverable_ms_b16']}ms recoverable at b16 & {fg['total_calls_eliminable']} eliminable launches."
+                    if is_ds else
+                    f"Awaiting v1 CUPTI + ncu multi-scenario profiling on {max_gpus}x {hw_name} to calibrate v0.5 SoL floors."
                 ),
             },
             {
                 "version": "v2",
                 "title": "Kernel Search, Fusion & Megakernels",
-                "state": "in_progress",
+                "state": "in_progress" if is_ds else "pending",
                 "summary": (
-                    "v5 hit 9.00ms b1 (beats vLLM 9.34ms), 22.95ms b16, 24,046 tok/s/GPU official c16 (0.91x vLLM, 1.32x Opus), "
-                    "97.19% GSM8K. v6 ForgeMegakernel attacking 1.74ms FP8 dequant, 3.61ms K1, & 4.31ms AR+HC boundary."
+                    "v5 hit 9.00ms b1, 24,046 tok/s/GPU official c16, 97.19% GSM8K. v7 adds 4.48x TP4-sharded decode indexer (-1.47ms b16, 0 ULP) + M>64 HC_QUANT skip."
+                    if is_ds else
+                    f"Auto-synthesized {len(fg['milestones'])} model- & hardware-specific M1..M10 progressive milestones from {model_id} architecture."
                 ),
             },
             {
                 "version": "v3",
                 "title": "Zero Overhead & Persistent Graphs",
-                "state": "in_progress",
-                "summary": "Decode CPU host gap cut to 0.00ms via overlap; next: single-launch HC+AR megakernel, bucketed mixed-step graphs, persistent decode queues.",
+                "state": "in_progress" if is_ds else "pending",
+                "summary": "Decode CPU host gap at 0.00ms via overlap; open: bucketed mixed-step CUDA graphs & persistent SM decode queues.",
             },
             {
                 "version": "v4",
                 "title": "Recursive Self-Evolution",
                 "state": "active",
                 "summary": (
-                    f"{len(rules['rules'])} self-updating rules with KB replay gate + 4-tier tractable verification ladder + "
-                    "pluggable autonomous Forge agent loop."
+                    f"{len(rules['rules'])} self-updating rules with <1s KB replay gate + 4-tier tractable verification ladder + "
+                    "multi-backend autonomous Forge agent loop."
                 ),
             },
         ],
@@ -512,23 +667,58 @@ def version_stages_status(hw_name: str = "H200") -> dict[str, Any]:
     }
 
 
-def deepseek_version_ladder(hw_name: str = "H200") -> dict[str, Any]:
-    """Full version-by-version convergence curve against physical H200 Speed-of-Light."""
-    model = "deepseek-ai/DeepSeek-V4.1-Flash"
-    sol_b1 = estimate_decode_sol(model, hw_name, batch=1, tp=4, ep=4)
-    sol_b16 = estimate_decode_sol(model, hw_name, batch=16, tp=4, ep=4)
-    versions = [
-        ("opus-frozen-1203", 14.35, 42.47, 1, 4),
-        ("neon-tp4-v1", 11.39, 28.50, 4, 4),
-        ("neon-tp4-v2", 9.83, 24.84, 4, 4),
-        ("neon-tp4-v5", 9.00, 22.95, 4, 4),
-        ("vllm-v0.33.0 (ref)", 9.34, 20.96, 4, 4),
-    ]
-    rows = [score_version_against_sol(model, hw_name, v, b1, b16, tp=tp, ep=ep) for v, b1, b16, tp, ep in versions]
+def deepseek_version_ladder(
+    hw_name: str = "H200",
+    *,
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    max_gpus: int = 4,
+) -> dict[str, Any]:
+    """Full version-by-version convergence curve against physical Speed-of-Light (auto-discovers latest profiles)."""
+    from arc import ledger
+
+    spec = MODEL_SPECS.get(model_id)
+    if spec is None:
+        raise KeyError(f"No roofline ModelArchSpec registered for {model_id!r}")
+    tp = min(max_gpus, 8, max(1, spec.num_heads // 8))
+    ep = max_gpus if spec.moe_routed_experts > 0 else 1
+    sol_b1 = estimate_decode_sol(model_id, hw_name, batch=1, tp=tp, ep=ep)
+    sol_b16 = estimate_decode_sol(model_id, hw_name, batch=16, tp=tp, ep=ep)
+    versions: list[tuple[str, float | None, float | None, int, int]] = []
+    if model_id == "deepseek-ai/DeepSeek-V4.1-Flash":
+        versions = [
+            ("opus-frozen-1203", 14.35, 42.47, 1, 4),
+            ("neon-tp4-v1", 11.39, 28.50, 4, 4),
+            ("neon-tp4-v2", 9.83, 24.84, 4, 4),
+            ("neon-tp4-v5", 9.00, 22.95, 4, 4),
+        ]
+        seen = {v[0] for v in versions}
+        prof_dir = (ledger.ROOT if (ledger.ROOT / "runs").exists() else ROOT) / "runs" / "neon-dsv41"
+        if prof_dir.exists():
+            latest_by_setting: dict[str, tuple[float, float | None, float | None]] = {}
+            for p in sorted(prof_dir.glob("neon-tp4-v*-profile-*.json"), key=lambda x: x.stat().st_mtime):
+                try:
+                    raw = json.loads(p.read_text())
+                    setting = str(raw.get("setting") or "")
+                    if not setting or setting in seen:
+                        continue
+                    regs = ((raw.get("result") or {}).get("step") or {}).get("regimes") or []
+                    by_b = {int(r["batch"]): r.get("wall_ms") for r in regs if isinstance(r, dict) and "batch" in r and r.get("wall_ms")}
+                    if 1 in by_b or 16 in by_b:
+                        latest_by_setting[setting] = (p.stat().st_mtime, by_b.get(1), by_b.get(16))
+                except (OSError, ValueError):
+                    continue
+            for setting in sorted(latest_by_setting.keys()):
+                _, b1_w, b16_w = latest_by_setting[setting]
+                versions.append((setting, round(b1_w, 2) if b1_w else None, round(b16_w, 2) if b16_w else None, 4, 4))
+        versions.append(("vllm-v0.33.0 (ref)", 9.34, 20.96, 4, 4))
+    else:
+        versions = [(f"{model_id.split('/')[-1]} (SoL target)", sol_b1["total_sol_ms"], sol_b16["total_sol_ms"], tp, ep)]
+    rows = [score_version_against_sol(model_id, hw_name, v, b1, b16, tp=t, ep=e) for v, b1, b16, t, e in versions]
     return {
-        "model": model,
+        "model": model_id,
         "hardware": hw_name,
         "backends_supported": sorted(HARDWARE_PROFILES.keys()),
+        "models_supported": sorted(MODEL_SPECS.keys()),
         "sol_b1": sol_b1,
         "sol_b16": sol_b16,
         "versions": rows,

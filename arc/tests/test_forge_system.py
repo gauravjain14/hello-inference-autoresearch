@@ -43,7 +43,8 @@ def test_version_lifecycle_v0_to_v4():
     vs = roofline.version_stages_status("H200")
     versions = [s["version"] for s in vs["stages"]]
     assert versions == ["v0", "v0.5", "v1", "v2", "v3", "v4"]
-    assert vs["roofline"]["versions"][-2]["version"] == "neon-tp4-v5"
+    vnames = [v["version"] for v in vs["roofline"]["versions"]]
+    assert "neon-tp4-v5" in vnames and vnames[-1].startswith("vllm")
 
 
 def test_rule_engine_kb_replay_regression_gate():
@@ -134,3 +135,35 @@ def test_forge_fusion_graph_and_dry_run_cycle():
     txt = brief_path.read_text()
     assert "Speed-of-Light Roofline" in txt
     assert "[FORGE_ORACLE]" in txt
+
+
+def test_dynamic_hf_config_and_milestone_synthesizer():
+    """Arc auto-synthesizes distinct M1..M10 progressive milestones and v0.5 rooflines for arbitrary new models & GPUs."""
+    # Register an unseen model purely from an arbitrary HuggingFace config.json dict
+    spec = roofline.register_model_from_hf(
+        "test-org/TinyDense-8B-BF16",
+        {
+            "num_hidden_layers": 32,
+            "hidden_size": 4096,
+            "num_attention_heads": 32,
+            "num_key_value_heads": 8,
+            "intermediate_size": 14336,
+            "torch_dtype": "bfloat16",
+        },
+    )
+    assert spec.moe_routed_experts == 0
+    assert spec.attention_kind == "gqa"
+    assert spec.hc_mult == 1
+
+    # Compare synthesized M1..M10 plans across 3 completely different architectures & hardware backends
+    ms_ds = forge_megakernel.synthesize_milestones("deepseek-ai/DeepSeek-V4.1-Flash", "H200", max_gpus=4, env={"RESIN_M_PDL": "1", "RESIN_M_FUSED_ALIGN": "1", "RESIN_M_MASK_TO_LENGTH": "1"})
+    ms_qwen = forge_megakernel.synthesize_milestones("Qwen/Qwen3-235B-A22B-FP8", "B200", max_gpus=8)
+    ms_llama = forge_megakernel.synthesize_milestones("meta-llama/Llama-3.3-70B-Instruct", "MI300X", max_gpus=4)
+
+    assert len(ms_ds) == len(ms_qwen) == len(ms_llama) == 10
+    assert any("HC" in m["name"] and "Sinkhorn" in m["name"] for m in ms_ds)
+    assert not any("Sinkhorn" in m["name"] for m in ms_qwen)
+    assert any("GQA" in m["name"] for m in ms_qwen)
+    assert any("ROCm" in m["name"] for m in ms_llama)
+    assert any("Dense GEMM" in m["name"] for m in ms_llama)
+    assert ms_ds[0]["done"] is True and ms_ds[3]["done"] is True
