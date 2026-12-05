@@ -67,6 +67,10 @@ _ACTIVATION_RESERVE_BYTES = 12 * 1024**3
 _QSA_WORKSPACE_BYTES = 128 * 1024**2
 
 
+def _no_prefill_graph(shape: GraphShape):
+    raise RuntimeError(f"Qwen4 captures no prompt CUDA graphs (asked for shape {shape})")
+
+
 class _Attention:
     """What a Qwen4 attention layer calls: dense prepared plan or QSA sparse run."""
 
@@ -237,7 +241,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     decode_graph_shapes,
                     self._new_decode_graph_step,
                     self._decode_graph_capture_inputs,
-                )
+                ),
+                # Prompt chunks run eagerly, but CudaRunner._check_cuda_graphs looks
+                # up the "prefill" mode before every prompt step; it has no shapes,
+                # so nothing is captured or replayed (Qwen3.5 with prompt graphs
+                # disabled ends up with the same empty mode).
+                "prefill": CudaGraphMode((), _no_prefill_graph, _no_prefill_graph),
             }
         )
         self.runner_config = RunnerConfig(
