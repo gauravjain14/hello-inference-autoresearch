@@ -2058,6 +2058,35 @@ class Orchestrator:
         base = (origin.parent_commit if origin else None) or agents.head(ROOT)
         return agents.worktree(self.rid, "integration", base, sparse=self.sparse)
 
+    def _stage_checkpoint_meta(self) -> str | None:
+        """Stage read-only HF checkpoint metadata/code (config, modeling_*.py, chat template, index) for port lanes."""
+        if self.dry:
+            return None
+        meta_dir = self.dir / "checkpoint_meta"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        existing = sorted(p.name for p in meta_dir.iterdir() if p.is_file() and not p.name.startswith("."))
+        if "config.json" not in existing:
+            try:
+                from huggingface_hub import snapshot_download
+                rev = (self.result("weights") or {}).get("revision") or self.spec.revision
+                snapshot_download(
+                    self.spec.model,
+                    revision=rev,
+                    local_dir=str(meta_dir),
+                    allow_patterns=[
+                        "config.json", "generation_config.json", "tokenizer_config.json",
+                        "special_tokens_map.json", "added_tokens.json", "chat_template*",
+                        "*.py", "*.jinja", "*safetensors.index.json", "README.md",
+                    ],
+                )
+            except Exception as e:  # noqa: BLE001
+                self.log(f"checkpoint metadata staging warning: {type(e).__name__}: {str(e)[:200]}")
+        files = sorted(p.name for p in meta_dir.iterdir() if p.is_file() and not p.name.startswith("."))
+        if not files:
+            return None
+        shown = ", ".join(files[:20]) + (f", +{len(files) - 20} more" if len(files) > 20 else "")
+        return f"checkpoint metadata & reference code staged read-only at {meta_dir} ({shown})"
+
     def p_engine(self) -> tuple[dict, str]:
         if self.spec.stage == "v2":
             self.kloop.prepare()  # (a resumed run whose reference was done before the site map existed)
@@ -2075,10 +2104,15 @@ class Orchestrator:
                 v = self.take_inherited_port(integ, inherited)
             else:
                 self.log(f"no Resin runner: {reg.get('reason')}; staffing a port lane")
+                meta_note = self._stage_checkpoint_meta()
+                reason = "; ".join(x for x in (
+                    reg.get("reason"),
+                    reg.get("missing_summary") and f"missing: {reg['missing_summary']}",
+                    meta_note,
+                ) if x)
                 v = self.staff_and_gate([{"lever": f"Port {self.spec.model} to Resin on {self.spec.hardware.gpu}",
                                           "lane": "port", "phase": None, "regime": None, "bringup": True}],
-                                        port_reason="; ".join(x for x in (reg.get("reason"), reg.get("missing_summary") and
-                                                                           f"missing: {reg['missing_summary']}") if x))
+                                        port_reason=reason)
             if v is not None:  # None: the inherited port was reviewed clear and is merged already
                 v = passing_verdict(v)
                 if not v:

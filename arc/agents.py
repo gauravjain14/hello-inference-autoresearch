@@ -38,7 +38,7 @@ from arc.gpu_lease import ROOT
 
 PY = "/home/gaurav/anaconda3/bin/python"
 CLAUDE = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
-WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT / "worktrees")))
+WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / f"{ROOT.name}-runs")))
 LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
 KAR_REPO = Path("/home/gaurav/Work/Compilers/kernel-autoresearch-public")
 BRIEFS = ROOT / "arc" / "briefs"
@@ -311,6 +311,8 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
         (run / "keys").mkdir(parents=True, exist_ok=True)  # the job-verdict public key: a folder, never a file
         ro += [run / "ledger", run / "spec.json", results, run / "keys"] + \
             [p for p in sandbox.object_stores(cwd, main_objects()) if p != (cwd / ".git" / "objects").resolve()]
+        if (run / "checkpoint_meta").is_dir():
+            ro.append(run / "checkpoint_meta")  # read-only model config/modeling/tokenizer/template metadata for port lanes
         if lane == "kernels" and KAR_REPO.is_dir():
             ro.append(KAR_REPO)  # kar's driver runs inside the sandbox and sends GPU work as job requests
         rw.append(spool)
