@@ -78,7 +78,13 @@ def kv_page_views(cache: Qwen4DeviceCache, block: int) -> tuple[Tensor, Tensor]:
     unit_stride = keys.stride(0)
     if unit_stride % (block * heads * dim):
         raise ValueError("KV unit stride is not a whole number of QSA pages")
-    total = keys.shape[0] * unit_stride // (block * heads * dim)
+    # Page index u * (unit_stride / page) + j addresses unit u's keys (j < 128 / block)
+    # in the keys view and its values in the values view. The values view starts half
+    # a unit in, so the last unit's second half lies past the arena: leave it out.
+    page_elements = block * heads * dim
+    total = keys.shape[0] * unit_stride // page_elements - page // block
+    if (values.storage_offset() - keys.storage_offset()) != page * heads * dim:
+        raise ValueError("Qwen4 KV unit is not keys then values")
     shape = (total, block, heads, dim)
     stride = (block * heads * dim, heads * dim, dim, 1)
     return (
