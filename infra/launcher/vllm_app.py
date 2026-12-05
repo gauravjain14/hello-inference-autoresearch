@@ -132,12 +132,44 @@ SERVE_FIELDS = {"--served-model-name": ("served_model_name", "engine"), "--port"
                 "--speculative-config": ("speculative_config", "engine")}
 
 
+def _needs_trust_remote_code(path: str) -> bool:
+    """Detect checkpoints shipping custom HF tokenizer/model code (auto_map in config.json or tokenizer_config.json)."""
+    for fname in ("config.json", "tokenizer_config.json"):
+        fp = os.path.join(path, fname)
+        if not os.path.isfile(fp):
+            continue
+        try:
+            doc = json.load(open(fp))
+            if isinstance(doc, dict) and (
+                doc.get("auto_map")
+                or (isinstance(doc.get("text_config"), dict) and doc["text_config"].get("auto_map"))
+            ):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def _load_tokenizer(path: str):
+    """Load HF AutoTokenizer, falling back to trust_remote_code=True for custom-code checkpoints (e.g. Qwen4)."""
+    from transformers import AutoTokenizer
+
+    try:
+        return AutoTokenizer.from_pretrained(path), False
+    except ValueError as exc:
+        if "trust_remote_code" not in str(exc):
+            raise
+        return AutoTokenizer.from_pretrained(path, trust_remote_code=True), True
+
+
 def _serve(path: str, served: str, tp: int, ctx: int, k: int, prefix_cache: bool, max_seqs: int, log_path: str,
            extra: list[str] | None = None, own_group: bool = False, env_extra: dict | None = None):
     extra = [str(x) for x in (extra or [])]  # the bar's published serving config (the model's recipe), if any
     args = ["vllm", "serve", path, "--served-model-name", served, "--port", str(PORT),
             "--tensor-parallel-size", str(tp), "--max-model-len", str(ctx), "--max-logprobs", str(k),
             "--gpu-memory-utilization", "0.90", "--disable-uvicorn-access-log"]
+    if "--trust-remote-code" not in extra and _needs_trust_remote_code(path):
+        args.append("--trust-remote-code")
     if "--max-num-seqs" not in extra:  # a recipe's own limit for this load wins (the fixed benchmark's reference)
         args += ["--max-num-seqs", str(max_seqs)]
     if not prefix_cache:
@@ -284,12 +316,15 @@ def reference(repo: str, revision: str | None, tp: int, ctx: int, prompts: list[
 
     t0 = time.time()
     path = _snapshot(repo, revision)
-    tok = AutoTokenizer.from_pretrained(path)
+    tok, needs_trust = _load_tokenizer(path)
     out_dir = f"/tmp/ref"
     os.makedirs(out_dir, exist_ok=True)
     log_path = f"{out_dir}/server.log"
+    ref_extra = list(serve_extra or [])
+    if needs_trust and "--trust-remote-code" not in ref_extra:
+        ref_extra.append("--trust-remote-code")
     proc, args = _serve(path, repo, tp, ctx, k, prefix_cache=False, max_seqs=128, log_path=log_path,
-                        extra=serve_extra, env_extra=serve_env)
+                        extra=ref_extra, env_extra=serve_env)
     meta: dict = {"engine": _engine(), "image": VLLM_IMAGE, "gpus": _gpu_names(), "serve_args": args[3:],
                   "model_path": path, "k": k}
     outbox.watch(meta)
@@ -430,8 +465,9 @@ def reference_hf(repo: str, revision: str | None, tp: int, ctx: int, prompts: li
 
     t0 = time.time()
     path = _snapshot(repo, revision)
-    tok = AutoTokenizer.from_pretrained(path)
-    model = AutoModelForCausalLM.from_pretrained(path, torch_dtype="auto", device_map="auto" if tp > 1 else None)
+    tok, needs_trust = _load_tokenizer(path)
+    model = AutoModelForCausalLM.from_pretrained(path, torch_dtype="auto", device_map="auto" if tp > 1 else None,
+                                                 trust_remote_code=needs_trust)
     model = (model if tp > 1 else model.to("cuda")).eval()
     pad = tok.pad_token_id if tok.pad_token_id is not None else (tok.eos_token_id or 0)
     e = model.generation_config.eos_token_id
