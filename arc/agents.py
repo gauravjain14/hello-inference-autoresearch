@@ -403,8 +403,8 @@ def outcome(rid: str, agent: str) -> dict:
         if e.get("type") == "assistant":
             res["turns"] += 1
             res["tool_calls"] += sum(1 for c in e.get("message", {}).get("content", []) if c.get("type") == "tool_use")
-        elif e.get("type") == "result":  # a resumed agent has one per part: its cost is their sum
-            res.update(cost_usd=res["cost_usd"] + float(e.get("total_cost_usd") or 0), subtype=e.get("subtype"),
+        elif e.get("type") == "result":  # Claude --resume reports cumulative total_cost_usd across parts
+            res.update(cost_usd=max(res["cost_usd"], float(e.get("total_cost_usd") or 0)), subtype=e.get("subtype"),
                        result=str(e.get("result") or "")[:2000], denials=len(e.get("permission_denials") or []),
                        turns=e.get("num_turns") or res["turns"])
     return res

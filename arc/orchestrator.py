@@ -446,14 +446,19 @@ class Orchestrator:
         return on
 
     def api_spent(self, agent: str | None = None) -> float:
-        """Model-API spend: per agent, what the proxy metered, or the agent's own report if that is larger."""
+        """Model-API spend: per agent, the proxy's ground-truth meter (falling back to latest reported cost in dry/mock runs)."""
         per: dict[str, float] = {}
         for r in self.read("agents"):
             if r.get("kind") == "agent_done":
-                per[r["agent"]] = per.get(r["agent"], 0.0) + float(r.get("cost_usd") or 0)
+                per[r["agent"]] = max(per.get(r["agent"], 0.0), float(r.get("cost_usd") or 0))
         for a in set(per) | set(self.meter.by_agent):
-            per[a] = max(per.get(a, 0.0), self.meter.spent(a))
+            metered = self.meter.spent(a)
+            per[a] = metered if metered > 0 else per.get(a, 0.0)
         return per.get(agent, 0.0) if agent else sum(per.values())
+
+    def _run_api_cap(self) -> float:
+        names = {r["agent"] for r in self.read("agents") if r.get("kind") == "agent_start"} | set(self.meter.by_agent)
+        return max(self.spec.api_cap(), max((self.meter.run_cap_for(a) for a in names), default=0.0))
 
     def spend_scopes(self) -> list[tuple[str, float, float]]:
         """(scope, spent, cap) for every cap the owner is alerted on (arc/caps.py, docs/gpu_jobs.md)."""
@@ -463,7 +468,7 @@ class Orchestrator:
         jobs = sorted({r["agent"] for r in self.read("jobs") if r.get("kind") == "job_requested"})
         return ([(f"agent:{a}:api", self.api_spent(a), self.meter.cap_for(a)) for a in names]
                 + [(f"agent:{a}:jobs", self.job_spend(a)[0], lanes.max_job_usd) for a in jobs]
-                + [("run:api", self.api_spent(), max(self.spec.api_cap(), max((self.meter.run_cap_for(a) for a in names), default=0.0))),
+                + [("run:api", self.api_spent(), self._run_api_cap()),
                    ("run:budget", self.spent(), self.spec.budget_usd)])
 
     def alert_spend(self) -> None:
@@ -482,9 +487,10 @@ class Orchestrator:
         if self.elapsed_h() >= (tl := self.timeline_h()):
             raise Halt("timeline", f"timeline of {tl:g} h reached")
         api = self.api_spent()
-        if api >= self.spec.api_cap():
+        api_cap = self._run_api_cap()
+        if api >= api_cap:
             raise Halt("budget", f"lane agents' API spend ${api:.2f} reached the run's cap of "
-                                 f"${self.spec.api_cap():.0f}")
+                                 f"${api_cap:.0f}")
         spent = self.spent()
         left = self.spec.budget_usd - spent
         if left < need_usd or left <= 0:
@@ -4905,7 +4911,7 @@ class Orchestrator:
                "the template, below); the gain from it to the last column is this run's merged changes.", "",
                "| users | reference | template engine (round 0) | after the run's changes | throughput x | "
                "interactivity x | goal |", "|---|---|---|---|---|---|---|"]
-        f = lambda p: f"{p['tput_per_gpu']:,.0f} tok/s/GPU at {p['p90_intvty']:.0f} tok/s/user" if p else "-"  # noqa: E731
+        f = lambda p: f"{p['tput_per_gpu']:,.0f} tok/s/GPU at {p['p90_intvty']:.0f} tok/s/user" if (p and p.get("tput_per_gpu") is not None and p.get("p90_intvty") is not None) else "-"  # noqa: E731
         eng = [r for r in self.read("reference") if r.get("kind") == "reference_engine"]
         bar_draft = bool(eng and eng[-1].get("bar_serve_args"))
         ours_draft = int(((self.result("engine") or {}).get("engine_config") or {}).get("draft_tokens") or 0)
