@@ -1525,6 +1525,75 @@ async def forge_contribute_to_main(req: Request) -> dict:
     )
 
 
+@app.get("/app/forge/loops")
+def forge_loops(limit: int = Query(15, ge=1, le=100)) -> dict:
+    """List autonomous multi-round Forge outer loops and their live step-by-step event traces."""
+    from arc import autonomous_forge
+
+    return {"loops": autonomous_forge.list_forge_loops(limit=limit)}
+
+
+@app.post("/app/forge/loop/start")
+async def forge_loop_start(req: Request) -> dict:
+    """Start a hands-free multi-round Arc Forge outer loop (Diagnose -> Code -> Tier-0 -> Tier-1 Oracle -> Promote -> Synthesize v(N+1))."""
+    import subprocess
+    import sys
+
+    from arc import autonomous_forge
+
+    body = await req.json()
+    setting = str(body.get("setting") or "neon-tp4-v8").strip()
+    model = str(body.get("model") or "deepseek-ai/DeepSeek-V4.1-Flash").strip()
+    hw = str(body.get("hw") or "H200").strip()
+    backend = str(body.get("backend") or "auto").strip()
+    max_rounds = max(1, min(10, int(body.get("max_rounds", 3))))
+    max_attempts = max(1, min(3, int(body.get("max_attempts", 1))))
+    policy = str(body.get("contribute_policy") or "ask").strip()
+    if policy not in ("ask", "auto", "private"):
+        policy = "ask"
+    dry_run = bool(body.get("dry_run", False))
+    run_oracle = bool(body.get("run_oracle", True))
+    run_tier2 = bool(body.get("run_tier2", False))
+
+    if dry_run:
+        rec = autonomous_forge.run_autonomous_loop(
+            setting_name=setting,
+            model_id=model,
+            hw_name=hw,
+            backend=backend,
+            max_rounds=max_rounds,
+            max_attempts=max_attempts,
+            dry_run=True,
+            run_oracle=False,
+            contribute_policy=policy,
+        )
+        return {"started": True, "mode": "dry_run", "loop": rec}
+
+    cmd = [
+        sys.executable, "-m", "arc.autonomous_forge", "loop",
+        "--setting", setting,
+        "--model", model,
+        "--hw", hw,
+        "--backend", backend,
+        "--max-rounds", str(max_rounds),
+        "--max-attempts", str(max_attempts),
+        "--contribute-policy", policy,
+    ]
+    if not run_oracle:
+        cmd.append("--no-oracle")
+    if run_tier2:
+        cmd.append("--tier2")
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(autonomous_forge.ROOT),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return {"started": True, "mode": "live_detached", "pid": proc.pid, "setting": setting, "model": model, "max_rounds": max_rounds}
+
+
 @app.get("/app/forge/parallelism")
 def forge_parallelism(
     model: str = Query("deepseek-ai/DeepSeek-V4.1-Flash"),

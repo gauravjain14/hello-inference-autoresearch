@@ -190,15 +190,36 @@ export function forgeV2(root: HTMLElement): () => void {
       ...(activeBackends.length ? activeBackends : ['claude', 'codex', 'agy']).map((b) =>
         h('option', { value: b, selected: b === selectedBackend }, `agent: ${b}`)));
 
+    const activeSetting = String(forge.setting || 'neon-tp4-v8');
+    const loops: Any[] = ov.loops || [];
     // Brief & Live Cycle Launch box
     const briefBox = h('div', { style: 'margin-top:16px' });
+    const launchLoop = async () => {
+      briefBox.replaceChildren(h('div', { class: 'callout' }, `Starting hands-free autonomous Forge loop (${selectedBackend}) on ${activeSetting}…`));
+      try {
+        const res = await fetchJson('/api/app/forge/loop/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ setting: activeSetting, model, hw, backend: selectedBackend, max_rounds: 3, run_oracle: true, contribute_policy: 'ask' }),
+        });
+        briefBox.replaceChildren(
+          h('div', { class: 'callout' },
+            pill('blue', 'LOOP RUNNING'),
+            ' ',
+            h('strong', null, `Hands-free Forge loop started (pid ${res.pid || 'sync'}) on ${activeSetting}`),
+            h('p', { class: 'sub', style: 'margin:6px 0 0' }, 'Autonomously cycling: CUPTI anomaly diagnosis → isolated worktree coding → Tier-0 → Tier-1 H200 CUDA-Graph Oracle → promotion & next setting synthesis.')));
+        void render();
+      } catch (e) {
+        briefBox.replaceChildren(h('div', { class: 'callout red' }, String(e)));
+      }
+    };
     const launchCycle = async (proposalId: string) => {
       briefBox.replaceChildren(h('div', { class: 'callout' }, `Launching autonomous ${selectedBackend} agent on ${proposalId} in isolated git worktree…`));
       try {
         const res = await fetchJson('/api/app/forge/run-cycle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ proposal: proposalId, backend: selectedBackend, setting: 'neon-tp4-v7', max_attempts: 1 }),
+          body: JSON.stringify({ proposal: proposalId, backend: selectedBackend, setting: activeSetting, max_attempts: 1 }),
         });
         briefBox.replaceChildren(
           h('div', { class: 'callout' },
@@ -214,7 +235,7 @@ export function forgeV2(root: HTMLElement): () => void {
     const loadBrief = async (proposalId: string) => {
       briefBox.replaceChildren(h('p', { class: 'sub' }, `Generating autonomous Forge brief for ${proposalId}…`));
       try {
-        const res = await fetchJson(`/api/app/forge/brief?proposal=${encodeURIComponent(proposalId)}&hw=${encodeURIComponent(hw)}&setting=neon-tp4-v7`);
+        const res = await fetchJson(`/api/app/forge/brief?proposal=${encodeURIComponent(proposalId)}&hw=${encodeURIComponent(hw)}&setting=${encodeURIComponent(activeSetting)}`);
         briefBox.replaceChildren(
           h('div', { class: 'card' },
             h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px' },
@@ -476,7 +497,18 @@ export function forgeV2(root: HTMLElement): () => void {
         h('div', { class: 'card' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px' },
             h('h3', { style: 'margin:0' }, `CUPTI Anomaly Proposals (${proposals.length})`),
-            backendSelect),
+            h('div', { class: 'ctl' },
+              backendSelect,
+              proposals.length > 0
+                ? h('button', { class: 'btn sm primary', onclick: () => void launchLoop() }, 'Run Autonomous Loop')
+                : null)),
+          loops.length > 0
+            ? h('div', { class: 'callout', style: 'margin-bottom:10px;padding:10px 12px;font-size:12.5px' },
+                pill(loops[0].status === 'running' ? 'blue' : 'green', String(loops[0].status || 'done').toUpperCase()),
+                ' ',
+                h('strong', null, `Latest outer loop: ${loops[0].loop_id}`),
+                ` · setting: ${loops[0].active_setting || activeSetting} · rounds: ${(loops[0].rounds || []).length} · stop: ${loops[0].stop_reason || 'running'}`)
+            : null,
           proposals.length === 0
             ? h('p', { class: 'sub' }, `No CUPTI profile recorded yet for ${model.split('/').pop()} — click Launch Model to run v0 → v1 profiling and let Arc discover anomalies automatically.`)
             : h('table', null,

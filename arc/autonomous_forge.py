@@ -17,8 +17,10 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -29,6 +31,7 @@ from arc import forge_megakernel, midstate_oracle, roofline, rule_engine, verifi
 
 ROOT = Path(__file__).resolve().parents[1]
 FORGE_RUNS_DIR = ROOT / "runs" / "forge-cycles"
+FORGE_LOOPS_DIR = ROOT / "runs" / "forge-loops"
 KERNEL_FACTORY_PATH = ROOT / "state" / "kernel_factory.json"
 
 # Pluggable headless coding agent backends (detected automatically on host; never locked to one vendor)
@@ -292,10 +295,11 @@ def run_autonomous_cycle(
         cmd = AGENT_BACKENDS[chosen]["build_cmd"](bin_path, prompt, wt_dir)
         log_path = run_dir / f"agent_attempt{attempt}.log"
         timed_out = False
+        agent_env = {**os.environ, "ARC_HOME": str(ROOT)}
         with open(log_path, "wb") as lf:
             try:
                 proc = subprocess.run(
-                    cmd, cwd=str(wt_dir), stdin=subprocess.DEVNULL,
+                    cmd, cwd=str(wt_dir), env=agent_env, stdin=subprocess.DEVNULL,
                     stdout=lf, stderr=subprocess.STDOUT, timeout=timeout_s,
                 )
                 rc = proc.returncode
@@ -489,6 +493,354 @@ def contribute_to_kernel_factory(
     return {"contributed": True, "entry": entry, **promo}
 
 
+def extract_env_flags_from_diff(diff_text: str) -> dict[str, str]:
+    """Extract newly introduced flag-gated `RESIN_M_*` enable flags from a unified git diff."""
+    added = [ln[1:] for ln in diff_text.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+    raw_flags: list[str] = []
+    pat = re.compile(r'["\'](RESIN_M_[A-Z0-9_]+)["\']')
+    for ln in added:
+        for m in pat.findall(ln):
+            if m not in raw_flags:
+                raw_flags.append(m)
+    # Exclude numeric tuning sub-knobs (_WARPS, _STAGES, _BLOCK_, _MIN_ROWS, _MAX_ROWS, _SPLITS) unless no bool flag exists
+    sub_suffixes = ("_WARPS", "_STAGES", "_MIN_ROWS", "_MAX_ROWS", "_SPLITS", "_BLOCK_N", "_BLOCK_M", "_BLOCK_D", "_BLOCK_B")
+    primary = [f for f in raw_flags if not f.endswith(sub_suffixes)]
+    chosen = primary or raw_flags[:1]
+    return {f: "1" for f in chosen}
+
+
+def select_winning_oracle_checks(verdict: dict[str, Any] | None, *, min_speedup: float = 1.015) -> list[dict[str, Any]]:
+    """Select individual Tier-1 CUDA-graph Oracle checks that beat baseline with verified accuracy & 0-ULP graph determinism."""
+    if not verdict:
+        return []
+    wins: list[dict[str, Any]] = []
+    for c in verdict.get("checks") or []:
+        if (
+            bool(c.get("accuracy_ok"))
+            and bool(c.get("determinism_ok"))
+            and float(c.get("speedup") or 0.0) >= min_speedup
+        ):
+            wins.append(dict(c))
+    wins.sort(key=lambda x: -float(x.get("speedup") or 0.0))
+    return wins
+
+
+def _next_setting_name(base_setting: str, existing: set[str]) -> str:
+    m = re.match(r"^(.*-v)(\d+)$", base_setting)
+    if m:
+        prefix, num = m.group(1), int(m.group(2)) + 1
+        while f"{prefix}{num}" in existing:
+            num += 1
+        return f"{prefix}{num}"
+    n = 1
+    while f"{base_setting}-auto{n}" in existing:
+        n += 1
+    return f"{base_setting}-auto{n}"
+
+
+def synthesize_next_setting(
+    base_setting: str,
+    env_updates: dict[str, str],
+    *,
+    cycle_id: str,
+    summary: str,
+    config_path: Path | None = None,
+    commit: bool = False,
+) -> dict[str, Any]:
+    """Automatically synthesize and persist the next named setting (`v(N+1)`) from an Oracle-verified win."""
+    cfg_path = config_path or (ROOT / "infra" / "launcher" / "deepseek_v41.json")
+    data = json.loads(cfg_path.read_text())
+    settings = data.get("settings") or {}
+    if base_setting not in settings:
+        raise KeyError(f"Unknown base setting {base_setting!r} in {cfg_path}")
+    next_name = _next_setting_name(base_setting, set(settings.keys()))
+    nxt = copy.deepcopy(settings[base_setting])
+    env = dict(nxt.get("env") or {})
+    env.update({str(k): str(v) for k, v in env_updates.items()})
+    nxt["env"] = env
+    nxt["gate"] = "waiting"
+    flags_txt = ", ".join(f"{k}={v}" for k, v in sorted(env_updates.items())) or "kernel patch"
+    nxt["label"] = f"Auto {next_name} (from {base_setting} + {flags_txt})"
+    nxt["from"] = f"Arc autonomous outer loop ({cycle_id}): {summary}"
+    nxt["gate_facts"] = {
+        "judged": None,
+        "synthesized_from": base_setting,
+        "cycle_id": cycle_id,
+        "env_updates": dict(env_updates),
+        "not_tested": ["Tier-2 full-model step profile", "quality gate (GSM8K 1319)", "fixed-benchmark AgentX"],
+    }
+    settings[next_name] = nxt
+    data["settings"] = settings
+    cfg_path.write_text(json.dumps(data, indent=1) + "\n")
+    committed = False
+    if commit:
+        subprocess.run(["git", "-C", str(ROOT), "add", "-u"], check=False, capture_output=True)
+        cp = subprocess.run(
+            ["git", "-C", str(ROOT), "commit", "-m", f"Arc autonomous loop: synthesize {next_name} ({flags_txt}) from {cycle_id}"],
+            capture_output=True, text=True,
+        )
+        committed = cp.returncode == 0
+    return {
+        "base_setting": base_setting,
+        "next_setting": next_name,
+        "env_updates": dict(env_updates),
+        "config_path": str(cfg_path),
+        "committed": committed,
+    }
+
+
+def list_forge_loops(limit: int = 20) -> list[dict[str, Any]]:
+    """Return recent autonomous Forge outer-loop records with latest event trace."""
+    if not FORGE_LOOPS_DIR.exists():
+        return []
+    out: list[dict[str, Any]] = []
+    for d in sorted(FORGE_LOOPS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not d.is_dir():
+            continue
+        rec_p = d / "loop.json"
+        ev_p = d / "loop.jsonl"
+        rec: dict[str, Any] = {"loop_id": d.name, "status": "running"}
+        if rec_p.exists():
+            try:
+                rec = json.loads(rec_p.read_text())
+            except (OSError, ValueError):
+                pass
+        events: list[dict[str, Any]] = []
+        if ev_p.exists():
+            for ln in ev_p.read_text(errors="ignore").splitlines()[-30:]:
+                try:
+                    events.append(json.loads(ln))
+                except ValueError:
+                    continue
+        rec["events"] = events
+        out.append(rec)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _run_tier2_profile_setting(setting_name: str, timeout_s: int = 1800) -> dict[str, Any]:
+    """Invoke Tier-2 full-model 4x H200 CUPTI step profile for `setting_name` and return parsed decode timings."""
+    py = "/home/gaurav/anaconda3/bin/python" if Path("/home/gaurav/anaconda3/bin/python").is_file() else shutil.which("python3") or "python3"
+    proc = subprocess.run(
+        [py, "-m", "infra.bench.neon_ds_profile", "--setting", setting_name, "--mode", "profile"],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s,
+    )
+    tail = (proc.stdout or "")[-4000:]
+    out_summary: dict[str, Any] = {"rc": proc.returncode, "setting": setting_name, "decode": {}}
+    # Locate JSON summary emitted at the end of stdout
+    idx = tail.rfind("\n{")
+    if idx != -1:
+        try:
+            doc = json.loads(tail[idx + 1 :])
+            out_summary["out"] = doc.get("out")
+            out_summary["error"] = doc.get("error")
+            for r in ((doc.get("step") or {}).get("decode") or []):
+                if r.get("batch") is not None and r.get("wall_ms") is not None:
+                    out_summary["decode"][int(r["batch"])] = float(r["wall_ms"])
+        except ValueError:
+            pass
+    return out_summary
+
+
+def run_autonomous_loop(
+    *,
+    setting_name: str = "neon-tp4-v8",
+    model_id: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    hw_name: str = "H200",
+    backend: str = "auto",
+    max_rounds: int = 3,
+    max_attempts: int = 1,
+    max_minutes: float = 90.0,
+    dry_run: bool = False,
+    run_oracle: bool = True,
+    run_tier2: bool = False,
+    run_tier3: bool = False,
+    contribute_policy: str = "ask",
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """Self-driving multi-round Arc Forge outer loop (zero external hand-holding).
+
+    Each round autonomously:
+      1. Reconciles active rules against Tier-1 CUDA-graph Oracle history (<1s KB replay).
+      2. Diagnoses CUPTI physics anomalies & picks the highest-impact unattempted proposal.
+      3. Spawns a headless coding agent in an isolated git worktree + runs Tier-0 (<5s).
+      4. Runs Tier-1 Modal CUDA-Graph Oracle (`gpus=1, src=wt_dir`) when `run_oracle=True`.
+      5. Promotes verified wins (`promote_cycle`), optionally contributes to Kernel Factory,
+         synthesizes the next named setting (`v(N+1)`), and optionally runs Tier-2 profile
+         (auto-reverting on regression) and Tier-3 milestone gates via Verification Ladder.
+    """
+    stamp = time.strftime("%m%d-%H%M%S")
+    loop_id = f"loop-{setting_name}-{stamp}"
+    loop_dir = FORGE_LOOPS_DIR / loop_id
+    loop_dir.mkdir(parents=True, exist_ok=True)
+    ev_path = loop_dir / "loop.jsonl"
+    t0 = time.monotonic()
+
+    def _emit(event: str, **fields: Any) -> None:
+        row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **fields}
+        with open(ev_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+
+    cur_setting = setting_name
+    attempted_proposals: set[str] = set()
+    rounds: list[dict[str, Any]] = []
+    stop_reason = "max_rounds_reached"
+    record: dict[str, Any] = {
+        "loop_id": loop_id,
+        "model_id": model_id,
+        "hw_name": hw_name,
+        "initial_setting": setting_name,
+        "active_setting": cur_setting,
+        "backend": backend,
+        "dry_run": dry_run,
+        "run_oracle": run_oracle,
+        "run_tier2": run_tier2,
+        "run_tier3": run_tier3,
+        "contribute_policy": contribute_policy,
+        "status": "running",
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "rounds": rounds,
+    }
+    (loop_dir / "loop.json").write_text(json.dumps(record, indent=2) + "\n")
+    _emit("loop_started", setting=cur_setting, model=model_id, hw=hw_name, max_rounds=max_rounds, dry_run=dry_run)
+
+    for rno in range(1, max(1, max_rounds) + 1):
+        elapsed_min = (time.monotonic() - t0) / 60.0
+        if elapsed_min >= max_minutes:
+            stop_reason = f"budget_cap_{max_minutes:g}m"
+            _emit("loop_budget_stop", round=rno, elapsed_min=round(elapsed_min, 2))
+            break
+
+        # 1. Self-reconcile declarative rules against accumulated Oracle verdicts (<1s KB replay)
+        rule_updates = forge_megakernel.reconcile_rules_from_oracle()
+        if rule_updates:
+            _emit("rules_reconciled", round=rno, updates=len(rule_updates))
+
+        # 2. Diagnose CUPTI anomalies & pick highest-impact unattempted proposal
+        fg = forge_megakernel.build_fusion_graph(setting_name=cur_setting, model_id=model_id, hw_name=hw_name)
+        cur_b16 = float(((fg.get("regimes") or {}).get("b16") or {}).get("wall_ms") or 0.0)
+        candidates = [p for p in (fg.get("proposals") or []) if p["proposal_id"] not in attempted_proposals]
+        if not candidates:
+            stop_reason = "no_open_proposals"
+            _emit("no_open_proposals", round=rno, setting=cur_setting)
+            break
+        prop = candidates[0]
+        prop_id = prop["proposal_id"]
+        attempted_proposals.add(prop_id)
+        _emit("proposal_selected", round=rno, setting=cur_setting, proposal_id=prop_id,
+              milestone=prop.get("milestone"), est_save_ms=prop.get("est_save_ms"), cur_b16_ms=cur_b16)
+
+        # 3 & 4. Run isolated-worktree coding agent + Tier-0 + optional Tier-1 CUDA-Graph Modal Oracle
+        cyc = run_autonomous_cycle(
+            prop_id,
+            backend=backend,
+            setting_name=cur_setting,
+            hw_name=hw_name,
+            dry_run=dry_run,
+            run_oracle=(not dry_run and run_oracle),
+            auto_promote=False,
+            max_attempts=max_attempts,
+        )
+        cycle_id = cyc["cycle_id"]
+        last_att = (cyc.get("attempts") or [{}])[-1]
+        diff_lines = int(last_att.get("diff_lines") or 0)
+        wins = select_winning_oracle_checks(cyc.get("oracle_verdict"))
+        rrec: dict[str, Any] = {
+            "round": rno,
+            "setting_before": cur_setting,
+            "proposal_id": prop_id,
+            "cycle_id": cycle_id,
+            "status": cyc.get("status"),
+            "diff_lines": diff_lines,
+            "oracle_wins": wins[:4],
+            "promoted": False,
+            "next_setting": None,
+            "tier2": None,
+            "ladder_next": None,
+        }
+        _emit("cycle_finished", round=rno, cycle_id=cycle_id, status=cyc.get("status"),
+              diff_lines=diff_lines, oracle_win_count=len(wins))
+
+        # 5. Promote verified winner -> synthesize next setting -> optional Tier-2 & Tier-3 ladder
+        should_promote = (not dry_run) and bool(cyc.get("tier0_passed")) and diff_lines > 0 and (
+            (not run_oracle) or bool(wins)
+        )
+        if should_promote:
+            if contribute_policy == "auto":
+                best_sp = wins[0]["speedup"] if wins else 1.0
+                promo = contribute_to_kernel_factory(
+                    cycle_id,
+                    contributor="arc_autonomous_loop",
+                    notes=f"Autonomous loop {loop_id}: {prop_id} verified ({best_sp:.3f}x Tier-1 Oracle)",
+                )
+            else:
+                promo = promote_cycle(cycle_id)
+            rrec["promoted"] = bool(promo.get("promoted"))
+            rrec["promotion"] = promo
+            _emit("cycle_promoted", round=rno, cycle_id=cycle_id, promoted=rrec["promoted"], policy=contribute_policy)
+
+            if rrec["promoted"]:
+                art = get_cycle_artifacts(cycle_id)
+                env_updates = extract_env_flags_from_diff(art.get("diff") or "")
+                best_desc = (
+                    f"{wins[0]['name']} {wins[0]['baseline_us']}->{wins[0]['candidate_us']}us ({wins[0]['speedup']}x)"
+                    if wins else prop_id
+                )
+                syn = synthesize_next_setting(
+                    cur_setting,
+                    env_updates,
+                    cycle_id=cycle_id,
+                    summary=best_desc,
+                    config_path=config_path,
+                    commit=True,
+                )
+                next_setting = syn["next_setting"]
+                rrec["next_setting"] = next_setting
+                rrec["setting_synthesis"] = syn
+                _emit("setting_synthesized", round=rno, base=cur_setting, next_setting=next_setting, env_updates=env_updates)
+
+                if run_tier2:
+                    t2 = _run_tier2_profile_setting(next_setting)
+                    rrec["tier2"] = t2
+                    new_b16 = float((t2.get("decode") or {}).get(16) or 0.0)
+                    delta_pct = ((new_b16 - cur_b16) / cur_b16 * 100.0) if (cur_b16 > 0 and new_b16 > 0) else 0.0
+                    beats_ref = new_b16 > 0 and new_b16 < 20.96
+                    lad = verification_ladder.recommend_tier(
+                        change_kind="megakernel",
+                        tier0_passed=True,
+                        tier1_speedup=float(wins[0]["speedup"]) if wins else 1.05,
+                        tier2_b16_delta_pct=round(delta_pct, 2),
+                        beats_reference=beats_ref,
+                    )
+                    rrec["ladder_next"] = lad
+                    _emit("tier2_done", round=rno, setting=next_setting, prev_b16_ms=cur_b16,
+                          new_b16_ms=new_b16, delta_pct=round(delta_pct, 2), ladder_next=lad.get("next_tier"))
+                    if new_b16 > 0 and (cur_b16 == 0 or new_b16 <= cur_b16 * 1.005):
+                        cur_setting = next_setting
+                    if run_tier3 and lad.get("next_tier") == 3:
+                        _emit("tier3_milestone_recommended", round=rno, setting=cur_setting, new_b16_ms=new_b16)
+                        stop_reason = "tier3_milestone_ready"
+                        rounds.append(rrec)
+                        break
+                else:
+                    cur_setting = next_setting
+
+        rounds.append(rrec)
+        record["active_setting"] = cur_setting
+        record["rounds"] = rounds
+        (loop_dir / "loop.json").write_text(json.dumps(record, indent=2) + "\n")
+
+    record["status"] = "completed"
+    record["stop_reason"] = stop_reason
+    record["active_setting"] = cur_setting
+    record["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    record["elapsed_min"] = round((time.monotonic() - t0) / 60.0, 2)
+    (loop_dir / "loop.json").write_text(json.dumps(record, indent=2) + "\n")
+    _emit("loop_done", stop_reason=stop_reason, active_setting=cur_setting, rounds=len(rounds))
+    return record
+
+
 def forge_overview(
     hw_name: str = "H200",
     *,
@@ -504,6 +856,7 @@ def forge_overview(
         "backends": detect_backends(),
         "playbooks": OPTIMIZATION_PLAYBOOKS,
         "kernel_factory": list_kernel_factory(),
+        "loops": list_forge_loops(limit=10),
         "rules": rules.get("rules") or [],
         "rule_audit_log": rules.get("audit_log") or [],
     }
@@ -513,18 +866,31 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Arc Neon Autonomous ForgeMegakernel Loop")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_plan = sub.add_parser("plan")
-    p_plan.add_argument("--setting", default="neon-tp4-v5")
+    p_plan.add_argument("--setting", default="neon-tp4-v8")
     p_plan.add_argument("--hw", default="H200")
     p_br = sub.add_parser("brief")
     p_br.add_argument("--proposal", required=True)
-    p_br.add_argument("--setting", default="neon-tp4-v5")
+    p_br.add_argument("--setting", default="neon-tp4-v8")
     p_run = sub.add_parser("run")
     p_run.add_argument("--proposal", required=True)
     p_run.add_argument("--backend", default="auto")
-    p_run.add_argument("--setting", default="neon-tp4-v5")
+    p_run.add_argument("--setting", default="neon-tp4-v8")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--run-oracle", action="store_true")
     p_run.add_argument("--max-attempts", type=int, default=2)
+    p_loop = sub.add_parser("loop")
+    p_loop.add_argument("--setting", default="neon-tp4-v8")
+    p_loop.add_argument("--model", default="deepseek-ai/DeepSeek-V4.1-Flash")
+    p_loop.add_argument("--hw", default="H200")
+    p_loop.add_argument("--backend", default="auto")
+    p_loop.add_argument("--max-rounds", type=int, default=3)
+    p_loop.add_argument("--max-attempts", type=int, default=1)
+    p_loop.add_argument("--max-minutes", type=float, default=90.0)
+    p_loop.add_argument("--dry-run", action="store_true")
+    p_loop.add_argument("--no-oracle", action="store_true")
+    p_loop.add_argument("--tier2", action="store_true")
+    p_loop.add_argument("--tier3", action="store_true")
+    p_loop.add_argument("--contribute-policy", default="ask", choices=("ask", "auto", "private"))
     args = ap.parse_args(argv)
 
     if args.cmd == "plan":
@@ -543,6 +909,23 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
             run_oracle=args.run_oracle,
             max_attempts=args.max_attempts,
+        )
+        print(json.dumps(out, indent=2))
+        return 0
+    if args.cmd == "loop":
+        out = run_autonomous_loop(
+            setting_name=args.setting,
+            model_id=args.model,
+            hw_name=args.hw,
+            backend=args.backend,
+            max_rounds=args.max_rounds,
+            max_attempts=args.max_attempts,
+            max_minutes=args.max_minutes,
+            dry_run=args.dry_run,
+            run_oracle=not args.no_oracle,
+            run_tier2=args.tier2,
+            run_tier3=args.tier3,
+            contribute_policy=args.contribute_policy,
         )
         print(json.dumps(out, indent=2))
         return 0

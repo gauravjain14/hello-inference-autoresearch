@@ -197,3 +197,44 @@ def test_model_registration_and_kernel_factory_flow():
     ol = forge_megakernel.extract_oracle_lessons()
     win_keys = [(w["op_family"], w["name"]) for w in ol["confirmed_winners"]]
     assert len(win_keys) == len(set(win_keys)), "Oracle confirmed winners must be deduplicated"
+
+
+def test_autonomous_outer_loop_and_setting_synthesis():
+    """Outer autonomous loop, env-flag extraction, per-check Oracle selection, and next-setting synthesis work end-to-end."""
+    import tempfile
+
+    diff_sample = """+++ b/k1_sparse_mla.py
++    prefetch = os.environ.get("RESIN_M_K1_PREFETCH", "0") == "1"
++    warps = int(os.environ.get("RESIN_M_K1_PREFETCH_WARPS", "8"))
+"""
+    flags = autonomous_forge.extract_env_flags_from_diff(diff_sample)
+    assert flags == {"RESIN_M_K1_PREFETCH": "1"}
+
+    verdict = {
+        "checks": [
+            {"name": "bad_w4", "accuracy_ok": True, "determinism_ok": True, "speedup": 0.53, "baseline_us": 53.5, "candidate_us": 101.0},
+            {"name": "win_w8", "accuracy_ok": True, "determinism_ok": True, "speedup": 1.052, "baseline_us": 53.58, "candidate_us": 50.93},
+        ]
+    }
+    wins = autonomous_forge.select_winning_oracle_checks(verdict)
+    assert len(wins) == 1 and wins[0]["name"] == "win_w8"
+
+    with tempfile.TemporaryDirectory() as td:
+        cfg = Path(td) / "mock_model.json"
+        cfg.write_text(json.dumps({"settings": {"neon-tp4-v8": {"env": {"RESIN_M_K1_VEC32": "1"}}}}))
+        syn = autonomous_forge.synthesize_next_setting(
+            "neon-tp4-v8",
+            {"RESIN_M_K1_PREFETCH": "1"},
+            cycle_id="cyc_test",
+            summary="win_w8 1.052x",
+            config_path=cfg,
+            commit=False,
+        )
+        assert syn["next_setting"] == "neon-tp4-v9"
+        saved = json.loads(cfg.read_text())
+        assert saved["settings"]["neon-tp4-v9"]["env"]["RESIN_M_K1_PREFETCH"] == "1"
+
+    loop_rec = autonomous_forge.run_autonomous_loop(setting_name="neon-tp4-v8", max_rounds=2, dry_run=True)
+    assert loop_rec["status"] == "completed"
+    assert len(loop_rec["rounds"]) == 2
+    assert loop_rec["rounds"][0]["proposal_id"] != loop_rec["rounds"][1]["proposal_id"]
