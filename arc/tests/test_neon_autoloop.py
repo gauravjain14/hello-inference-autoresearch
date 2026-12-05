@@ -71,3 +71,38 @@ def test_full_closed_loop_v2_to_v3_regression_to_v4(tmp_path, monkeypatch):
         assert "decode_turns_ttft_stretch" in p5["applied_codes"]
         assert p5["setting_spec"]["env"]["RESIN_M_TP_PREFILL_INDEXER"] == "1"
         assert p5["setting_spec"]["decode_turns"] == [6, True]
+
+
+def test_record_official_run_to_ledger_guards_and_appends(tmp_path):
+    """Official ledger recorder rejects short previews and appends valid 3,600 s --fresh gated loads."""
+    import json
+    import pytest
+    from arc import ledger
+
+    (tmp_path / "infra" / "launcher").mkdir(parents=True)
+    (tmp_path / "infra" / "launcher" / "deepseek_v41.json").write_text(
+        json.dumps({"settings": {"neon-tp4-v5": {"gate": "passed"}}})
+    )
+    run_file = tmp_path / "runs" / "neon-dsv41" / "official.json"
+    run_file.parent.mkdir(parents=True)
+
+    # Short 600 s preview MUST be refused.
+    run_file.write_text(json.dumps({
+        "setting": "neon-tp4-v5", "duration_s": 600, "fresh_per_load": True,
+        "result": {"points": [{"conc": 1, "valid": True, "harness_valid": True, "tput_per_gpu": 7800.0}]},
+    }))
+    with pytest.raises(ValueError, match="duration_s"):
+        neon_autoloop.record_official_run_to_ledger(run_file, benchmark_run="fb-test", root=tmp_path)
+
+    # Valid 3,600 s --fresh gated run appends cleanly and hashes cleanly.
+    run_file.write_text(json.dumps({
+        "setting": "neon-tp4-v5", "duration_s": 3600, "fresh_per_load": True, "app_id": "ap-test",
+        "overrides": {"synthetic_al": 3.51},
+        "result": {"ready_s": 620.0, "minutes": 72.0, "points": [
+            {"conc": 16, "valid": True, "harness_valid": True, "errors": 0, "tput_per_gpu": 31000.0, "p90_intvty": 130.0, "p90_ttft": 0.55},
+        ]},
+    }))
+    out = neon_autoloop.record_official_run_to_ledger(run_file, benchmark_run="fb-test", root=tmp_path)
+    assert len(out) == 1 and out[0]["conc"] == 16 and out[0]["tput_per_gpu"] == 31000.0
+    recs = ledger.read("fb-test", "benchmark", root=tmp_path)
+    assert len(recs) == 1 and recs[0]["named_setting"] == {"name": "neon-tp4-v5", "gate": "passed"}

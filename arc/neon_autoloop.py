@@ -329,6 +329,89 @@ def write_setting(name: str, spec: dict, *, root: Path | None = None) -> Path:
     return path
 
 
+LEDGER_KEEP_KEYS = (
+    "conc", "tput_per_gpu", "output_tput_per_gpu", "p50_ttft", "p90_ttft", "p50_itl", "p90_itl",
+    "p50_intvty", "p90_intvty", "cache_hit_rate", "acceptance_length", "requests_finished",
+    "requests_failed", "harness_rc", "harness_valid", "valid", "invalid_reason", "fixed_benchmark",
+    "not_fixed_because", "server_metrics", "warmup_errors",
+)
+
+
+def record_official_run_to_ledger(
+    run_json: Path,
+    *,
+    benchmark_run: str = "fixedbench-deepseek-v4-1-flash-h200x4-1203",
+    root: Path | None = None,
+) -> list[dict]:
+    """Append verified official 3,600 s --fresh AgentX points from `run_json` into the hash-chained ledger.
+
+    Refuses short previews (< 3,600 s), non-fresh runs, errored/invalid points, or settings that have not
+    passed the quality gate (`gate == "passed"`).
+    """
+    root = Path(root) if root else ledger.ROOT
+    doc = json.loads(Path(run_json).read_text())
+    setting_name = doc.get("setting")
+    if not setting_name:
+        raise ValueError("run_json missing 'setting'")
+    if int(doc.get("duration_s") or 0) < 3600:
+        raise ValueError(f"refusing to record non-official duration_s={doc.get('duration_s')} (< 3600)")
+    if not doc.get("fresh_per_load"):
+        raise ValueError("refusing to record non-fresh run (fresh_per_load must be True)")
+
+    settings_file = root / "infra" / "launcher" / "deepseek_v41.json"
+    gate = ((json.loads(settings_file.read_text()).get("settings") or {}).get(setting_name) or {}).get("gate")
+    if gate != "passed":
+        raise ValueError(f"refusing to record ungated setting {setting_name!r} (gate={gate!r})")
+
+    res = doc.get("result") or {}
+    if doc.get("error") or res.get("error"):
+        raise ValueError(f"refusing to record errored run: {doc.get('error') or res.get('error')}")
+    points = res.get("points") or []
+    if not points:
+        raise ValueError("run_json contains no benchmark points")
+
+    appended: list[dict] = []
+    art_dir = Path(run_json).parent / Path(run_json).stem
+    rel_art = (
+        str(art_dir.resolve().relative_to(root.resolve()))
+        if art_dir.is_dir() and str(art_dir.resolve()).startswith(str(root.resolve()))
+        else None
+    )
+    for pt in points:
+        if not pt.get("valid") or not pt.get("harness_valid") or int(pt.get("errors") or 0) > 0:
+            raise ValueError(f"refusing to record invalid/errored point conc={pt.get('conc')}")
+        clean_pt = {k: pt.get(k) for k in LEDGER_KEEP_KEYS}
+        clean_pt["fixed_benchmark"] = True
+        clean_pt["not_fixed_because"] = None
+        clean_pt["invalid_reason"] = None
+        rec = {
+            "kind": "load_done",
+            "benchmark": "fixed",
+            "engine": "resin",
+            "conc": int(pt["conc"]),
+            "app_id": doc.get("app_id") or res.get("app_id"),
+            "error": None,
+            "points": [clean_pt],
+            "ready_s": res.get("ready_s"),
+            "serve_args": None,
+            "image": None,
+            "gpus": pt.get("gpu_names") or res.get("gpus") or ["NVIDIA H200"] * 4,
+            "named_setting": {"name": setting_name, "gate": "passed"},
+            "engine_config": res.get("engine_config") or doc.get("overrides") or {},
+            "synthetic_al": (doc.get("overrides") or {}).get("synthetic_al", 3.51),
+            "resin_src": str(root),
+            "fresh_starts": res.get("fresh_starts") or [],
+            "timeout_s": None,
+            "minutes": res.get("minutes"),
+            "wall_minutes": res.get("minutes"),
+            "artifacts_dir": rel_art,
+            "measured": "measured",
+        }
+        sha = ledger.append(benchmark_run, "benchmark", rec, root=root)
+        appended.append({"conc": int(pt["conc"]), "sha": sha, "tput_per_gpu": clean_pt["tput_per_gpu"]})
+    return appended
+
+
 def launch_preview(setting_name: str, *, conc: str = "16,1", duration: int = 600, timeout: int = 5400, root: Path | None = None) -> int:
     """Run `infra.bench.neon_ds_profile` for a synthesized setting under the isolated 4-GPU cap."""
     root = Path(root) if root else ledger.ROOT
