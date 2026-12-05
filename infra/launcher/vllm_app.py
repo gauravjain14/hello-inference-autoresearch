@@ -151,9 +151,11 @@ def _needs_trust_remote_code(path: str) -> bool:
 
 
 def _load_tokenizer(path: str):
-    """Load HF AutoTokenizer, falling back to trust_remote_code=True for custom-code checkpoints (e.g. Qwen4)."""
+    """Load HF AutoTokenizer, using trust_remote_code=True when the checkpoint ships custom HF code."""
     from transformers import AutoTokenizer
 
+    if _needs_trust_remote_code(path):
+        return AutoTokenizer.from_pretrained(path, trust_remote_code=True), True
     try:
         return AutoTokenizer.from_pretrained(path), False
     except ValueError as exc:

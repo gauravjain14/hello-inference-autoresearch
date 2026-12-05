@@ -1943,12 +1943,20 @@ class Orchestrator:
             res = self.reused("calibration", params) or self.job("agentx", params, "calibration")
         if res.get("error"):
             raise RuntimeError(res["error"])
+        raw_pts = res.get("points") or []
+        valid_pts = [p for p in raw_pts if isinstance(p, dict) and p.get("tput_per_gpu") is not None]
+        if raw_pts and not valid_pts:
+            errs = "; ".join(f"c{p.get('conc')}: {p.get('error') or 'invalid point'}" for p in raw_pts[:3])
+            tail = next((p.get("harness_tail") for p in raw_pts if p.get("harness_tail")), "")
+            raise RuntimeError(f"calibration harness produced no valid points ({errs})" + (f"\n{tail[-600:]}" if tail else ""))
         self.record_points(res, role="bar", round_no=0, tag="calibration")
-        pub = self._published(res.get("points") or [])
+        pub = self._published(valid_pts)
         if pub:
             res["published"] = pub
-        pts = ", ".join(f"c{p['conc']}: {p['tput_per_gpu']:.0f} tok/s/GPU at {p['p90_intvty']:.0f} tok/s/user"
-                        for p in res.get("points") or [])
+        pts = ", ".join(
+            f"c{p['conc']}: {p['tput_per_gpu']:.0f} tok/s/GPU at {(p.get('p90_intvty') or 0):.0f} tok/s/user"
+            for p in valid_pts
+        )
         return res, (f"{self.spec.reference} on the harness: {pts}" + (f"; published bar {pub['note']}" if pub else "")
                      + (f"; reused from run {res['reused_from']}" if res.get("reused_from") else ""))
 

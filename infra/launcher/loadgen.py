@@ -257,6 +257,72 @@ def _live_load():
     return live_load
 
 
+_MISSING_PKGS_RE = re.compile(
+    r"requires the following packages that were not found in your environment:\s*([^\n.]+)"
+)
+_NO_MODULE_RE = re.compile(r"No module named ['\"]([A-Za-z0-9_.-]+)['\"]")
+
+
+def _parse_missing_pkgs(err: str) -> list[str]:
+    """Extract missing Python package names from transformers/ImportError diagnostics."""
+    pkgs: list[str] = []
+    for m in _MISSING_PKGS_RE.finditer(err):
+        for tok in re.split(r"[,\s]+", m.group(1).strip()):
+            tok = tok.strip("`'\".,;")
+            if tok and re.match(r"^[A-Za-z0-9_.-]+$", tok) and tok not in pkgs:
+                pkgs.append(tok)
+    if not pkgs:
+        for m in _NO_MODULE_RE.finditer(err):
+            tok = m.group(1).split(".")[0]
+            if tok and tok not in pkgs:
+                pkgs.append(tok)
+    return pkgs
+
+
+def ensure_tokenizer_ready(tokenizer: str, log=print) -> dict[str, str]:
+    """Ensure /opt/agentx can load a checkpoint's custom tokenizer (e.g. dynamic_module_utils deps like xgrammar).
+
+    Returns extra env vars (if any) to pass to aiperf/agentx. Zero-op for standard tokenizers.
+    """
+    py = "/opt/agentx/bin/python"
+    if not tokenizer or not os.path.exists(py) or not os.path.exists(tokenizer):
+        return {}
+    probe = [py, "-c",
+             "import sys; from transformers import AutoTokenizer; "
+             "AutoTokenizer.from_pretrained(sys.argv[1], trust_remote_code=True)",
+             tokenizer]
+    off = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"}
+    r = subprocess.run(probe, env=off, capture_output=True, text=True)
+    if r.returncode == 0:
+        return {}
+    pkgs = _parse_missing_pkgs((r.stderr or "") + "\n" + (r.stdout or ""))
+    if pkgs:
+        log(f"[harness] tokenizer {tokenizer} needs missing package(s) in /opt/agentx: {', '.join(pkgs)}")
+        pip = "/opt/agentx/bin/pip"
+        if os.path.exists(pip):
+            inst = subprocess.run([pip, "install", "-q", *pkgs], capture_output=True, text=True)
+        else:
+            inst = subprocess.run(["uv", "pip", "install", "-q", "--python", py, *pkgs], capture_output=True, text=True)
+        if inst.returncode == 0:
+            r2 = subprocess.run(probe, env=off, capture_output=True, text=True)
+            if r2.returncode == 0:
+                log(f"[harness] installed {', '.join(pkgs)} into /opt/agentx; tokenizer verified")
+                return {}
+        else:
+            log(f"[harness] pip install {' '.join(pkgs)} failed ({inst.returncode}): {(inst.stderr or '')[-300:]}")
+    # Fallback: expose the container's own site-packages (which already serve the model) behind /opt/agentx
+    import site
+    host_sites = [p for p in (site.getsitepackages() if hasattr(site, "getsitepackages") else []) if os.path.isdir(p)]
+    if host_sites:
+        prev = os.environ.get("PYTHONPATH", "")
+        extra_pp = os.pathsep.join([p for p in [prev, *host_sites] if p])
+        r3 = subprocess.run(probe, env={**off, "PYTHONPATH": extra_pp}, capture_output=True, text=True)
+        if r3.returncode == 0:
+            log("[harness] tokenizer verified using container site-packages fallback")
+            return {"PYTHONPATH": extra_pp}
+    return {}
+
+
 def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, log=print, *,
         health_url: str | None = None, deadline: float | None = None, rel: dict | None = None,
         hard_deadline: float | None = None) -> dict:
@@ -269,7 +335,12 @@ def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, l
     compare with the recorded ones (None for other loads)."""
     rel = settings(rel)
     os.makedirs(out_dir, exist_ok=True)
-    env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", **(env_extra or {})}
+    tok_env: dict[str, str] = {}
+    if "--tokenizer" in a:
+        idx = a.index("--tokenizer")
+        if idx + 1 < len(a):
+            tok_env = ensure_tokenizer_ready(a[idx + 1], log=log)
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", **tok_env, **(env_extra or {})}
     t0 = time.time()
     failure, next_check, bad_since = None, t0 + rel["health_every_s"], None
     seen, seen_at, noted, read_at = None, t0, 0.0, 0.0  # the harness's latest progress, and when it last moved

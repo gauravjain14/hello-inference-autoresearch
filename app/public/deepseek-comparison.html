@@ -572,11 +572,11 @@
             <td class="num mono">5,635 · 312.5 · 0.56 s<span class="muted">3,600 s official ref</span></td>
           </tr>
           <tr>
-            <td><strong>AgentX · 16 users</strong><span class="muted">Throughput/GPU · p90 speed · p90 TTFT</span></td>
-            <td class="num mono c-opus">18,206 · 42.0 · 1.93 s<span class="muted">3,600 s (0.69× vLLM)</span></td>
-            <td class="num mono">24,046 · 69.9 · 1.41 s<span class="muted">3,600 s official (1.32× Opus)</span></td>
-            <td class="num mono c-neon">Running 3,600 s live<span class="muted">ap-0L37lI · b=16 is 1.17× faster than v5</span></td>
-            <td class="num mono">26,463 · 114.3 · 0.73 s<span class="muted">3,600 s official ref</span></td>
+            <td><strong>AgentX · 16 users</strong><span class="muted">Throughput/GPU · p50/p90 speed · p50/p90 TTFT · ITL</span></td>
+            <td class="num mono c-opus">18,206 · 77/42 · 0.55/1.93 s<span class="muted">3,600 s (0.69× vLLM · 13.0/23.8 ms ITL)</span></td>
+            <td class="num mono">24,046 · —/69.9 · —/1.41 s<span class="muted">3,600 s official (1.32× Opus)</span></td>
+            <td class="num mono c-neon">24,417 · 157.9/73.8 · 0.41/1.47 s<span class="muted">3,600 s official (0.92× vLLM · 1.34× Opus · 6.33/13.56 ms ITL · 0 err)</span></td>
+            <td class="num mono">26,463 · 188.7/114.3 · 0.28/0.73 s<span class="muted">3,600 s official ref (5.30/8.75 ms ITL)</span></td>
           </tr>
           <tr class="neon-row">
             <td><strong>GSM8K Quality Gate (1,319 Q)</strong></td>
@@ -875,6 +875,7 @@
           Settings: <code>infra/launcher/deepseek_v41.json</code> (<code>neon-tp4-v8</code> gated)<br/>
           v8 CUPTI Profile: <code>runs/neon-dsv41/neon-tp4-v8-profile-1205-023156.json</code> (<code>ap-rUnF5o</code>)<br/>
           v8 GSM8K (96.97%): <code>runs/neon-dsv41/neon-tp4-v8-gsm8k-1205-082419.json</code> (<code>ap-K4FPCR</code>)<br/>
+          v8 AgentX c=16 3,600 s (24,417 tok/s/GPU): <code>runs/neon-dsv41/neon-tp4-v8-agentx-1205-084459.json</code> (<code>ap-0L37lI</code>)<br/>
           v5 GSM8K (97.19%): <code>runs/neon-dsv41/neon-tp4-v5-gsm8k-1204-204710.json</code> (<code>ap-La5mQy</code>)<br/>
           Autonomous Forge M7: <code>runs/forge-cycles/forge_m7_k1_pipelined_packed_h16-1205-021803/</code>
         </div>
