@@ -1136,14 +1136,13 @@ def create_runner(
         if groups is not None:
             raise ValueError("the Qwen4 runner executes on one GPU")
         from resin_models_cuda.qwen4.cuda import Qwen4CudaRunner
-        from resin_models_cuda.qwen4.indexing import decode_graph_widths
+        from resin_models_cuda.qwen4.indexing import decode_graph_shapes
 
-        # QSA decode work follows the graph's width: capture each batch bucket at
-        # a ladder of widths so replay picks the narrowest covering the live rows.
-        decode_shapes = tuple(
-            (batch, width)
-            for batch, _ in common["cuda_graph_decode_shapes"]
-            for width in decode_graph_widths(context_length)
+        # QSA decode work follows the graph's width: each batch bucket is captured
+        # at the runner's width ladder so replay picks the narrowest that fits.
+        decode_shapes = decode_graph_shapes(
+            tuple(batch for batch, _ in common["cuda_graph_decode_shapes"]),
+            context_length,
         )
         return Qwen4CudaRunner(
             checkpoint,

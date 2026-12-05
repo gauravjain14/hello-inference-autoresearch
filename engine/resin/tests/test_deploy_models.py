@@ -523,7 +523,7 @@ def test_qwen4_decode_catalog_crosses_batches_with_width_buckets(monkeypatch):
             draft_tokens=0,
             decode_batch_sizes=catalog,
         )
-    widths = (2560, 4608, 8192, 16384, 40960)
+    widths = (2560, 5120, 10240, 20480, 40960)
     batches = (1, 2, 3, 4, 6, 8, 12, 16)
     assert calls[0] == tuple((b, w) for b in batches for w in widths)
     assert calls[1] == tuple((b, w) for b in (1, 16) for w in widths)

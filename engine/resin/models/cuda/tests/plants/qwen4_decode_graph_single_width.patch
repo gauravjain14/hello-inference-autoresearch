@@ -1,11 +1,12 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
-@@ -28,7 +28,7 @@ def decode_graph_widths(max_seq_len: int) -> tuple[int, ...]:
-     """Ascending decode graph widths: the ladder below ``max_seq_len``, then it."""
+@@ -29,9 +29,6 @@ def decode_graph_widths(max_seq_len: int) -> tuple[int, ...]:
      if type(max_seq_len) is not int or max_seq_len <= 0:
          raise ValueError("max_seq_len must be a positive integer")
--    return (*(w for w in DECODE_GRAPH_WIDTHS if w < max_seq_len), max_seq_len)
-+    return (max_seq_len,)
+     widths = {max_seq_len}
+-    for halving in range(1, DECODE_GRAPH_WIDTH_HALVINGS + 1):
+-        pages = -(-max_seq_len // (PAGE_TOKENS << halving))
+-        widths.add(min(max_seq_len, pages * PAGE_TOKENS))
+     return tuple(sorted(widths))
 
 
- @dataclass(frozen=True, slots=True)

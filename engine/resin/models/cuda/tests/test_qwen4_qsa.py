@@ -23,6 +23,8 @@ select_blocks = indexing.select_blocks
 sparse_pages = indexing.sparse_pages
 ngram_token_shifts = indexing.ngram_token_shifts
 decode_graph_widths = indexing.decode_graph_widths
+decode_graph_shapes = indexing.decode_graph_shapes
+decode_graph_fits = indexing.decode_graph_fits
 
 # A KV unit holds 128 tokens of keys then 128 of values: 64 four-token page strides.
 BLOCK, UNITS, PER_UNIT = 4, 12, 64
@@ -96,26 +98,45 @@ def test_dense_window_keeps_every_token():
         assert _tokens(indptr, indices, last, query) == list(range(position + 1))
 
 
-def _narrowest(widths, live_tokens):
-    """The width the runner's ascending first-match picks for one live length."""
-    return next(width for width in widths if width >= live_tokens)
+def _select(catalog, rows, live_tokens, history_pages):
+    """The runner's first-match graph choice over its sorted catalog."""
+    return next(
+        (s for s in catalog if decode_graph_fits(s, rows, live_tokens, history_pages)),
+        None,
+    )
 
 
-def test_decode_graph_widths_track_live_context():
+def test_decode_graph_widths_halve_the_context():
+    assert decode_graph_widths(40960) == (2560, 5120, 10240, 20480, 40960)
+    # Halvings round up to whole 128-token pages and never repeat or pass the context.
+    assert decode_graph_widths(1000) == (128, 256, 512, 1000)
+    assert decode_graph_widths(100) == (100,)
     widths = decode_graph_widths(40960)
-    assert widths == (2560, 4608, 8192, 16384, 40960)
-    assert decode_graph_widths(2048) == (2048,)
-    assert decode_graph_widths(4608) == (2560, 4608)
-    # ISL 2048 + OSL 256 replays the 2560 graph: 16x fewer scored blocks than 40960.
-    assert _narrowest(widths, 2048 + 256) == 2560
-    # A 4096-token prompt and its 256-token reply stay in one bucket.
-    assert _narrowest(widths, 4096 + 256) == 4608
-    # Every live length up to the context has a graph no wider than 2.5x it
-    # (or the first bucket).
+    smallest = widths[0]
+    # Past the smallest width, the narrowest fitting graph is at most 2x the history.
     for live in (*range(1, 40961, 97), 40960):
-        assert _narrowest(widths, live) <= max(2560, 2.5 * live), live
+        chosen = next(width for width in widths if width >= live)
+        assert chosen <= max(smallest, 2 * live), live
     with pytest.raises(ValueError):
         decode_graph_widths(0)
+
+
+def test_decode_graph_selection_covers_every_row_and_lease():
+    catalog = tuple(sorted(decode_graph_shapes((1, 2, 4, 1, 2), 40960)))
+    assert catalog == decode_graph_shapes((4, 2, 1), 40960)
+    assert len(catalog) == 3 * 5
+    # One short row and one row past the 2560 width: the long row decides the width.
+    assert _select(catalog, 2, live_tokens=3000, history_pages=24) == (2, 5120)
+    # Rows inside 2560 tokens whose lease holds more pages than 2560 tokens span.
+    assert _select(catalog, 2, live_tokens=2000, history_pages=21) == (2, 5120)
+    assert _select(catalog, 2, live_tokens=2000, history_pages=20) == (2, 2560)
+    # A row at the last position of a width still fits it; one past does not.
+    assert _select(catalog, 1, live_tokens=2560, history_pages=20) == (1, 2560)
+    assert _select(catalog, 1, live_tokens=2561, history_pages=21) == (1, 5120)
+    # Three rows take the batch-4 bucket; more rows or history than any graph: none.
+    assert _select(catalog, 3, live_tokens=100, history_pages=1) == (4, 2560)
+    assert _select(catalog, 5, live_tokens=100, history_pages=1) is None
+    assert _select(catalog, 1, live_tokens=40961, history_pages=321) is None
 
 
 def test_narrow_graph_width_selects_the_same_tokens():
