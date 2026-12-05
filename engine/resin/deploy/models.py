@@ -330,6 +330,33 @@ MODEL_SPECS.update(
             memory=128 * 1024,
             image_warmup=True,
         ),
+        "qwen4-35b-a3b-fp8": ModelSpec(
+            name="qwen4-35b-a3b-fp8",
+            family="qwen4",
+            checkpoint=Checkpoint(
+                repo_id="Qwen/Qwen4-35B-A3B-FP8",
+                revision="4d35041fcd017a5608bd83bb65388757919d029c",
+                directory="",
+                required_files=(
+                    "config.json",
+                    "tokenizer_config.json",
+                    "tiktoken.model",
+                ),
+            ),
+            model_mount="/models/resin-qwen4",
+            model_volume="resin-qwen4-models-v1",
+            kernel_mount="/kernel-cache/resin-qwen4",
+            kernel_volume="resin-qwen4-kernels-v1",
+            gpu="H200",
+            context_length=40_960,
+            max_batch_size=16,
+            prefill_chunk_size=8192,
+            draft_tokens=0,
+            gpu_memory_utilization=0.85,
+            memory=128 * 1024,
+            text_only=True,
+            recipe="qwen3_5",
+        ),
         "qwen35-08b-mlx": ModelSpec(
             name="qwen35-08b-mlx",
             family="qwen3_5",
@@ -1103,6 +1130,24 @@ def create_runner(
             weight_quantization=weight_quantization,
             **common,
         )
+    if spec.family == "qwen4":
+        if draft_tokens:
+            raise ValueError("the Qwen4 runner has no lossless drafter; use draft_tokens=0")
+        if groups is not None:
+            raise ValueError("the Qwen4 runner executes on one GPU")
+        from resin_models_cuda.qwen4.cuda import Qwen4CudaRunner
+
+        return Qwen4CudaRunner(
+            checkpoint,
+            max_seq_len=context_length,
+            max_batch_size=max_batch_size,
+            prefill_chunk_size=prefill_chunk_size,
+            gpu_memory_utilization=memory,
+            device=device,
+            cuda_graph_prefill="disabled",
+            cuda_graph_decode=decode_graph,
+            cuda_graph_decode_shapes=common["cuda_graph_decode_shapes"],
+        )
     if spec.family == "inkling2":
         from resin_models_cuda.inkling2.cuda import Inkling2CudaRunner
 
@@ -1154,6 +1199,15 @@ def create_recipe(
             Tokenizer.from_file(str(path / "tokenizer.json")),
             **options,
         )
+    if spec.family == "qwen4":
+        # Custom tiktoken tokenizer (remote code): rebuilt natively, ids verified.
+        from resin_models_cuda.qwen4.tokenizer import build_tokenizer
+
+        tokenizer = build_tokenizer(path)
+        stops = [tokenizer.token_to_id(text) for text in ("<|im_end|>", "<|endoftext|>")]
+        if None in stops:
+            raise ValueError("Qwen4 tokenizer lacks <|im_end|> or <|endoftext|>")
+        return get_native_recipe(spec.recipe or "qwen3_5", tokenizer, stop_token_ids=stops)
     if spec.family == "gpt_oss":
         from transformers import AutoTokenizer
 

@@ -1,0 +1,603 @@
+"""Qwen4 (qwen4_moe) text model for Resin: hyper-connections, PLE, GDN, QSA, FP8 MoE.
+
+Parameter names match the checkpoint (``model.language_model.*``, ``lm_head``) except
+the routed experts, which load stacked into ``experts.w13``/``experts.w2``. The math
+follows the checkpoint's reference implementation (``modeling_qwen4_exp.py``) op for
+op in BF16/FP32 where it rounds; the stand-in kernels each name their origin.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor, nn
+
+from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
+from resin_models_cuda.qwen4.config import Qwen4Config
+from resin_models_cuda.qwen4.moe import fused_experts_fp8
+
+# ---------------------------------------------------------------------------
+# n-gram hashing (reference: _splitmix64, _build_layer_multipliers, primes)
+_MASK64 = (1 << 64) - 1
+_SPLITMIX_GAMMA = 0x9E3779B97F4A7C15
+_SPLITMIX_M1 = 0xBF58476D1CE4E5B9
+_SPLITMIX_M2 = 0x94D049BB133111EB
+_PRIME_1 = 10007
+
+
+def _splitmix64(value: int) -> int:
+    value = (value + _SPLITMIX_GAMMA) & _MASK64
+    value = ((value ^ (value >> 30)) * _SPLITMIX_M1) & _MASK64
+    value = ((value ^ (value >> 27)) * _SPLITMIX_M2) & _MASK64
+    return (value ^ (value >> 31)) & _MASK64
+
+
+def layer_multipliers(vocab: int, ngram_size: int, ple_index: int, seed: int) -> list[int]:
+    multiplier_max = ((1 << 63) - 1) // max(vocab, 1)
+    half_bound = max(1, multiplier_max // 2)
+    base_seed = seed + _PRIME_1 * ple_index
+    return [
+        2 * (_splitmix64((base_seed + _SPLITMIX_GAMMA * (index + 1)) & _MASK64) % half_bound)
+        + 1
+        for index in range(ngram_size)
+    ]
+
+
+def _is_prime(value: int) -> bool:
+    if value < 2:
+        return False
+    if value % 2 == 0:
+        return value == 2
+    return all(value % divisor for divisor in range(3, math.isqrt(value) + 1, 2))
+
+
+def ngram_head_sizes(config: Qwen4Config, ple_index: int) -> tuple[list[int], list[int]]:
+    """Prime vocabulary size and row offset of each hashed head of one PLE module."""
+    sizes, offsets, total = [], [], 0
+    prime = config.ngram_vocab_size_base - 1
+    first = ple_index * config.ngram_heads
+    found = 0
+    while len(sizes) < config.ngram_heads:
+        prime += 1
+        while not _is_prime(prime):
+            prime += 1
+        found += 1
+        if found > first:
+            sizes.append(prime)
+            offsets.append(total)
+            total += prime
+    return sizes, offsets
+
+
+def ngram_token_shifts(
+    token_ids: Tensor, context: Tensor, eos: int
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Current, previous and second-previous token per position (ngram_size 3).
+
+    ``context`` holds the two tokens before this chunk (EOS for a fresh sequence).
+    The reference shifts within EOS-delimited segments: a position whose previous
+    token is EOS sees EOS two back as well.
+    """
+    history = torch.cat((context, token_ids), dim=1)
+    current = history[:, 2:]
+    previous = history[:, 1:-1]
+    second = torch.where(previous == eos, eos, history[:, :-2])
+    return current, previous, second
+
+
+class Qwen4RMSNorm(nn.Module):
+    """One-centered RMSNorm, optionally per ``group`` features (reference math)."""
+
+    def __init__(self, dim: int, eps: float, group: int | None = None) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(dim))
+        self.eps = eps
+        self.group = group
+
+    def forward(self, x: Tensor) -> Tensor:
+        if self.group is None:
+            return rms_norm_one_centered(x, self.weight, self.eps)
+        grouped = x.float().unflatten(-1, (-1, self.group))
+        normalized = grouped * torch.rsqrt(grouped.square().mean(-1, keepdim=True) + self.eps)
+        return (normalized.flatten(-2) * (1.0 + self.weight.float())).to(x.dtype)
+
+
+class Qwen4GatedResidual(nn.Module):
+    def __init__(self, config: Qwen4Config, *, use_combine: bool = True) -> None:
+        super().__init__()
+        self.hc_count = config.hc_count
+        self.hidden_size = config.hidden_size
+        width = config.hc_hidden_size
+        self.hc_norm = Qwen4RMSNorm(width, config.rms_norm_eps, group=config.hidden_size)
+        self.input_mix_weight_down = nn.Linear(width, config.hc_lowrank, bias=False)
+        self.input_mix_weight_up = nn.Linear(config.hc_lowrank, width, bias=False)
+        self.block_inject_weight = (
+            nn.Linear(width, config.hc_count, bias=False) if use_combine else None
+        )
+
+    def forward(self, hyper: Tensor) -> tuple[Tensor, Tensor | None]:
+        normed = self.hc_norm(hyper)
+        mix = F.silu(self.input_mix_weight_down(normed) / self.hc_count)
+        mix = torch.sigmoid(self.input_mix_weight_up(mix))
+        streams = (self.hc_count, self.hidden_size)
+        mixed = (mix.unflatten(-1, streams) * normed.unflatten(-1, streams)).mean(-2)
+        if self.block_inject_weight is None:
+            return mixed, None
+        inject = 2 * torch.sigmoid(self.block_inject_weight(normed) / self.hc_count)
+        return mixed, inject
+
+
+def inject(hyper: Tensor, output: Tensor, weights: Tensor) -> Tensor:
+    return hyper + (output.unsqueeze(-2) * weights.unsqueeze(-1)).flatten(-2)
+
+
+class Qwen4NGramEmbedding(nn.Module):
+    """Hashed n-gram rows of the (FP8) table, dequantized to BF16 per row."""
+
+    multipliers: Tensor
+    head_sizes: Tensor
+    head_offsets: Tensor
+    table: Tensor
+    row_scales: Tensor
+
+    def __init__(self, config: Qwen4Config, ple_index: int) -> None:
+        super().__init__()
+        self.config = config
+        self.eos = config.eos_token_id
+        sizes, offsets = ngram_head_sizes(config, ple_index)
+        self.total_rows = sum(sizes)
+        multiplier = config.make_ngram_vocab_size_divisible_by
+        self.padded_rows = math.ceil(self.total_rows / multiplier) * multiplier
+        self.head_dim = config.ple_embed_dim // config.ngram_heads
+        self.register_buffer(
+            "multipliers",
+            torch.tensor(
+                layer_multipliers(config.vocab_size, config.ngram_size, ple_index, config.seed),
+                dtype=torch.long,
+            ),
+            persistent=False,
+        )
+        self.register_buffer("head_sizes", torch.tensor(sizes, dtype=torch.long), persistent=False)
+        self.register_buffer(
+            "head_offsets", torch.tensor(offsets, dtype=torch.long), persistent=False
+        )
+        # Filled by the loader: [rows, head_dim] table (E4M3 or BF16), FP32 scale
+        # per group of ``rows_per_scale`` rows.
+        self.register_buffer("table", torch.empty(0), persistent=False)
+        self.register_buffer("row_scales", torch.empty(0), persistent=False)
+        self.rows_per_scale = 0
+
+    def row_ids(self, current: Tensor, previous: Tensor, second: Tensor) -> Tensor:
+        m = self.multipliers
+        per = self.config.heads_per_ngram
+        bigram = torch.bitwise_xor(current * m[0], previous * m[1])
+        trigram = torch.bitwise_xor(bigram, second * m[2])
+        mixed = torch.cat(
+            (bigram.unsqueeze(-1).expand(*bigram.shape, per),
+             trigram.unsqueeze(-1).expand(*trigram.shape, per)),
+            dim=-1,
+        )
+        return torch.remainder(mixed, self.head_sizes) + self.head_offsets
+
+    def forward(self, token_ids: Tensor, context: Tensor) -> Tensor:
+        if self.config.ngram_size != 3:
+            raise ValueError("Qwen4 PLE supports ngram_size 3")
+        current, previous, second = ngram_token_shifts(token_ids.long(), context, self.eos)
+        rows = self.row_ids(current, previous, second)  # [B, T, heads]
+        values = self.table[rows].float()
+        if self.rows_per_scale:
+            values = values * self.row_scales[rows // self.rows_per_scale].unsqueeze(-1)
+        return values.to(torch.bfloat16).flatten(-2)
+
+
+class Qwen4PLELayer(nn.Module):
+    def __init__(self, config: Qwen4Config, ple_index: int) -> None:
+        super().__init__()
+        width = config.hc_hidden_size
+        self.config = config
+        self.hidden_size = config.hidden_size
+        self.ple_embedding = Qwen4NGramEmbedding(config, ple_index)
+        self.key_proj = nn.Linear(config.ple_embed_dim, width, bias=False)
+        self.value_proj = nn.Linear(config.ple_embed_dim, config.hidden_size, bias=False)
+        eps = config.rms_norm_eps
+        self.norm_key = Qwen4RMSNorm(width, eps, group=config.hidden_size)
+        self.norm_query = Qwen4RMSNorm(width, eps, group=config.hidden_size)
+        self.norm_conv = Qwen4RMSNorm(width, eps, group=config.hidden_size)
+        self.conv1d = nn.Conv1d(
+            width,
+            width,
+            kernel_size=config.ple_conv_kernel_size,
+            groups=width,
+            dilation=config.ngram_size,
+            bias=False,
+        )
+
+    def forward(
+        self, hyper: Tensor, token_ids: Tensor, context: Tensor, conv_state: Tensor
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """hyper [B, T, hc*H]; context [B, 2] int64; conv_state [B, hc*H, 9] BF16."""
+        streams = (self.config.hc_count, self.hidden_size)
+        embeddings = self.ple_embedding(token_ids, context)
+        key = self.norm_key(self.key_proj(embeddings)).unflatten(-1, streams)
+        value = self.value_proj(embeddings)
+        query = self.norm_query(hyper).unflatten(-1, streams)
+        gate = (key * query).sum(-1, keepdim=True) / math.sqrt(self.hidden_size)
+        gate = gate.abs().clamp_min(1e-6).sqrt() * gate.sign()
+        gated = torch.sigmoid(gate) * value.unsqueeze(-2)
+        gated_normed = self.norm_conv(gated.flatten(-2))
+        window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
+        convolved = F.silu(self.conv1d(window)).transpose(1, 2)
+        history = torch.cat((context, token_ids.long()), dim=1)[:, -context.shape[1] :]
+        return gated.flatten(-2) + convolved, history, window[..., -conv_state.shape[-1] :]
+
+
+class Qwen4GatedRMSNorm(nn.Module):
+    """Reference ``Qwen4ExpTextRMSNormGated`` with the sigmoid output gate."""
+
+    def __init__(self, dim: int, eps: float) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(dim))
+        self.eps = eps
+
+    def forward(self, x: Tensor, gate: Tensor) -> Tensor:
+        dtype = x.dtype
+        hidden = x.float()
+        hidden = hidden * torch.rsqrt(hidden.square().mean(-1, keepdim=True) + self.eps)
+        hidden = self.weight * hidden.to(dtype)
+        return (hidden * torch.sigmoid(gate.float())).to(dtype)
+
+
+class Qwen4GatedDeltaNet(nn.Module):
+    def __init__(self, config: Qwen4Config) -> None:
+        super().__init__()
+        self.config = config
+        self.conv_dim = config.linear_conv_dim
+        hidden = config.hidden_size
+        self.in_proj_qkv = nn.Linear(hidden, self.conv_dim, bias=False)
+        self.in_proj_z = nn.Linear(hidden, config.linear_value_dim, bias=False)
+        self.in_proj_b = nn.Linear(hidden, config.linear_num_value_heads, bias=False)
+        self.in_proj_a = nn.Linear(hidden, config.linear_num_value_heads, bias=False)
+        self.conv1d = nn.Conv1d(
+            self.conv_dim,
+            self.conv_dim,
+            config.linear_conv_kernel_dim,
+            groups=self.conv_dim,
+            bias=False,
+        )
+        self.dt_bias = nn.Parameter(torch.ones(config.linear_num_value_heads))
+        self.A_log = nn.Parameter(torch.zeros(config.linear_num_value_heads))
+        self.norm = Qwen4GatedRMSNorm(config.linear_value_head_dim, config.rms_norm_eps)
+        self.out_proj = nn.Linear(config.linear_value_dim, hidden, bias=False)
+
+    def _output(self, core: Tensor, hidden: Tensor) -> Tensor:
+        batch, tokens = hidden.shape[:2]
+        core = core.reshape(-1, self.config.linear_value_head_dim)
+        gate = self.in_proj_z(hidden).reshape_as(core)
+        core = self.norm(core, gate).view(batch, tokens, self.config.linear_value_dim)
+        return self.out_proj(core)
+
+    def forward(
+        self,
+        hidden: Tensor,
+        recurrent: Tensor | None,
+        convolution: Tensor | None,
+        state_pool: tuple[Any, int] | None = None,
+    ) -> tuple[Tensor, Tensor | None, Tensor | None]:
+        config = self.config
+        batch, tokens = hidden.shape[:2]
+        if state_pool is not None:
+            # Decode: GDN state and convolution windows update in the arena
+            # (Qwen3.5's Triton decode kernels; identical GDN math).
+            from resin_models_cuda.qwen3_5.gdn_decode import conv_decode, gdn_decode
+
+            if tokens != 1:
+                raise ValueError("pooled Qwen4 GDN decode takes one token per row")
+            pool, linear_layer = state_pool
+            mixed = conv_decode(
+                self.in_proj_qkv(hidden).reshape(batch, self.conv_dim),
+                self.conv1d.weight,
+                pool,
+                linear_layer,
+            )
+            core = gdn_decode(
+                mixed[:, None].contiguous(),
+                self.in_proj_a(hidden).reshape(batch, tokens, -1),
+                self.in_proj_b(hidden).reshape(batch, tokens, -1),
+                self.A_log,
+                self.dt_bias,
+                pool,
+                linear_layer,
+                num_key_heads=config.linear_num_key_heads,
+                num_value_heads=config.linear_num_value_heads,
+                key_dim=config.linear_key_head_dim,
+                value_dim=config.linear_value_head_dim,
+            )
+            return self._output(core, hidden), None, None
+        if recurrent is None or convolution is None:
+            raise ValueError("Qwen4 GDN prefill needs explicit initial state")
+        from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+
+        mixed = self.in_proj_qkv(hidden).transpose(1, 2)
+        window = torch.cat((convolution, mixed), dim=-1)
+        mixed = F.silu(self.conv1d(window)).transpose(1, 2)
+        query, key, value = torch.split(
+            mixed, [config.linear_key_dim, config.linear_key_dim, config.linear_value_dim], dim=-1
+        )
+        query = query.reshape(batch, tokens, config.linear_num_key_heads, -1)
+        key = key.reshape(batch, tokens, config.linear_num_key_heads, -1)
+        value = value.reshape(batch, tokens, config.linear_num_value_heads, -1)
+        beta = self.in_proj_b(hidden).sigmoid()
+        decay = -self.A_log.float().exp() * F.softplus(
+            self.in_proj_a(hidden).float() + self.dt_bias
+        )
+        core, recurrent = chunk_gated_delta_rule(
+            query,
+            key,
+            value,
+            g=decay,
+            beta=beta,
+            initial_state=recurrent,
+            output_final_state=True,
+            use_qk_l2norm_in_kernel=True,
+        )
+        tail = window[..., -(config.linear_conv_kernel_dim - 1) :]
+        return self._output(core, hidden), recurrent.float(), tail
+
+
+class Qwen4QSAIndexer(nn.Module):
+    def __init__(self, config: Qwen4Config) -> None:
+        super().__init__()
+        self.index_qk_proj = nn.Linear(
+            config.hidden_size,
+            (config.indexer_n_heads + 1) * config.indexer_head_dim,
+            bias=False,
+        )
+        self.q_layernorm = Qwen4RMSNorm(config.indexer_head_dim, config.rms_norm_eps)
+        self.k_layernorm = Qwen4RMSNorm(config.indexer_head_dim, config.rms_norm_eps)
+
+
+class Qwen4Attention(nn.Module):
+    def __init__(self, config: Qwen4Config, cache_layer: int) -> None:
+        super().__init__()
+        self.config = config
+        self.cache_layer = cache_layer
+        hidden, heads, kv_heads, dim = (
+            config.hidden_size,
+            config.num_attention_heads,
+            config.num_key_value_heads,
+            config.head_dim,
+        )
+        self.q_proj = nn.Linear(hidden, heads * dim * 2, bias=False)
+        self.k_proj = nn.Linear(hidden, kv_heads * dim, bias=False)
+        self.v_proj = nn.Linear(hidden, kv_heads * dim, bias=False)
+        self.o_proj = nn.Linear(heads * dim, hidden, bias=False)
+        self.q_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
+        self.k_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
+        self.indexer = Qwen4QSAIndexer(config)
+
+    def forward(self, hidden: Tensor, positions: Tensor, cos: Tensor, sin: Tensor, cache, attention) -> Tensor:
+        config = self.config
+        batch, tokens = hidden.shape[:2]
+        heads, dim = config.num_attention_heads, config.head_dim
+        query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
+        key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
+        value = self.v_proj(hidden).view_as(key)
+        rotary = (cos[:, :, None], sin[:, :, None])
+        query = apply_partial_rotary(self.q_norm(query), *rotary)
+        key = apply_partial_rotary(self.k_norm(key), *rotary)
+
+        index_dim = config.indexer_head_dim
+        projected = self.indexer.index_qk_proj(hidden)
+        index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
+            batch, tokens, config.indexer_n_heads, index_dim
+        )
+        index_query = apply_partial_rotary(self.indexer.q_layernorm(index_query), *rotary)
+        index_key = projected[..., config.indexer_n_heads * index_dim :]
+
+        pages, offsets = cache.page_locations(
+            0, self.cache_layer, cache.geometry.block_units, positions
+        )
+        cache.keys[pages, offsets] = key
+        cache.values[pages, offsets] = value
+        cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
+        output = attention.run(
+            self.cache_layer,
+            query,
+            index_query,
+            self.indexer.k_layernorm.weight,
+            config.rms_norm_eps,
+        )
+        output = output.reshape(batch, tokens, -1) * torch.sigmoid(
+            gate.reshape(batch, tokens, -1)
+        )
+        return self.o_proj(output)
+
+
+class Qwen4MLP(nn.Module):
+    def __init__(self, hidden: int, intermediate: int) -> None:
+        super().__init__()
+        self.gate_proj = nn.Linear(hidden, intermediate, bias=False)
+        self.up_proj = nn.Linear(hidden, intermediate, bias=False)
+        self.down_proj = nn.Linear(intermediate, hidden, bias=False)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+
+
+class Qwen4Experts(nn.Module):
+    """Stacked FP8 block-128 routed experts (loaded from per-expert checkpoint keys)."""
+
+    w13: Tensor
+    w13_scale: Tensor
+    w2: Tensor
+    w2_scale: Tensor
+
+    def __init__(self) -> None:
+        super().__init__()
+        for name in ("w13", "w13_scale", "w2", "w2_scale"):
+            self.register_buffer(name, torch.empty(0), persistent=False)
+
+
+class Qwen4SparseMoeBlock(nn.Module):
+    def __init__(self, config: Qwen4Config) -> None:
+        super().__init__()
+        self.config = config
+        self.gate = nn.Linear(config.hidden_size, config.num_experts, bias=False)
+        self.experts = Qwen4Experts()
+        self.shared_expert = Qwen4MLP(config.hidden_size, config.shared_expert_intermediate_size)
+        self.shared_expert_gate = nn.Linear(config.hidden_size, 1, bias=False)
+
+    def forward(self, hidden: Tensor) -> Tensor:
+        flat = hidden.reshape(-1, hidden.shape[-1])
+        shared = torch.sigmoid(self.shared_expert_gate(flat)) * self.shared_expert(flat)
+        probabilities = torch.softmax(self.gate(flat), dim=-1, dtype=torch.float32)
+        weights, ids = torch.topk(probabilities, self.config.num_experts_per_tok, dim=-1)
+        if self.config.norm_topk_prob:
+            weights = weights / weights.sum(-1, keepdim=True)
+        experts = self.experts
+        routed = fused_experts_fp8(
+            flat, experts.w13, experts.w13_scale, experts.w2, experts.w2_scale, weights, ids
+        )
+        return (routed + shared).view_as(hidden)
+
+
+class Qwen4DecoderLayer(nn.Module):
+    def __init__(self, config: Qwen4Config, layer: int, full_index: int | None, ple_index: int | None) -> None:
+        super().__init__()
+        self.layer_type = config.layer_types[layer]
+        if self.layer_type == "linear_attention":
+            self.linear_attn = Qwen4GatedDeltaNet(config)
+        else:
+            if full_index is None:
+                raise ValueError("full-attention layer needs its cache index")
+            self.self_attn = Qwen4Attention(config, full_index)
+        self.mlp = Qwen4SparseMoeBlock(config)
+        self.ple = None if ple_index is None else Qwen4PLELayer(config, ple_index)
+        self.attn_hyper_connection = Qwen4GatedResidual(config)
+        self.mlp_hyper_connection = Qwen4GatedResidual(config)
+
+
+class Qwen4TextModel(nn.Module):
+    inv_freq: Tensor
+
+    def __init__(self, config: Qwen4Config) -> None:
+        super().__init__()
+        self.config = config
+        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
+        full = {layer: index for index, layer in enumerate(config.full_layer_ids)}
+        ple = {layer: index for index, layer in enumerate(config.ple_layers)}
+        self.layers = nn.ModuleList(
+            Qwen4DecoderLayer(config, layer, full.get(layer), ple.get(layer))
+            for layer in range(config.num_hidden_layers)
+        )
+        self.hyper_connection_mixer = Qwen4GatedResidual(config, use_combine=False)
+        self.register_buffer("inv_freq", torch.empty(0), persistent=False)
+
+    def materialize_buffers(self, device: torch.device) -> None:
+        dim = self.config.rotary_dim
+        self.inv_freq = 1.0 / (
+            self.config.rope_theta
+            ** (torch.arange(0, dim, 2, dtype=torch.float32, device=device) / dim)
+        )
+
+    def rotary(self, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
+        frequencies = positions.float().unsqueeze(-1) * self.inv_freq
+        embedded = torch.cat((frequencies, frequencies), dim=-1)
+        return embedded.cos().to(dtype), embedded.sin().to(dtype)
+
+    def forward(
+        self,
+        token_ids: Tensor,
+        positions: Tensor,
+        *,
+        cache,
+        attention,
+        recurrent_states: Tensor | None = None,
+        convolution_states: Tensor | None = None,
+        ple_states: tuple[Tensor, Tensor] | None = None,
+        recurrent_pool=None,
+    ) -> tuple[Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None]:
+        """Prefill passes explicit states (one row) and gets the final ones back;
+        decode (``recurrent_pool``) reads and writes every state in the arena."""
+        config = self.config
+        hyper = self.embed_tokens(token_ids).repeat(1, 1, config.hc_count)
+        cos, sin = self.rotary(positions, hyper.dtype)
+        ple_out = None
+        if recurrent_pool is not None:
+            read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
+            write = cache.state_slots(positions[:, 0])
+        recurrent_out, convolution_out = [], []
+        linear_index = 0
+        for layer in self.layers:
+            if layer.ple is not None:
+                if recurrent_pool is not None:
+                    context = cache.ngram_context[read]
+                    conv_state = cache.ple_conv_states[read][:, 0]
+                else:
+                    assert ple_states is not None
+                    context, conv_state = ple_states
+                added, context, conv_state = layer.ple(hyper, token_ids, context, conv_state)
+                hyper = hyper + added
+                if recurrent_pool is not None:
+                    cache.ngram_context[write] = context
+                    cache.ple_conv_states[write] = conv_state[:, None]
+                else:
+                    ple_out = (context, conv_state)
+            mixed, weights = layer.attn_hyper_connection(hyper)
+            if layer.layer_type == "linear_attention":
+                output, recurrent, convolution = layer.linear_attn(
+                    mixed,
+                    None if recurrent_states is None else recurrent_states[:, linear_index],
+                    None if convolution_states is None else convolution_states[:, linear_index],
+                    None if recurrent_pool is None else (recurrent_pool, linear_index),
+                )
+                recurrent_out.append(recurrent)
+                convolution_out.append(convolution)
+                linear_index += 1
+            else:
+                output = layer.self_attn(mixed, positions, cos, sin, cache, attention)
+            hyper = inject(hyper, output, weights)
+            mixed, weights = layer.mlp_hyper_connection(hyper)
+            hyper = inject(hyper, layer.mlp(mixed), weights)
+        hidden, _ = self.hyper_connection_mixer(hyper)
+        if recurrent_pool is not None:
+            return hidden, None, None, None
+        return (
+            hidden,
+            torch.stack(recurrent_out, dim=1),
+            torch.stack(convolution_out, dim=1),
+            ple_out,
+        )
+
+
+class _Backbone(nn.Module):
+    def __init__(self, config: Qwen4Config) -> None:
+        super().__init__()
+        self.language_model = Qwen4TextModel(config)
+
+
+class Qwen4ForCausalLM(nn.Module):
+    def __init__(self, config: Qwen4Config) -> None:
+        super().__init__()
+        self.config = config
+        self.model = _Backbone(config)
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    @property
+    def language_model(self) -> Qwen4TextModel:
+        return self.model.language_model
+
+    def logits(self, hidden: Tensor) -> Tensor:
+        return self.lm_head(hidden)
+
+
+__all__ = [
+    "Qwen4ForCausalLM",
+    "Qwen4TextModel",
+    "layer_multipliers",
+    "ngram_head_sizes",
+    "ngram_token_shifts",
+]
