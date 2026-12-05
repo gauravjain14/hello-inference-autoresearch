@@ -7,12 +7,18 @@ from arc import neon_diag, sched_loop
 from arc.kb import priors, store
 
 
-def test_real_neon_tp4_v2_autonomous_diagnosis():
-    """On real neon-tp4-v2 telemetry + profile, Arc must independently discover all 5 v3 fixes."""
+def test_real_neon_tp4_v2_autonomous_diagnosis(monkeypatch):
+    """Before learning v3's failures, Arc discovers all 5 v3 hypotheses on real neon-tp4-v2 telemetry + profile."""
     root = Path(__file__).resolve().parents[2]
     run_file = root / "runs" / "neon-dsv41" / "neon-tp4-v2-agentx-1204-153528.json"
     if not run_file.is_file():
         return
+    # Simulate the pre-v3 KB (before v3 mixed_steps/chunk rejections were recorded).
+    monkeypatch.setattr(
+        neon_diag,
+        "_kb_lever_signals",
+        lambda model, r: {"rejected_mixed_steps": None, "prefill_fixed_floor": None, "tp_blocks_host_tier": None},
+    )
     d = neon_diag.diagnose_model("deepseek-ai/DeepSeek-V4.1-Flash", setting="neon-tp4-v2", root=root)
     codes = {x.get("code") for x in d["diagnostics"]}
     assert "kv_window_slab_bloat" in codes
@@ -31,6 +37,43 @@ def test_real_neon_tp4_v2_autonomous_diagnosis():
     assert freeze["decomposition"]["pure_decode_step_ms"] < 26.0
     assert freeze["decomposition"]["recommended_budget"]["prefill_budget_while_decoding"] == 896
     assert freeze["decomposition"]["recommended_budget"]["ffn_bucket"] == 1024
+
+    # Ramp-up vs steady-state window split must catch the 300 s ramp skew on the 600 s preview.
+    win = d["steady_state_window"]
+    assert win is not None and win["has_ramp_skew"] is True
+    assert win["steady_state"]["tput_per_gpu"] >= 23000.0
+    assert win["steady_state"]["cache_hit_rate"] >= 0.90
+
+
+def test_real_neon_tp4_v3_regression_and_post_learning_kb_guidance():
+    """After recording v3's empirical lessons, Arc catches v3's mixed_steps collapse and skips failed levers on v2."""
+    root = Path(__file__).resolve().parents[2]
+    v3_file = root / "runs" / "neon-dsv41" / "neon-tp4-v3-agentx-1204-175522.json"
+    if not v3_file.is_file():
+        return
+    # 1. Diagnosing v3 autonomously proposes the exact v4 recovery patch.
+    d3 = neon_diag.diagnose_model("deepseek-ai/DeepSeek-V4.1-Flash", setting="neon-tp4-v3", root=root)
+    assert d3["kb_guided"] is True
+    codes3 = {x.get("code") for x in d3["diagnostics"]}
+    assert "mixed_steps_eager_regression" in codes3
+    assert "prefill_chunk_floor_penalty" in codes3
+    reg = next(x for x in d3["diagnostics"] if x.get("code") == "mixed_steps_eager_regression")
+    patch = reg["lever"]["config_patch"]
+    assert patch["runner"]["mixed_steps"] is False
+    assert patch["engine"]["chunk"] == 4096
+    assert patch["engine"]["gmu"] >= 0.93
+    assert patch["decode_turns"][0] >= 10 and patch["decode_turns"][1] is True
+
+    # 2. Re-diagnosing v2 with the live KB skips failed mixed_steps & chunk=2048 and jumps straight to v4.
+    d2 = neon_diag.diagnose_model("deepseek-ai/DeepSeek-V4.1-Flash", setting="neon-tp4-v2", root=root)
+    assert d2["kb_guided"] is True
+    cache2 = next(x for x in d2["diagnostics"] if x.get("code") == "kv_window_slab_bloat")
+    assert cache2["projection"]["recommended_chunk"] == 4096
+    assert cache2["projection"]["recommended_gmu"] == 0.93
+    freeze2 = next(x for x in d2["diagnostics"] if x.get("code") == "prefill_freeze_decode_starvation")
+    assert freeze2["decomposition"].get("kb_skipped_mixed_steps") == "neon-tp4-v3-mixed-steps-rejected"
+    turns2 = freeze2["lever"]["config_patch"]["decode_turns"]
+    assert 10 <= turns2[0] <= 12 and turns2[1] is True
 
 
 def test_sched_loop_catches_above_90pct_evictions_and_prefill_freeze():

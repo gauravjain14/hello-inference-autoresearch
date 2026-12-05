@@ -210,8 +210,17 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
       const freeSlabs = Math.max(0, cap - swa - kv);
       const sevTone = (s_: string) => (s_ === 'high' ? 'red' : s_ === 'medium' ? 'amber' : 'green');
       const sevWord = (s_: string) => (s_ === 'high' ? 'Primary bottleneck' : s_ === 'medium' ? 'Optimization' : 'Healthy');
+      const win = au.steady_state_window as Any;
       return sect('auto', 'Autonomous diagnosis & next actions',
-        `Automatically diagnosed from live server telemetry${au.source_run ? ` (${au.source_run})` : ''}${au.source_profile ? ` and step profile (${au.source_profile})` : ''}.`,
+        `Automatically diagnosed from live server telemetry${au.source_run ? ` (${au.source_run})` : ''}${au.source_profile ? ` and step profile (${au.source_profile})` : ''}${au.kb_guided ? ' — guided by lessons learned in the Knowledge Base' : ''}.`,
+        win?.has_ramp_skew ? h('div', { class: 'card soft', style: 'margin-bottom:14px' },
+          h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, pill('blue', 'Preview window split'), h('h3', { style: 'margin:0' }, `Short preview includes ${Math.round(win.ramp_cutoff_s / 60)} min ramp-up`)),
+          h('p', { class: 'sub', style: 'margin-top:6px' },
+            `First ${Math.round(win.ramp_cutoff_s)} s (ramp): ${int(win.ramp?.tput_per_gpu)} tok/s/GPU across ${win.ramp?.requests ?? 0} replies. `
+            + `Steady state (after ${Math.round(win.ramp_cutoff_s)} s): ${int(win.steady_state?.tput_per_gpu)} tok/s/GPU (${win.steady_over_ramp_x}× ramp)`
+            + (win.steady_state?.p90_intvty != null ? `, p90 ${num(win.steady_state.p90_intvty)} tok/s/user` : '')
+            + (win.steady_state?.p90_ttft != null ? `, p90 TTFT ${num(win.steady_state.p90_ttft)} s` : '')
+            + '.')) : null,
         slabs && cap > 0 ? h('div', { class: 'card', style: 'margin-bottom:14px' },
           h('h3', null, `GPU memory pool breakdown at ${users(au.focus_users ?? 16)} (${int(cap)} slabs total)`),
           h('div', { class: 'stack' },
