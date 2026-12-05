@@ -680,7 +680,8 @@ def version_stages_status(
     rules = rule_engine.load_rules()
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
     v2_summary = (
-        f"Latest {active_setting}: b1={latest_neon.get('b1_wall_ms')}ms, b16={latest_neon.get('b16_wall_ms')}ms "
+        f"Latest {active_setting}: b1={(latest_neon.get('b1') or {}).get('measured_ms')}ms, "
+        f"b16={(latest_neon.get('b16') or {}).get('measured_ms')}ms "
         f"(vs vLLM 9.34/20.96ms). v5 hit 24,046 tok/s/GPU official c16 & 97.19% GSM8K."
         if (is_ds and latest_neon)
         else f"Auto-synthesized {len(fg['milestones'])} model- & hardware-specific M1..M10 progressive milestones from {model_id} architecture."
