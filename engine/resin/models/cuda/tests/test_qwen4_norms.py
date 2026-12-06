@@ -25,7 +25,7 @@ _SPEC.loader.exec_module(bench)
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
 def test_fused_norms_match_reference_chains():
     results = bench.checks()
-    assert len(results) == 4 * (2 + len(bench.ROPE_CASES))
+    assert len(results) == 4 * 2 + len(bench.LAYOUTS) * len(bench.ROPE_CASES)
     failed = [r for r in results if not bench.passed(r)]
     assert not failed, failed
 

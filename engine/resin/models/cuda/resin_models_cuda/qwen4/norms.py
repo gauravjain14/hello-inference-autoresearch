@@ -175,8 +175,16 @@ def rms_norm_rope(x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tenso
         raise ValueError(f"cos/sin {tuple(cos.shape)}/{tuple(sin.shape)} do not match x {tuple(x.shape)}")
     if tuple(weight.shape) != (dim,) or dim & (dim - 1) or rotary % 2 or rotary > dim:
         raise ValueError(f"unsupported norm/rotary geometry D={dim} R={rotary} w={tuple(weight.shape)}")
-    if x.stride(3) != 1 or x.stride(0) != tokens * x.stride(1) or not weight.is_contiguous():
+    # Rows are (batch, token) pairs at one stride; a size-1 dim's stride is arbitrary
+    # (decode is [B, 1, H, D], a prompt [1, T, H, D]).
+    if tokens == 1:
+        token_stride = x.stride(0)
+    elif batch == 1 or x.stride(0) == tokens * x.stride(1):
+        token_stride = x.stride(1)
+    else:
         raise ValueError(f"x strides {x.stride()} are not [token, head, 1] addressable")
+    if x.stride(3) != 1 or not weight.is_contiguous():
+        raise ValueError(f"x strides {x.stride()} need a unit feature stride")
     cos_rows = cos.reshape(batch * tokens, rotary)
     sin_rows = sin.reshape(batch * tokens, rotary)
     if cos_rows.stride(1) != 1 or sin_rows.stride() != cos_rows.stride():
@@ -189,7 +197,7 @@ def rms_norm_rope(x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tenso
             cos_rows,
             sin_rows,
             out,
-            x.stride(1),
+            token_stride,
             x.stride(2),
             cos_rows.stride(0),
             eps,

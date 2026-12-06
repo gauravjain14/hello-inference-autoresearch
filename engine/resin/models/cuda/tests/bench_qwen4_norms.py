@@ -32,12 +32,23 @@ _SPEC.loader.exec_module(norms)
 
 EPS, ROTARY = 1e-6, 64
 GDN_HEADS, GDN_DIM = 32, 128
-# name: (heads, dim, width of the projection row the heads come from, per-head chunk)
-ROPE_CASES = {
-    "query": (16, 256, 2 * 256, True),  # q_proj(...).view(B, T, H, 2D).chunk(2)[0]
-    "key": (2, 256, 2 * 256, False),  # k_proj(...).view(B, T, H, D)
-    "index_query": (4, 128, 5 * 128, False),  # projected[..., :4 * 128].reshape
-}
+ROPE_CASES = ("query", "key", "index_query")
+
+
+def head_view(case: str, projected: torch.Tensor) -> torch.Tensor:
+    """The model's [B, T, H, D] head view of a projection output (Qwen4Attention)."""
+    batch, tokens = projected.shape[:2]
+    if case == "query":  # q_proj: 16 heads x (256 query | 256 gate)
+        return projected.view(batch, tokens, 16, 512).chunk(2, dim=-1)[0]
+    if case == "key":  # k_proj: 2 heads x 256
+        return projected.view(batch, tokens, 2, 256)
+    # index_qk_proj: 4 query heads x 128, then the 128-d key
+    return projected[..., : 4 * 128].reshape(batch, tokens, 4, 128)
+
+
+PROJECTION_WIDTH = {"query": 16 * 512, "key": 2 * 256, "index_query": 5 * 128}
+# (batch, tokens): decode rows are [B, 1, H, D], a prompt is [1, T, H, D]
+LAYOUTS = ((1, 1), (8, 1), (16, 1), (1, 2048))
 
 
 def gated_reference(x, gate, weight, eps):
@@ -79,20 +90,13 @@ def gated_problem(tokens: int, weight_dtype: torch.dtype, seed: int = 0) -> tupl
     return x, gate, weight
 
 
-def rope_problem(case: str, tokens: int, seed: int = 0) -> tuple:
-    heads, dim, width, chunked = ROPE_CASES[case]
+def rope_problem(case: str, batch: int, tokens: int, seed: int = 0) -> tuple:
     generator = torch.Generator().manual_seed(seed)
-    if chunked:
-        full = torch.randn(1, tokens, heads, width, generator=generator).bfloat16().cuda()
-        x = full.chunk(2, dim=-1)[0]
-    elif width > heads * dim:
-        full = torch.randn(1, tokens, width, generator=generator).bfloat16().cuda()
-        x = full[..., : heads * dim].reshape(1, tokens, heads, dim)
-    else:
-        x = torch.randn(1, tokens, heads, dim, generator=generator).bfloat16().cuda()
-    x = x * 3.0 if case == "key" else x  # a different magnitude per case
-    weight = (0.1 * torch.randn(dim, generator=generator)).bfloat16().cuda()
-    positions = torch.randint(0, 40000, (1, tokens), generator=generator).cuda()
+    scale = 3.0 if case == "key" else 1.0  # a different magnitude per case
+    projected = torch.randn(batch, tokens, PROJECTION_WIDTH[case], generator=generator) * scale
+    x = head_view(case, projected.bfloat16().cuda())
+    weight = (0.1 * torch.randn(x.shape[-1], generator=generator)).bfloat16().cuda()
+    positions = torch.randint(0, 40000, (batch, tokens), generator=generator).cuda()
     inv_freq = 1.0 / (1e7 ** (torch.arange(0, ROTARY, 2, dtype=torch.float32).cuda() / ROTARY))
     freqs = positions.float().unsqueeze(-1) * inv_freq
     embedded = torch.cat((freqs, freqs), dim=-1)
@@ -111,11 +115,13 @@ def checks() -> list[dict]:
                 {"op": "gated", "tokens": tokens, "weight": str(dtype),
                  **compare(got, gated_reference(x, gate, weight, EPS))}
             )
+    for batch, tokens in LAYOUTS:
         for case in ROPE_CASES:
-            x, weight, cos, sin = rope_problem(case, tokens)
+            x, weight, cos, sin = rope_problem(case, batch, tokens)
             got = norms.rms_norm_rope(x, weight, EPS, cos, sin)
             results.append(
-                {"op": f"rope_{case}", "tokens": tokens, "strided": not x.is_contiguous(),
+                {"op": f"rope_{case}", "batch": batch, "tokens": tokens,
+                 "strides": list(x.stride()),
                  **compare(got, rope_reference(x, weight, EPS, cos, sin))}
             )
     return results
@@ -150,7 +156,7 @@ def bench(tokens: int) -> dict:
         "gated_chain_us": graph_us(lambda: gated_reference(x, gate, weight, EPS)),
     }
     for case in ROPE_CASES:
-        q, w, cos, sin = rope_problem(case, tokens, seed=1)
+        q, w, cos, sin = rope_problem(case, tokens, 1, seed=1)  # decode rows
         report[f"{case}_fused_us"] = graph_us(lambda: norms.rms_norm_rope(q, w, EPS, cos, sin))
         report[f"{case}_chain_us"] = graph_us(lambda: rope_reference(q, w, EPS, cos, sin))
     return report
