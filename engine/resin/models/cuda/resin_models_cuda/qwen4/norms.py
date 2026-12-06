@@ -1,0 +1,204 @@
+"""Fused per-head norms for Qwen4 (CUDA only; the model keeps the PyTorch forms on CPU).
+
+- ``gated_rms_norm``: the GDN output norm (``Qwen4ExpTextRMSNormGated``),
+  ``weight * bf16(x * rsqrt(mean(x^2) + eps)) * sigmoid(gate)``. The PyTorch chain is
+  about twelve kernels with FP32 copies of x and gate, 30 calls per decode step.
+- ``rms_norm_rope``: the one-centered RMSNorm of the attention q/k heads and the
+  indexer query, ``bf16(x * rsqrt(mean(x^2) + eps) * (1 + weight))``, followed by the
+  partial NeoX rotary of the first ``R`` features in BF16 math
+  (``apply_partial_rotary``): about fifteen kernels per call, 30 calls per step.
+
+Every rounding point of the reference is kept, done on the FP32 bits
+(``_round_bf16``) so the compiler cannot drop or contract it: the BF16 normalized row,
+the BF16 weight product, each BF16 rotary product and sum. Sigmoid uses IEEE exp and
+division (PyTorch's formula). The results differ from the PyTorch chains only by the
+order of the per-row sum of squares and the rsqrt implementation; accumulation is FP32.
+"""
+
+from __future__ import annotations
+
+import torch
+import triton
+import triton.language as tl
+from torch import Tensor
+
+try:
+    from triton.language.extra import libdevice
+except ImportError:  # older Triton layouts
+    from triton.language.extra.cuda import libdevice
+
+
+@triton.jit
+def _round_bf16(x):
+    """FP32 -> nearest-even BF16 value, kept in FP32 (finite inputs)."""
+    bits = x.to(tl.uint32, bitcast=True)
+    bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
+    return bits.to(tl.float32, bitcast=True)
+
+
+@triton.jit
+def _gated_rms_norm_kernel(
+    x_ptr,
+    gate_ptr,
+    weight_ptr,
+    out_ptr,
+    rows,
+    x_stride,
+    gate_stride,
+    eps,
+    DIM: tl.constexpr,
+    ROWS: tl.constexpr,
+    ROUND_PRODUCT: tl.constexpr,
+):
+    row_ids = (tl.program_id(0) * ROWS + tl.arange(0, ROWS)).to(tl.int64)
+    columns = tl.arange(0, DIM)
+    live = (row_ids < rows)[:, None]
+    x = tl.load(x_ptr + row_ids[:, None] * x_stride + columns[None, :], mask=live, other=0.0)
+    x = x.to(tl.float32)
+    inverse = tl.rsqrt(tl.sum(x * x, axis=1) / DIM + eps)
+    normed = _round_bf16(x * inverse[:, None])
+    scaled = tl.load(weight_ptr + columns).to(tl.float32)[None, :] * normed
+    if ROUND_PRODUCT:
+        scaled = _round_bf16(scaled)
+    logits = tl.load(
+        gate_ptr + row_ids[:, None] * gate_stride + columns[None, :], mask=live, other=0.0
+    ).to(tl.float32)
+    gate = libdevice.div_rn(1.0, 1.0 + libdevice.exp(-logits))
+    tl.store(
+        out_ptr + row_ids[:, None] * DIM + columns[None, :],
+        (scaled * gate).to(tl.bfloat16),
+        mask=live,
+    )
+
+
+_GATED_ROWS = 4  # 32 GDN value heads x 16 decode rows = 512 rows -> 128 programs
+
+
+def gated_rms_norm(x: Tensor, gate: Tensor, weight: Tensor, eps: float) -> Tensor:
+    """``x``, ``gate`` [rows, dim] BF16 CUDA (unit column stride), ``weight`` [dim]."""
+    rows, dim = x.shape
+    if not x.is_cuda:
+        raise ValueError("gated_rms_norm is the CUDA kernel; use the PyTorch form on CPU")
+    if x.dtype != torch.bfloat16 or gate.dtype != torch.bfloat16:
+        raise ValueError(f"gated RMSNorm takes BF16 inputs, got {x.dtype} and {gate.dtype}")
+    if weight.dtype not in (torch.bfloat16, torch.float32):
+        raise ValueError(f"gated RMSNorm weight must be BF16 or FP32, got {weight.dtype}")
+    if tuple(gate.shape) != (rows, dim) or tuple(weight.shape) != (dim,):
+        raise ValueError(
+            f"gate {tuple(gate.shape)} and weight {tuple(weight.shape)} do not match x {(rows, dim)}"
+        )
+    if x.stride(1) != 1 or gate.stride(1) != 1 or not weight.is_contiguous():
+        raise ValueError("gated RMSNorm needs unit column strides")
+    if dim & (dim - 1):
+        raise ValueError(f"gated RMSNorm needs a power-of-two width, got {dim}")
+    out = torch.empty((rows, dim), dtype=x.dtype, device=x.device)
+    if rows:
+        _gated_rms_norm_kernel[(triton.cdiv(rows, _GATED_ROWS),)](
+            x,
+            gate,
+            weight,
+            out,
+            rows,
+            x.stride(0),
+            gate.stride(0),
+            eps,
+            DIM=dim,
+            ROWS=_GATED_ROWS,
+            ROUND_PRODUCT=weight.dtype == torch.bfloat16,
+            num_warps=4,
+        )
+    return out
+
+
+@triton.jit
+def _rms_norm_rope_kernel(
+    x_ptr,
+    weight_ptr,
+    cos_ptr,
+    sin_ptr,
+    out_ptr,
+    x_token_stride,
+    x_head_stride,
+    rope_stride,
+    eps,
+    HEADS: tl.constexpr,
+    DIM: tl.constexpr,
+    ROTARY: tl.constexpr,
+):
+    token = tl.program_id(0).to(tl.int64)
+    head = tl.program_id(1)
+    columns = tl.arange(0, DIM)
+    half = ROTARY // 2
+    rotated = columns < ROTARY
+    partner = tl.where(columns < half, columns + half, columns - half)
+    partner = tl.where(rotated, partner, columns)
+    row = x_ptr + token * x_token_stride + head * x_head_stride
+    x = tl.load(row + columns).to(tl.float32)
+    inverse = tl.rsqrt(tl.sum(x * x, axis=0) / DIM + eps)
+    scale = 1.0 + tl.load(weight_ptr + columns).to(tl.float32)
+    normed = _round_bf16(x * inverse * scale)
+    x_partner = tl.load(row + partner).to(tl.float32)
+    scale_partner = 1.0 + tl.load(weight_ptr + partner).to(tl.float32)
+    normed_partner = _round_bf16(x_partner * inverse * scale_partner)
+    # rotate_half: (-second, first); BF16 products and sum as the reference.
+    signed_partner = tl.where(columns < half, -normed_partner, normed_partner)
+    rope = token * rope_stride + tl.where(rotated, columns, 0)
+    cos = tl.load(cos_ptr + rope, mask=rotated, other=0.0).to(tl.float32)
+    sin = tl.load(sin_ptr + rope, mask=rotated, other=0.0).to(tl.float32)
+    turned = _round_bf16(normed * cos) + _round_bf16(signed_partner * sin)
+    result = tl.where(rotated, turned, normed)
+    out = out_ptr + (token * HEADS + head) * DIM + columns
+    tl.store(out, result.to(tl.bfloat16))
+
+
+def rms_norm_rope(x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tensor) -> Tensor:
+    """``apply_partial_rotary(rms_norm_one_centered(x, weight, eps), cos, sin)``.
+
+    ``x`` [B, T, H, D] BF16 CUDA with unit feature stride (a column slice of a wider
+    projection is fine); ``cos``/``sin`` [B, T, 1, R] BF16 (R even, R <= D). Returns a
+    contiguous [B, T, H, D] BF16 tensor.
+    """
+    if not x.is_cuda:
+        raise ValueError("rms_norm_rope is the CUDA kernel; use the PyTorch form on CPU")
+    if x.dim() != 4 or cos.dim() != 4 or cos.shape[2] != 1:
+        raise ValueError(f"expected x [B, T, H, D] and cos [B, T, 1, R], got {x.shape}, {cos.shape}")
+    batch, tokens, heads, dim = x.shape
+    rotary = cos.shape[-1]
+    if (
+        x.dtype != torch.bfloat16
+        or cos.dtype != torch.bfloat16
+        or sin.dtype != torch.bfloat16
+        or weight.dtype not in (torch.bfloat16, torch.float32)
+    ):
+        raise ValueError(f"rms_norm_rope dtypes x={x.dtype} cos={cos.dtype} sin={sin.dtype} w={weight.dtype}")
+    if tuple(cos.shape) != (batch, tokens, 1, rotary) or sin.shape != cos.shape:
+        raise ValueError(f"cos/sin {tuple(cos.shape)}/{tuple(sin.shape)} do not match x {tuple(x.shape)}")
+    if tuple(weight.shape) != (dim,) or dim & (dim - 1) or rotary % 2 or rotary > dim:
+        raise ValueError(f"unsupported norm/rotary geometry D={dim} R={rotary} w={tuple(weight.shape)}")
+    if x.stride(3) != 1 or x.stride(0) != tokens * x.stride(1) or not weight.is_contiguous():
+        raise ValueError(f"x strides {x.stride()} are not [token, head, 1] addressable")
+    cos_rows = cos.reshape(batch * tokens, rotary)
+    sin_rows = sin.reshape(batch * tokens, rotary)
+    if cos_rows.stride(1) != 1 or sin_rows.stride() != cos_rows.stride():
+        raise ValueError("cos/sin need unit feature strides and equal layouts")
+    out = torch.empty((batch, tokens, heads, dim), dtype=x.dtype, device=x.device)
+    if batch * tokens:
+        _rms_norm_rope_kernel[(batch * tokens, heads)](
+            x,
+            weight,
+            cos_rows,
+            sin_rows,
+            out,
+            x.stride(1),
+            x.stride(2),
+            cos_rows.stride(0),
+            eps,
+            HEADS=heads,
+            DIM=dim,
+            ROTARY=rotary,
+            num_warps=2,
+        )
+    return out
+
+
+__all__ = ["gated_rms_norm", "rms_norm_rope"]

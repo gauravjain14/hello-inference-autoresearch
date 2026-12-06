@@ -1,0 +1,178 @@
+"""Check and time Qwen4's fused per-head norms on one GPU (no engine build).
+
+Against transcriptions of the reference ops (``Qwen4ExpTextRMSNormGated``; one-centered
+RMSNorm + ``apply_partial_rotary`` in BF16 math), at the model's shapes:
+- ``gated_rms_norm``: 32 GDN value heads x 128, BF16 and FP32 weights;
+- ``rms_norm_rope``: the attention query (16 heads x 256, a column chunk of the
+  q|gate projection), key (2 x 256, contiguous) and indexer query (4 x 128, a column
+  slice of the index q|k projection), rotary width 64.
+Decode batches 1, 8, 16 and a 2048-token prompt. Reports the fraction of elements that
+differ and any difference above one BF16 ulp (the kernels differ from the chains only
+by the order of the sum of squares and the rsqrt implementation), then times both
+paths under CUDA graphs.
+
+    python tests/bench_qwen4_norms.py --out results/norms.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import torch
+
+_PATH = Path(__file__).resolve().parents[1] / "resin_models_cuda" / "qwen4" / "norms.py"
+_SPEC = importlib.util.spec_from_file_location("qwen4_norms_bench", _PATH)
+norms = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = norms
+_SPEC.loader.exec_module(norms)
+
+EPS, ROTARY = 1e-6, 64
+GDN_HEADS, GDN_DIM = 32, 128
+# name: (heads, dim, width of the projection row the heads come from, per-head chunk)
+ROPE_CASES = {
+    "query": (16, 256, 2 * 256, True),  # q_proj(...).view(B, T, H, 2D).chunk(2)[0]
+    "key": (2, 256, 2 * 256, False),  # k_proj(...).view(B, T, H, D)
+    "index_query": (4, 128, 5 * 128, False),  # projected[..., :4 * 128].reshape
+}
+
+
+def gated_reference(x, gate, weight, eps):
+    dtype = x.dtype
+    hidden = x.float()
+    hidden = hidden * torch.rsqrt(hidden.square().mean(-1, keepdim=True) + eps)
+    hidden = weight * hidden.to(dtype)
+    return (hidden * torch.sigmoid(gate.float())).to(dtype)
+
+
+def rope_reference(x, weight, eps, cos, sin):
+    normalized = x.float() * torch.rsqrt(x.float().square().mean(-1, keepdim=True) + eps)
+    normed = (normalized * (1.0 + weight.float())).to(x.dtype)
+    rotary = cos.shape[-1]
+    head, rest = normed[..., :rotary], normed[..., rotary:]
+    first, second = head.chunk(2, dim=-1)
+    turned = torch.cat((-second, first), dim=-1)
+    return torch.cat((head * cos + turned * sin, rest), dim=-1)
+
+
+def compare(got: torch.Tensor, want: torch.Tensor) -> dict:
+    diff = (got.float() - want.float()).abs()
+    ulp = want.float().abs().clamp_min(2.0**-126) * 2.0**-7
+    return {
+        "mismatch_frac": float((diff != 0).float().mean()),
+        "max_abs_diff": float(diff.max()),
+        "over_one_ulp": int((diff > ulp).sum()),
+        "finite": bool(torch.isfinite(got.float()).all()),
+        "shape_ok": tuple(got.shape) == tuple(want.shape),
+    }
+
+
+def gated_problem(tokens: int, weight_dtype: torch.dtype, seed: int = 0) -> tuple:
+    generator = torch.Generator().manual_seed(seed)
+    rows = tokens * GDN_HEADS
+    x = (torch.randn(rows, GDN_DIM, generator=generator) * 0.3).bfloat16().cuda()
+    gate = torch.randn(rows, GDN_DIM, generator=generator).bfloat16().cuda()
+    weight = (1.0 + 0.1 * torch.randn(GDN_DIM, generator=generator)).to(weight_dtype).cuda()
+    return x, gate, weight
+
+
+def rope_problem(case: str, tokens: int, seed: int = 0) -> tuple:
+    heads, dim, width, chunked = ROPE_CASES[case]
+    generator = torch.Generator().manual_seed(seed)
+    if chunked:
+        full = torch.randn(1, tokens, heads, width, generator=generator).bfloat16().cuda()
+        x = full.chunk(2, dim=-1)[0]
+    elif width > heads * dim:
+        full = torch.randn(1, tokens, width, generator=generator).bfloat16().cuda()
+        x = full[..., : heads * dim].reshape(1, tokens, heads, dim)
+    else:
+        x = torch.randn(1, tokens, heads, dim, generator=generator).bfloat16().cuda()
+    x = x * 3.0 if case == "key" else x  # a different magnitude per case
+    weight = (0.1 * torch.randn(dim, generator=generator)).bfloat16().cuda()
+    positions = torch.randint(0, 40000, (1, tokens), generator=generator).cuda()
+    inv_freq = 1.0 / (1e7 ** (torch.arange(0, ROTARY, 2, dtype=torch.float32).cuda() / ROTARY))
+    freqs = positions.float().unsqueeze(-1) * inv_freq
+    embedded = torch.cat((freqs, freqs), dim=-1)
+    cos = embedded.cos().bfloat16()[:, :, None]
+    sin = embedded.sin().bfloat16()[:, :, None]
+    return x, weight, cos, sin
+
+
+def checks() -> list[dict]:
+    results = []
+    for tokens in (1, 8, 16, 2048):
+        for dtype in (torch.bfloat16, torch.float32):
+            x, gate, weight = gated_problem(tokens, dtype)
+            got = norms.gated_rms_norm(x, gate, weight, EPS)
+            results.append(
+                {"op": "gated", "tokens": tokens, "weight": str(dtype),
+                 **compare(got, gated_reference(x, gate, weight, EPS))}
+            )
+        for case in ROPE_CASES:
+            x, weight, cos, sin = rope_problem(case, tokens)
+            got = norms.rms_norm_rope(x, weight, EPS, cos, sin)
+            results.append(
+                {"op": f"rope_{case}", "tokens": tokens, "strided": not x.is_contiguous(),
+                 **compare(got, rope_reference(x, weight, EPS, cos, sin))}
+            )
+    return results
+
+
+def graph_us(fn, replays: int = 500) -> float:
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        for _ in range(3):
+            fn()
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        fn()
+    graph.replay()
+    torch.cuda.synchronize()
+    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+    start.record()
+    for _ in range(replays):
+        graph.replay()
+    end.record()
+    torch.cuda.synchronize()
+    return start.elapsed_time(end) * 1000.0 / replays
+
+
+def bench(tokens: int) -> dict:
+    x, gate, weight = gated_problem(tokens, torch.bfloat16, seed=1)
+    report = {
+        "tokens": tokens,
+        "gated_fused_us": graph_us(lambda: norms.gated_rms_norm(x, gate, weight, EPS)),
+        "gated_chain_us": graph_us(lambda: gated_reference(x, gate, weight, EPS)),
+    }
+    for case in ROPE_CASES:
+        q, w, cos, sin = rope_problem(case, tokens, seed=1)
+        report[f"{case}_fused_us"] = graph_us(lambda: norms.rms_norm_rope(q, w, EPS, cos, sin))
+        report[f"{case}_chain_us"] = graph_us(lambda: rope_reference(q, w, EPS, cos, sin))
+    return report
+
+
+def passed(result: dict) -> bool:
+    return result["finite"] and result["shape_ok"] and result["over_one_ulp"] == 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", default="results/norms.json")
+    out = Path(parser.parse_args().out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    report: dict = {"device": torch.cuda.get_device_name(), "torch": torch.__version__}
+    report["checks"] = checks()
+    report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
+    report["pass"] = all(passed(c) for c in report["checks"])
+    out.write_text(json.dumps(report, indent=1))
+    print(json.dumps(report, indent=1))
+    return 0 if report["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
