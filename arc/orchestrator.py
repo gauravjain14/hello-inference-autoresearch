@@ -4592,6 +4592,10 @@ class Orchestrator:
                 self.kloop.turn()  # one round of kernel tasks from the profile; nobody asks for them
                 self.oloop.turn()  # overhead sites from the profile phase's records, proposed as levers
                 self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
+                cleared = self.cleared()
+                if cleared:
+                    self.log(f"round {self.round_no}: integrating {len(cleared)} newly cleared lever(s) before staffing")
+                    self.integrate(cleared, tag=f"cleared-r{self.round_no}")
             except Halt as h:
                 if h.kind == "stopped":
                     raise

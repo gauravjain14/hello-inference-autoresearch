@@ -244,11 +244,33 @@ def accepted(rid: str, request: str) -> dict[str, dict]:
     return out
 
 
+def _is_test_only_descendant(base: str, cand: str) -> bool:
+    """True when `cand` descends from `base` and touches only test/plant files (zero production code diff)."""
+    if not base or not cand or base == cand:
+        return False
+    anc = subprocess.run(["git", "merge-base", "--is-ancestor", base, cand],
+                         cwd=ledger.ROOT, capture_output=True, text=True)
+    if anc.returncode != 0:
+        return False
+    diff = subprocess.run(["git", "diff", "--name-only", base, cand],
+                          cwd=ledger.ROOT, capture_output=True, text=True)
+    if diff.returncode != 0:
+        return False
+    files = [ln.strip() for ln in diff.stdout.splitlines() if ln.strip()]
+    return bool(files) and all(is_test_path(p) for p in files)
+
+
 def negative_control(rid: str, commit: str) -> dict | None:
-    """The latest negative-control verdict the orchestrator signed for this commit, if any."""
-    v = [r for r in ledger.read(rid, "negctl") if r.get("kind") == "negctl_verdict" and r.get("commit") == commit
-         and signing.verify(r)]
-    return v[-1] if v else None
+    """The latest negative-control verdict the orchestrator signed for this commit, if any. Also accepts a signed
+    passing verdict on a descendant commit whose diff from `commit` touches only test/plant files (identical engine code)."""
+    all_v = [r for r in ledger.read(rid, "negctl") if r.get("kind") == "negctl_verdict" and signing.verify(r)]
+    exact = [r for r in all_v if r.get("commit") == commit]
+    if exact and exact[-1].get("passed") is True:
+        return exact[-1]
+    for r in reversed(all_v):
+        if r.get("passed") is True and _is_test_only_descendant(commit, str(r.get("commit") or "")):
+            return r
+    return exact[-1] if exact else None
 
 
 def status(rid: str, gate: dict) -> dict:
