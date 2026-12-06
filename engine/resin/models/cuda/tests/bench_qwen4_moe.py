@@ -93,6 +93,30 @@ def check(tokens: int, experts: int = 64, seed: int = 0) -> dict:
     }
 
 
+def combine_parts(tokens: int, seed: int = 2) -> dict:
+    """Mismatch fraction of ``combine_routes`` against torch per part: the routed sum
+    alone (shared output zero) and the gated shared expert alone (down rows zero)."""
+    generator = torch.Generator().manual_seed(seed)
+    down = torch.randn(tokens * TOP_K, HIDDEN, generator=generator).bfloat16().cuda()
+    shared = torch.randn(tokens, HIDDEN, generator=generator).bfloat16().cuda()
+    gate = torch.randn(tokens, 1, generator=generator).bfloat16().cuda()
+    cases = {
+        "sum_only": (down, torch.zeros_like(shared)),
+        "shared_only": (torch.zeros_like(down), shared),
+        "both": (down, shared),
+    }
+    report: dict = {"tokens": tokens}
+    for name, (d, s) in cases.items():
+        got = moe.combine_routes(d, TOP_K, s, gate)
+        want = moe.combine_routes_reference(d, TOP_K, s, gate)
+        report[name] = float((got != want).float().mean())
+    kernel_gate = moe.combine_routes(
+        torch.zeros_like(down), TOP_K, torch.ones_like(shared), gate
+    )[:, 0]
+    report["sigmoid_mismatch"] = float((kernel_gate != torch.sigmoid(gate)[:, 0]).float().mean())
+    return report
+
+
 def passed(result: dict) -> bool:
     return (
         result["q_bytes_mismatch"] == 0
@@ -145,6 +169,7 @@ def main() -> int:
         "torch": torch.__version__,
         "triton": triton.__version__,
     }
+    report["combine_parts"] = [combine_parts(tokens) for tokens in (1, 16, 256)]
     report["checks"] = [check(tokens) for tokens in (1, 8, 16, 200, 1024)]
     report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
     report["pass"] = all(passed(c) for c in report["checks"])
