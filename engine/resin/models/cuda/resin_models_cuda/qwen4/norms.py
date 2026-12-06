@@ -13,6 +13,9 @@ Every rounding point of the reference is kept, done on the FP32 bits
 the BF16 weight product, each BF16 rotary product and sum. Sigmoid uses IEEE exp and
 division (PyTorch's formula). The results differ from the PyTorch chains only by the
 order of the per-row sum of squares and the rsqrt implementation; accumulation is FP32.
+
+The model uses these kernels only with ``RESIN_QWEN4_FUSED_EPILOGUES=1``
+(``fused_epilogues_enabled``); otherwise it runs the PyTorch chains.
 """
 
 # No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
@@ -30,19 +33,36 @@ except ImportError:  # older Triton layouts
     from triton.language.extra.cuda import libdevice
 
 
-def _require_kernel_device(x: Tensor, op: str) -> None:
-    """CUDA tensors, or CPU tensors under Triton's interpreter (TRITON_INTERPRET=1: the
-    CPU kernel tests)."""
-    if not (x.is_cuda or os.environ.get("TRITON_INTERPRET") == "1"):
+FUSED_ENV = "RESIN_QWEN4_FUSED_EPILOGUES"
+
+
+def fused_epilogues_enabled() -> bool:
+    """``RESIN_QWEN4_FUSED_EPILOGUES=1`` runs these norms and the routed experts' fused
+    SwiGLU/quant epilogue and combine (moe.fused_experts_fp8) on CUDA; unset or 0 keeps
+    the PyTorch chains. Any other value is an error."""
+    raw = os.environ.get(FUSED_ENV, "0").strip()
+    if raw not in {"0", "1"}:
+        raise ValueError(f"{FUSED_ENV} must be 0 or 1, got {raw!r}")
+    return raw == "1"
+
+
+def _require_kernel_device(x: Tensor, op: str, interpreted: bool) -> None:
+    """CUDA tensors, or CPU tensors when the caller runs Triton's interpreter."""
+    if not (x.is_cuda or interpreted):
         raise ValueError(f"{op} is the CUDA kernel; use the PyTorch form on CPU")
 
 
 @triton.jit
 def _round_bf16(x):
-    """FP32 -> nearest-even BF16 value, kept in FP32 (finite inputs)."""
+    """FP32 -> nearest-even BF16 value, kept in FP32; NaN stays NaN.
+
+    The integer add-and-mask form (moe.py has the same helper: each module loads on its
+    own by path in the CPU tests) would carry a NaN payload into the exponent or sign,
+    so NaN inputs are passed through unchanged.
+    """
     bits = x.to(tl.uint32, bitcast=True)
     bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
-    return bits.to(tl.float32, bitcast=True)
+    return tl.where(x != x, x, bits.to(tl.float32, bitcast=True))
 
 
 @triton.jit
@@ -83,10 +103,15 @@ def _gated_rms_norm_kernel(
 _GATED_ROWS = 4  # 32 GDN value heads x 16 decode rows = 512 rows -> 128 programs
 
 
-def gated_rms_norm(x: Tensor, gate: Tensor, weight: Tensor, eps: float) -> Tensor:
-    """``x``, ``gate`` [rows, dim] BF16 CUDA (unit column stride), ``weight`` [dim]."""
+def gated_rms_norm(
+    x: Tensor, gate: Tensor, weight: Tensor, eps: float, *, interpreted: bool = False
+) -> Tensor:
+    """``x``, ``gate`` [rows, dim] BF16 CUDA (unit column stride), ``weight`` [dim].
+
+    ``interpreted``: the caller runs Triton's interpreter, so CPU tensors are accepted.
+    """
     rows, dim = x.shape
-    _require_kernel_device(x, "gated_rms_norm")
+    _require_kernel_device(x, "gated_rms_norm", interpreted)
     if x.dtype != torch.bfloat16 or gate.dtype != torch.bfloat16:
         raise ValueError(f"gated RMSNorm takes BF16 inputs, got {x.dtype} and {gate.dtype}")
     if weight.dtype not in (torch.bfloat16, torch.float32):
@@ -159,14 +184,17 @@ def _rms_norm_rope_kernel(
     tl.store(out, result.to(tl.bfloat16))
 
 
-def rms_norm_rope(x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tensor) -> Tensor:
+def rms_norm_rope(
+    x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tensor, *, interpreted: bool = False
+) -> Tensor:
     """``apply_partial_rotary(rms_norm_one_centered(x, weight, eps), cos, sin)``.
 
     ``x`` [B, T, H, D] BF16 CUDA with unit feature stride (a column slice of a wider
     projection is fine); ``cos``/``sin`` [B, T, 1, R] BF16 (R even, R <= D). Returns a
-    contiguous [B, T, H, D] BF16 tensor.
+    contiguous [B, T, H, D] BF16 tensor. ``interpreted``: the caller runs Triton's
+    interpreter, so CPU tensors are accepted.
     """
-    _require_kernel_device(x, "rms_norm_rope")
+    _require_kernel_device(x, "rms_norm_rope", interpreted)
     if x.dim() != 4 or cos.dim() != 4 or cos.shape[2] != 1:
         raise ValueError(f"expected x [B, T, H, D] and cos [B, T, 1, R], got {x.shape}, {cos.shape}")
     batch, tokens, heads, dim = x.shape
@@ -216,4 +244,4 @@ def rms_norm_rope(x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tenso
     return out
 
 
-__all__ = ["gated_rms_norm", "rms_norm_rope"]
+__all__ = ["FUSED_ENV", "fused_epilogues_enabled", "gated_rms_norm", "rms_norm_rope"]

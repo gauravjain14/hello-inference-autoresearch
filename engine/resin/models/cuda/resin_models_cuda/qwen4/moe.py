@@ -43,15 +43,17 @@ GROUP = 128
 
 @triton.jit
 def _round_bf16(x):
-    """FP32 -> nearest-even BF16 value, kept in FP32 (finite inputs).
+    """FP32 -> nearest-even BF16 value, kept in FP32; NaN stays NaN.
 
     Integer form of the BF16 round trip: the compiler did not keep
     ``x.to(bf16).to(fp32)`` as a rounding point between two adds (each addend alone
-    matched torch, their sum did not); the bit form cannot be folded away.
+    matched torch, their sum did not); the bit form cannot be folded away. The add would
+    carry a NaN payload into the exponent or sign, so NaN inputs pass through unchanged.
+    norms.py has the same helper (each module loads on its own by path in the CPU tests).
     """
     bits = x.to(tl.uint32, bitcast=True)
     bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
-    return bits.to(tl.float32, bitcast=True)
+    return tl.where(x != x, x, bits.to(tl.float32, bitcast=True))
 
 
 @triton.jit

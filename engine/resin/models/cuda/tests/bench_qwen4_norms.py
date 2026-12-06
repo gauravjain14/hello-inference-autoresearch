@@ -79,9 +79,11 @@ def rope_reference(x, weight, eps, cos, sin):
 def compare(got: torch.Tensor, want: torch.Tensor) -> dict:
     diff = (got.float() - want.float()).abs()
     ulp = want.float().abs().clamp_min(2.0**-126) * 2.0**-7
+    row_max = want.float().abs().amax(-1, keepdim=True).clamp_min(2.0**-126)
     return {
         "mismatch_frac": float((diff != 0).float().mean()),
         "max_abs_diff": float(diff.max()),
+        "max_diff_over_row_max": float((diff / row_max).max()),
         "over_one_ulp": int((diff > ulp).sum()),
         "finite": bool(torch.isfinite(got.float()).all()),
         "shape_ok": tuple(got.shape) == tuple(want.shape),
@@ -192,31 +194,39 @@ def bench(tokens: int) -> dict:
 
 
 MAX_MISMATCH_FRAC = 1e-4
+MAX_DIFF_OVER_ROW_MAX = 2.0**-5
 
 
 def passed(result: dict) -> bool:
-    """Finite, right shape, and at most 1e-4 of elements differ.
+    """Finite, right shape, at most 1e-4 of elements differ, and no element by more than
+    four BF16 ulps of its row's largest magnitude.
 
     A different sum-of-squares order flips the BF16 normalized value by one ulp now and
-    then; the rotary's ``x * cos - y * sin`` can cancel and turn that into a larger
-    difference of the output element, so the bound is on how many elements differ.
+    then; the rotary's ``x * cos - y * sin`` can cancel and turn that into a large
+    difference relative to the output element itself, so the size bound is relative to
+    the row, not the element. A flipped normalized value moves an output by at most about
+    one ulp of the row's scale.
     """
     return (
         result["finite"]
         and result["shape_ok"]
         and result["mismatch_frac"] <= MAX_MISMATCH_FRAC
+        and result["max_diff_over_row_max"] <= MAX_DIFF_OVER_ROW_MAX
     )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="results/norms.json")
-    out = Path(parser.parse_args().out)
+    parser.add_argument("--checks-only", action="store_true", help="skip the timing")
+    args = parser.parse_args()
+    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     report: dict = {"device": torch.cuda.get_device_name(), "torch": torch.__version__}
     report["checks"] = checks()
     report["graph"] = graph_checks()
-    report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
+    if not args.checks_only:
+        report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
     report["pass"] = all(passed(c) for c in report["checks"]) and all(
         g["graph_equals_eager"] for g in report["graph"]
     )

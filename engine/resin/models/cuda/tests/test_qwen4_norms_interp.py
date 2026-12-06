@@ -58,7 +58,7 @@ def _problem(batch, tokens, seed):
 def test_rms_norm_rope_matches_reference(batch, tokens):
     bench = _load_bench()
     x, weight, cos, sin = _problem(batch, tokens, seed=batch * 10 + tokens)
-    got = bench.norms.rms_norm_rope(x, weight, EPS, cos, sin)
+    got = bench.norms.rms_norm_rope(x, weight, EPS, cos, sin, interpreted=True)
     want = bench.rope_reference(x, weight, EPS, cos, sin)
     assert got.shape == want.shape and got.is_contiguous()
     scale = want.float().abs().amax(-1, keepdim=True)

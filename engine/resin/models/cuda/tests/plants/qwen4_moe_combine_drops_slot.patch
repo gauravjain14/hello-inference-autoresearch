@@ -1,0 +1,8 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py
+@@ -301,4 +301,4 @@
+     total = tl.zeros([BLOCK], dtype=tl.float32)
+-    for slot in tl.static_range(TOP_K):
++    for slot in tl.static_range(TOP_K - 1):
+         total += tl.load(down_ptr + (token * TOP_K + slot) * HIDDEN + columns).to(tl.float32)
+     routed = _round_bf16(total)

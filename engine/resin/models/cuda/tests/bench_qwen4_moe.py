@@ -186,7 +186,9 @@ def bench(tokens: int, experts: int = 256) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="results/moe.json")
-    out = Path(parser.parse_args().out)
+    parser.add_argument("--checks-only", action="store_true", help="skip the timing")
+    args = parser.parse_args()
+    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     import triton
 
@@ -198,7 +200,8 @@ def main() -> int:
     report["combine_parts"] = [combine_parts(tokens) for tokens in (1, 16, 256)]
     report["checks"] = [check(tokens) for tokens in (1, 8, 16, 200, 1024)]
     report["graph"] = [graph_check(tokens) for tokens in (1, 16, 200)]
-    report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
+    if not args.checks_only:
+        report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
     report["pass"] = all(passed(c) for c in report["checks"]) and all(
         g["graph_equals_eager"] for g in report["graph"]
     )

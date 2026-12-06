@@ -1,0 +1,8 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
+@@ -89,4 +89,4 @@
+     scaled = tl.load(weight_ptr + columns).to(tl.float32)[None, :] * normed
+     if ROUND_PRODUCT:
+-        scaled = _round_bf16(scaled)
++        scaled = scaled * 1.0
+     logits = tl.load(

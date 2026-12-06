@@ -20,7 +20,7 @@ from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one
 from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
-from resin_models_cuda.qwen4.moe import fused_experts_fp8
+from resin_models_cuda.qwen4.moe import fused_experts_fp8, unfused_experts_fp8
 from resin_models_cuda.qwen4.moe_decode import (
     MAX_DECODE_ROWS,
     TOPK,
@@ -29,7 +29,7 @@ from resin_models_cuda.qwen4.moe_decode import (
     decode_mode,
     moe_decode,
 )
-from resin_models_cuda.qwen4.norms import gated_rms_norm, rms_norm_rope
+from resin_models_cuda.qwen4.norms import fused_epilogues_enabled, gated_rms_norm, rms_norm_rope
 from resin_models_cuda.qwen4.packing import PackedRows
 from resin_models_cuda.qwen4.pdl import decode_pdl
 
@@ -308,9 +308,10 @@ class Qwen4GatedRMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(dim))
         self.eps = eps
+        self.fused = fused_epilogues_enabled()
 
     def forward(self, x: Tensor, gate: Tensor) -> Tensor:
-        if x.is_cuda:
+        if self.fused and x.is_cuda:
             return gated_rms_norm(x, gate, self.weight, self.eps)
         dtype = x.dtype
         hidden = x.float()
@@ -477,11 +478,12 @@ class Qwen4QSAIndexer(nn.Module):
         self.k_layernorm = Qwen4RMSNorm(config.indexer_head_dim, config.rms_norm_eps)
 
 
-def _norm_rope(norm: Qwen4RMSNorm, x: Tensor, rotary: tuple[Tensor, Tensor]) -> Tensor:
-    """Per-head one-centered RMSNorm then the partial rotary (one kernel on CUDA)."""
-    if x.is_cuda:
+def _norm_rope(norm: Qwen4RMSNorm, x: Tensor, rotary: tuple[Tensor, Tensor], fused: bool) -> Tensor:
+    """Per-head one-centered RMSNorm then the partial rotary (one kernel on CUDA when ``fused``)."""
+    if fused and x.is_cuda:
         return rms_norm_rope(x, norm.weight, norm.eps, *rotary)
     return apply_partial_rotary(norm(x), *rotary)
+
 
 class Qwen4Attention(nn.Module):
     def __init__(self, config: Qwen4Config, cache_layer: int) -> None:
@@ -501,6 +503,7 @@ class Qwen4Attention(nn.Module):
         self.q_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.k_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.indexer = Qwen4QSAIndexer(config)
+        self.fused_norms = fused_epilogues_enabled()
 
     def forward(self, hidden: Tensor, positions: Tensor, cos: Tensor, sin: Tensor, cache, attention) -> Tensor:
         config = self.config
@@ -510,15 +513,15 @@ class Qwen4Attention(nn.Module):
         key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
         value = self.v_proj(hidden).view_as(key)
         rotary = (cos[:, :, None], sin[:, :, None])
-        query = _norm_rope(self.q_norm, query, rotary)
-        key = _norm_rope(self.k_norm, key, rotary)
+        query = _norm_rope(self.q_norm, query, rotary, self.fused_norms)
+        key = _norm_rope(self.k_norm, key, rotary, self.fused_norms)
 
         index_dim = config.indexer_head_dim
         projected = self.indexer.index_qk_proj(hidden)
         index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
             batch, tokens, config.indexer_n_heads, index_dim
         )
-        index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
+        index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary, self.fused_norms)
         index_key = projected[..., config.indexer_n_heads * index_dim :]
 
         pages, offsets = cache.page_locations(
@@ -581,6 +584,7 @@ class Qwen4SparseMoeBlock(nn.Module):
                 f"{config.num_experts_per_tok}, norm_topk_prob={config.norm_topk_prob}"
             )
         self.pdl = decode_pdl()
+        self.fused_epilogues = fused_epilogues_enabled()
         self.decode_counters: Tensor | None = None  # set by Qwen4TextModel.materialize_buffers
 
     def forward(self, hidden: Tensor) -> Tensor:
@@ -596,9 +600,11 @@ class Qwen4SparseMoeBlock(nn.Module):
         if self.config.norm_topk_prob:
             weights = weights / weights.sum(-1, keepdim=True)
         experts = self.experts
-        # The shared expert's sigmoid gate and the add to the routed sum run in the
-        # routes' combine kernel (same BF16 rounding points as sigmoid(g) * s + routed).
-        combined = fused_experts_fp8(
+        # Fused (RESIN_QWEN4_FUSED_EPILOGUES=1): SwiGLU + BF16 + FP8 quant in the w13 epilogue, and the shared
+        # expert's sigmoid gate and the add to the routed sum in the routes' combine kernel (same BF16 rounding
+        # points as sigmoid(g) * s + routed). Otherwise the stand-in's separate ops.
+        run_experts = fused_experts_fp8 if self.fused_epilogues else unfused_experts_fp8
+        combined = run_experts(
             flat,
             experts.w13,
             experts.w13_scale,
@@ -644,8 +650,9 @@ class Qwen4TextModel(nn.Module):
         self.hyper_connection_mixer = Qwen4GatedResidual(config, use_combine=False)
         self.register_buffer("inv_freq", torch.empty(0), persistent=False)
         _LOG.info(
-            "qwen4 decode kernels: MoE %s (<= %d rows), PDL %s",
+            "qwen4 decode kernels: MoE %s (<= %d rows), PDL %s, fused norms/MoE epilogues %s",
             decode_mode(), MAX_DECODE_ROWS, "on" if decode_pdl() else "off",
+            "on" if fused_epilogues_enabled() else "off",
         )
 
     def materialize_buffers(self, device: torch.device) -> None:

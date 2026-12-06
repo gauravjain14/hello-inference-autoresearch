@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
-@@ -139,5 +139,5 @@
+@@ -164,5 +164,5 @@
      half = ROTARY // 2
      rotated = columns < ROTARY
 -    partner = tl.where(columns < half, columns + half, columns - half)

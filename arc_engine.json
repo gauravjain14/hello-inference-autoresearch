@@ -1,6 +1,7 @@
 {
   "env": {
     "RESIN_QWEN4_DECODE_PDL": "1",
+    "RESIN_QWEN4_FUSED_EPILOGUES": "1",
     "RESIN_QWEN4_GDN_FUSED": "1",
     "RESIN_QWEN4_MOE_DECODE": "fused"
   }
