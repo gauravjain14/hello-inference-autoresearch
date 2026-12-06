@@ -28,14 +28,15 @@ launched as programmatic dependents (``RESIN_QWEN4_GDN_PDL=1``).
 from __future__ import annotations
 
 import os
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import triton
 import triton.language as tl
 from torch import Tensor
 
-from resin_models_cuda.qwen3_5.cache import RecurrentStatePool
+if TYPE_CHECKING:  # type only: keeps this module importable without the engine's native build
+    from resin_models_cuda.qwen3_5.cache import RecurrentStatePool
 
 try:
     from triton.language.extra.cuda import gdc_launch_dependents, gdc_wait

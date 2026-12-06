@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
-@@ -173,5 +173,5 @@
+@@ -174,5 +174,5 @@
      b_h *= tl.exp(b_g)
      b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
      b_h += b_k[:, None] * b_v[None, :]

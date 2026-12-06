@@ -6,9 +6,11 @@ slot (a decode crossing a state block), and an untouched slot. Interpreter mode 
 imported, so the check runs in a fresh Python process.
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -65,10 +67,37 @@ def unfused(proj, conv_w, A_log, dt_bias, norm_w, state, window):
     return out.reshape(B, HV * V), S, full[..., 1:].to(torch.bfloat16)
 
 
+@dataclass(frozen=True)
+class RecurrentStatePool:
+    """The fields of resin_models_cuda.qwen3_5.cache.RecurrentStatePool the fused decode reads (that module needs
+    the engine's native build)."""
+
+    states: torch.Tensor
+    source: torch.Tensor
+    destination: torch.Tensor
+    layer_stride: int
+    convolution_states: torch.Tensor
+    convolution_source: torch.Tensor
+    convolution_destination: torch.Tensor
+    convolution_layer_stride: int
+
+    def for_layer(self, linear_layer):
+        return self.source, self.destination, linear_layer * self.layer_stride
+
+
+def _load_gdn_fused():
+    """Load gdn_fused.py by path: runs without the engine's native build."""
+    path = Path(__file__).resolve().parents[1] / "resin_models_cuda" / "qwen4" / "gdn_fused.py"
+    spec = importlib.util.spec_from_file_location("qwen4_gdn_fused_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def check_fused_decode_matches_unfused():
     assert os.environ.get("TRITON_INTERPRET") == "1"
-    from resin_models_cuda.qwen3_5.cache import RecurrentStatePool
-    from resin_models_cuda.qwen4.gdn_fused import gdn_fused_decode
+    gdn_fused_decode = _load_gdn_fused().gdn_fused_decode
 
     torch.manual_seed(0)
     state_elems = LAYERS * HV * K * V
