@@ -501,6 +501,40 @@ def analyze_cupti_anomalies(
             ),
         })
 
+    # ---- Anomaly 5: Prefill Host Gap & Dominant Prefill Bottleneck ----
+    prefills = [p for p in ([step.get("prefill")] + list(step.get("prefills") or [])) if isinstance(p, dict) and p.get("wall_ms")]
+    if prefills:
+        worst_pf = max(prefills, key=lambda p: float(p.get("host_gap_ms") or 0.0))
+        pf_wall = float(worst_pf.get("wall_ms") or 0.0)
+        pf_busy = float(worst_pf.get("gpu_busy_ms") or 0.0)
+        pf_gap = float(worst_pf.get("host_gap_ms") if worst_pf.get("host_gap_ms") is not None else max(0.0, pf_wall - pf_busy))
+        if pf_gap >= 10.0 and pf_wall > 0:
+            pf_top = [
+                {"kernel": _short_kernel(k.get("name")), "ms": round(float(k.get("us_per_step") or 0.0) / 1000.0, 2),
+                 "calls": round(float(k.get("calls") or 0.0), 1)}
+                for k in (worst_pf.get("kernels") or [])[:5]
+                if _short_kernel(k.get("name")) != "other"
+            ]
+            top_str = ", ".join(f"{x['kernel']} {x['ms']}ms" for x in pf_top[:3])
+            anomalies.append({
+                "kind": "prefill_host_gap_bottleneck",
+                "severity": "critical" if pf_gap >= 25.0 else "high",
+                "regime": "prefill",
+                "name": worst_pf.get("name") or f"prefill {worst_pf.get('tokens')} tok",
+                "wall_ms": round(pf_wall, 2),
+                "gpu_busy_ms": round(pf_busy, 2),
+                "current_ms": round(pf_gap, 2),
+                "host_gap_ms": round(pf_gap, 2),
+                "host_gap_pct": round(100.0 * pf_gap / pf_wall, 1),
+                "est_save_ms": round(pf_gap * 0.65, 2),
+                "top_prefill_kernels": pf_top,
+                "summary": (
+                    f"Prefill `{worst_pf.get('name')}` spends {pf_gap:.2f} ms ({100.0*pf_gap/pf_wall:.1f}% of {pf_wall:.1f} ms wall) "
+                    f"in pure CPU/host launch & sync gap (GPU busy only {pf_busy:.1f} ms; top GPU ops: {top_str}). "
+                    "Eliminate host-device syncs, Python dispatch overhead, or capture piecewise prefill CUDA graphs."
+                ),
+            })
+
     return {
         "profile_source": str(profile_path.relative_to(ROOT)) if profile_path.is_relative_to(ROOT) else str(profile_path),
         "setting": raw.get("setting"),
@@ -895,6 +929,34 @@ def build_fusion_graph(
                         evidence=anom,
                         falsified_dead_ends=_dead_ends_for("nvlink_allreduce"),
                         confirmed_oracle_wins=_wins_for("nvlink_allreduce"),
+                    )
+                )
+
+            elif kind == "prefill_host_gap_bottleneck":
+                pf_ks = [x["kernel"] for x in anom.get("top_prefill_kernels") or []]
+                proposals.append(
+                    FusionProposal(
+                        proposal_id="forge_m10_prefill_host_gap_and_overlap",
+                        milestone="M10",
+                        title=f"Eliminate {anom['host_gap_ms']:.1f} ms Prefill Host Gap ({anom['host_gap_pct']:.0f}% of {anom['wall_ms']:.0f} ms Prefill Wall)",
+                        severity=anom["severity"],
+                        regime="prefill",
+                        current_ms=anom["current_ms"],
+                        est_save_ms=anom["est_save_ms"],
+                        calls_eliminated=0,
+                        kernels_targeted=pf_ks,
+                        target_files=[
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/hopper.py",
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py",
+                        ] if is_ds else [],
+                        mechanism=anom["summary"],
+                        config_patch={},
+                        oracle_test="models/cuda/tests/test_deepseek_v41_neon_v8_forge_oracle_gpu.py" if is_ds else "",
+                        status="ready",
+                        anomaly_kind=kind,
+                        evidence=anom,
+                        falsified_dead_ends=[],
+                        confirmed_oracle_wins=[],
                     )
                 )
 

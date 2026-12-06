@@ -3583,7 +3583,7 @@ class Orchestrator:
             self.log(f"acceptance {'recorded' if a['ok'] else 'refused'}: {a.get('request')}/{a.get('finding')}")
         self.serve_jobs()
         self.serve_kar()
-        handlers = {"gate": self.run_gate, "kar": self.run_kar, "negctl": self.run_negctl}
+        handlers = {"negctl": self.run_negctl, "kar": self.run_kar, "gate": self.run_gate}
         for stream, run in handlers.items():
             recs = self.read(stream)
             judged = {r["request"] for r in recs if r.get("kind") == f"{stream}_verdict"}
@@ -4485,6 +4485,9 @@ class Orchestrator:
         for lever, st in self.lever_states().items():
             if has_real_winner and str(st.get("source") or "").startswith("seed catalog") and st.get("status") not in CLOSED:
                 self.set_lever(lever, "parked", evidence="superseded by real winner-pass levers recovered from spool")
+            elif (st.get("status") == "parked" and "is disabled in this run's spec" in str(st.get("evidence") or "")
+                  and self.spec.lane_enabled(st.get("lane") or "step")):
+                self.set_lever(lever, "proposed", evidence=f"requeued: lane {st.get('lane')} is now enabled in spec")
             elif lever in info and st.get("status") not in CLOSED:
                 self.set_lever(lever, "parked", evidence="an inference-observe observation (status info), not a lever")
             elif st.get("status") in ("staffed", "testing") and st.get("owner") not in live and lever not in pending:
