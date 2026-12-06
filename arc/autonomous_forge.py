@@ -208,7 +208,7 @@ Estimated recoverable latency: **~{proposal['est_save_ms']} ms** at `{proposal['
 ## Your Mandate (First-Principles Engineering — No Shortcuts!)
 1. Read the candidate source files and any existing Kernel Factory primitives/flags already present in the repo.
 2. Diagnose the exact physical root cause of the CUPTI anomaly above (do not guess; cite exact lines and math).
-3. Either select/tune an existing Kernel Factory capability OR implement a new clean, flag-gated (`RESIN_M_*`) kernel/runtime/schedule fix AND add a targeted `def test_...` function (either in a new `engine/resin/models/cuda/tests/test_..._gpu.py` or in `{proposal.get('oracle_test')}`) that emits `[FORGE_ORACLE]` JSON lines comparing baseline vs candidate (using CUDA-graph timing for decode ops or synchronized wall/host-gap timing for prefill/host-gap ops). Arc automatically runs ONLY your newly added test function(s) on 1x H200 via the Tier-1 Modal Oracle!
+3. Either select/tune an existing Kernel Factory capability OR implement a new clean, flag-gated (`RESIN_M_*`) kernel/runtime/schedule fix AND add a targeted `def test_...` function (either in a new `engine/resin/models/cuda/tests/test_..._gpu.py` or in `{proposal.get('oracle_test')}`) that emits `[FORGE_ORACLE]` JSON lines comparing baseline vs candidate (using CUDA-graph timing for decode ops or synchronized wall/host-gap timing for prefill/host-gap ops). IMPORTANT: Resin runs decode and CUDA-graph capture inside `with torch.inference_mode():` (where `tensor._version` raises `RuntimeError: Inference tensors do not track version counter`), so your Oracle test MUST execute the candidate inside `with torch.inference_mode():` (as well as CUDA-graph capture+replay for decode ops) to catch any inference-mode or graph-capture error at Tier-1! Arc automatically runs ONLY your newly added test function(s) on 1x H200 via the Tier-1 Modal Oracle!
 4. Run Tier 0 (<5s): `pytest -q arc/tests/test_forge_system.py` and syntax-check every modified file (`python3 -m py_compile ...`).
 5. Stay focused (~20-50 tool turns), preserve every existing optimized kernel, NEVER run Modal or 3,600s benchmarks yourself (Arc's orchestrator runs the Tier-1 Modal Oracle automatically after you exit), leave your verified edits cleanly in this worktree, and finish with a short engineering summary.
 """
@@ -664,13 +664,14 @@ def synthesize_next_setting(
     cfg_path.write_text(json.dumps(data, indent=1) + "\n")
     committed = False
     if commit:
-        subprocess.run(["git", "-C", str(ROOT), "add", "-u"], check=False, capture_output=True)
         subprocess.run(
             ["git", "-C", str(ROOT), "add", "--", "engine/resin/models/cuda", "infra/launcher/deepseek_v41.json"],
             check=False, capture_output=True,
         )
         cp = subprocess.run(
-            ["git", "-C", str(ROOT), "commit", "-m", f"Arc autonomous loop: synthesize {next_name} ({flags_txt}) from {cycle_id}"],
+            ["git", "-C", str(ROOT), "commit", "--only",
+             "-m", f"Arc autonomous loop: synthesize {next_name} ({flags_txt}) from {cycle_id}",
+             "--", "engine/resin/models/cuda", "infra/launcher/deepseek_v41.json"],
             capture_output=True, text=True,
         )
         committed = cp.returncode == 0
@@ -760,6 +761,8 @@ def run_autonomous_loop(
     run_tier3: bool = False,
     contribute_policy: str = "ask",
     config_path: Path | None = None,
+    skip_proposals: set[str] | None = None,
+    profile_initial: bool = False,
 ) -> dict[str, Any]:
     """Self-driving multi-round Arc Forge outer loop (zero external hand-holding).
 
@@ -786,7 +789,7 @@ def run_autonomous_loop(
         print(f"[forge-loop {loop_id}] {event}: {json.dumps(fields, default=str)[:240]}", flush=True)
 
     cur_setting = setting_name
-    attempted_proposals: set[str] = set()
+    attempted_proposals: set[str] = set(skip_proposals or ())
     rounds: list[dict[str, Any]] = []
     stop_reason = "max_rounds_reached"
     record: dict[str, Any] = {
@@ -807,6 +810,20 @@ def run_autonomous_loop(
     }
     (loop_dir / "loop.json").write_text(json.dumps(record, indent=2) + "\n")
     _emit("loop_started", setting=cur_setting, model=model_id, hw=hw_name, max_rounds=max_rounds, dry_run=dry_run)
+
+    if profile_initial and not dry_run:
+        _emit("initial_tier2_start", setting=cur_setting)
+        t2_init = _run_tier2_profile_setting(cur_setting)
+        record["initial_tier2"] = t2_init
+        (loop_dir / "loop.json").write_text(json.dumps(record, indent=2) + "\n")
+        _emit(
+            "initial_tier2_done",
+            setting=cur_setting,
+            rc=t2_init.get("rc"),
+            decode=t2_init.get("decode"),
+            prefill=t2_init.get("prefill"),
+            error=t2_init.get("error"),
+        )
 
     for rno in range(1, max(1, max_rounds) + 1):
         elapsed_min = (time.monotonic() - t0) / 60.0
@@ -999,6 +1016,8 @@ def main(argv: list[str] | None = None) -> int:
     p_loop.add_argument("--tier2", action="store_true")
     p_loop.add_argument("--tier3", action="store_true")
     p_loop.add_argument("--contribute-policy", default="ask", choices=("ask", "auto", "private"))
+    p_loop.add_argument("--skip-proposals", default="", help="Comma-separated proposal_ids to skip")
+    p_loop.add_argument("--profile-initial", action="store_true", help="Run Tier-2 profile on --setting before Round 1")
     args = ap.parse_args(argv)
 
     if args.cmd == "plan":
@@ -1021,6 +1040,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, indent=2))
         return 0
     if args.cmd == "loop":
+        skips = {s.strip() for s in str(args.skip_proposals or "").split(",") if s.strip()}
         out = run_autonomous_loop(
             setting_name=args.setting,
             model_id=args.model,
@@ -1034,6 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
             run_tier2=args.tier2,
             run_tier3=args.tier3,
             contribute_policy=args.contribute_policy,
+            skip_proposals=skips,
+            profile_initial=args.profile_initial,
         )
         print(json.dumps(out, indent=2))
         return 0

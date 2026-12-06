@@ -4150,11 +4150,11 @@ class Orchestrator:
         return ("review blocks the merge: " + "; ".join(parts))[:600]
 
     def cleared(self) -> list[dict]:
-        """Gate verdicts of review-blocked levers that may merge now (an owner accepted the findings, or a negative
-        control passed after the gate)."""
+        """Gate verdicts of confirmed or review-blocked levers that may merge now (an owner accepted the findings, a
+        negative control passed after the gate, or a prior integration was aborted/refused before finishing)."""
         out = []
         for lever, st in self.lever_states().items():
-            if st.get("status") != "review_blocked":
+            if st.get("status") not in ("review_blocked", "confirmed"):
                 continue
             gates = [g for g in self.read("gate") if g.get("kind") == "gate_verdict" and g.get("lever") == lever
                      and g.get("verdict") == "confirmed"]
@@ -4556,6 +4556,34 @@ class Orchestrator:
                     evidence=f"requeued: {ag} hit API budget cap; resuming its session & worktree with raised cap",
                     resume_agent=ag,
                 )
+            elif (st.get("status") == "failed"
+                  and "has uncommitted changes in what a job runs" in str(st.get("evidence") or "")):
+                ev_txt = str(st.get("evidence") or "")
+                passed_gates = [gr for gr in g if gr.get("kind") == "gate_verdict" and gr.get("lever") == lever
+                                and gr.get("verdict") == "confirmed"]
+                if "passed alone, failed integrated" in ev_txt and passed_gates and review.status(self.rid, passed_gates[-1])["clear"]:
+                    pg = passed_gates[-1]
+                    self.set_lever(
+                        lever, "confirmed",
+                        owner=pg.get("agent"),
+                        branch=pg.get("branch"),
+                        commit=pg.get("commit"),
+                        evidence="restored for integration: prior integration gate was refused only due to uncommitted host files",
+                    )
+                elif st.get("commit"):
+                    chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", str(st["commit"])],
+                                         cwd=str(ROOT), capture_output=True)
+                    if chk.returncode == 0:
+                        self.set_lever(
+                            lever, "proposed",
+                            evidence="requeued: prior gate was refused only due to uncommitted host files (now clean)",
+                            base_commit=str(st["commit"]),
+                            brief_note=(
+                                f"Continuing commit `{str(st['commit'])[:10]}` from `{st.get('owner')}`, whose gate "
+                                f"was refused only because the host repo had uncommitted files (now clean). Your clone "
+                                f"starts at that commit; verify tests/negctl if needed and submit to gate."
+                            ),
+                        )
             elif (has_vllm_ref and st.get("status") == "failed"
                   and "no reference" in str(st.get("evidence") or "").lower()):
                 self.set_lever(
@@ -4682,6 +4710,7 @@ class Orchestrator:
                 self.kloop.turn()  # one round of kernel tasks from the profile; nobody asks for them
                 self.oloop.turn()  # overhead sites from the profile phase's records, proposed as levers
                 self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
+                self.serve_requests()  # finish any gate/negctl already queued before a timeline/stop halt
                 cleared = self.cleared()
                 if cleared:
                     self.log(f"round {self.round_no}: integrating {len(cleared)} newly cleared lever(s) before staffing")
@@ -5813,11 +5842,15 @@ class Orchestrator:
                 due = name == "loop" and self.kloop.retrace_due()
                 retrace = due or (name == "loop" and self.kloop.retrace_open())  # asked, not yet measured: finish it
                 void = name == "loop" and self.kloop.void_stop()  # stopped on a measurement that timed nothing
-                if not (name == "loop" and ((self.result("loop") or {}).get("verdict") in ("stopped", "review_blocked")
+                lv = (self.result("loop") or {}).get("verdict")
+                reopen_tl = lv == "timeline" and self.elapsed_h() < self.timeline_h()
+                reopen_bg = lv == "budget" and self.spent() < self.spec.budget_usd and self.api_spent() < self._run_api_cap()
+                if not (name == "loop" and (lv in ("stopped", "review_blocked")
+                                            or reopen_tl or reopen_bg
                                             or self.tamper_cleared() or retrace or void
                                             or self.v2_kernel_loop_more())):
-                    continue  # a loop the user stopped, one waiting on review acceptances, or one that stopped with gaps
-                    # it could not trace, reopens on resume
+                    continue  # a loop the user stopped, one waiting on review acceptances, one whose timeline/budget
+                    # was extended, or one that stopped with gaps it could not trace, reopens on resume
                 if due:
                     self.kloop.ask_retrace("the run was resumed after its kernel loop stopped with untraced gaps")
                 self.rec("loop", "reopened", summary="resumed after a stop" + (
