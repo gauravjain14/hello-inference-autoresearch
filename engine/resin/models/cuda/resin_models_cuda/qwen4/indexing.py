@@ -8,7 +8,6 @@ checks in ``tests/test_qwen4_qsa.py`` run anywhere torch does.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -128,87 +127,6 @@ def sparse_pages(
     return out_indptr, out_indices, out_last
 
 
-def dense_head_length(context: int, length: int, dense_limit: int) -> int:
-    """Leading queries of a prompt chunk (positions ``context .. context + length - 1``)
-    that keep every visible block (position <= ``dense_limit``): plain causal attention."""
-    return max(0, min(length, dense_limit + 1 - context))
-
-
-def host_page_lengths(positions: Sequence[int], block: int, top: int) -> tuple[Tensor, Tensor]:
-    """:func:`sparse_pages`' CSR offsets and last-page lengths, from host positions.
-
-    ``top`` is the selection width (``min(top_blocks, num_blocks)`` of the run that
-    selects these queries). The CSR depends only on positions, so a prompt forward
-    can plan its sparse attention once, with no device-to-host copy. Returns CPU int32
-    (indptr [N + 1], last [N]).
-    """
-    reach = torch.as_tensor(positions, dtype=torch.long) + 1
-    if reach.ndim != 1 or reach.numel() == 0 or bool((reach <= 0).any()):
-        raise ValueError("QSA page lengths need one non-negative position per query")
-    complete = torch.div(reach, block, rounding_mode="floor")
-    tail = torch.remainder(reach, block)
-    lengths = complete.clamp(max=top) + (tail > 0).long()
-    indptr = torch.zeros(reach.numel() + 1, dtype=torch.int32)
-    indptr[1:] = lengths.cumsum(0)
-    return indptr, torch.where(tail > 0, tail, block).to(torch.int32)
-
-
-@dataclass(frozen=True, slots=True)
-class StackedPageLists:
-    """One CSR over several selectors' queries laid end to end (part order).
-
-    ``indptr`` [N + 1] and ``last`` [N] are CPU int32 over every query; part ``p``'s
-    page entries occupy ``spans[p]`` of the shared page-id buffer and its queries
-    ``query_spans[p]`` of the stacked queries.
-    """
-
-    indptr: Tensor
-    last: Tensor
-    spans: tuple[tuple[int, int], ...]
-    query_spans: tuple[tuple[int, int], ...]
-
-    @property
-    def entries(self) -> int:
-        return int(self.indptr[-1])
-
-    @property
-    def queries(self) -> int:
-        return self.last.numel()
-
-
-def stack_page_lists(
-    parts: Sequence[tuple[Sequence[int], int]], block: int
-) -> StackedPageLists:
-    """Stack :func:`host_page_lengths` of ``parts`` = (host positions, selection
-    width) per selector into one CSR."""
-    if not parts:
-        raise ValueError("stacked QSA page lists need at least one part")
-    indptrs, lasts, spans, query_spans = [], [], [], []
-    entries = queries = 0
-    for positions, top in parts:
-        indptr, last = host_page_lengths(positions, block, top)
-        count = int(indptr[-1])
-        indptrs.append(indptr[1:] + entries)
-        lasts.append(last)
-        spans.append((entries, entries + count))
-        query_spans.append((queries, queries + last.numel()))
-        entries += count
-        queries += last.numel()
-    return StackedPageLists(
-        torch.cat([torch.zeros(1, dtype=torch.int32), *indptrs]),
-        torch.cat(lasts),
-        tuple(spans),
-        tuple(query_spans),
-    )
-
-
-def place_part_pages(pages: Tensor, base: Tensor, span: tuple[int, int], layer_pages: int) -> None:
-    """Write one part's :func:`sparse_pages` page ids (layer 0, compact prefix of
-    ``base``) for a layer ``layer_pages`` pages in, at its span of ``pages``."""
-    start, end = span
-    torch.add(base[: end - start], layer_pages, out=pages[start:end])
-
-
 def ngram_token_shifts(
     token_ids: Tensor, context: Tensor, eos: int
 ) -> tuple[Tensor, Tensor, Tensor]:
@@ -225,15 +143,4 @@ def ngram_token_shifts(
     return current, previous, second
 
 
-__all__ = [
-    "PAGE_TOKENS",
-    "QsaGeometry",
-    "StackedPageLists",
-    "dense_head_length",
-    "host_page_lengths",
-    "ngram_token_shifts",
-    "place_part_pages",
-    "stack_page_lists",
-    "select_blocks",
-    "sparse_pages",
-]
+__all__ = ["PAGE_TOKENS", "QsaGeometry", "ngram_token_shifts", "select_blocks", "sparse_pages"]

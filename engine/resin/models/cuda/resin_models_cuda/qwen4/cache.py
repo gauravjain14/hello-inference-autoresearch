@@ -23,7 +23,6 @@ from torch import Tensor
 from resin import CacheGroupFamily, CacheGroupLayout, CacheLayout
 from resin.backend.cache_storage import layered_cache_buffers
 from resin.backend.cuda.slab import (
-    DevicePageGroup,
     GraphPageTableArena,
     graph_scratch_address,
     graph_scratch_parent_count,
@@ -34,7 +33,6 @@ from resin.backend.plans import PagedCachePlan
 from resin.backend.resources import CachePoolBinding
 from resin_models_cuda.qwen3_5.cache import DeviceCache as _Qwen35DeviceCache
 from resin_models_cuda.qwen4.config import Qwen4Config
-from resin_models_cuda.qwen4.packing import packed_slab_locations
 
 PAGE_TOKENS = 128
 STATE_BLOCK_TOKENS = 4096
@@ -218,48 +216,6 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
         return pages
 
 
-@dataclass(frozen=True, slots=True)
-class Qwen4PackedCache(Qwen4DeviceCache):
-    """A multi-row cache addressed by packed prompt positions ``[1, T]``.
-
-    Token ``t`` belongs to row ``token_rows[t]`` and resolves through that row's
-    page table (same rules as ``slab_locations`` for one row), so one prompt forward
-    over every row's tokens writes each token's keys, values and index keys where
-    the row's own forward would.
-    """
-
-    token_rows: Tensor  # [T] int64
-
-    def locations(
-        self, group_index: int, positions: Tensor, *, block_tokens: int
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        return packed_slab_locations(
-            self.groups[group_index], self.token_rows, positions, block_tokens
-        )
-
-
-def packed_cache(cache: Qwen4DeviceCache, token_rows: Tensor) -> Qwen4PackedCache:
-    """``cache`` (one table row per packed row) addressed by packed positions."""
-    fields = {name: getattr(cache, name) for name in Qwen4DeviceCache.__dataclass_fields__}
-    return Qwen4PackedCache(**fields, token_rows=token_rows)
-
-
-def select_rows(cache: Qwen4DeviceCache, rows: Tensor) -> Qwen4DeviceCache:
-    """The same cache restricted to table rows ``rows`` (in that order)."""
-    return replace(
-        cache,
-        groups=tuple(
-            DevicePageGroup(
-                group.slab_ids.index_select(0, rows),
-                group.slotnums.index_select(0, rows),
-                group.first_blocks.index_select(0, rows),
-                group.live_state,
-            )
-            for group in cache.groups
-        ),
-    )
-
-
 class Qwen4CacheArena(GraphPageTableArena):
     graph_label = "Qwen4"
 
@@ -390,7 +346,4 @@ __all__ = [
     "Qwen4CacheArena",
     "Qwen4CacheGeometry",
     "Qwen4DeviceCache",
-    "Qwen4PackedCache",
-    "packed_cache",
-    "select_rows",
 ]
