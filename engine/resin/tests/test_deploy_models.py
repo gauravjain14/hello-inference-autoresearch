@@ -504,6 +504,31 @@ def test_glm_default_target_and_mtp_catalogs_match_physical_batches(
         assert selected == [selected[0]] * len(calls)
 
 
+def test_qwen4_decode_catalog_crosses_batches_with_width_buckets(monkeypatch):
+    module = importlib.import_module("resin_models_cuda.qwen4.cuda")
+    calls = []
+
+    class Runner:
+        def __init__(self, *args, **kwargs):
+            calls.append(kwargs["cuda_graph_decode_shapes"])
+
+    monkeypatch.setattr(module, "Qwen4CudaRunner", Runner)
+    for catalog in (None, (1, 16)):
+        create_runner(
+            "qwen4-35b-a3b-fp8",
+            device="cuda:0",
+            context_length=40960,
+            max_batch_size=16,
+            prefill_chunk_size=8192,
+            draft_tokens=0,
+            decode_batch_sizes=catalog,
+        )
+    widths = (2560, 5120, 10240, 20480, 40960)
+    batches = (1, 2, 3, 4, 6, 8, 12, 16)
+    assert calls[0] == tuple((b, w) for b in batches for w in widths)
+    assert calls[1] == tuple((b, w) for b in (1, 16) for w in widths)
+
+
 @pytest.mark.parametrize(
     "policy,catalog,expected",
     [

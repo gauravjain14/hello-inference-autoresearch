@@ -16,6 +16,47 @@ from torch import Tensor
 
 PAGE_TOKENS = 128
 
+# A decode graph pools, normalizes, rotates and scores every block of its width
+# each layer (block_keys, select_blocks), so that work follows the graph's width,
+# not the live context. Each batch bucket is captured at the context length and at
+# its successive halvings (whole 128-token pages), so the narrowest graph that fits
+# is at most twice the live history once it is past the smallest width.
+DECODE_GRAPH_WIDTH_HALVINGS = 4
+
+
+def decode_graph_widths(max_seq_len: int) -> tuple[int, ...]:
+    """Ascending decode graph widths: ``max_seq_len`` and its page-rounded halvings."""
+    if type(max_seq_len) is not int or max_seq_len <= 0:
+        raise ValueError("max_seq_len must be a positive integer")
+    widths = {max_seq_len}
+    for halving in range(1, DECODE_GRAPH_WIDTH_HALVINGS + 1):
+        pages = -(-max_seq_len // (PAGE_TOKENS << halving))
+        widths.add(min(max_seq_len, pages * PAGE_TOKENS))
+    return tuple(sorted(widths))
+
+
+def decode_graph_shapes(
+    batch_sizes: tuple[int, ...], max_seq_len: int
+) -> tuple[tuple[int, int], ...]:
+    """Every batch bucket at every decode graph width, in first-match order."""
+    return tuple(
+        (batch, width)
+        for batch in sorted(set(batch_sizes))
+        for width in decode_graph_widths(max_seq_len)
+    )
+
+
+def decode_graph_fits(
+    shape: tuple[int, int], rows: int, live_tokens: int, history_pages: int
+) -> bool:
+    """Whether a (batch, width) decode graph holds a step's rows and leased pages."""
+    batch, width = shape
+    return (
+        batch >= rows
+        and width >= live_tokens
+        and -(-width // PAGE_TOKENS) >= history_pages
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class QsaGeometry:
@@ -143,4 +184,14 @@ def ngram_token_shifts(
     return current, previous, second
 
 
-__all__ = ["PAGE_TOKENS", "QsaGeometry", "ngram_token_shifts", "select_blocks", "sparse_pages"]
+__all__ = [
+    "DECODE_GRAPH_WIDTH_HALVINGS",
+    "PAGE_TOKENS",
+    "QsaGeometry",
+    "decode_graph_fits",
+    "decode_graph_shapes",
+    "decode_graph_widths",
+    "ngram_token_shifts",
+    "select_blocks",
+    "sparse_pages",
+]

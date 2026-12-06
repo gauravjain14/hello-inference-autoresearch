@@ -22,6 +22,9 @@ QsaGeometry = indexing.QsaGeometry
 select_blocks = indexing.select_blocks
 sparse_pages = indexing.sparse_pages
 ngram_token_shifts = indexing.ngram_token_shifts
+decode_graph_widths = indexing.decode_graph_widths
+decode_graph_shapes = indexing.decode_graph_shapes
+decode_graph_fits = indexing.decode_graph_fits
 
 # A KV unit holds 128 tokens of keys then 128 of values: 64 four-token page strides.
 BLOCK, UNITS, PER_UNIT = 4, 12, 64
@@ -93,6 +96,66 @@ def test_dense_window_keeps_every_token():
     indptr, indices, last = sparse_pages(_FakeCache(1), selected, counts, positions, geometry)
     for query, position in enumerate(positions.tolist()):
         assert _tokens(indptr, indices, last, query) == list(range(position + 1))
+
+
+def _select(catalog, rows, live_tokens, history_pages):
+    """The runner's first-match graph choice over its sorted catalog."""
+    return next(
+        (s for s in catalog if decode_graph_fits(s, rows, live_tokens, history_pages)),
+        None,
+    )
+
+
+def test_decode_graph_widths_halve_the_context():
+    assert decode_graph_widths(40960) == (2560, 5120, 10240, 20480, 40960)
+    # Halvings round up to whole 128-token pages and never repeat or pass the context.
+    assert decode_graph_widths(1000) == (128, 256, 512, 1000)
+    assert decode_graph_widths(100) == (100,)
+    widths = decode_graph_widths(40960)
+    smallest = widths[0]
+    # Past the smallest width, the narrowest fitting graph is at most 2x the history.
+    for live in (*range(1, 40961, 97), 40960):
+        chosen = next(width for width in widths if width >= live)
+        assert chosen <= max(smallest, 2 * live), live
+    with pytest.raises(ValueError):
+        decode_graph_widths(0)
+
+
+def test_decode_graph_selection_covers_every_row_and_lease():
+    catalog = tuple(sorted(decode_graph_shapes((1, 2, 4, 1, 2), 40960)))
+    assert catalog == decode_graph_shapes((4, 2, 1), 40960)
+    assert len(catalog) == 3 * 5
+    # One short row and one row past the 2560 width: the long row decides the width.
+    assert _select(catalog, 2, live_tokens=3000, history_pages=24) == (2, 5120)
+    # Rows inside 2560 tokens whose lease holds more pages than 2560 tokens span.
+    assert _select(catalog, 2, live_tokens=2000, history_pages=21) == (2, 5120)
+    assert _select(catalog, 2, live_tokens=2000, history_pages=20) == (2, 2560)
+    # A row at the last position of a width still fits it; one past does not.
+    assert _select(catalog, 1, live_tokens=2560, history_pages=20) == (1, 2560)
+    assert _select(catalog, 1, live_tokens=2561, history_pages=21) == (1, 5120)
+    # Three rows take the batch-4 bucket; more rows or history than any graph: none.
+    assert _select(catalog, 3, live_tokens=100, history_pages=1) == (4, 2560)
+    assert _select(catalog, 5, live_tokens=100, history_pages=1) is None
+    assert _select(catalog, 1, live_tokens=40961, history_pages=321) is None
+
+
+def test_narrow_graph_width_selects_the_same_tokens():
+    """A decode graph's width only adds masked blocks past every row's history."""
+    torch.manual_seed(1)
+    narrow, wide = 2560 // BLOCK, 8192 // BLOCK
+    positions = torch.tensor([5, 255, 256, 1000, 2047, 2303, 2558, 2559])
+    count = len(positions)
+    queries = torch.rand(count, 2, 8) + 0.1
+    keys = torch.rand(count, wide, 8) + 0.1
+    geometry = _geometry(64)
+    pages = []
+    for blocks in (narrow, wide):
+        selected, counts = select_blocks(queries, keys[:, :blocks], positions, geometry)
+        indptr, indices, last = sparse_pages(
+            _FakeCache(count), selected, counts, positions, geometry
+        )
+        pages.append([_tokens(indptr, indices, last, q) for q in range(count)])
+    assert pages[0] == pages[1]
 
 
 def test_ngram_shifts_follow_reference_segments():
