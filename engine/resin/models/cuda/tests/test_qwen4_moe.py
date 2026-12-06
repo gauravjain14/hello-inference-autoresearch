@@ -26,10 +26,9 @@ def test_combine_fallback_matches_reference_expression():
     tokens, top_k = 3, bench.TOP_K
     down = torch.randn(tokens * top_k, 256, generator=generator).bfloat16()
     shared = torch.randn(tokens, 256, generator=generator).bfloat16()
-    gate = torch.randn(tokens, 1, generator=generator).bfloat16()
     routed = down.view(tokens, top_k, -1).float().sum(1).bfloat16()
-    want = routed + torch.sigmoid(gate) * shared
-    assert torch.equal(bench.moe.combine_routes(down, top_k, shared, gate), want)
+    assert torch.equal(bench.moe.combine_routes(down, top_k, shared), routed + shared)
+    assert torch.equal(bench.moe.combine_routes(down, top_k), routed)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")

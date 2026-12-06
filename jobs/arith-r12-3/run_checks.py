@@ -81,6 +81,11 @@ def pytest(root: Path, family: str):
                 str(root / TESTS / f"test_qwen4_{family}.py")], cwd=root)
 
 
+# Clean-only GPU tests of other kernels that call into these modules (moe_decode's reference uses
+# moe.fused_experts_fp8 without a shared expert argument).
+CLEAN_ONLY = ("moe_decode",)
+
+
 def main():
     summary = {"clean": {}, "plants": {}}
 
@@ -90,6 +95,9 @@ def main():
     for family in ("norms", "moe"):
         summary["clean"][family] = {"bench": bench(ROOT, family, OUT / f"{family}.json", False),
                                     "pytest": pytest(ROOT, family)}
+        save()
+    for family in CLEAN_ONLY:
+        summary["clean"][family] = {"pytest": pytest(ROOT, family)}
         save()
     for plant, family in PLANTS.items():
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,7 +119,8 @@ def main():
     def caught(result):
         return result == "not installed" or result["rc"] != 0
 
-    clean_ok = all(c["bench"]["rc"] == 0 and (c["pytest"] == "not installed" or c["pytest"]["rc"] == 0)
+    clean_ok = all(("bench" not in c or c["bench"]["rc"] == 0)
+                   and (c["pytest"] == "not installed" or c["pytest"]["rc"] == 0)
                    for c in summary["clean"].values())
     plants_caught = all(p.get("applied") and p["bench"]["rc"] != 0 and caught(p["pytest"])
                         for p in summary["plants"].values())

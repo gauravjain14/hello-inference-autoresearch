@@ -1,7 +1,7 @@
 """Check and time Qwen4's fused routed-expert epilogues on one GPU (no engine build).
 
 ``fused_experts_fp8`` (w13 GEMM with SwiGLU + BF16 round + FP8 group quant in its
-epilogue, one combine kernel for the routed sum and the gated shared expert) against
+epilogue, one combine kernel for the routed sum plus the gated shared expert) against
 ``unfused_experts_fp8`` (the stand-in's separate ops) at the model's shapes (hidden
 2048, I 512, top-8, block-128 FP8):
 - the FP8 activations and their scales must be equal bit for bit;
@@ -55,14 +55,13 @@ def problem(tokens: int, experts: int, seed: int) -> tuple:
     logits = torch.randn(tokens, experts, generator=generator).cuda()
     weights, ids = torch.topk(torch.softmax(logits, -1), TOP_K, dim=-1)
     weights = weights / weights.sum(-1, keepdim=True)
-    shared = torch.randn(tokens, HIDDEN, generator=generator).bfloat16().cuda()
-    gate = torch.randn(tokens, 1, generator=generator).bfloat16().cuda()
-    return hidden, w13, w13_scale, w2, w2_scale, weights, ids, shared, gate
+    shared = torch.randn(tokens, HIDDEN, generator=generator).bfloat16().cuda()  # gated shared expert output
+    return hidden, w13, w13_scale, w2, w2_scale, weights, ids, shared
 
 
 def activations(args: tuple, fused: bool) -> tuple[torch.Tensor, torch.Tensor]:
     """FP8 SwiGLU activations and scales of the w13 stage, fused or as the op chain."""
-    hidden, w13, w13_scale, _, _, _, ids, _, _ = args
+    hidden, w13, w13_scale, _, _, _, ids, _ = args
     routes = ids.shape[0] * TOP_K
     tile = moe._tile(routes)
     sorted_ids, expert_ids, padded = moe.align_routes(ids, w13.shape[0], tile["BLOCK_SIZE_M"])
@@ -102,11 +101,10 @@ def check(tokens: int, experts: int = 64, seed: int = 0) -> dict:
 
 def combine_parts(tokens: int, seed: int = 2) -> dict:
     """Mismatch fraction of ``combine_routes`` against torch per part: the routed sum
-    alone (shared output zero) and the gated shared expert alone (down rows zero)."""
+    alone (shared output zero) and the gated shared output alone (down rows zero)."""
     generator = torch.Generator().manual_seed(seed)
     down = torch.randn(tokens * TOP_K, HIDDEN, generator=generator).bfloat16().cuda()
     shared = torch.randn(tokens, HIDDEN, generator=generator).bfloat16().cuda()
-    gate = torch.randn(tokens, 1, generator=generator).bfloat16().cuda()
     cases = {
         "sum_only": (down, torch.zeros_like(shared)),
         "shared_only": (torch.zeros_like(down), shared),
@@ -114,13 +112,11 @@ def combine_parts(tokens: int, seed: int = 2) -> dict:
     }
     report: dict = {"tokens": tokens}
     for name, (d, s) in cases.items():
-        got = moe.combine_routes(d, TOP_K, s, gate)
-        want = moe.combine_routes_reference(d, TOP_K, s, gate)
+        got = moe.combine_routes(d, TOP_K, s)
+        want = moe.combine_routes_reference(d, TOP_K, s)
         report[name] = float((got != want).float().mean())
-    kernel_gate = moe.combine_routes(
-        torch.zeros_like(down), TOP_K, torch.ones_like(shared), gate
-    )[:, 0]
-    report["sigmoid_mismatch"] = float((kernel_gate != torch.sigmoid(gate)[:, 0]).float().mean())
+    no_shared = moe.combine_routes(down, TOP_K) != moe.combine_routes_reference(down, TOP_K)
+    report["no_shared"] = float(no_shared.float().mean())
     return report
 
 
@@ -140,9 +136,9 @@ def graph_check(tokens: int, experts: int = 64) -> dict:
     new = problem(tokens, experts, seed=1)
     new_hidden, new_routing = new[0], new[5:]
 
-    # Expert weights stay; hidden, routing weights and ids, shared output and gate change.
-    def run(x, topk_weights, topk_ids, shared, gate):
-        return moe.fused_experts_fp8(x, w13, w13_scale, w2, w2_scale, topk_weights, topk_ids, shared, gate)
+    # Expert weights stay; hidden, routing weights and ids, and the shared output change.
+    def run(x, topk_weights, topk_ids, shared):
+        return moe.fused_experts_fp8(x, w13, w13_scale, w2, w2_scale, topk_weights, topk_ids, shared)
 
     return {
         "tokens": tokens,

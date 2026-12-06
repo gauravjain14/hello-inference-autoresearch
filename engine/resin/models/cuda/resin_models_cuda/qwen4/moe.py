@@ -19,8 +19,8 @@ Elementwise glue is folded into two places, with the reference's rounding points
   128 columns (one activation group) to E4M3 with an FP32 absmax / 448 scale. The BF16
   ``gate_up`` tensor and its FP32 copies are never written;
 - ``combine_routes``: each token's top-k BF16 down outputs summed in FP32 in slot
-  order, rounded to BF16, plus ``bf16(sigmoid(shared gate)) * shared expert`` rounded
-  to BF16, the sum rounded to BF16 (the reference's ``routed + shared``).
+  order, rounded to BF16, plus the gated shared expert's BF16 output, the sum rounded
+  to BF16 (the reference's ``routed + shared``).
 """
 
 from __future__ import annotations
@@ -289,12 +289,11 @@ def _fused_moe_fp8_swiglu_quant_kernel(
 def _combine_routes_kernel(
     down_ptr,
     shared_ptr,
-    shared_gate_ptr,
-    shared_gate_stride,
     out_ptr,
     HIDDEN: tl.constexpr,
     TOP_K: tl.constexpr,
     BLOCK: tl.constexpr,
+    HAS_SHARED: tl.constexpr,
 ):
     token = tl.program_id(0).to(tl.int64)
     columns = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
@@ -302,56 +301,50 @@ def _combine_routes_kernel(
     for slot in tl.static_range(TOP_K):
         total += tl.load(down_ptr + (token * TOP_K + slot) * HIDDEN + columns).to(tl.float32)
     routed = _round_bf16(total)
-    logit = tl.load(shared_gate_ptr + token * shared_gate_stride).to(tl.float32)
-    gate = _round_bf16(libdevice.div_rn(1.0, 1.0 + libdevice.exp(-logit)))
-    expert = tl.load(shared_ptr + token * HIDDEN + columns).to(tl.float32)
-    shared = _round_bf16(gate * expert)
-    tl.store(out_ptr + token * HIDDEN + columns, (routed + shared).to(tl.bfloat16))
+    if HAS_SHARED:
+        routed += tl.load(shared_ptr + token * HIDDEN + columns).to(tl.float32)
+    tl.store(out_ptr + token * HIDDEN + columns, routed.to(tl.bfloat16))
 
 
 _COMBINE_BLOCK = 128  # 2048 / 128 = 16 programs per token
 
 
-def combine_routes_reference(
-    down: Tensor, top_k: int, shared: Tensor, shared_gate_logits: Tensor
-) -> Tensor:
+def combine_routes_reference(down: Tensor, top_k: int, shared: Tensor | None = None) -> Tensor:
     """PyTorch form of ``combine_routes`` (the stand-in's op order)."""
-    tokens = shared.shape[0]
-    routed = down.view(tokens, top_k, -1).float().sum(1).to(shared.dtype)
-    return routed + torch.sigmoid(shared_gate_logits) * shared
+    routed = down.view(-1, top_k, down.shape[-1]).float().sum(1).to(down.dtype)
+    return routed if shared is None else routed + shared
 
 
-def combine_routes(
-    down: Tensor, top_k: int, shared: Tensor, shared_gate_logits: Tensor
-) -> Tensor:
-    """``bf16(sum_k down[t, k]) + sigmoid(shared_gate[t]) * shared[t]`` -> [T, H] BF16.
+def combine_routes(down: Tensor, top_k: int, shared: Tensor | None = None) -> Tensor:
+    """``bf16(sum_k down[t, k]) (+ shared[t])`` -> [T, H] BF16.
 
-    ``down`` [T * top_k, H] BF16 (route-major, routing weight applied), ``shared``
-    [T, H] BF16 shared-expert output, ``shared_gate_logits`` [T, 1] BF16.
+    ``down`` [T * top_k, H] BF16 (route-major, routing weight applied); ``shared``
+    [T, H] BF16 gated shared-expert output (``sigmoid(gate) * shared_expert``) or None.
     """
     if not down.is_cuda:
-        return combine_routes_reference(down, top_k, shared, shared_gate_logits)
-    tokens, hidden = shared.shape
-    for name, tensor in (("down", down), ("shared", shared), ("shared gate", shared_gate_logits)):
-        if tensor.dtype != torch.bfloat16:
-            raise ValueError(f"{name} must be BF16, got {tensor.dtype}")
-    if tuple(down.shape) != (tokens * top_k, hidden) or not down.is_contiguous():
-        raise ValueError(f"down has shape {tuple(down.shape)}, expected {(tokens * top_k, hidden)}")
-    if not shared.is_contiguous() or tuple(shared_gate_logits.shape) != (tokens, 1):
-        raise ValueError("shared output must be contiguous and the shared gate [T, 1]")
+        return combine_routes_reference(down, top_k, shared)
+    routes, hidden = down.shape
+    tokens = routes // top_k
+    if down.dtype != torch.bfloat16 or routes % top_k or not down.is_contiguous():
+        raise ValueError(f"down must be contiguous BF16 [T * {top_k}, H], got {down.dtype} {tuple(down.shape)}")
+    if shared is not None and (
+        shared.dtype != torch.bfloat16 or tuple(shared.shape) != (tokens, hidden) or not shared.is_contiguous()
+    ):
+        raise ValueError(
+            f"shared must be contiguous BF16 {(tokens, hidden)}, got {shared.dtype} {tuple(shared.shape)}"
+        )
     if hidden % _COMBINE_BLOCK:
         raise ValueError(f"hidden {hidden} is not a multiple of {_COMBINE_BLOCK}")
-    out = torch.empty_like(shared)
+    out = torch.empty((tokens, hidden), dtype=torch.bfloat16, device=down.device)
     if tokens:
         cast(Any, _combine_routes_kernel)[(tokens, hidden // _COMBINE_BLOCK)](
             down,
-            shared,
-            shared_gate_logits,
-            shared_gate_logits.stride(0),
+            down if shared is None else shared,  # not read when HAS_SHARED is False
             out,
             HIDDEN=hidden,
             TOP_K=top_k,
             BLOCK=_COMBINE_BLOCK,
+            HAS_SHARED=shared is not None,
             num_warps=1,
         )
     return out
@@ -508,15 +501,14 @@ def fused_experts_fp8(
     w2_scale: Tensor,
     topk_weights: Tensor,
     topk_ids: Tensor,
-    shared: Tensor,
-    shared_gate_logits: Tensor,
+    shared: Tensor | None = None,
 ) -> Tensor:
-    """sum_k w_k * down_k(silu(gate_k(x)) * up_k(x)) + sigmoid(shared gate) * shared.
+    """sum_k w_k * down_k(silu(gate_k(x)) * up_k(x)) (+ shared).
 
     hidden [T, H] BF16; w13 [E, 2I, H] E4M3 (gate rows then up rows) with
     [E, 2I/128, H/128] FP32 scales; w2 [E, H, I] E4M3 with [E, H/128, I/128];
-    ``shared`` [T, H] the shared expert's output and ``shared_gate_logits`` [T, 1] its
-    raw gate projection (both BF16).
+    ``shared`` [T, H] BF16 the gated shared expert's output, added in the combine
+    kernel (None: the routed sum alone).
     """
     tokens, top_k = topk_ids.shape
     routes = tokens * top_k
@@ -534,7 +526,7 @@ def fused_experts_fp8(
         qb, qb_scale, w2, w2_scale, sorted_ids, expert_ids, padded_rows,
         routes, 1, tile, topk_weights.reshape(-1).float().contiguous(),
     )
-    return combine_routes(down, top_k, shared, shared_gate_logits)
+    return combine_routes(down, top_k, shared)
 
 
 def unfused_experts_fp8(
@@ -545,8 +537,7 @@ def unfused_experts_fp8(
     w2_scale: Tensor,
     topk_weights: Tensor,
     topk_ids: Tensor,
-    shared: Tensor,
-    shared_gate_logits: Tensor,
+    shared: Tensor | None = None,
 ) -> Tensor:
     """The stand-in's separate-op chain (BF16 ``gate_up``, FP32 SwiGLU, BF16 round,
     group quant, then torch combine): the bitwise baseline for ``fused_experts_fp8``
@@ -570,7 +561,7 @@ def unfused_experts_fp8(
         qb, qb_scale, w2, w2_scale, sorted_ids, expert_ids, padded_rows,
         routes, 1, tile, topk_weights.reshape(-1).float().contiguous(),
     )
-    return combine_routes_reference(down, top_k, shared, shared_gate_logits)
+    return combine_routes_reference(down, top_k, shared)
 
 
 def reference_experts_fp8(

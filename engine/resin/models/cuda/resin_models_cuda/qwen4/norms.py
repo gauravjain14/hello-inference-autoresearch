@@ -13,15 +13,10 @@ Every rounding point of the reference is kept, done on the FP32 bits
 the BF16 weight product, each BF16 rotary product and sum. Sigmoid uses IEEE exp and
 division (PyTorch's formula). The results differ from the PyTorch chains only by the
 order of the per-row sum of squares and the rsqrt implementation; accumulation is FP32.
-
-The model uses these kernels only with ``RESIN_QWEN4_FUSED_EPILOGUES=1``
-(``fused_epilogues_enabled``); otherwise it runs the PyTorch chains.
 """
 
 # No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
 # parameters only by evaluated annotation.
-import os
-
 import torch
 import triton
 import triton.language as tl
@@ -31,19 +26,6 @@ try:
     from triton.language.extra import libdevice
 except ImportError:  # older Triton layouts
     from triton.language.extra.cuda import libdevice
-
-
-FUSED_ENV = "RESIN_QWEN4_FUSED_EPILOGUES"
-
-
-def fused_epilogues_enabled() -> bool:
-    """``RESIN_QWEN4_FUSED_EPILOGUES=1`` runs these norms and the routed experts' fused
-    SwiGLU/quant epilogue and combine (moe.fused_experts_fp8) on CUDA; unset or 0 keeps
-    the PyTorch chains. Any other value is an error."""
-    raw = os.environ.get(FUSED_ENV, "0").strip()
-    if raw not in {"0", "1"}:
-        raise ValueError(f"{FUSED_ENV} must be 0 or 1, got {raw!r}")
-    return raw == "1"
 
 
 def _require_kernel_device(x: Tensor, op: str, interpreted: bool) -> None:
@@ -244,4 +226,4 @@ def rms_norm_rope(
     return out
 
 
-__all__ = ["FUSED_ENV", "fused_epilogues_enabled", "gated_rms_norm", "rms_norm_rope"]
+__all__ = ["gated_rms_norm", "rms_norm_rope"]
