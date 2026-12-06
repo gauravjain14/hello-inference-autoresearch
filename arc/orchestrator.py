@@ -3332,6 +3332,8 @@ class Orchestrator:
                 from arc import invent  # an invented lever the KB never measured: the inventions' track record
                 prior, why = invent.track_prior()
             score *= prior
+            if st.get("review_fix") and st.get("base_commit"):
+                score = max(score * 3.0, 0.05)
             item = {"lever": lever, "lane": lane, "phase": st.get("phase"), "regime": regime, "gap_ms": gap_ms,
                     "est_gain_pct": st.get("est_gain_pct"), "score": round(score, 5),
                     "expected_gain_pct": round(100 * score, 2), "source": st.get("source"), "status": "proposed",
@@ -3343,6 +3345,8 @@ class Orchestrator:
                 item["brief_note"] = st["brief_note"]
             if st.get("resume_agent"):
                 item["resume_agent"] = st["resume_agent"]
+            if st.get("review_fix"):
+                item["review_fix"] = True
             out.append(item)
         return sorted(out, key=lambda x: -x["score"])
 
@@ -3450,6 +3454,15 @@ class Orchestrator:
             if pk.get("base_commit") and not pk.get("review_base"):
                 pk = {**pk, "review_base": base}
             wt, branch = agents.lane_clone(self.rid, name, pk.get("base_commit") or base, sparse=self.sparse)
+            if pk.get("base_commit") and not self._is_ancestor(base, pk["base_commit"]):
+                m = agents.merge(wt, base)
+                if m["ok"]:
+                    self.log(f"{name}: merged integration {base[:10]} into continuation commit {pk['base_commit'][:10]}")
+                else:
+                    note = (f"Note: integration advanced to {base[:10]} after your starting commit "
+                            f"{pk['base_commit'][:10]} (conflicts in {m.get('conflicts')}); merge/rebase onto "
+                            f"{base[:10]} before gating so you do not regress merged wins.")
+                    pk = {**pk, "brief_note": (str(pk.get("brief_note") or "") + " " + note).strip()}
             if self.resume_cut_off(name):  # the model API cut its last session off: that session continues
                 self.steer.acted(f"lane-{name}", f"{name} resumed")
                 if pk["lane"] != "port":
@@ -4205,19 +4218,73 @@ class Orchestrator:
                 f"{[e['row'] for e in prac.get('excluded') or []]}. Information, with an alert when a candidate "
                 "regresses against the last accepted engine; the benchmark scores decide (docs/fidelity_gate.md)."))
 
+    def _is_ancestor(self, ancestor: str | None, descendant: str | None) -> bool:
+        if not ancestor or not descendant:
+            return False
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", str(ancestor), str(descendant)],
+            cwd=str(ROOT), capture_output=True,
+        ).returncode == 0
+
+    def _on_integration(self, commit: str | None) -> bool:
+        if not commit:
+            return False
+        try:
+            integ, _ = self.integration()
+            head = agents.head(integ)
+        except Exception:  # noqa: BLE001
+            return False
+        return self._is_ancestor(head, commit)
+
+    def _review_findings_text(self, lever: str) -> str:
+        gates = [r for r in self.read("gate")
+                 if r.get("kind") == "gate_verdict" and r.get("lever") == lever and r.get("review")]
+        if not gates:
+            return ""
+        findings = [f for f in (gates[-1].get("review") or {}).get("findings") or []
+                    if f.get("severity") == "blocking"]
+        if not findings:
+            return ""
+        parts = [f"{f.get('id')} ({f.get('file')}:{f.get('line')}): {f.get('issue')} Fix: {f.get('fix')}"
+                 for f in findings]
+        return " | ".join(parts)[:1200]
+
     def rejudge(self) -> None:
-        """Gates judged under an older rule are judged again from their stored measurement (no GPU)."""
+        """Gates judged under an older rule (or prior to the TTFT noise floor) are judged again from their stored
+        measurement (no GPU). Never overwrites already-merged or vetoed levers."""
         import sys as _s
         _s.path.insert(0, str(ROOT / "infra" / "launcher"))
         import fidelity
         oracle_dir = str(ROOT / Path((self.result("reference") or {}).get("oracle_file", "x/oracle.json")).parent)
         g = self.read("gate")
-        latest = {}
+        latest: dict[str, dict] = {}
+        latest_by_lever: dict[str, str] = {}
         for r in g:
             if r.get("kind") == "gate_verdict":
                 latest[r["request"]] = r
+                if r.get("lever") and r.get("lane") != "integration":
+                    latest_by_lever[r["lever"]] = r["request"]
+        states = self.lever_states()
         for req, v in latest.items():
-            if v.get("rule") == RULE or v.get("lane") == "integration":
+            if v.get("lane") == "integration":
+                continue
+            cur_st = states.get(v.get("lever") or "", {})
+            if cur_st.get("status") in ("merged", "vetoed"):
+                continue
+            old_rule = v.get("rule") != RULE
+            perf = v.get("perf") or {}
+            ttft_retry = (
+                not old_rule
+                and latest_by_lever.get(v.get("lever") or "") == req
+                and v.get("verdict") == "rejected"
+                and perf.get("ttft_regression") is True
+                and perf.get("ttft_noise_floor_s") is None
+                and not v.get("broken")
+                and not v.get("blocked")
+                and ((perf.get("delta_pct") or 0) >= 3.0 or (perf.get("ttft_gain_pct") or 0) >= 5.0)
+                and self._on_integration(v.get("commit"))
+            )
+            if not old_rule and not ttft_retry:
                 continue
             d = self.dir / "jobs" / req
             if not (d / "result.json").exists() or not (d / "fidelity_rows").exists():
@@ -4226,14 +4293,17 @@ class Orchestrator:
             res.setdefault("fidelity", {})["practical"] = fidelity.practical_from_dirs(oracle_dir, str(d / "fidelity_rows"))
             st = self.lever_states().get(v["lever"], {})
             nv = self.judge(res, st.get("phase"), v.get("lane"))
+            if ttft_retry and nv["verdict"] != "confirmed":
+                continue
             self.quality_alert(req, nv.get("alerts") or [], nv["verdict"])
             if nv["verdict"] == "confirmed":  # no confirmation merges without a recorded (and signed) review
                 prior = v.get("review") if signing.verify(v) else None
                 nv["review"] = prior or self.review_candidate({**v, "request": req})
+            sup = (v.get("rule") or "band (superseded)") if old_rule else "ttft-no-floor (superseded)"
             _, stored = self.signed_record("gate", "gate_verdict", request=req, agent=v.get("agent"),
                                            lane=v.get("lane"), lever=v["lever"], change=v.get("change"),
                                            branch=v.get("branch"), commit=v.get("commit"),
-                                           supersedes=v.get("rule") or "band (superseded)", **nv)
+                                           supersedes=sup, **nv)
             rst = review.status(self.rid, stored)
             blocked = nv["verdict"] == "confirmed" and not rst["clear"]
             self.set_lever(v["lever"], "review_blocked" if blocked else nv["verdict"], owner=v.get("agent"),
@@ -4286,7 +4356,8 @@ class Orchestrator:
             b = bpts.get(p.get("conc"))
             if b and b.get("p90_intvty") and p.get("p90_intvty"):
                 ratios.append(p["p90_intvty"] / b["p90_intvty"])
-                if b.get("p90_ttft") and p.get("p90_ttft") and p["p90_ttft"] > 1.10 * b["p90_ttft"]:
+                if (b.get("p90_ttft") and p.get("p90_ttft")
+                        and p["p90_ttft"] > max(TTFT_FACTOR * b["p90_ttft"], b["p90_ttft"] + TTFT_NOISE_FLOOR_S)):
                     ttft_bad = True
         if ratios:
             delta = (_geomean(ratios) - 1) * 100
@@ -4299,9 +4370,12 @@ class Orchestrator:
         tt = [b["p90_ttft"] / p["p90_ttft"] for p in res.get("points") or [] for b in [bpts.get(p.get("conc"))]
               if b and b.get("p90_ttft") and p.get("p90_ttft")]
         ttft_gain = (_geomean(tt) - 1) * 100 if tt else 0.0
+        if tt and ttft_gain < -TTFT_GEOMEAN_MAX_DROP_PCT:
+            ttft_bad = True
         ph_gain = self._phase_gain(base, res, phase)
         perf = {"metric": metric, "delta_pct": round(delta, 2), "ttft_gain_pct": round(ttft_gain, 2),
-                "phase": phase, "phase_gain_pct": ph_gain, "ttft_regression": ttft_bad}
+                "phase": phase, "phase_gain_pct": ph_gain, "ttft_regression": ttft_bad,
+                "ttft_noise_floor_s": TTFT_NOISE_FLOOR_S}
         # the user's SLO at every load point (arc/slo.py): breaking it where the baseline met it rejects, whatever the
         # speed; a point brought inside it counts as a gain
         sl = slo.gate(res.get("points") or [], base.get("points") or [], self.spec.slo.model_dump(),
@@ -4600,6 +4674,7 @@ class Orchestrator:
                         lever, "proposed",
                         evidence=f"requeued: {st.get('owner')} hit API budget cap while addressing review findings",
                         base_commit=str(st["commit"]),
+                        review_fix=True,
                         brief_note=(
                             f"Continuing prior confirmed commit `{str(st['commit'])[:10]}` from `{st.get('owner')}`, "
                             f"which hit the run's API budget cap while addressing a review finding (the cap has since "
@@ -4607,6 +4682,44 @@ class Orchestrator:
                             f"reviewed. Blocking review finding to fix: {prev_ev}"
                         ),
                     )
+        self._requeue_abandoned_review_blocked(live=live, pending=pending)
+
+    def _requeue_abandoned_review_blocked(self, live: set[str] | None = None, pending: set[str] | None = None) -> None:
+        """Auto-requeue confirmed review_blocked levers whose owner exited without clearing review (bounded to 2
+        attempts, and only for commits built on current integration so obsolete branches aren't resurrected)."""
+        if self.mock_agents:
+            return
+        if live is None:
+            live = {r["agent"] for r in self.read("agents") if r.get("kind") == "agent_start" and agents.alive(r["pid"])}
+        if pending is None:
+            g = self.read("gate")
+            judged = {r["request"] for r in g if r.get("kind") == "gate_verdict"}
+            pending = {r["lever"] for r in g if r.get("kind") == "gate_requested" and r["request"] not in judged}
+        hist = self.read("levers")
+        for lever, st in self.lever_states().items():
+            if st.get("status") != "review_blocked" or st.get("owner") in live or lever in pending:
+                continue
+            commit = st.get("commit")
+            if not commit or not self._on_integration(commit):
+                continue
+            attempts = sum(1 for r in hist if r.get("lever") == lever
+                           and "staffing fresh lane to fix review findings" in str(r.get("evidence") or ""))
+            if attempts >= 2:
+                continue
+            findings = self._review_findings_text(lever) or str(st.get("evidence") or "")
+            self.set_lever(
+                lever, "proposed",
+                evidence=f"requeued: {st.get('owner')} ended while review-blocked; staffing fresh lane to fix review findings (attempt {attempts + 1}/2)",
+                base_commit=str(commit),
+                review_fix=True,
+                brief_note=(
+                    f"Continuing confirmed commit `{str(commit)[:10]}` from `{st.get('owner')}`, which already passed "
+                    f"performance, accuracy, and fidelity gates, but exited before clearing independent code review. "
+                    f"Fix ONLY the blocking review finding(s) below (including any required GPU test / negative control "
+                    f"on your final HEAD), verify tests pass, and submit to gate. Blocking findings: {findings}"
+                ),
+            )
+            self.log(f"requeued abandoned review_blocked lever ({attempts + 1}/2): {lever[:80]}")
 
     def upgrade_reference(self) -> None:
         """A reference recorded before the A/B pass existed has no band to gate against: score it again (A/B) once."""
@@ -4715,6 +4828,7 @@ class Orchestrator:
                 if cleared:
                     self.log(f"round {self.round_no}: integrating {len(cleared)} newly cleared lever(s) before staffing")
                     self.integrate(cleared, tag=f"cleared-r{self.round_no}")
+                self._requeue_abandoned_review_blocked()
             except Halt as h:
                 if h.kind == "stopped":
                     raise
@@ -5923,6 +6037,8 @@ REF_ENGINES = {"vllm": "vLLM", "transformers": "Transformers"}  # reference engi
 RULE = "benchmark-v1"  # the owner's quality rule, Dec 3 2026 (docs/fidelity_gate.md): benchmark scores decide; the
 # numbers below only decide when the report raises an alert
 KL_FACTOR, KL_SLACK = 1.10, 0.002  # short rows: mean top-K KL <= accepted x 1.10 + 0.002 nats
+TTFT_FACTOR, TTFT_NOISE_FLOOR_S = 1.10, 0.15  # p90 TTFT regression: >10% AND >150 ms above baseline on any point
+TTFT_GEOMEAN_MAX_DROP_PCT = 15.0  # or >15% geomean TTFT regression across concurrency points
 TOP1_DROP = 0.005  # long rows: top-1 agreement at most 0.5 points below the accepted engine
 BAND_FACTOR = 1.5  # a candidate may sit up to 1.5x the reference's own A/B spread (the band is itself a 20-row sample)
 BAND_FLOOR = 1e-5  # absolute slack for classes where the reference reproduces itself almost exactly
