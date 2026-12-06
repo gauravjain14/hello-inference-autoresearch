@@ -105,3 +105,33 @@ def test_requeue_abandoned_review_blocked_respects_attempt_cap_and_ancestry():
     ])
     Orchestrator._requeue_abandoned_review_blocked(o, live={"live-agent"}, pending=set())
     assert updates == []
+
+
+def test_requeue_resolves_confirmed_merge_conflicts(monkeypatch):
+    import subprocess
+    updates: list[tuple] = []
+    states = {
+        "conflicted-win": {
+            "status": "confirmed",
+            "owner": "arith-r10-3",
+            "commit": "6d17c2ca",
+            "evidence": "confirmed alone; merge conflict on ['qwen4/model.py']: needs an integration agent",
+        },
+    }
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    o = SimpleNamespace(
+        mock_agents=False,
+        read=lambda stream: [],
+        lever_states=lambda: states,
+        _on_integration=lambda c: False,
+        _review_findings_text=lambda lv: "",
+        set_lever=lambda lv, st, **kw: updates.append((lv, st, kw)),
+        log=lambda msg: None,
+    )
+    Orchestrator._requeue_abandoned_review_blocked(o, live=set(), pending=set())
+    assert len(updates) == 1
+    assert updates[0][0] == "conflicted-win"
+    assert updates[0][1] == "proposed"
+    assert updates[0][2]["base_commit"] == "6d17c2ca"
+    assert updates[0][2]["review_fix"] is True
+    assert "merge conflict" in updates[0][2]["brief_note"].lower()

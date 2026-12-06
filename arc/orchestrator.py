@@ -4287,10 +4287,13 @@ class Orchestrator:
             if not old_rule and not ttft_retry:
                 continue
             d = self.dir / "jobs" / req
-            if not (d / "result.json").exists() or not (d / "fidelity_rows").exists():
+            if not (d / "result.json").exists():
                 continue
             res = json.loads((d / "result.json").read_text())
-            res.setdefault("fidelity", {})["practical"] = fidelity.practical_from_dirs(oracle_dir, str(d / "fidelity_rows"))
+            if (d / "fidelity_rows").exists():
+                res.setdefault("fidelity", {})["practical"] = fidelity.practical_from_dirs(oracle_dir, str(d / "fidelity_rows"))
+            elif not (res.get("fidelity") or {}).get("practical"):
+                continue
             st = self.lever_states().get(v["lever"], {})
             nv = self.judge(res, st.get("phase"), v.get("lane"))
             if ttft_retry and nv["verdict"] != "confirmed":
@@ -4697,9 +4700,34 @@ class Orchestrator:
             pending = {r["lever"] for r in g if r.get("kind") == "gate_requested" and r["request"] not in judged}
         hist = self.read("levers")
         for lever, st in self.lever_states().items():
-            if st.get("status") != "review_blocked" or st.get("owner") in live or lever in pending:
+            if st.get("owner") in live or lever in pending:
                 continue
             commit = st.get("commit")
+            if st.get("status") == "confirmed" and "merge conflict on" in str(st.get("evidence") or "") and commit:
+                chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", str(commit)],
+                                     cwd=str(ROOT), capture_output=True)
+                if chk.returncode != 0:
+                    continue
+                attempts = sum(1 for r in hist if r.get("lever") == lever
+                               and "staffing fresh lane to resolve merge conflict" in str(r.get("evidence") or ""))
+                if attempts >= 2:
+                    continue
+                self.set_lever(
+                    lever, "proposed",
+                    evidence=f"requeued: confirmed commit had merge conflict; staffing fresh lane to resolve merge conflict (attempt {attempts + 1}/2)",
+                    base_commit=str(commit),
+                    review_fix=True,
+                    brief_note=(
+                        f"Continuing confirmed commit `{str(commit)[:10]}` from `{st.get('owner')}`, which passed gate "
+                        f"and review alone but hit a merge conflict against integration ({st.get('evidence')}). Merge "
+                        f"or rebase onto the latest integration head preserving BOTH integration's merged optimizations "
+                        f"and your confirmed optimization, verify tests/negctl on your final HEAD, and submit to gate."
+                    ),
+                )
+                self.log(f"requeued merge-conflicted confirmed lever ({attempts + 1}/2): {lever[:80]}")
+                continue
+            if st.get("status") != "review_blocked":
+                continue
             if not commit or not self._on_integration(commit):
                 continue
             attempts = sum(1 for r in hist if r.get("lever") == lever
