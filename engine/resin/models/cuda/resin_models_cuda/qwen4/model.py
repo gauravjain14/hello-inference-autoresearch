@@ -511,16 +511,25 @@ class Qwen4SparseMoeBlock(nn.Module):
 
     def forward(self, hidden: Tensor) -> Tensor:
         flat = hidden.reshape(-1, hidden.shape[-1])
-        shared = torch.sigmoid(self.shared_expert_gate(flat)) * self.shared_expert(flat)
         probabilities = torch.softmax(self.gate(flat), dim=-1, dtype=torch.float32)
         weights, ids = torch.topk(probabilities, self.config.num_experts_per_tok, dim=-1)
         if self.config.norm_topk_prob:
             weights = weights / weights.sum(-1, keepdim=True)
         experts = self.experts
-        routed = fused_experts_fp8(
-            flat, experts.w13, experts.w13_scale, experts.w2, experts.w2_scale, weights, ids
+        # The shared expert's sigmoid gate and the add to the routed sum run in the
+        # routes' combine kernel (same BF16 rounding points as sigmoid(g) * s + routed).
+        combined = fused_experts_fp8(
+            flat,
+            experts.w13,
+            experts.w13_scale,
+            experts.w2,
+            experts.w2_scale,
+            weights,
+            ids,
+            shared=self.shared_expert(flat),
+            shared_gate_logits=self.shared_expert_gate(flat),
         )
-        return (routed + shared).view_as(hidden)
+        return combined.view_as(hidden)
 
 
 class Qwen4DecoderLayer(nn.Module):
