@@ -4,17 +4,22 @@ Reuses Qwen3.5's runner plumbing (plan validation, sampling, graph replay and
 device continuations) with Qwen4's own model, cache atom and attention. No MTP,
 no vision. KV cache is BF16; weights keep the checkpoint's numerics.
 
-Attention: prompt chunks whose last position keeps every block (position <=
-``(budget/4 + 1) * 4 - 2``) use FlashInfer dense causal paged prefill. Every other
-query (all decode steps, long prompt chunks) takes the QSA sparse path, which is
-the same code eagerly and inside CUDA graphs.
+A prompt step reads every row in one forward over the packed tokens (``packing``:
+varlen GDN scan, per-row conv/n-gram state, per-token page tables) instead of one
+forward per row.
+
+Attention: every prompt query that keeps every block (position <=
+``(budget/4 + 1) * 4 - 2``) joins one ragged FlashInfer dense causal paged prefill
+over the rows' heads. Every other query (all decode steps, prompt tails past the
+limit) takes the QSA sparse path, which is the same code eagerly and inside CUDA
+graphs; a prompt forward plans its QSA queries once from host positions.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -36,12 +41,13 @@ from resin.backend.cuda.runner import (
 )
 from resin.backend.cuda.scoring import format_output, prompt_scores
 from resin.backend.cuda.slab import graph_scratch_parent_count
-from resin.backend.sampling import PromptScores
 from resin.backend.speculative import SpeculativeStats
 from resin_models_cuda.qwen3_5.attention import PagedAttentionRuntime
 from resin_models_cuda.qwen3_5.cuda import Qwen3_5CudaRunner
 from resin_models_cuda.qwen4.attention import (
     QsaGeometry,
+    QsaPromptPart,
+    QsaPromptRun,
     QsaSparseRun,
     eager_decode_wrapper,
     graph_buffers,
@@ -52,12 +58,16 @@ from resin_models_cuda.qwen4.cache import (
     Qwen4CacheArena,
     Qwen4CacheGeometry,
     Qwen4DeviceCache,
+    packed_cache,
+    select_rows,
 )
 from resin_models_cuda.qwen4.checkpoint import (
     DEFAULT_MODEL,
     load_model,
     resolve_model_path,
 )
+from resin_models_cuda.qwen4.indexing import dense_head_length
+from resin_models_cuda.qwen4.packing import PackedRows
 
 if TYPE_CHECKING:
     from resin import BatchPlan, ForwardOutput
@@ -72,17 +82,13 @@ def _no_prefill_graph(shape: GraphShape):
 
 
 class _Attention:
-    """What a Qwen4 attention layer calls: dense prepared plan or QSA sparse run."""
+    """What a Qwen4 attention layer calls for QSA: one sparse run and its block rotary."""
 
-    def __init__(self, *, dense=None, sparse: QsaSparseRun | None = None, rotary=None):
-        if (dense is None) == (sparse is None):
-            raise ValueError("Qwen4 attention needs exactly one of dense or sparse")
-        self.dense, self.sparse, self.rotary = dense, sparse, rotary
+    def __init__(self, *, sparse: QsaSparseRun, rotary):
+        self.sparse, self.rotary = sparse, rotary
 
     def run(self, layer, query, index_query, norm_weight, eps):
         batch, tokens, heads, dim = query.shape
-        if self.dense is not None:
-            return self.dense.run(query, layer)
         cos, sin = self.rotary
         output = self.sparse.run(
             layer,
@@ -94,6 +100,41 @@ class _Attention:
             sin,
         )
         return output.view(batch, tokens, heads, dim)
+
+
+class _PackedAttention:
+    """Attention of one packed prompt forward ([1, T] queries over many rows).
+
+    ``dense`` is one ragged FlashInfer prefill over every row's dense head
+    (``dense_tokens``, or None when every token is dense); ``sparse`` is
+    (token indices, ``QsaPromptRun``) over every remaining query, or None.
+    """
+
+    def __init__(self, dense, dense_tokens: torch.Tensor | None, sparse) -> None:
+        if dense is None and sparse is None:
+            raise ValueError("packed attention has no rows")
+        if dense is None and dense_tokens is not None:
+            raise ValueError("dense token indices without a dense plan")
+        self.dense, self.dense_tokens, self.sparse = dense, dense_tokens, sparse
+
+    def run(self, layer, query, index_query, norm_weight, eps):
+        if self.dense is not None and self.dense_tokens is None and self.sparse is None:
+            return self.dense.run(query, layer)
+        output = torch.empty_like(query[0])
+        if self.dense is not None:
+            selected = query[0].index_select(0, self.dense_tokens)[None]
+            output.index_copy_(0, self.dense_tokens, self.dense.run(selected, layer)[0])
+        if self.sparse is not None:
+            tokens, sparse = self.sparse
+            part = sparse.run(
+                layer,
+                query[0].index_select(0, tokens),
+                index_query[0].index_select(0, tokens),
+                norm_weight,
+                eps,
+            )
+            output.index_copy_(0, tokens, part)
+        return output[None]
 
 
 class Qwen4CudaRunner(Qwen3_5CudaRunner):
@@ -275,87 +316,143 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             sparse=run, rotary=self._block_rotary(num_blocks) if rotary is None else rotary
         )
 
-    def _initial_state(self, cache: Qwen4DeviceCache, context: int):
-        geometry, config = self.cache_geometry, self.config
-        if context == 0:
-            recurrent = torch.zeros(
-                (1, geometry.linear_layers, geometry.linear_value_heads,
-                 geometry.linear_key_head_dim, geometry.linear_value_head_dim),
-                dtype=torch.float32, device=self.device,
-            )
-            convolution = torch.zeros(
-                (1, geometry.linear_layers, geometry.conv_dim, geometry.conv_state_length),
-                dtype=torch.bfloat16, device=self.device,
-            )
-            ngram = torch.full(
-                (1, geometry.ngram_context), config.eos_token_id,
-                dtype=torch.long, device=self.device,
-            )
-            ple = torch.zeros(
-                (1, geometry.ple_channels, geometry.ple_state_length),
-                dtype=torch.bfloat16, device=self.device,
-            )
-            return recurrent, convolution, (ngram, ple)
-        index = cache.state_slots(torch.tensor([context - 1], device=self.device))
-        return (
-            cache.recurrent_states[index].clone(),
-            cache.convolution_states[index].clone(),
-            (cache.ngram_context[index].clone(), cache.ple_conv_states[index][:, 0].clone()),
-        )
+    def _initial_state(self, cache: Qwen4DeviceCache, contexts: torch.Tensor):
+        """Each row's saved states before its chunk ([N] contexts); fresh rows
+        (context 0) start from zeros and an EOS n-gram context."""
+        index = cache.state_slots((contexts - 1).clamp_min(0))
+        fresh = contexts == 0
+        recurrent = cache.recurrent_states[index]
+        convolution = cache.convolution_states[index]
+        ngram = cache.ngram_context[index]
+        ple = cache.ple_conv_states[index][:, 0]
+        recurrent.masked_fill_(fresh[:, None, None, None, None], 0)
+        convolution.masked_fill_(fresh[:, None, None, None], 0)
+        ngram.masked_fill_(fresh[:, None], self.config.eos_token_id)
+        ple.masked_fill_(fresh[:, None, None], 0)
+        return recurrent, convolution, (ngram, ple)
 
-    def _store_state(self, cache, position, recurrent, convolution, ple) -> None:
-        index = cache.state_slots(position)
+    def _store_state(self, cache, positions, recurrent, convolution, ple) -> None:
+        index = cache.state_slots(positions)
         cache.recurrent_states[index] = recurrent
         cache.convolution_states[index] = convolution
         context, conv_state = ple
         cache.ngram_context[index] = context
         cache.ple_conv_states[index] = conv_state[:, None]
 
+    def _qsa_part(self, cache, positions, host_positions, last) -> QsaPromptPart:
+        num_blocks = (last + 1) // self.qsa.block
+        run = QsaSparseRun(
+            cache, self.qsa, positions, num_blocks, eager_wrapper=self._qsa_eager
+        )
+        return QsaPromptPart(run, tuple(host_positions), self._block_rotary(num_blocks))
+
+    def _packed_attention(self, cache, packing: PackedRows, contexts, positions):
+        """Each row's head (queries that keep every block, position <= dense limit)
+        joins one ragged dense causal prefill; every later query joins one QSA run
+        planned once for the forward (rows whose tail is one query share a
+        decode-style selector, longer tails select per row)."""
+        dense_limit = self.qsa.dense_limit()
+        dense, dense_lengths, single, multi = [], [], [], []
+        for row, (start, end) in enumerate(zip(packing.starts, packing.ends, strict=True)):
+            head = dense_head_length(contexts[row], end - start, dense_limit)
+            if head:
+                dense.append(row)
+                dense_lengths.append(head)
+            if end - start - head == 1:
+                single.append(row)
+            elif end - start > head:
+                multi.append((row, start + head))
+        device = self.device
+
+        def long_tensor(values):
+            return torch.tensor(values, dtype=torch.long, device=device)
+
+        prepared = dense_tokens = None
+        if dense:
+            lengths = tuple(dense_lengths)
+            prepared = self._attention.prepare(
+                cache if len(dense) == packing.count else select_rows(cache, long_tensor(dense)),
+                group_index=TARGET_GROUP,
+                layer_count=self.cache_geometry.block_units,
+                sequence_lengths=long_tensor(
+                    [contexts[row] + length for row, length in zip(dense, lengths, strict=True)]
+                ),
+                tokens=sum(lengths),
+                softmax_scale=self.softmax_scale,
+                query_lengths=lengths,
+            )
+            if sum(lengths) != packing.tokens:
+                dense_tokens = long_tensor(
+                    [
+                        token
+                        for row, length in zip(dense, lengths, strict=True)
+                        for token in range(packing.starts[row], packing.starts[row] + length)
+                    ]
+                )
+        parts, sparse_tokens = [], []
+
+        def position_of(row, token):
+            return contexts[row] + token - packing.starts[row]
+
+        if single:
+            tokens = [packing.ends[row] - 1 for row in single]
+            host = [position_of(row, token) for row, token in zip(single, tokens, strict=True)]
+            parts.append(
+                self._qsa_part(
+                    select_rows(cache, long_tensor(single)),
+                    positions.index_select(0, long_tensor(tokens)),
+                    host,
+                    max(host),
+                )
+            )
+            sparse_tokens.extend(tokens)
+        for row, first in multi:
+            tokens = list(range(first, packing.ends[row]))
+            host = [position_of(row, token) for token in tokens]
+            parts.append(
+                self._qsa_part(
+                    cache.row(row),
+                    positions.index_select(0, long_tensor(tokens)),
+                    host,
+                    host[-1],
+                )
+            )
+            sparse_tokens.extend(tokens)
+        sparse = None
+        if parts:
+            sparse = (long_tensor(sparse_tokens), QsaPromptRun(parts, self.qsa, self._qsa_eager))
+        return _PackedAttention(prepared, dense_tokens, sparse)
+
     # ------------------------------------------------------------------ eager
     def _prefill(self, plan, rows, cache, token_ids, positions) -> ForwardOutput:
-        language = self._model.language_model
-        final_logits, prompt_rows = [], []
-        dense_limit = self.qsa.dense_limit()
-        for row, (start, end) in enumerate(rows):
-            row_cache = cache.row(row)
-            row_ids = token_ids[start:end][None]
-            row_positions = positions[start:end][None]
-            context = int(plan.context_lengths[row])
-            last = context + end - start - 1
-            recurrent, convolution, ple = self._initial_state(row_cache, context)
-            if last <= dense_limit:
-                attention = _Attention(
-                    dense=self._attention.prepare(
-                        row_cache,
-                        group_index=TARGET_GROUP,
-                        layer_count=self.cache_geometry.block_units,
-                        sequence_lengths=torch.tensor([last + 1], device=self.device),
-                        tokens=end - start,
-                        softmax_scale=self.softmax_scale,
-                    )
-                )
-            else:
-                attention = self._sparse(
-                    row_cache, row_positions[0], (last + 1) // self.qsa.block
-                )
-            hidden, recurrent, convolution, ple = language(
-                row_ids,
-                row_positions,
-                cache=row_cache,
-                attention=attention,
-                recurrent_states=recurrent,
-                convolution_states=convolution,
-                ple_states=ple,
-            )
-            final_logits.append(self._model.logits(hidden[:, -1]))
-            if plan.needs_prompt_logprobs:
-                prompt_rows.append(
-                    prompt_scores(plan, hidden[0], self._model.logits, token_start=start)
-                )
-            self._store_state(row_cache, row_positions[:, -1], recurrent, convolution, ple)
-        logits = torch.cat(final_logits)
+        """Every prompt row in one forward over the packed ``[1, T]`` tokens."""
+        packing = PackedRows(rows, self.device)
+        context_list = [int(context) for context in plan.context_lengths]
+        if len(context_list) != packing.count:
+            raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
+        contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
+        recurrent, convolution, ple = self._initial_state(cache, contexts)
+        attention = self._packed_attention(cache, packing, context_list, positions)
+        hidden, recurrent, convolution, ple = self._model.language_model(
+            token_ids[None],
+            positions[None],
+            cache=packed_cache(cache, packing.token_rows),
+            attention=attention,
+            recurrent_states=recurrent,
+            convolution_states=convolution,
+            ple_states=ple,
+            packing=packing,
+        )
+        logits = self._model.logits(hidden[0].index_select(0, packing.last_tokens))
+        scores = (
+            prompt_scores(plan, hidden[0], self._model.logits)
+            if plan.needs_prompt_logprobs
+            else None
+        )
+        self._store_state(
+            cache, positions.index_select(0, packing.last_tokens), recurrent, convolution, ple
+        )
         sampled = self._sample(logits, plan)
-        scores = PromptScores.concat(cast(list[PromptScores], prompt_rows))
         return format_output(logits, sampled, plan, prompt_logprobs=scores)
 
     def _decode_hidden(self, cache, token_ids, positions, attention):

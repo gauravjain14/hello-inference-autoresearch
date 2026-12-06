@@ -20,6 +20,7 @@ from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
+from resin_models_cuda.qwen4.packing import PackedRows
 
 # ---------------------------------------------------------------------------
 # n-gram hashing (reference: _splitmix64, _build_layer_multipliers, primes)
@@ -208,9 +209,13 @@ class Qwen4NGramEmbedding(nn.Module):
         return torch.remainder(mixed, self.head_sizes) + self.head_offsets
 
     def forward(self, token_ids: Tensor, context: Tensor) -> Tensor:
+        current, previous, second = ngram_token_shifts(token_ids.long(), context, self.eos)
+        return self.lookup(current, previous, second)
+
+    def lookup(self, current: Tensor, previous: Tensor, second: Tensor) -> Tensor:
+        """BF16 embeddings [B, T, ple_embed_dim] of each position's n-gram tokens."""
         if self.config.ngram_size != 3:
             raise ValueError("Qwen4 PLE supports ngram_size 3")
-        current, previous, second = ngram_token_shifts(token_ids.long(), context, self.eos)
         rows = self.row_ids(current, previous, second)  # [B, T, heads]
         values = self.table[rows].float()
         if self.rows_per_scale:
@@ -241,11 +246,27 @@ class Qwen4PLELayer(nn.Module):
         )
 
     def forward(
-        self, hyper: Tensor, token_ids: Tensor, context: Tensor, conv_state: Tensor
+        self,
+        hyper: Tensor,
+        token_ids: Tensor,
+        context: Tensor,
+        conv_state: Tensor,
+        packing: PackedRows | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """hyper [B, T, hc*H]; context [B, 2] int64; conv_state [B, hc*H, 9] BF16."""
+        """hyper [B, T, hc*H]; context [B, 2] int64; conv_state [B, hc*H, 9] BF16.
+
+        With ``packing``, B == 1 holds the packed rows and ``context``/``conv_state``
+        hold one entry per row (as do the returned history and state).
+        """
         streams = (self.config.hc_count, self.hidden_size)
-        embeddings = self.ple_embedding(token_ids, context)
+        if packing is None:
+            embeddings = self.ple_embedding(token_ids, context)
+            history = torch.cat((context, token_ids.long()), dim=1)[:, -context.shape[1] :]
+        else:
+            current, previous, second, history = packing.ngram_shifts(
+                token_ids.long(), context, self.ple_embedding.eos
+            )
+            embeddings = self.ple_embedding.lookup(current, previous, second)
         key = self.norm_key(self.key_proj(embeddings)).unflatten(-1, streams)
         value = self.value_proj(embeddings)
         query = self.norm_query(hyper).unflatten(-1, streams)
@@ -253,10 +274,16 @@ class Qwen4PLELayer(nn.Module):
         gate = gate.abs().clamp_min(1e-6).sqrt() * gate.sign()
         gated = torch.sigmoid(gate) * value.unsqueeze(-2)
         gated_normed = self.norm_conv(gated.flatten(-2))
-        window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
-        convolved = F.silu(self.conv1d(window)).transpose(1, 2)
-        history = torch.cat((context, token_ids.long()), dim=1)[:, -context.shape[1] :]
-        return gated.flatten(-2) + convolved, history, window[..., -conv_state.shape[-1] :]
+        if packing is None:
+            window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
+            convolved = F.silu(self.conv1d(window)).transpose(1, 2)
+            state = window[..., -conv_state.shape[-1] :]
+        else:
+            raw, state = packing.layout(conv_state.shape[-1]).causal_conv(
+                gated_normed, conv_state, self.conv1d
+            )
+            convolved = F.silu(raw)
+        return gated.flatten(-2) + convolved, history, state
 
 
 class Qwen4GatedRMSNorm(nn.Module):
@@ -310,7 +337,11 @@ class Qwen4GatedDeltaNet(nn.Module):
         recurrent: Tensor | None,
         convolution: Tensor | None,
         state_pool: tuple[Any, int] | None = None,
+        packing: PackedRows | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
+        """Decode (``state_pool``) updates the arena in place; a prompt forward takes
+        the packed rows (B == 1), one initial state per row, and returns each row's
+        final recurrent [N, H, K, V] and convolution [N, C, kernel - 1] state."""
         config = self.config
         batch, tokens = hidden.shape[:2]
         if state_pool is not None:
@@ -341,13 +372,16 @@ class Qwen4GatedDeltaNet(nn.Module):
                 value_dim=config.linear_value_head_dim,
             )
             return self._output(core, hidden), None, None
-        if recurrent is None or convolution is None:
-            raise ValueError("Qwen4 GDN prefill needs explicit initial state")
+        if recurrent is None or convolution is None or packing is None:
+            raise ValueError("Qwen4 GDN prefill needs packed rows and their initial states")
+        if batch != 1 or recurrent.shape[0] != packing.count:
+            raise ValueError("Qwen4 GDN prefill takes one packed row of tokens")
         from fla.ops.gated_delta_rule import chunk_gated_delta_rule
 
-        mixed = self.in_proj_qkv(hidden).transpose(1, 2)
-        window = torch.cat((convolution, mixed), dim=-1)
-        mixed = F.silu(self.conv1d(window)).transpose(1, 2)
+        raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
+            self.in_proj_qkv(hidden), convolution, self.conv1d
+        )
+        mixed = F.silu(raw)
         query, key, value = torch.split(
             mixed, [config.linear_key_dim, config.linear_key_dim, config.linear_value_dim], dim=-1
         )
@@ -367,8 +401,8 @@ class Qwen4GatedDeltaNet(nn.Module):
             initial_state=recurrent,
             output_final_state=True,
             use_qk_l2norm_in_kernel=True,
+            cu_seqlens=packing.cu_seqlens,
         )
-        tail = window[..., -(config.linear_conv_kernel_dim - 1) :]
         return self._output(core, hidden), recurrent.float(), tail
 
 
@@ -550,24 +584,31 @@ class Qwen4TextModel(nn.Module):
         convolution_states: Tensor | None = None,
         ple_states: tuple[Tensor, Tensor] | None = None,
         recurrent_pool=None,
+        packing: PackedRows | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None]:
-        """Prefill passes explicit states (one row) and gets the final ones back;
-        decode (``recurrent_pool``) reads and writes every state in the arena."""
+        """Prefill reads every prompt row in one packed forward (token_ids and
+        positions [1, T], ``packing`` the row boundaries), takes one initial state
+        per row and returns each row's final states; decode (``recurrent_pool``)
+        reads and writes every state in the arena."""
         if recurrent_pool is not None:
             hidden = self._decode(token_ids, positions, cache, attention, recurrent_pool)
             return hidden, None, None, None
         config = self.config
-        hyper = self.embed_tokens(token_ids).repeat(1, 1, config.hc_count)
-        cos, sin = self.rotary(positions, hyper.dtype)
         if recurrent_states is None or convolution_states is None or ple_states is None:
             raise ValueError("Qwen4 prefill needs explicit recurrent, convolution and PLE states")
+        if packing is None or token_ids.shape != (1, packing.tokens):
+            raise ValueError("Qwen4 prefill takes the packed rows' tokens as [1, T]")
+        hyper = self.embed_tokens(token_ids).repeat(1, 1, config.hc_count)
+        cos, sin = self.rotary(positions, hyper.dtype)
         ple_out = None
         recurrent_out, convolution_out = [], []
         linear_index = 0
         for layer in self.layers:
             if layer.ple is not None:
                 context, conv_state = ple_states
-                added, context, conv_state = layer.ple(hyper, token_ids, context, conv_state)
+                added, context, conv_state = layer.ple(
+                    hyper, token_ids, context, conv_state, packing
+                )
                 hyper = hyper + added
                 ple_out = (context, conv_state)
             mixed, weights = layer.attn_hyper_connection(hyper)
@@ -576,6 +617,7 @@ class Qwen4TextModel(nn.Module):
                     mixed,
                     recurrent_states[:, linear_index],
                     convolution_states[:, linear_index],
+                    packing=packing,
                 )
                 recurrent_out.append(recurrent)
                 convolution_out.append(convolution)
