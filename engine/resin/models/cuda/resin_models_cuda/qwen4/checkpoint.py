@@ -211,6 +211,9 @@ def load_model(
         if tensor.is_meta:
             raise ValueError(f"{name!r} was not loaded or materialized")
     language.fuse_hyper_projections()
+    # Fusing copies each GDN block's four input projections into one tensor (1.5 GB over 30 layers); return the
+    # originals' freed segments to the driver so the cache sizing (mem_get_info) does not count them as used.
+    torch.cuda.empty_cache()
     model.eval()
     return model, config, raw
 

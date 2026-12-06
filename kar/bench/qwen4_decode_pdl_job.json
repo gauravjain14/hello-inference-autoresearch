@@ -1,0 +1,20 @@
+{
+  "name": "qwen4-decode-pdl-check",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "engine/resin/models/cuda/tests/test_qwen4_moe_decode.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/pdl.py"
+  ],
+  "workdir": "kar/bench",
+  "command": ["python", "qwen4_decode_pdl_check.py", "--out", "results/check.json"],
+  "outputs": ["results/*.json"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 1200,
+  "max_usd": 3.0,
+  "cache": true
+}
