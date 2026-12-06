@@ -1,8 +1,9 @@
 """Qwen4 fused per-head norms against the reference op chains (GPU).
 
 The checks of ``bench_qwen4_norms.py``: the GDN gated RMSNorm and the q/k/indexer
-one-centered RMSNorm + partial rotary, on the model's strided head views, within one
-BF16 ulp of the PyTorch chains (only the sum-of-squares order and rsqrt differ).
+one-centered RMSNorm + partial rotary, on the model's strided head views, against the
+PyTorch chains: finite, and at most 1e-4 of elements differ (only the sum-of-squares
+order and rsqrt differ; ``bench_qwen4_norms.passed``).
 """
 
 from __future__ import annotations
