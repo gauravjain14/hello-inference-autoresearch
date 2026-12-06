@@ -43,23 +43,31 @@ def _inject_norm_kernel(
     HIDDEN: tl.constexpr,
     STREAMS: tl.constexpr,
     INJECT: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
     row = tl.program_id(0)
     stream = tl.program_id(1)
     columns = tl.arange(0, HIDDEN)
     offset = row * (STREAMS * HIDDEN) + stream * HIDDEN + columns
+    # Weights only: loaded before the grid-dependency wait (qwen4/pdl.py).
+    scale = 1.0 + tl.load(norm_weight + stream * HIDDEN + columns).to(tl.float32)
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
     x = tl.load(hyper + offset)
     if INJECT:
         raw = tl.load(logits + row * logits_stride + stream).to(tl.float32)
+        block = tl.load(output + row * HIDDEN + columns).to(tl.float32)
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
         scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
         gate = (1.0 / (1.0 + tl.exp(-scaled))).to(tl.bfloat16).to(tl.float32) * 2.0
-        block = tl.load(output + row * HIDDEN + columns).to(tl.float32)
         added = (block * gate).to(tl.bfloat16).to(tl.float32)
         x = (x.to(tl.float32) + added).to(tl.bfloat16)
         tl.store(hyper_out + offset, x)
+    elif USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
     xf = x.to(tl.float32)
     inverse = tl.rsqrt(tl.sum(xf * xf, axis=0) / HIDDEN + eps)
-    scale = 1.0 + tl.load(norm_weight + stream * HIDDEN + columns).to(tl.float32)
     tl.store(normed + offset, (xf * inverse * scale).to(tl.bfloat16))
 
 
@@ -76,11 +84,14 @@ def _mix_up_kernel(
     STREAMS: tl.constexpr,
     BLOCK_ROWS: tl.constexpr,
     BLOCK_COLUMNS: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
     row_ids = tl.program_id(1) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
     columns = tl.program_id(0) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
     inner = tl.arange(0, LOWRANK)
     live = row_ids < rows
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
     raw = tl.load(
         projected + row_ids[:, None] * projected_stride + inner[None, :],
         mask=live[:, None],
@@ -100,6 +111,8 @@ def _mix_up_kernel(
             other=0.0,
         ).to(tl.float32)
         total += (gate * values).to(tl.bfloat16).to(tl.float32)
+    if USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
     tl.store(
         mixed + row_ids[:, None] * HIDDEN + columns[None, :],
         (total / STREAMS).to(tl.bfloat16),
@@ -109,6 +122,12 @@ def _mix_up_kernel(
 
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
+# Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
+PDL_KERNELS = {"_inject_norm_kernel": ("norm_weight",), "_mix_up_kernel": ()}
+
+
+def _launch(pdl: bool) -> dict[str, bool]:
+    return {"launch_pdl": True} if pdl else {}
 
 
 def _check(tensor: Tensor, name: str, shape: tuple[int, ...]) -> None:
@@ -147,12 +166,14 @@ def inject_norm(
     norm_weight: Tensor,
     eps: float,
     streams: int,
+    pdl: bool = False,
 ) -> tuple[Tensor, Tensor]:
     """Apply a pending gated residual add, then the per-stream RMSNorm.
 
     ``hyper`` [rows, streams * hidden]; ``pending`` is ``(output [rows, hidden],
     logits [rows, streams])`` of the previous block, with ``logits`` the raw
     ``block_inject_weight`` projection. Returns the new hyper state and its norm.
+    ``pdl`` launches the kernel with programmatic dependent launch (qwen4/pdl.py).
     """
     if not hyper.is_cuda:
         return inject_norm_reference(hyper, pending, norm_weight, eps, streams)
@@ -185,7 +206,9 @@ def inject_norm(
         HIDDEN=hidden,
         STREAMS=streams,
         INJECT=pending is not None,
+        USE_PDL=pdl,
         num_warps=8,
+        **_launch(pdl),
     )
     return hyper_out, normed
 
@@ -200,11 +223,14 @@ def mix_up_reference(
     return (mix.unflatten(-1, shape) * normed.unflatten(-1, shape)).mean(-2)
 
 
-def mix_up(projected: Tensor, up_weight: Tensor, normed: Tensor, streams: int) -> Tensor:
+def mix_up(
+    projected: Tensor, up_weight: Tensor, normed: Tensor, streams: int, pdl: bool = False
+) -> Tensor:
     """``mean_s(sigmoid(up(silu(projected / hc)))_s * normed_s)`` -> [rows, hidden].
 
     ``projected`` [rows, lowrank] (may be a column slice of a wider GEMM output),
     ``up_weight`` [streams * hidden, lowrank], ``normed`` [rows, streams * hidden].
+    ``pdl`` launches the kernel with programmatic dependent launch (qwen4/pdl.py).
     """
     if not normed.is_cuda:
         return mix_up_reference(projected, up_weight, normed, streams)
@@ -232,7 +258,9 @@ def mix_up(projected: Tensor, up_weight: Tensor, normed: Tensor, streams: int) -
         STREAMS=streams,
         BLOCK_ROWS=_MIX_ROWS,
         BLOCK_COLUMNS=_MIX_COLUMNS,
+        USE_PDL=pdl,
         num_warps=4,
+        **_launch(pdl),
     )
     return mixed
 
@@ -246,25 +274,27 @@ def hyper_decode(
     streams: int,
     projection: Tensor,
     up_weight: Tensor,
+    pdl: bool = False,
 ) -> tuple[Tensor, Tensor, Tensor | None]:
     """One hyper-connection on [rows, streams * hidden] with ``pending`` folded in.
 
     ``projection`` is ``[down; inject]`` ([lowrank + streams, width]) or just the down
     weight ([lowrank, width]) for the final mixer. Returns the injected hyper state,
     the block input [rows, hidden] and the raw inject logits [rows, streams] (None
-    without an inject projection).
+    without an inject projection). ``pdl``: both Triton kernels use PDL (qwen4/pdl.py).
     """
     lowrank = up_weight.shape[1]
     if projection.shape[0] not in (lowrank, lowrank + streams):
         raise ValueError(f"projection has {projection.shape[0]} rows for lowrank {lowrank}")
-    hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams)
+    hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
     projected = torch.nn.functional.linear(normed, projection)
-    mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams)
+    mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
     logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
     return hyper, mixed, logits
 
 
 __all__ = [
+    "PDL_KERNELS",
     "apply_pending",
     "hyper_decode",
     "inject_norm",
