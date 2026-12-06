@@ -7,9 +7,7 @@ no vision. KV cache is BF16; weights keep the checkpoint's numerics.
 Attention: prompt chunks whose last position keeps every block (position <=
 ``(budget/4 + 1) * 4 - 2``) use FlashInfer dense causal paged prefill. Every other
 query (all decode steps, long prompt chunks) takes the QSA sparse path, which is
-the same code eagerly and inside CUDA graphs. A decode graph scores every block of
-its width, so the default catalog captures each batch bucket at several widths
-(``indexing.decode_graph_shapes``) and replay picks the narrowest that fits.
+the same code eagerly and inside CUDA graphs.
 """
 
 from __future__ import annotations
@@ -28,7 +26,6 @@ from resin.backend.cuda.graphs import (
     CudaGraphMode,
     CudaGraphStep,
     GraphShape,
-    default_decode_graph_shapes,
     resolve_decode_graph_shapes,
 )
 from resin.backend.cuda.runner import (
@@ -61,7 +58,6 @@ from resin_models_cuda.qwen4.checkpoint import (
     load_model,
     resolve_model_path,
 )
-from resin_models_cuda.qwen4.indexing import decode_graph_fits, decode_graph_shapes
 
 if TYPE_CHECKING:
     from resin import BatchPlan, ForwardOutput
@@ -174,25 +170,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._graph_rotary = {}
         self._continuation = CudaContinuation()
 
-        if cuda_graph_decode_shapes is None and self.cuda_graph_decode != "disabled":
-            batches = default_decode_graph_shapes(
-                self.max_seq_len, speculative=False, max_batch_size=max_batch_size
-            )
-            cuda_graph_decode_shapes = decode_graph_shapes(
-                tuple(batch for batch, _ in batches), self.max_seq_len
-            )
-        graph_shapes = resolve_decode_graph_shapes(
-            cuda_graph_decode_shapes,
-            policy=self.cuda_graph_decode,
-            width=self.max_seq_len,
-            speculative=False,
-            max_batch_size=max_batch_size,
-        )
-        if any(shape[0] > max_batch_size for shape in graph_shapes):
-            raise ValueError("Qwen4 CUDA graph batch capacity exceeds max_batch_size")
-        if any(shape[1] > self.max_seq_len for shape in graph_shapes):
-            raise ValueError("Qwen4 CUDA graph sequence capacity exceeds max_seq_len")
-
         self.cache_geometry = Qwen4CacheGeometry.from_config(config)
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
@@ -203,10 +180,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             gpu_memory_utilization,
             self.cache_geometry.slab_bytes,
             reserved_parent_count=reserved,
-            # Every decode graph shape owns a QSA workspace (_graph_attention_for).
-            overhead_bytes=_CACHE_WORKSPACE_BYTES
-            + _ACTIVATION_RESERVE_BYTES
-            + len(graph_shapes) * _QSA_WORKSPACE_BYTES,
+            overhead_bytes=_CACHE_WORKSPACE_BYTES + _ACTIVATION_RESERVE_BYTES,
         )
         slab_capacity = capacity.parent_capacity
         if cache_slab_capacity is not None:
@@ -250,10 +224,21 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             _QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device
         )
         self._qsa_eager = eager_decode_wrapper(self._qsa_workspace)
+        decode_graph_shapes = resolve_decode_graph_shapes(
+            cuda_graph_decode_shapes,
+            policy=self.cuda_graph_decode,
+            width=self.max_seq_len,
+            speculative=False,
+            max_batch_size=max_batch_size,
+        )
+        if any(shape[0] > max_batch_size for shape in decode_graph_shapes):
+            raise ValueError("Qwen4 CUDA graph batch capacity exceeds max_batch_size")
+        if any(shape[1] > self.max_seq_len for shape in decode_graph_shapes):
+            raise ValueError("Qwen4 CUDA graph sequence capacity exceeds max_seq_len")
         self._configure_cuda_graphs(
             {
                 "decode": CudaGraphMode(
-                    graph_shapes,
+                    decode_graph_shapes,
                     self._new_decode_graph_step,
                     self._decode_graph_capture_inputs,
                 ),
@@ -462,8 +447,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         required_length = int(np.max(plan.positions)) + 1
         shape = self._select_cuda_graph(
             "decode",
-            match=lambda candidate: decode_graph_fits(
-                candidate, batch_size, required_length, history_pages
+            match=lambda candidate: (
+                candidate[0] >= batch_size
+                and candidate[1] >= required_length
+                and (candidate[1] + PAGE_TOKENS - 1) // PAGE_TOKENS >= history_pages
             ),
         )
         if shape is None:
