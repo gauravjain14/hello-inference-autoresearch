@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from typing import Any
 
@@ -62,6 +63,7 @@ def _plan_wrapper(
     head_dim: int,
     page_tokens: int,
     common: dict[str, Any],
+    query_indptr=None,
 ) -> None:
     args = (
         kv_indptr,
@@ -78,6 +80,8 @@ def _plan_wrapper(
         qo_indptr = (
             torch.arange(len(kv_indptr), dtype=torch.int32, device=kv_indptr.device)
             * tokens
+            if query_indptr is None
+            else query_indptr
         )
         wrapper.plan(qo_indptr, *args, causal=True, **common)
 
@@ -144,8 +148,22 @@ class PagedAttentionRuntime:
         sequence_lengths: Tensor,
         tokens: int,
         softmax_scale: float,
+        query_lengths: tuple[int, ...] | None = None,
     ) -> PreparedPagedAttention:
+        """``tokens`` queries per row, or ragged rows of ``query_lengths`` queries
+        (summing to ``tokens``) laid end to end."""
         group = cache.groups[group_index]
+        query_indptr = None
+        if query_lengths is not None:
+            if len(query_lengths) != len(sequence_lengths) or sum(query_lengths) != tokens:
+                raise ValueError("ragged query lengths disagree with the rows and tokens")
+            if min(query_lengths) <= 0:
+                raise ValueError("ragged attention rows need at least one query")
+            query_indptr = torch.tensor(
+                [0, *itertools.accumulate(query_lengths)],
+                dtype=torch.int32,
+                device=self.device,
+            )
         page_tokens = cache.page_tokens
         retained_starts = group.first_blocks * page_tokens
         used_lengths = (sequence_lengths - retained_starts).to(torch.int32)
@@ -217,6 +235,7 @@ class PagedAttentionRuntime:
             head_dim=self.head_dim,
             page_tokens=page_tokens,
             common=common,
+            query_indptr=query_indptr,
         )
         return PreparedPagedAttention(
             wrapper,
