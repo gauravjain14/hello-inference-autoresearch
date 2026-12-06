@@ -135,3 +135,84 @@ def test_requeue_resolves_confirmed_merge_conflicts(monkeypatch):
     assert updates[0][2]["base_commit"] == "6d17c2ca"
     assert updates[0][2]["review_fix"] is True
     assert "merge conflict" in updates[0][2]["brief_note"].lower()
+
+
+def test_merge_json_3way_resolves_non_overlapping_arc_engine_configs(tmp_path):
+    """Two lane branches adding distinct keys/env vars to arc_engine.json auto-merge cleanly;
+    two branches setting the same key to different values still abort as a conflict."""
+    import json
+    import subprocess
+    from arc import agents
+
+    ok, merged = agents._merge_json_3way(
+        {},
+        {"env": {"RESIN_QWEN4_MOE_DECODE": "fused", "RESIN_QWEN4_DECODE_PDL": "1"}},
+        {"draft_tokens": 2},
+    )
+    assert ok is True
+    assert merged == {
+        "draft_tokens": 2,
+        "env": {"RESIN_QWEN4_MOE_DECODE": "fused", "RESIN_QWEN4_DECODE_PDL": "1"},
+    }
+
+    ok2, merged2 = agents._merge_json_3way(
+        {"env": {"A": "1"}},
+        {"env": {"A": "1", "B": "2"}},
+        {"env": {"A": "1", "C": "3"}},
+    )
+    assert ok2 is True
+    assert merged2 == {"env": {"A": "1", "B": "2", "C": "3"}}
+
+    ok3, _ = agents._merge_json_3way(
+        {"draft_tokens": 0},
+        {"draft_tokens": 2},
+        {"draft_tokens": 3},
+    )
+    assert ok3 is False
+
+    # End-to-end git merge test on arc_engine.json
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", *a], cwd=str(repo), check=True, capture_output=True, text=True)
+    git("init", "-b", "main")
+    git("config", "user.email", "test@arc.local")
+    git("config", "user.name", "Arc Test")
+    (repo / "arc_engine.json").write_text("{}\n")
+    git("add", "arc_engine.json")
+    git("commit", "-m", "base")
+
+    git("checkout", "-b", "branch_a")
+    (repo / "arc_engine.json").write_text(json.dumps({"env": {"RESIN_QWEN4_MOE_DECODE": "fused"}}, indent=2) + "\n")
+    git("add", "arc_engine.json")
+    git("commit", "-m", "add fused moe")
+
+    git("checkout", "main")
+    git("checkout", "-b", "branch_b")
+    (repo / "arc_engine.json").write_text(json.dumps({"draft_tokens": 2}) + "\n")
+    git("add", "arc_engine.json")
+    git("commit", "-m", "add draft_tokens=2")
+
+    git("checkout", "main")
+    m1 = agents.merge(repo, "branch_a")
+    assert m1["ok"] is True
+    m2 = agents.merge(repo, "branch_b")
+    assert m2["ok"] is True
+    assert m2.get("resolved") == ["arc_engine.json"]
+    final_cfg = json.loads((repo / "arc_engine.json").read_text())
+    assert final_cfg == {"draft_tokens": 2, "env": {"RESIN_QWEN4_MOE_DECODE": "fused"}}
+
+    # Conflicting same-key value still aborts cleanly
+    git("checkout", "-b", "branch_c", "branch_b")
+    (repo / "arc_engine.json").write_text(json.dumps({"draft_tokens": 3}) + "\n")
+    git("add", "arc_engine.json")
+    git("commit", "-m", "conflict draft_tokens=3")
+    git("checkout", "main")
+    git("checkout", "-b", "branch_d", "branch_b")
+    (repo / "arc_engine.json").write_text(json.dumps({"draft_tokens": 4}) + "\n")
+    git("add", "arc_engine.json")
+    git("commit", "-m", "conflict draft_tokens=4")
+    git("checkout", "branch_c")
+    m3 = agents.merge(repo, "branch_d")
+    assert m3["ok"] is False
+    assert "arc_engine.json" in m3["conflicts"]
+

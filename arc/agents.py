@@ -207,10 +207,73 @@ def dirty(path: Path | str) -> bool:
     return bool(_git("status", "--porcelain", "--untracked-files=no", cwd=path))
 
 
+def _merge_json_3way(base: object, ours: object, theirs: object) -> tuple[bool, object]:
+    """Strict 3-way deep merge for JSON objects (e.g. arc_engine.json): merges non-overlapping keys
+    from ours and theirs relative to base; returns (False, None) on any genuine same-key conflict."""
+    if ours == theirs:
+        return True, ours
+    if ours == base:
+        return True, theirs
+    if theirs == base:
+        return True, ours
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        base_d = base if isinstance(base, dict) else {}
+        out: dict = {}
+        for k in sorted(set(base_d) | set(ours) | set(theirs)):
+            in_b, in_o, in_t = k in base_d, k in ours, k in theirs
+            if in_o and in_t:
+                ok, val = _merge_json_3way(base_d.get(k) if in_b else _MISSING, ours[k], theirs[k])
+                if not ok:
+                    return False, None
+                out[k] = val
+            elif in_o:
+                if not in_b or ours[k] != base_d[k]:  # kept/added by ours unless theirs deleted an unchanged base key
+                    if in_b and not in_t:
+                        return False, None
+                    out[k] = ours[k]
+            elif in_t:
+                if not in_b or theirs[k] != base_d[k]:
+                    if in_b and not in_o:
+                        return False, None
+                    out[k] = theirs[k]
+        return True, out
+    return False, None
+
+
+_MISSING = object()
+
+
+def _try_resolve_json_conflicts(into: Path, files: list[str], branch: str) -> dict | None:
+    """When a git merge conflicts ONLY on arc_engine.json, resolve via strict 3-way JSON dict merge."""
+    if not files or any(f != "arc_engine.json" for f in files):
+        return None
+    stages: list[object] = []
+    for stage in (1, 2, 3):
+        p = subprocess.run(["git", "show", f":{stage}:arc_engine.json"], cwd=str(into), capture_output=True, text=True)
+        if p.returncode != 0:
+            stages.append({})
+            continue
+        try:
+            stages.append(json.loads(p.stdout))
+        except ValueError:
+            return None
+    ok, merged = _merge_json_3way(stages[0], stages[1], stages[2])
+    if not ok or not isinstance(merged, dict):
+        return None
+    (into / "arc_engine.json").write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n")
+    _git("add", "arc_engine.json", cwd=into)
+    c = subprocess.run(["git", "commit", "--no-edit", "-m", f"integrate {branch}"],
+                       cwd=str(into), capture_output=True, text=True)
+    if c.returncode != 0:
+        return None
+    return {"ok": True, "commit": head(into), "resolved": ["arc_engine.json"]}
+
+
 def merge(into: Path, branch: str) -> dict:
-    """Merge a lane branch into the integration worktree. On conflict the merge is aborted (nothing is deleted). A commit
-    that was merged and taken back is already in the history, so git would call it up to date and leave its change out:
-    its revert is reverted instead."""
+    """Merge a lane branch into the integration worktree. On conflict the merge is aborted (nothing is deleted),
+    except pure non-overlapping JSON config merges on arc_engine.json which are resolved via strict 3-way dict merge.
+    A commit that was merged and taken back is already in the history, so git would call it up to date and leave its
+    change out: its revert is reverted instead."""
     undo = _reverted(into, branch)
     if undo:
         r = revert_merge(into, undo)
@@ -220,6 +283,9 @@ def merge(into: Path, branch: str) -> dict:
     if p.returncode == 0:
         return {"ok": True, "commit": head(into)}
     files = _git("diff", "--name-only", "--diff-filter=U", cwd=into, check=False).splitlines()
+    resolved = _try_resolve_json_conflicts(into, files, branch)
+    if resolved is not None:
+        return resolved
     subprocess.run(["git", "merge", "--abort"], cwd=str(into), capture_output=True)
     return {"ok": False, "conflicts": files, "error": (p.stdout + p.stderr)[-400:]}
 
