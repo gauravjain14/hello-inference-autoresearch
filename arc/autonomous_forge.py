@@ -580,16 +580,19 @@ def extract_env_flags_from_diff(
             continue
         if not ln.startswith("+") or ln.startswith("+++"):
             continue
-        # Ignore unit/oracle test files so env references inside tests never leak into production settings
-        if "/tests/" in cur_file or Path(cur_file).name.startswith("test_"):
+        # Ignore unit/oracle test files and JSON data files so non-flag strings never leak into production settings
+        if "/tests/" in cur_file or Path(cur_file).name.startswith("test_") or cur_file.endswith(".json"):
             continue
         for m in pat.findall(ln[1:]):
             if m not in existing and m not in raw_flags:
                 raw_flags.append(m)
+    # Never turn path/file/mode override env vars into boolean "1" flags
+    non_bool_suffixes = ("_FILE", "_PATH", "_DIR", "_JSON", "_URL", "_CMD", "_MODE", "_BACKEND", "_CFG")
+    bool_candidates = [f for f in raw_flags if not f.endswith(non_bool_suffixes)]
     # Exclude numeric tuning sub-knobs (_WARPS, _STAGES, _BLOCK_, _MIN_ROWS, _MAX_ROWS, _SPLITS) unless no bool flag exists
     sub_suffixes = ("_WARPS", "_STAGES", "_MIN_ROWS", "_MAX_ROWS", "_SPLITS", "_BLOCK_N", "_BLOCK_M", "_BLOCK_D", "_BLOCK_B")
-    primary = [f for f in raw_flags if not f.endswith(sub_suffixes)]
-    chosen = primary or raw_flags[:1]
+    primary = [f for f in bool_candidates if not f.endswith(sub_suffixes)]
+    chosen = primary or bool_candidates[:1]
     return {f: "1" for f in chosen}
 
 
@@ -907,7 +910,14 @@ def run_autonomous_loop(
                     base_env = (json.loads(cfg_p.read_text()).get("settings") or {}).get(cur_setting, {}).get("env") or {}
                 except (OSError, ValueError):
                     base_env = {}
-                env_updates = extract_env_flags_from_diff(art.get("diff") or "", existing_env=base_env)
+                patch_rel = promo.get("patch")
+                patch_p = (ROOT / patch_rel) if patch_rel else None
+                full_diff = (
+                    patch_p.read_text(errors="replace")
+                    if patch_p and patch_p.exists()
+                    else (art.get("diff") or "")
+                )
+                env_updates = extract_env_flags_from_diff(full_diff, existing_env=base_env)
                 best_desc = (
                     f"{wins[0]['name']} {wins[0]['baseline_us']}->{wins[0]['candidate_us']}us ({wins[0]['speedup']}x)"
                     if wins else prop_id
@@ -943,7 +953,7 @@ def run_autonomous_loop(
                           new_b16_ms=new_b16, delta_pct=round(delta_pct, 2), ladder_next=lad.get("next_tier"))
                     if new_b16 > 0 and (cur_b16 == 0 or new_b16 <= cur_b16 * 1.005):
                         cur_setting = next_setting
-                    if run_tier3 and lad.get("next_tier") == 3:
+                    if run_tier3 and lad.get("next_tier") == 3 and delta_pct <= -1.0:
                         _emit("tier3_milestone_recommended", round=rno, setting=cur_setting, new_b16_ms=new_b16)
                         stop_reason = "tier3_milestone_ready"
                         rounds.append(rrec)
