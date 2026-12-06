@@ -11,6 +11,7 @@ verified physical hardware ceilings.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -382,6 +383,24 @@ MODEL_SPECS: dict[str, ModelArchSpec] = {
             "torch_dtype": "bfloat16",
         },
     ),
+    "Qwen/Qwen4-35B-A3B-FP8": spec_from_hf_config(
+        "Qwen/Qwen4-35B-A3B-FP8",
+        {
+            "num_hidden_layers": 40,
+            "hidden_size": 2048,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 2,
+            "head_dim": 256,
+            "hc_count": 4,
+            "num_experts": 256,
+            "num_experts_per_tok": 8,
+            "moe_intermediate_size": 512,
+            "shared_expert_intermediate_size": 512,
+            "indexer_budget": 2048,
+            "mtp_num_hidden_layers": 1,
+            "quantization_config": {"quant_method": "fp8"},
+        },
+    ),
 }
 
 
@@ -700,10 +719,43 @@ def version_stages_status(
     rules = rule_engine.load_rules()
     is_ds = model_id == "deepseek-ai/DeepSeek-V4.1-Flash"
     has_prof = bool(fg.get("regimes"))
+    latest_ax_txt = "v8 hit 24,417 tok/s/GPU c16 & v13 passed 96.66% GSM8K (99.47% vLLM agreement)"
+    if is_ds:
+        from arc import ledger as _led
+        _pdir = (_led.ROOT if (_led.ROOT / "runs").exists() else ROOT) / "runs" / "neon-dsv41"
+        if _pdir.exists():
+            _ax_best = None
+            for _ap in sorted(_pdir.glob("neon-tp4-v*-agentx-*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+                try:
+                    _d = json.loads(_ap.read_text())
+                    _pts = ((_d.get("result") or {}).get("points") or [])
+                    _c16 = next((p for p in _pts if p.get("conc") == 16 and p.get("tput_per_gpu")), None)
+                    if _c16:
+                        _ax_best = (_d.get("setting"), float(_c16["tput_per_gpu"]))
+                        break
+                except (OSError, ValueError):
+                    continue
+            _gsm_best = None
+            for _gp in sorted(_pdir.glob("neon-tp4-v*-gsm8k-*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+                try:
+                    _d = json.loads(_gp.read_text())
+                    _acc = ((_d.get("result") or {}).get("accuracy") or {})
+                    if _acc.get("acc") and (_acc.get("n") or 0) >= 1300:
+                        _gsm_best = (_d.get("setting"), float(_acc["acc"]) * 100.0)
+                        break
+                except (OSError, ValueError):
+                    continue
+            _parts = []
+            if _ax_best:
+                _parts.append(f"{_ax_best[0]} hit {_ax_best[1]:,.0f} tok/s/GPU c16")
+            if _gsm_best:
+                _parts.append(f"{_gsm_best[0]} cleared {_gsm_best[1]:.2f}% 1,319-Q GSM8K")
+            if _parts:
+                latest_ax_txt = " & ".join(_parts)
     v2_summary = (
         f"Latest {active_setting}: b1={(latest_neon.get('b1') or {}).get('measured_ms')}ms, "
         f"b16={(latest_neon.get('b16') or {}).get('measured_ms')}ms "
-        f"(vs vLLM 9.34/20.96ms). v5 hit 24,046 tok/s/GPU official c16 & 97.19% GSM8K."
+        f"(vs vLLM 9.34/20.96ms). {latest_ax_txt}."
         if (is_ds and latest_neon)
         else (
             f"CUPTI profiled {model_id.split('/')[-1]} ({len(fg.get('proposals') or [])} autonomous anomalies queued); "
@@ -830,13 +882,18 @@ def deepseek_version_ladder(
                         latest_by_setting[setting] = [max(prev[0], p.stat().st_mtime), b1_val, b16_val]
                 except (OSError, ValueError):
                     continue
-            for setting in sorted(latest_by_setting.keys()):
+            def _vnum(name: str) -> tuple[int, str]:
+                m = re.search(r"-v(\d+)$", name)
+                return (int(m.group(1)) if m else 999999, name)
+
+            for setting in sorted(latest_by_setting.keys(), key=_vnum):
                 _, b1_w, b16_w = latest_by_setting[setting]
                 versions.append((setting, round(b1_w, 2) if b1_w else None, round(b16_w, 2) if b16_w else None, 4, 4))
         versions.append(("vllm-v0.33.0 (ref)", 9.34, 20.96, 4, 4))
     else:
         slug = model_id.replace("/", "__").replace(" ", "_")
-        m_dir = (ledger.ROOT if (ledger.ROOT / "runs").exists() else ROOT) / "runs" / "neon-models" / slug
+        runs_root = (ledger.ROOT if (ledger.ROOT / "runs").exists() else ROOT) / "runs"
+        m_dir = runs_root / "neon-models" / slug
         if m_dir.exists():
             for p in sorted(m_dir.glob("*-profile-*.json"), key=lambda x: x.stat().st_mtime):
                 try:
@@ -846,6 +903,34 @@ def deepseek_version_ladder(
                     if by_b:
                         tag = str(raw.get("setting") or raw.get("tag") or p.stem)
                         versions.append((tag, round(by_b[1], 2) if 1 in by_b else None, round(by_b[16], 2) if 16 in by_b else None, tp, ep))
+                except (OSError, ValueError):
+                    continue
+        if not versions and runs_root.exists():
+            # Auto-discover autonomous Arc run milestones for unseen models (e.g. Qwen4) from accounting.jsonl
+            for run_dir in sorted(runs_root.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+                spec_p = run_dir / "spec.json"
+                acc_p = run_dir / "ledger" / "accounting.jsonl"
+                if not spec_p.is_file() or not acc_p.is_file():
+                    continue
+                try:
+                    if json.loads(spec_p.read_text()).get("model") != model_id:
+                        continue
+                    for ln in acc_p.read_text(errors="ignore").splitlines():
+                        rec = (json.loads(ln) or {}).get("rec") or {}
+                        if rec.get("kind") != "accounting":
+                            continue
+                        tag = str(rec.get("tag") or f"r{rec.get('round', 0)}")
+                        b1_row = next((r for r in rec.get("rows") or [] if r.get("total") and str(r.get("regime", "")).startswith("decode b1")), None)
+                        b16_row = next((r for r in rec.get("rows") or [] if r.get("total") and str(r.get("regime", "")).startswith("decode b16")), None)
+                        if b1_row or b16_row:
+                            versions.append((
+                                f"arc-{tag}",
+                                round(float(b1_row["measured_ms"]), 2) if b1_row else None,
+                                round(float(b16_row["measured_ms"]), 2) if b16_row else None,
+                                tp,
+                                ep,
+                            ))
+                    break
                 except (OSError, ValueError):
                     continue
         versions.append((f"{model_id.split('/')[-1]} (SoL target)", sol_b1["total_sol_ms"], sol_b16["total_sol_ms"], tp, ep))

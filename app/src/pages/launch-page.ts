@@ -19,6 +19,7 @@ const STAGES: [string, string, string][] = [
 const COUNTS = [1, 2, 4, 8];
 const QUICK_MODELS = [
   'deepseek-ai/DeepSeek-V4.1-Flash',
+  'Qwen/Qwen4-35B-A3B-FP8',
   'Qwen/Qwen3-235B-A22B-FP8',
   'Qwen/Qwen3-30B-A3B-Instruct',
   'meta-llama/Llama-3.3-70B-Instruct',
