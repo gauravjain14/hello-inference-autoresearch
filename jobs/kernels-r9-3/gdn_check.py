@@ -38,10 +38,10 @@ def interpreter_check():
         f"spec = importlib.util.spec_from_file_location('gdn_checks', {str(TEST)!r})\n"
         "checks = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(checks)\n"
-        "checks.check_fused_decode_matches_unfused()\n"
+        "checks.check_fused_decode_matches_unfused(checks._load_gdn_fused(interpret=True))\n"
         "print('INTERPRETER CHECK OK')\n"
     )
-    env = {**os.environ, "TRITON_INTERPRET": "1", "RESIN_QWEN4_GDN_PDL": "0", "CUDA_VISIBLE_DEVICES": ""}
+    env = {**os.environ, "RESIN_QWEN4_GDN_PDL": "0", "CUDA_VISIBLE_DEVICES": ""}
     p = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=900)
     (OUT / "interp.txt").write_text(f"rc={p.returncode}\n--- stdout\n{p.stdout}\n--- stderr\n{p.stderr}\n")
     return {"rc": p.returncode, "tail": (p.stdout + p.stderr).strip().splitlines()[-12:]}
@@ -55,7 +55,7 @@ def gpu_check():
         stub.importorskip = lambda name: __import__(name)
         sys.modules["pytest"] = stub
     checks = load(TEST, "gdn_checks_gpu")
-    fused = load(ROOT / "engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py", "gdn_fused_gpu")
+    fused = checks._load_gdn_fused(interpret=False)
     H, HV, K, V, W = 16, 32, 128, 128, 4
     CONV = 2 * H * K + HV * V
     # The checks module's unfused() uses its own module constants: point them at the model's shapes.
@@ -155,7 +155,10 @@ def timing():
 
 def main():
     result = {}
-    for name, fn in (("interpreter", interpreter_check), ("gpu", gpu_check), ("timing", timing)):
+    parts = [("interpreter", interpreter_check), ("gpu", gpu_check), ("timing", timing)]
+    if "--interpreter-only" in sys.argv:
+        parts = parts[:1]
+    for name, fn in parts:
         try:
             result[name] = fn()
         except Exception:  # noqa: BLE001 - record every part's failure, run the rest

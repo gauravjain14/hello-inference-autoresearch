@@ -2,13 +2,12 @@
 
 Checks the kernels against the unfused decode math (qwen3_5 conv step + gated delta rule + Qwen4GatedRMSNorm) on the
 arena addressing the engine uses: a non-zero layer offset, one row whose destination slot differs from its source
-slot (a decode crossing a state block), and an untouched slot. Interpreter mode must be on before Triton is
-imported, so the check runs in a fresh Python process.
+slot (a decode crossing a state block), and an untouched slot. Triton chooses the interpreter when a kernel is
+decorated, so the module is loaded by path with TRITON_INTERPRET=1 set only while it loads.
 """
 
 import importlib.util
 import os
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,17 +23,9 @@ CONV = 2 * H * K + HV * V
 EPS = 1e-6
 
 
-def test_fused_decode_in_triton_interpreter():
-    script = (
-        "import importlib.util\n"
-        f"spec = importlib.util.spec_from_file_location('gdn_checks', {str(Path(__file__))!r})\n"
-        "checks = importlib.util.module_from_spec(spec)\n"
-        "spec.loader.exec_module(checks)\n"
-        "checks.check_fused_decode_matches_unfused()\n"
-    )
-    env = {**os.environ, "TRITON_INTERPRET": "1", "RESIN_QWEN4_GDN_PDL": "0", "PYTHONPATH": os.pathsep.join(sys.path)}
-    proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=900)
-    assert proc.returncode == 0, proc.stdout[-4000:] + proc.stderr[-6000:]
+def test_fused_decode_in_triton_interpreter(monkeypatch):
+    monkeypatch.setenv("RESIN_QWEN4_GDN_PDL", "0")
+    check_fused_decode_matches_unfused(_load_gdn_fused(interpret=True))
 
 
 def _bf(t):
@@ -85,19 +76,29 @@ class RecurrentStatePool:
         return self.source, self.destination, linear_layer * self.layer_stride
 
 
-def _load_gdn_fused():
-    """Load gdn_fused.py by path: runs without the engine's native build."""
+def _load_gdn_fused(interpret):
+    """Load gdn_fused.py by path (runs without the engine's native build); its kernels are interpreted when
+    ``interpret`` (TRITON_INTERPRET is set only while the module's kernels are decorated)."""
     path = Path(__file__).resolve().parents[1] / "resin_models_cuda" / "qwen4" / "gdn_fused.py"
-    spec = importlib.util.spec_from_file_location("qwen4_gdn_fused_under_test", path)
+    name = "qwen4_gdn_fused_interpreted" if interpret else "qwen4_gdn_fused_under_test"
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    previous = os.environ.get("TRITON_INTERPRET")
+    if interpret:
+        os.environ["TRITON_INTERPRET"] = "1"
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous is None:
+            os.environ.pop("TRITON_INTERPRET", None)
+        else:
+            os.environ["TRITON_INTERPRET"] = previous
+    sys.modules[name] = module
     return module
 
 
-def check_fused_decode_matches_unfused():
-    assert os.environ.get("TRITON_INTERPRET") == "1"
-    gdn_fused_decode = _load_gdn_fused().gdn_fused_decode
+def check_fused_decode_matches_unfused(module):
+    gdn_fused_decode = module.gdn_fused_decode
 
     torch.manual_seed(0)
     state_elems = LAYERS * HV * K * V
