@@ -8,8 +8,9 @@ RMSNorm + ``apply_partial_rotary`` in BF16 math), at the model's shapes:
   slice of the index q|k projection), rotary width 64.
 Decode batches 1, 8, 16 and a 2048-token prompt. Reports the fraction of elements that
 differ and the differences above one BF16 ulp (the kernels differ from the chains only
-by the order of the sum of squares and the rsqrt implementation; see ``passed``), then
-times both paths under CUDA graphs.
+by the order of the sum of squares and the rsqrt implementation; see ``passed``),
+checks captured-graph replay against eager bit for bit at decode batches 1 and 16
+(``graph_checks``), then times both paths under CUDA graphs.
 
     python tests/bench_qwen4_norms.py --out results/norms.json
 """
@@ -29,6 +30,12 @@ _SPEC = importlib.util.spec_from_file_location("qwen4_norms_bench", _PATH)
 norms = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = norms
 _SPEC.loader.exec_module(norms)
+_GRAPH_SPEC = importlib.util.spec_from_file_location(
+    "qwen4_graph_check_norms", Path(__file__).resolve().parent / "qwen4_graph_check.py"
+)
+_graph = importlib.util.module_from_spec(_GRAPH_SPEC)
+_GRAPH_SPEC.loader.exec_module(_graph)
+graph_matches_eager = _graph.graph_matches_eager
 
 EPS, ROTARY = 1e-6, 64
 GDN_HEADS, GDN_DIM = 32, 128
@@ -127,6 +134,28 @@ def checks() -> list[dict]:
     return results
 
 
+def graph_checks() -> list[dict]:
+    """Captured replay against eager at the decode layouts the engine captures."""
+    results = []
+    for tokens in (1, 16):
+        x, gate, weight = gated_problem(tokens, torch.bfloat16)
+        new = gated_problem(tokens, torch.bfloat16, seed=1)
+        results.append({
+            "op": "gated", "tokens": tokens,
+            "graph_equals_eager": graph_matches_eager(
+                lambda a, g, w: norms.gated_rms_norm(a, g, w, EPS), (x, gate, weight), new),
+        })
+        for case in ROPE_CASES:
+            args = rope_problem(case, tokens, 1)
+            new = rope_problem(case, tokens, 1, seed=1)
+            results.append({
+                "op": f"rope_{case}", "batch": tokens,
+                "graph_equals_eager": graph_matches_eager(
+                    lambda a, w, c, s: norms.rms_norm_rope(a, w, EPS, c, s), args, new),
+            })
+    return results
+
+
 def graph_us(fn, replays: int = 500) -> float:
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
@@ -170,8 +199,7 @@ def passed(result: dict) -> bool:
 
     A different sum-of-squares order flips the BF16 normalized value by one ulp now and
     then; the rotary's ``x * cos - y * sin`` can cancel and turn that into a larger
-    difference of the output element, so the bound is on how many elements differ
-    (job j-arith-r10-3-4, 1d7114e: 0 at decode sizes, <= 3.6e-6 at 2048 tokens).
+    difference of the output element, so the bound is on how many elements differ.
     """
     return (
         result["finite"]
@@ -187,8 +215,11 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     report: dict = {"device": torch.cuda.get_device_name(), "torch": torch.__version__}
     report["checks"] = checks()
+    report["graph"] = graph_checks()
     report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
-    report["pass"] = all(passed(c) for c in report["checks"])
+    report["pass"] = all(passed(c) for c in report["checks"]) and all(
+        g["graph_equals_eager"] for g in report["graph"]
+    )
     out.write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
     return 0 if report["pass"] else 1

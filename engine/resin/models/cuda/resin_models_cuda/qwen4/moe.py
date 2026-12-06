@@ -45,9 +45,9 @@ GROUP = 128
 def _round_bf16(x):
     """FP32 -> nearest-even BF16 value, kept in FP32 (finite inputs).
 
-    Integer form of the BF16 round trip: ``x.to(bf16).to(fp32)`` was not kept as a
-    rounding point between two adds (bench_qwen4_moe.py combine_parts: each part alone
-    bit-exact, their sum 13-15% off torch), the bit form cannot be folded away.
+    Integer form of the BF16 round trip: the compiler did not keep
+    ``x.to(bf16).to(fp32)`` as a rounding point between two adds (each addend alone
+    matched torch, their sum did not); the bit form cannot be folded away.
     """
     bits = x.to(tl.uint32, bitcast=True)
     bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000

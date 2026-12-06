@@ -30,7 +30,16 @@ def test_fused_norms_match_reference_chains():
     assert not failed, failed
 
 
-def test_cpu_inputs_are_refused():
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
+def test_graph_replay_equals_eager():
+    results = bench.graph_checks()
+    assert len(results) == 2 * (1 + len(bench.ROPE_CASES))
+    failed = [r for r in results if not r["graph_equals_eager"]]
+    assert not failed, failed
+
+
+def test_cpu_inputs_are_refused(monkeypatch):
+    monkeypatch.delenv("TRITON_INTERPRET", raising=False)
     x = torch.zeros(2, 128, dtype=torch.bfloat16)
     with pytest.raises(ValueError, match="CUDA"):
         bench.norms.gated_rms_norm(x, x, torch.ones(128), 1e-6)

@@ -7,7 +7,9 @@ epilogue, one combine kernel for the routed sum and the gated shared expert) aga
 - the FP8 activations and their scales must be equal bit for bit;
 - the layer output must be within one BF16 rounding (the routed sum's FP32 order is
   the kernel's slot order; torch's ``sum(1)`` may associate differently).
-Then both paths are captured in a CUDA graph and timed at decode batches 1, 8, 16.
+The fused path's captured-graph replay must equal eager bit for bit on new inputs
+(``graph_check``). Then both paths are captured in a CUDA graph and timed at decode
+batches 1, 8, 16.
 
     python tests/bench_qwen4_moe.py --out results/moe.json
 """
@@ -27,6 +29,11 @@ _SPEC = importlib.util.spec_from_file_location("qwen4_moe_bench", _PATH)
 moe = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = moe
 _SPEC.loader.exec_module(moe)
+_GRAPH_SPEC = importlib.util.spec_from_file_location(
+    "qwen4_graph_check_moe", Path(__file__).resolve().parent / "qwen4_graph_check.py"
+)
+_graph = importlib.util.module_from_spec(_GRAPH_SPEC)
+_GRAPH_SPEC.loader.exec_module(_graph)
 
 HIDDEN, INTER, TOP_K = 2048, 512, 8
 
@@ -126,6 +133,25 @@ def passed(result: dict) -> bool:
     )
 
 
+def graph_check(tokens: int, experts: int = 64) -> dict:
+    """``fused_experts_fp8`` (w13 SwiGLU/quant epilogue, w2, combine) captured in a CUDA
+    graph, replayed on new token inputs and routes, against eager bit for bit."""
+    hidden, w13, w13_scale, w2, w2_scale, *routing = problem(tokens, experts, seed=0)
+    new = problem(tokens, experts, seed=1)
+    new_hidden, new_routing = new[0], new[5:]
+
+    # Expert weights stay; hidden, routing weights and ids, shared output and gate change.
+    def run(x, topk_weights, topk_ids, shared, gate):
+        return moe.fused_experts_fp8(x, w13, w13_scale, w2, w2_scale, topk_weights, topk_ids, shared, gate)
+
+    return {
+        "tokens": tokens,
+        "graph_equals_eager": _graph.graph_matches_eager(
+            run, (hidden, *routing), (new_hidden, *new_routing)
+        ),
+    }
+
+
 def graph_us(fn, replays: int = 200) -> float:
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
@@ -171,8 +197,11 @@ def main() -> int:
     }
     report["combine_parts"] = [combine_parts(tokens) for tokens in (1, 16, 256)]
     report["checks"] = [check(tokens) for tokens in (1, 8, 16, 200, 1024)]
+    report["graph"] = [graph_check(tokens) for tokens in (1, 16, 200)]
     report["bench"] = [bench(tokens) for tokens in (1, 8, 16)]
-    report["pass"] = all(passed(c) for c in report["checks"])
+    report["pass"] = all(passed(c) for c in report["checks"]) and all(
+        g["graph_equals_eager"] for g in report["graph"]
+    )
     out.write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
     return 0 if report["pass"] else 1

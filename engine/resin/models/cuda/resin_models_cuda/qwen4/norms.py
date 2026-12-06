@@ -17,6 +17,8 @@ order of the per-row sum of squares and the rsqrt implementation; accumulation i
 
 from __future__ import annotations
 
+import os
+
 import torch
 import triton
 import triton.language as tl
@@ -26,6 +28,13 @@ try:
     from triton.language.extra import libdevice
 except ImportError:  # older Triton layouts
     from triton.language.extra.cuda import libdevice
+
+
+def _require_kernel_device(x: Tensor, op: str) -> None:
+    """CUDA tensors, or CPU tensors under Triton's interpreter (TRITON_INTERPRET=1: the
+    CPU kernel tests)."""
+    if not (x.is_cuda or os.environ.get("TRITON_INTERPRET") == "1"):
+        raise ValueError(f"{op} is the CUDA kernel; use the PyTorch form on CPU")
 
 
 @triton.jit
@@ -77,8 +86,7 @@ _GATED_ROWS = 4  # 32 GDN value heads x 16 decode rows = 512 rows -> 128 program
 def gated_rms_norm(x: Tensor, gate: Tensor, weight: Tensor, eps: float) -> Tensor:
     """``x``, ``gate`` [rows, dim] BF16 CUDA (unit column stride), ``weight`` [dim]."""
     rows, dim = x.shape
-    if not x.is_cuda:
-        raise ValueError("gated_rms_norm is the CUDA kernel; use the PyTorch form on CPU")
+    _require_kernel_device(x, "gated_rms_norm")
     if x.dtype != torch.bfloat16 or gate.dtype != torch.bfloat16:
         raise ValueError(f"gated RMSNorm takes BF16 inputs, got {x.dtype} and {gate.dtype}")
     if weight.dtype not in (torch.bfloat16, torch.float32):
@@ -158,8 +166,7 @@ def rms_norm_rope(x: Tensor, weight: Tensor, eps: float, cos: Tensor, sin: Tenso
     projection is fine); ``cos``/``sin`` [B, T, 1, R] BF16 (R even, R <= D). Returns a
     contiguous [B, T, H, D] BF16 tensor.
     """
-    if not x.is_cuda:
-        raise ValueError("rms_norm_rope is the CUDA kernel; use the PyTorch form on CPU")
+    _require_kernel_device(x, "rms_norm_rope")
     if x.dim() != 4 or cos.dim() != 4 or cos.shape[2] != 1:
         raise ValueError(f"expected x [B, T, H, D] and cos [B, T, 1, R], got {x.shape}, {cos.shape}")
     batch, tokens, heads, dim = x.shape

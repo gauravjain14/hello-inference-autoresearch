@@ -37,3 +37,10 @@ def test_combine_fallback_matches_reference_expression():
 def test_fused_matches_chain(tokens):
     result = bench.check(tokens)
     assert bench.passed(result), result
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
+@pytest.mark.parametrize("tokens", [1, 16, 200])
+def test_graph_replay_equals_eager(tokens):
+    result = bench.graph_check(tokens)
+    assert result["graph_equals_eager"], result

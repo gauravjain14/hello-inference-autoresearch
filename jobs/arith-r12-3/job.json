@@ -1,0 +1,19 @@
+{
+  "name": "qwen4-arith-graph-checks",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "jobs/arith-r12-3",
+    "engine/resin/models/cuda/tests/bench_qwen4_norms.py",
+    "engine/resin/models/cuda/tests/bench_qwen4_moe.py",
+    "engine/resin/models/cuda/tests/qwen4_graph_check.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py"
+  ],
+  "workdir": "jobs/arith-r12-3",
+  "command": ["python", "run_checks.py"],
+  "outputs": ["results/*"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 1200,
+  "max_usd": 2.0
+}
