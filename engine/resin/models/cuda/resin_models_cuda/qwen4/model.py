@@ -8,6 +8,7 @@ op in BF16/FP32 where it rounds; the stand-in kernels each name their origin.
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 
@@ -20,7 +21,18 @@ from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
+from resin_models_cuda.qwen4.moe_decode import (
+    MAX_DECODE_ROWS,
+    TOPK,
+    block_operands,
+    counters_for,
+    decode_mode,
+    moe_decode,
+)
 from resin_models_cuda.qwen4.packing import PackedRows
+from resin_models_cuda.qwen4.pdl import decode_pdl
+
+_LOG = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # n-gram hashing (reference: _splitmix64, _build_layer_multipliers, primes)
@@ -105,6 +117,7 @@ class Qwen4GatedResidual(nn.Module):
             nn.Linear(width, config.hc_count, bias=False) if use_combine else None
         )
         self.projection_weight: Tensor | None = None  # set by fuse_projections
+        self.pdl = decode_pdl()
 
     def forward(self, hyper: Tensor) -> tuple[Tensor, Tensor | None]:
         normed = self.hc_norm(hyper)
@@ -153,6 +166,7 @@ class Qwen4GatedResidual(nn.Module):
             streams=self.hc_count,
             projection=projection,
             up_weight=self.input_mix_weight_up.weight,
+            pdl=self.pdl,
         )
 
 
@@ -508,10 +522,25 @@ class Qwen4SparseMoeBlock(nn.Module):
         self.experts = Qwen4Experts()
         self.shared_expert = Qwen4MLP(config.hidden_size, config.shared_expert_intermediate_size)
         self.shared_expert_gate = nn.Linear(config.hidden_size, 1, bias=False)
+        # RESIN_QWEN4_MOE_DECODE=fused: blocks of 1..MAX_DECODE_ROWS rows run moe_decode's three kernels.
+        self.fused_decode = decode_mode() == "fused"
+        if self.fused_decode and not (config.num_experts_per_tok == TOPK and config.norm_topk_prob):
+            raise ValueError(
+                f"fused MoE decode implements top-{TOPK} with renormalized weights; config has top-"
+                f"{config.num_experts_per_tok}, norm_topk_prob={config.norm_topk_prob}"
+            )
+        self.pdl = decode_pdl()
+        self.decode_counters: Tensor | None = None  # set by Qwen4TextModel.materialize_buffers
 
     def forward(self, hidden: Tensor) -> Tensor:
         flat = hidden.reshape(-1, hidden.shape[-1])
-        shared = torch.sigmoid(self.shared_expert_gate(flat)) * self.shared_expert(flat)
+        if self.fused_decode and 1 <= flat.shape[0] <= MAX_DECODE_ROWS:
+            if self.decode_counters is None:
+                raise RuntimeError("fused MoE decode needs Qwen4TextModel.materialize_buffers() first")
+            return moe_decode(
+                flat.contiguous(), *block_operands(self), counters=self.decode_counters, pdl=self.pdl
+            ).view_as(hidden)
+        shared =torch.sigmoid(self.shared_expert_gate(flat)) * self.shared_expert(flat)
         probabilities = torch.softmax(self.gate(flat), dim=-1, dtype=torch.float32)
         weights, ids = torch.topk(probabilities, self.config.num_experts_per_tok, dim=-1)
         if self.config.norm_topk_prob:
@@ -554,6 +583,10 @@ class Qwen4TextModel(nn.Module):
         )
         self.hyper_connection_mixer = Qwen4GatedResidual(config, use_combine=False)
         self.register_buffer("inv_freq", torch.empty(0), persistent=False)
+        _LOG.info(
+            "qwen4 decode kernels: MoE %s (<= %d rows), PDL %s",
+            decode_mode(), MAX_DECODE_ROWS, "on" if decode_pdl() else "off",
+        )
 
     def materialize_buffers(self, device: torch.device) -> None:
         dim = self.config.rotary_dim
@@ -561,6 +594,11 @@ class Qwen4TextModel(nn.Module):
             self.config.rope_theta
             ** (torch.arange(0, dim, 2, dtype=torch.float32, device=device) / dim)
         )
+        # One set of fused-MoE-decode counters for all layers: the blocks run one after another on one stream and
+        # each call leaves the counters zero.
+        counters = counters_for(device)
+        for layer in self.layers:
+            layer.mlp.decode_counters = counters
 
     def fuse_hyper_projections(self) -> None:
         """Give every hyper-connection its one-GEMM decode projection (after loading)."""
