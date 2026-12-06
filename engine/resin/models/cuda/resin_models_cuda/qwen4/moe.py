@@ -42,6 +42,19 @@ GROUP = 128
 
 
 @triton.jit
+def _round_bf16(x):
+    """FP32 -> nearest-even BF16 value, kept in FP32 (finite inputs).
+
+    Integer form of the BF16 round trip: ``x.to(bf16).to(fp32)`` was not kept as a
+    rounding point between two adds (bench_qwen4_moe.py combine_parts: each part alone
+    bit-exact, their sum 13-15% off torch), the bit form cannot be folded away.
+    """
+    bits = x.to(tl.uint32, bitcast=True)
+    bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
+    return bits.to(tl.float32, bitcast=True)
+
+
+@triton.jit
 def _per_token_group_quant_fp8_kernel(
     y_ptr,
     y_q_ptr,
@@ -258,10 +271,10 @@ def _fused_moe_fp8_swiglu_quant_kernel(
         gate_ptrs += BLOCK_SIZE_K
         up_ptrs += BLOCK_SIZE_K
 
-    gate = acc_gate.to(tl.bfloat16).to(tl.float32)
-    up = acc_up.to(tl.bfloat16).to(tl.float32)
+    gate = _round_bf16(acc_gate)
+    up = _round_bf16(acc_up)
     silu = libdevice.div_rn(gate, 1.0 + libdevice.exp(-gate))
-    activated = (silu * up).to(tl.bfloat16).to(tl.float32)
+    activated = _round_bf16(silu * up)
     absmax = tl.maximum(tl.max(tl.abs(activated), axis=1), eps)
     scale = absmax / fp8_max
     quantized = tl.clamp(activated / scale[:, None], -fp8_max, fp8_max)
@@ -286,11 +299,11 @@ def _combine_routes_kernel(
     total = tl.zeros([BLOCK], dtype=tl.float32)
     for slot in tl.static_range(TOP_K):
         total += tl.load(down_ptr + (token * TOP_K + slot) * HIDDEN + columns).to(tl.float32)
-    routed = total.to(tl.bfloat16).to(tl.float32)
+    routed = _round_bf16(total)
     logit = tl.load(shared_gate_ptr + token * shared_gate_stride).to(tl.float32)
-    gate = libdevice.div_rn(1.0, 1.0 + libdevice.exp(-logit)).to(tl.bfloat16).to(tl.float32)
+    gate = _round_bf16(libdevice.div_rn(1.0, 1.0 + libdevice.exp(-logit)))
     expert = tl.load(shared_ptr + token * HIDDEN + columns).to(tl.float32)
-    shared = (gate * expert).to(tl.bfloat16).to(tl.float32)
+    shared = _round_bf16(gate * expert)
     tl.store(out_ptr + token * HIDDEN + columns, (routed + shared).to(tl.bfloat16))
 
 
