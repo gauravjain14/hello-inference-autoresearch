@@ -27,9 +27,10 @@ from torch import Tensor
 from resin_models_cuda.qwen4.cache import Qwen4DeviceCache
 from resin_models_cuda.qwen4.indexing import (
     QsaGeometry,
-    host_page_lengths,
+    place_part_pages,
     select_blocks,
     sparse_pages,
+    stack_page_lists,
 )
 from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
 
@@ -257,7 +258,7 @@ class QsaPromptRun:
 
     The parts' queries are laid end to end in part order. A query's page-list length
     depends only on its position, so the CSR is computed on the host
-    (:func:`host_page_lengths`) and planned once per forward. Each layer selects
+    (:func:`stack_page_lists`) and planned once per forward. Each layer selects
     blocks per part and rewrites the page ids in place (as the dense prefill plan
     does), so no layer copies anything from the device to the host.
     """
@@ -265,44 +266,35 @@ class QsaPromptRun:
     def __init__(self, parts: list[QsaPromptPart], geometry: QsaGeometry, wrapper: Any) -> None:
         if not parts:
             raise ValueError("a QSA prompt run needs at least one part")
+        if any(part.run.positions.numel() != len(part.host_positions) for part in parts):
+            raise ValueError("QSA part's host and device positions disagree")
         self.parts, self.geometry, self.wrapper = parts, geometry, wrapper
-        indptrs, lasts, self.spans, self.query_spans = [], [], [], []
-        entries = queries = 0
-        for part in parts:
-            indptr, last = host_page_lengths(part.host_positions, geometry.block, part.run.top)
-            if part.run.positions.numel() != len(part.host_positions):
-                raise ValueError("QSA part's host and device positions disagree")
-            count = int(indptr[-1])
-            indptrs.append(indptr[1:] + entries)
-            lasts.append(last)
-            self.spans.append((entries, entries + count))
-            self.query_spans.append((queries, queries + len(part.host_positions)))
-            entries += count
-            queries += len(part.host_positions)
-        self.queries = queries
+        self.lists = stack_page_lists(
+            [(part.host_positions, part.run.top) for part in parts], geometry.block
+        )
         device = parts[0].run.positions.device
-        self.pages = torch.empty(entries, dtype=torch.int32, device=device)
-        indptr = torch.cat([torch.zeros(1, dtype=torch.int32), *indptrs])
-        _plan(wrapper, indptr, self.pages, torch.cat(lasts), geometry)
+        self.pages = torch.empty(self.lists.entries, dtype=torch.int32, device=device)
+        _plan(wrapper, self.lists.indptr, self.pages, self.lists.last, geometry)
         self.keys4, self.values4 = parts[0].run.keys4, parts[0].run.values4
 
     def run(
         self, layer: int, query: Tensor, index_query: Tensor, norm_weight: Tensor, eps: float
     ) -> Tensor:
         """query [N, H, D]; index_query [N, H_idx, d] in part order. Returns [N, H, D]."""
-        if query.shape[0] != self.queries:
+        lists = self.lists
+        if query.shape[0] != lists.queries:
             raise ValueError("QSA prompt queries disagree with the planned parts")
         geometry = self.geometry
         layer_pages = layer * geometry.pages_per_unit
-        for part, (start, end), (first, stop) in zip(
-            self.parts, self.spans, self.query_spans, strict=True
+        for part, span, (first, stop) in zip(
+            self.parts, lists.spans, lists.query_spans, strict=True
         ):
             run = part.run
             selected, counts = run.select(
                 layer, index_query[first:stop], norm_weight, eps, *part.rotary
             )
             _, base, _ = sparse_pages(run.cache, selected, counts, run.positions, geometry)
-            torch.add(base[: end - start], layer_pages, out=self.pages[start:end])
+            place_part_pages(self.pages, base, span, layer_pages)
         return self.wrapper.run(query, (self.keys4, self.values4))
 
 

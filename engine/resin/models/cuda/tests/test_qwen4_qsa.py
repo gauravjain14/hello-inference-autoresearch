@@ -119,6 +119,60 @@ def test_host_page_lengths_equal_device_csr(top_blocks):
         )
 
 
+def _scores_selector(positions, num_blocks, geometry):
+    """A one-query-per-row part's selector as the runtime's fused path runs it:
+    precomputed scores, then qsa_scores.select_from_scores (loaded by path)."""
+    pytest.importorskip("triton")
+    path = _PATH.parent / "qsa_scores.py"
+    spec = importlib.util.spec_from_file_location("qwen4_qsa_scores_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    scores = torch.rand(len(positions), num_blocks) + 0.1
+    complete = (positions + 1) // BLOCK
+    scores = torch.where(torch.arange(num_blocks) < complete[:, None], scores, float("-inf"))
+    return module.select_from_scores(scores, positions, BLOCK, geometry.top_blocks)
+
+
+@pytest.mark.parametrize("fused_single", [False, True])
+def test_stacked_page_lists_route_every_query_to_its_own_pages(fused_single):
+    """QsaPromptRun's one plan: parts' page ids placed at their spans under the
+    stacked CSR give each query exactly the pages its own part's sparse_pages lists."""
+    torch.manual_seed(2)
+    geometry = _geometry(10)
+    parts = [  # (positions, cache rows): one-query-per-row part, then two row tails
+        (torch.tensor([45, 300, 52]), 3),
+        (torch.arange(43, 60), 1),
+        (torch.arange(200, 231), 1),
+    ]
+    expected, placed = [], []
+    for index, (positions, rows) in enumerate(parts):
+        num_blocks = (int(positions.max()) + 1) // BLOCK
+        if index == 0 and fused_single:
+            selected, counts = _scores_selector(positions, num_blocks, geometry)
+        else:
+            keys = torch.rand(rows, num_blocks, 8) + 0.1
+            selected, counts = select_blocks(
+                torch.rand(len(positions), 2, 8) + 0.1, keys, positions, geometry
+            )
+        indptr, base, last = sparse_pages(_FakeCache(rows), selected, counts, positions, geometry)
+        expected.extend(_tokens(indptr, base, last, q) for q in range(len(positions)))
+        placed.append((base, (positions.tolist(), min(geometry.top_blocks, num_blocks))))
+    lists = indexing.stack_page_lists([host for _, host in placed], BLOCK)
+    assert lists.queries == len(expected)
+    pages = torch.full((lists.entries,), -1, dtype=torch.int32)
+    layer = 3
+    for (base, _), span in zip(placed, lists.spans, strict=True):
+        indexing.place_part_pages(pages, base, span, layer * PER_UNIT)
+    assert bool((pages >= 0).all()), "a planned page entry was never written"
+    for query, want in enumerate(expected):
+        # Layer l's pages are layer 0's plus l * pages_per_unit (one KV unit per layer).
+        got = _tokens(lists.indptr, pages - layer * PER_UNIT, lists.last, query)
+        assert got == want, query
+    spans = [stop - first for first, stop in lists.query_spans]
+    assert spans == [len(positions) for positions, _ in parts]
+
+
 @pytest.mark.parametrize("context", [0, 1, 30, 41, 42, 43, 60])
 @pytest.mark.parametrize("length", [1, 2, 5, 43, 80])
 def test_dense_head_takes_exactly_the_whole_window_queries(context, length):
