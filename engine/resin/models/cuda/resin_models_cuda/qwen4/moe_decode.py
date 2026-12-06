@@ -49,7 +49,10 @@ W2_BN = 64              # ... and above
 W2_FEW_ROWS = 2
 W2_WARPS = 4
 W2_STAGES = 3
-MAX_DECODE_ROWS = 32    # beyond this the routing tiles get too large for one program
+# The largest row count the GPU tests check against the engine reference (1/3/8/16 rows, and the PDL graph chain at
+# 1/8/16). Every block of 1..16 rows runs one configuration (16-row tiles, 128 routes); larger blocks take the
+# reference path.
+MAX_DECODE_ROWS = 16
 MODE_ENV = "RESIN_QWEN4_MOE_DECODE"
 MODES = ("reference", "fused")
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
@@ -352,7 +355,7 @@ def moe_decode(
     counters: Tensor | None = None,
     pdl: bool = False,
 ) -> Tensor:
-    """Qwen4 MoE block output (routed top-8 experts + gated shared expert), BF16 [T, 2048], for 1 <= T <= 32 rows.
+    """Qwen4 MoE block output (routed top-8 experts + gated shared expert), BF16 [T, 2048], for 1 <= T <= MAX_DECODE_ROWS rows.
 
     ``counters`` (from ``counters_for``) may be reused by calls on one stream; without it each call allocates and
     zeroes its own (safe across concurrent streams). ``pdl`` launches the three kernels with programmatic dependent
@@ -379,7 +382,7 @@ def moe_decode(
         counters = counters_for(device)
     _check("counters", counters, (_counter_count(),), torch.int32)
 
-    max_t = max(16, triton.next_power_of_2(rows))
+    max_t = MAX_DECODE_ROWS  # one tile height for every row count (tl.dot needs >= 16 rows)
     routes = max_t * TOPK
     max_live = min(rows * TOPK, EXPERTS)
     w2_bn = W2_BN_FEW if rows <= W2_FEW_ROWS else W2_BN
@@ -407,14 +410,13 @@ def moe_decode(
     partial = torch.empty((routes, HIDDEN), dtype=bf16, device=device)
     shared_out = torch.empty((max_t, HIDDEN), dtype=bf16, device=device)
     out = torch.empty((rows, HIDDEN), dtype=bf16, device=device)
-    big = max_t > 16
     extra: dict[str, Any] = {"launch_pdl": True} if pdl else {}
 
     cast(Any, _router_kernel)[(router_tiles, ROUTER_KSPLIT)](
         hidden, gate_w, shared_gate_w, router_partial, logits, xq, xs, topk_w,
         slot_expert, slot_count, slot_routes, num_live, scratch, counters[:1], counters[1:1 + router_tiles], rows,
         MAX_T=max_t, H=HIDDEN, E=EXPERTS, K_TOP=TOPK, BN=ROUTER_BN, BK=ROUTER_BK, KSPLIT=ROUTER_KSPLIT,
-        LOGW=logw, NUM_TILES=router_tiles, G=GROUP, USE_PDL=pdl, num_warps=8 if big else ROUTER_WARPS,
+        LOGW=logw, NUM_TILES=router_tiles, G=GROUP, USE_PDL=pdl, num_warps=ROUTER_WARPS,
         num_stages=3, **extra,
     )
     nt_shared = INTER // SHARED_BN
@@ -428,7 +430,7 @@ def moe_decode(
         act, shared_act, w2, w2_scale, sh_down_w, logits, topk_w,
         slot_expert, slot_count, slot_routes, num_live, partial, shared_out, out, counters[1 + router_tiles:], rows,
         MAX_T=max_t, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK, BN=w2_bn, BK=GROUP, LOGW=logw,
-        USE_PDL=pdl, num_warps=8 if big else W2_WARPS, num_stages=W2_STAGES, **extra,
+        USE_PDL=pdl, num_warps=W2_WARPS, num_stages=W2_STAGES, **extra,
     )
     return out
 
