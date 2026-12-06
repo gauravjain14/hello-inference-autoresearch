@@ -11,14 +11,25 @@ Engine source (Resin, this branch): resin_models_cuda/qwen4/model.py Qwen4GatedD
   core  = bf16(w_norm * bf16(o * rsqrt(mean(o^2) + 1e-6))) * sigmoid(z) -> bf16
   y     = core @ w_out.T  (BF16 GEMM, FP32 accumulate, BF16 out)
 
-Returns (y [B, 2048] BF16, new state [B, 32, 128, 128] FP32, new conv window [B, 8192, 3] BF16). The engine writes the
-two states in place into its arena (read from the source slot, write the destination slot); here they are new tensors.
+Returns ONE packed FP32 tensor [B, 550912] per call (kar's generic canaries take a single output):
+  [:, 0:2048]        y (BF16 values, exact in FP32)
+  [:, 2048:26624]    new conv window [8192, 3] (BF16 values, exact in FP32)
+  [:, 26624:]        new recurrent state [32, 128, 128] FP32
+The engine writes the two states in place into its arena (read from the source slot, write the destination slot);
+here a kernel writes them straight into their slices of the packed output (no extra copy of the state is needed).
 """
 import torch
 import torch.nn.functional as F
 
 H, HV, K, V, CONV, Z = 16, 32, 128, 128, 8192, 4096
 EPS = 1e-6
+Y0, C0, S0 = 0, 2048, 2048 + CONV * 3
+PACKED = S0 + HV * K * V
+
+
+def pack(y, state, conv):
+    B = y.shape[0]
+    return torch.cat((y.float().reshape(B, -1), conv.float().reshape(B, -1), state.float().reshape(B, -1)), dim=1)
 
 
 def _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, dt, rnd):
@@ -52,8 +63,13 @@ def _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, dt
 def reference(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state):
     bf = lambda t: t.to(torch.bfloat16).float()  # noqa: E731
     y, S, c = _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, torch.float32, bf)
-    return y.to(torch.bfloat16), S.float().contiguous(), c.to(torch.bfloat16).contiguous()
+    return pack(y.to(torch.bfloat16), S, c.to(torch.bfloat16))
 
 
 def exact(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state):
-    return _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, torch.float64, lambda t: t)
+    """FP64 math with the BF16 rounding points of the checkpoint recipe: the reference's own error is then only its
+    FP32 accumulation, so a narrowed state or a skipped rounding stands out in the error ratio."""
+    bf = lambda t: t.to(torch.bfloat16).double()  # noqa: E731
+    y, S, c = _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, torch.float64, bf)
+    B = y.shape[0]
+    return torch.cat((y.reshape(B, -1), c.reshape(B, -1), S.reshape(B, -1)), dim=1)

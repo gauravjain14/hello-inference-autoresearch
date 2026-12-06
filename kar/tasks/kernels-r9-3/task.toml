@@ -11,19 +11,23 @@ inputs = "inputs.py:make"
 shapes = "shapes.py:SCORED"
 nearby = "shapes.py:NEARBY"
 good = ["good/fused.py"]
+canaries = ["canaries/bf16_state.py"]
 
 [tolerance]
-# Outputs: y BF16 O(0.5-1), new state FP32 O(0.05-0.5), new conv window BF16 O(1). The reference rounds where the
+# One packed FP32 output per row (reference.py): y O(0.5-1, BF16 values), new conv window O(1, BF16 values), new state
+# O(0.05-0.5) -- packed because kar's generic canaries take a single tensor. The reference rounds where the
 # engine (and the checkpoint's modeling code) rounds: BF16 projections, BF16 conv output, BF16 sigmoid(beta), BF16
-# core output, BF16 normed row and weight product, BF16 y. atol/rtol only catch gross errors; precision is enforced
-# by the error ratio against that reference (kar default limits).
+# core output, BF16 normed row and weight product, BF16 y; exact() is fp64 with the same rounding points, so the
+# reference's error is its FP32 accumulation flipping a BF16 rounding now and then. A candidate with another
+# accumulation order flips different elements: mean ratio 2.0 leaves room for that, while a BF16 state
+# (canaries/bf16_state.py) is ~1000x. atol/rtol only catch gross errors.
 atol = 0.03
 rtol = 0.03
-mean_err_ratio = 1.5
+mean_err_ratio = 2.0
 max_err_ratio = 4.0
 
 [rules]
-precision = "Accumulation: FP32 for both GEMMs (BF16 operands, FP32 accumulate; split-K partials summed in FP32), FP32 conv taps, FP32 L2 norms, FP32 decay/beta math, FP32 recurrence with the state kept FP32 in memory and in registers (never narrowed), FP32 RMSNorm statistics. Rounding to BF16 exactly where the reference rounds (the projection output, the conv output before SiLU, sigmoid(beta), the core output o before the norm, the normed row, its weight product, the gated output, y); keeping more precision at any of those points is allowed. No FP8/FP16 anywhere, no TF32. The weights are the checkpoint's BF16 tensors: no requantization. Project fidelity gate: whole-engine KL vs vLLM and GSM8K."
+precision = "Accumulation: FP32 for both GEMMs (BF16 operands, FP32 accumulate; split-K partials summed in FP32), FP32 conv taps, FP32 L2 norms, FP32 decay/beta math, FP32 recurrence with the state kept FP32 in memory and in registers (never narrowed), FP32 RMSNorm statistics. Rounding to BF16 exactly where the reference rounds (the projection output, the conv output before SiLU, sigmoid(beta), the core output o before the norm, the normed row, its weight product, the gated output, y) (the fp64 evaluation rounds at the same points, so skipping a rounding shows as error); y and the conv window hold BF16 values (the engine stores them as BF16). Output: one FP32 tensor [B, 550912] = [y | new conv window | new state] per row (reference.py: pack); write each piece into its slice directly (the engine writes the states into its arena in place). No FP8/FP16 anywhere, no TF32. The weights are the checkpoint's BF16 tensors: no requantization. Project fidelity gate: whole-engine KL vs vLLM and GSM8K."
 max_source_bytes = 600000
 # The engine runs this inside one CUDA graph per decode step: no host synchronization or data-dependent host shapes.
 forbidden_patterns = ["\\.item\\(", "\\.tolist\\(", "\\.cpu\\(", "\\.numpy\\(", "nonzero", "synchronize", "masked_select", "cudaStreamSynchronize", "cuStreamSynchronize", "cuCtxSynchronize"]

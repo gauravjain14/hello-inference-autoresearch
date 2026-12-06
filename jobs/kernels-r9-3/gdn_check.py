@@ -135,9 +135,9 @@ def timing():
         ref = reference.reference(*args)
         row = {}
         for name, fn in (("baseline", baseline.kernel_fn), ("fused", good.kernel_fn)):
-            res = fn(*args)
-            row[f"{name}_y_max_err"] = float((res[0].float() - ref[0].float()).abs().max())
-            row[f"{name}_state_max_err"] = float((res[1] - ref[1]).abs().max())
+            res = fn(*args)  # one packed FP32 output [y | conv window | state] (reference.py)
+            row[f"{name}_y_max_err"] = float((res[:, :reference.C0] - ref[:, :reference.C0]).abs().max())
+            row[f"{name}_state_max_err"] = float((res[:, reference.S0:] - ref[:, reference.S0:]).abs().max())
             for _ in range(3):
                 fn(*args)
             graph = torch.cuda.CUDAGraph()

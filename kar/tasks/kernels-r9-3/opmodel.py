@@ -9,7 +9,8 @@ def min_bytes(rows, edge=None):
     weights = 2 * (N_IN * HIDDEN + HIDDEN * HV * V) + 2 * (CONV * 4 + 2 * HV + V)
     state = rows * HV * K * V * 4
     conv = rows * CONV * 3 * 2
-    return {"read": weights + state + conv + rows * HIDDEN * 2, "write": state + conv + rows * HIDDEN * 2}
+    # The packed output stores y and the conv window as FP32 (4 bytes per value).
+    return {"read": weights + state + conv + rows * HIDDEN * 2, "write": state + 2 * conv + rows * HIDDEN * 4}
 
 
 def flops(rows, edge=None):
