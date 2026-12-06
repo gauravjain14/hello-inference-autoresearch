@@ -119,6 +119,24 @@ class MoEWeights(nn.Module):
         self.decode_overlap_stream: torch.cuda.Stream | None = None
         self.experts_start_idx = owned.start
         self.experts_end_idx = owned.stop
+        # RESIN_M_MOE_PLACEMENT (expert_placement.py): this rank's experts in this layer when they are not the
+        # contiguous shard; None keeps [experts_start_idx, experts_end_idx). Local slot i holds expert_ids[i].
+        self.expert_placement: tuple[int, ...] | None = None
+        if expert_parallel.size > 1 and expert_tensor_parallel.size == 1:
+            from resin_models_cuda.deepseek_v41.expert_placement import owned_experts
+
+            placed = owned_experts(
+                layer_id,
+                experts=args.n_routed_experts,
+                ranks=expert_parallel.size,
+                rank=expert_parallel.rank,
+            )
+            if placed is not None and tuple(placed) != tuple(range(owned.start, owned.stop)):
+                if len(placed) != owned.size:
+                    raise ValueError(f"layer {layer_id}: placement gives {len(placed)} experts, shard is {owned.size}")
+                self.expert_placement = tuple(placed)
+        self.expert_ids = self.expert_placement or tuple(range(owned.start, owned.stop))
+        local_slot = {expert: slot for slot, expert in enumerate(self.expert_ids)}
         self.gate = gate
         self.gate.expert_parallel_size = expert_parallel.size
         expert_dtype = torch.float4_e2m1fn_x2 if args.expert_dtype == "fp4" else None
@@ -182,7 +200,7 @@ class MoEWeights(nn.Module):
         def expert_storage(expert_id: int):
             if not self._fused_fp4:
                 return None
-            local = expert_id - self.experts_start_idx
+            local = local_slot[expert_id]
             split = intermediate
             return (
                 (
@@ -213,7 +231,7 @@ class MoEWeights(nn.Module):
                             swiglu_limit=args.swiglu_limit,
                             storage=expert_storage(i),
                         )
-                        if self.experts_start_idx <= i < self.experts_end_idx
+                        if i in local_slot
                         else None
                         for i in range(self.n_routed_experts)
                     ],
@@ -562,7 +580,17 @@ class RoutedExperts(nn.Module):
                     num_experts=self.num_experts,
                     swiglu_limit=source.swiglu_limit,
                     deterministic=vllm_moe_deterministic,
+                    local_ids=getattr(source, "expert_placement", None),
                 )
+        if getattr(source, "expert_placement", None) is not None and not (
+            self.use_vllm and self.replicated_group is not None and self.row_dispatch is None
+        ):
+            # Only the replicated-row vLLM path finds experts through expert_map; the dispatch mesh, the eager
+            # paths and the expert-TP layouts assume the contiguous shard [start, stop).
+            raise RuntimeError(
+                "RESIN_M_MOE_PLACEMENT needs the replicated-row vLLM MoE path (ARC_HOPPER_MOE=vllm, "
+                "RESIN_STACK_CP_MOE_REDUCE=1, ep == device domain, no row-partitioned CP prefill); unset it here"
+            )
         if self.use_vllm:
             self.local_experts = source.n_local_experts
         elif self.native:
@@ -799,6 +827,8 @@ def mega_gate(gate, hidden, input_ids, active, out, *, ep_rank):
 def prepare_mega_moe(source, collective):
     import deep_gemm
 
+    if getattr(source, "expert_placement", None) is not None:
+        raise RuntimeError("RESIN_M_MOE_PLACEMENT is not supported by the DeepGEMM mega MoE; unset it")
     gate = source.gate
     if (
         gate.temperature != 1

@@ -101,6 +101,12 @@ _FLAGS = {
     #     _per_token_group_quant_fp8_ue8m0 (40.9 launches per step at every batch size).
     "bmm_strided_out": ("RESIN_M_BMM_STRIDED_OUT", "0"),
     "hc_quant128": ("RESIN_M_HC_QUANT128", "0"),
+    # Neon M6 (collective barrier skew: the replicated-row MoE all-reduce waits for the rank whose contiguous expert
+    # shard drew the most active experts). Each rank loads a per-layer popularity-balanced expert set instead
+    # (expert_placement.py: LPT on measured route counts; RESIN_M_MOE_PLACEMENT_FILE overrides the bundled counts) and
+    # the routed kernels find its experts through vLLM's expert_map, as they already do. Requires the replicated-row
+    # vLLM MoE path (RESIN_STACK_CP_MOE_REDUCE=1, ARC_HOPPER_MOE=vllm); RoutedExperts refuses any other.
+    "moe_placement": ("RESIN_M_MOE_PLACEMENT", "0"),
 }
 
 

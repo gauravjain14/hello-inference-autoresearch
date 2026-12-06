@@ -549,11 +549,20 @@ class VllmHummingExperts(nn.Module):
     padded_in_capture = 0  # routed-rule calls that kept the padded rule because a graph was being captured
 
     def __init__(self, w13, w13_scale, w2, w2_scale, *, start: int, num_experts: int, swiglu_limit: float,
-                 deterministic: bool = False):
+                 deterministic: bool = False, local_ids=None):
         super().__init__()
         local, rows, _ = w13.shape
         inter = rows // 2
         self.start, self.num_experts, self.num_local = int(start), int(num_experts), int(local)
+        # RESIN_M_MOE_PLACEMENT (expert_placement.py): the global id of each local expert slot when the rank's
+        # experts are not [start, start + local); None is the contiguous shard.
+        if local_ids is not None:
+            local_ids = tuple(int(e) for e in local_ids)
+            if len(local_ids) != local or len(set(local_ids)) != local or not all(
+                0 <= e < self.num_experts for e in local_ids
+            ):
+                raise ValueError(f"local_ids must be {local} distinct expert ids below {self.num_experts}")
+        self.local_ids = local_ids
         self.hidden = int(w2.shape[1])
         self.inter = inter
         u8 = torch.uint8
@@ -578,7 +587,11 @@ class VllmHummingExperts(nn.Module):
             self.register_buffer("w2_scale_2", t2["weight_scale_2"], persistent=False)
         device = w13.device
         expert_map = torch.full((self.num_experts,), -1, dtype=torch.int32, device=device)
-        expert_map[self.start:self.start + local] = torch.arange(local, dtype=torch.int32, device=device)
+        if self.local_ids is None:
+            expert_map[self.start:self.start + local] = torch.arange(local, dtype=torch.int32, device=device)
+        else:
+            ids = torch.tensor(self.local_ids, dtype=torch.long, device=device)
+            expert_map[ids] = torch.arange(local, dtype=torch.int32, device=device)
         self.register_buffer("expert_map", expert_map, persistent=False)
         # vllm/utils/humming.py: create_humming_locks (stream-K reduction locks, 8 per SM).
         sms = torch.cuda.get_device_properties(device).multi_processor_count
@@ -661,7 +674,11 @@ class VllmHummingExperts(nn.Module):
         """This call's routes to this rank's experts (padding ids, num_experts, are not routes). Reads the count back
         to the host, so it synchronizes with the GPU."""
         ids = indices.to(torch.int32)
-        return int(((ids >= self.start) & (ids < self.start + self.num_local)).sum().item())
+        if self.local_ids is None:
+            return int(((ids >= self.start) & (ids < self.start + self.num_local)).sum().item())
+        valid = (ids >= 0) & (ids < self.num_experts)
+        local = self.expert_map[torch.where(valid, ids, 0).long()]
+        return int((valid & (local >= 0)).sum().item())
 
     def plan(self, indices: torch.Tensor, *, valid_rows=None) -> RoutePlan:
         """HummingIndexedExperts.prepare_humming_moe_kwargs: tuning-entry block sizes and the per-expert route plans
