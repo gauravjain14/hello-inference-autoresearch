@@ -25,8 +25,8 @@ predecessor wrote and trigger their dependents right after it, so they may be
 launched as programmatic dependents (``RESIN_QWEN4_GDN_PDL=1``).
 """
 
-from __future__ import annotations
-
+# No `from __future__ import annotations`: Triton 3.2's interpreter finds constexpr parameters only by evaluated
+# annotations, and the CPU test runs these kernels there.
 import os
 from typing import TYPE_CHECKING, Any, cast
 
@@ -195,7 +195,7 @@ def gdn_fused_decode(
     dt_bias: Tensor,
     norm_weight: Tensor,
     eps: float,
-    pool: RecurrentStatePool,
+    pool: "RecurrentStatePool",
     linear_layer: int,
     *,
     num_key_heads: int,

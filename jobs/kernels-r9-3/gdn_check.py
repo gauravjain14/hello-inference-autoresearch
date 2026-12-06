@@ -20,7 +20,8 @@ OUT.mkdir(exist_ok=True)
 STUB = (
     "import sys, types\n"
     "try:\n    import pytest\nexcept ImportError:\n"
-    "    m = types.ModuleType('pytest'); m.importorskip = lambda name: __import__(name); sys.modules['pytest'] = m\n"
+    "    m = types.ModuleType('pytest'); m.importorskip = lambda name: __import__(name)\n"
+    "    m.mark = types.SimpleNamespace(skipif=lambda *a, **k: None); sys.modules['pytest'] = m\n"
 )
 
 
@@ -54,6 +55,7 @@ def gpu_check():
     if "pytest" not in sys.modules:
         stub = types.ModuleType("pytest")
         stub.importorskip = lambda name: __import__(name)
+        stub.mark = types.SimpleNamespace(skipif=lambda *a, **k: None)
         sys.modules["pytest"] = stub
     checks = load(TEST, "gdn_checks_gpu")
     fused = checks._load_gdn_fused()
