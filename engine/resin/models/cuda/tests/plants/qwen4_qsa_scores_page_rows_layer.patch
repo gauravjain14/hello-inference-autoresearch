@@ -1,0 +1,8 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py
+@@ -113,4 +113,4 @@ def index_page_rows(cache: Any, rows: int, num_blocks: int, block: int) -> Tensor:
+     pages = -(-num_blocks * block // PAGE_TOKENS)
+     device = cache.index_rows.device
+     starts = torch.arange(pages, device=device) * PAGE_TOKENS
+-    return cache.index_key_rows(0, starts.expand(rows, -1)).contiguous()
++    return cache.index_key_rows(1, starts.expand(rows, -1)).contiguous()

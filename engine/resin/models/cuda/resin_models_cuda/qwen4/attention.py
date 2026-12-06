@@ -26,6 +26,7 @@ from torch import Tensor
 
 from resin_models_cuda.qwen4.cache import Qwen4DeviceCache
 from resin_models_cuda.qwen4.indexing import QsaGeometry, select_blocks, sparse_pages
+from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
 
 
 def rotate_half(x: Tensor) -> Tensor:
@@ -158,6 +159,7 @@ class QsaSparseRun:
         self.eager_wrapper = eager_wrapper
         self.graph = graph
         self.keys4, self.values4 = kv_page_views(cache, geometry.block)
+        self.page_rows: Tensor | None = None  # decode: built on the first layer's call
 
     def run(
         self,
@@ -169,13 +171,32 @@ class QsaSparseRun:
         block_cos: Tensor,
         block_sin: Tensor,
     ) -> Tensor:
-        """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D]."""
+        """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D].
+
+        One query per cache row (decode) scores blocks with the fused kernel over
+        each row's complete blocks; a prompt chunk (one row, many queries) builds
+        the row's block keys once and scores every query against them.
+        """
         geometry = self.geometry
-        keys = block_keys(
-            self.cache, layer, self.num_blocks, norm_weight, eps,
-            block_cos, block_sin, geometry.block,
-        )
-        selected, counts = select_blocks(index_query, keys, self.positions, geometry)
+        rows = self.cache.groups[0].slab_ids.shape[0]
+        if rows == index_query.shape[0]:
+            if self.page_rows is None:
+                self.page_rows = index_page_rows(
+                    self.cache, rows, self.num_blocks, geometry.block
+                )
+            scores = block_scores(
+                self.cache.index_rows, self.page_rows, layer, index_query, self.positions,
+                norm_weight, eps, block_cos, block_sin, geometry.block,
+            )
+            selected, counts = select_from_scores(
+                scores, self.positions, geometry.block, geometry.top_blocks
+            )
+        else:
+            keys = block_keys(
+                self.cache, layer, self.num_blocks, norm_weight, eps,
+                block_cos, block_sin, geometry.block,
+            )
+            selected, counts = select_blocks(index_query, keys, self.positions, geometry)
         layer_pages = layer * geometry.pages_per_unit
         if self.graph is None:
             indptr, base, last = sparse_pages(

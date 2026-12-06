@@ -17,6 +17,7 @@ from torch import Tensor, nn
 
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
+from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
 
@@ -102,6 +103,7 @@ class Qwen4GatedResidual(nn.Module):
         self.block_inject_weight = (
             nn.Linear(width, config.hc_count, bias=False) if use_combine else None
         )
+        self.projection_weight: Tensor | None = None  # set by fuse_projections
 
     def forward(self, hyper: Tensor) -> tuple[Tensor, Tensor | None]:
         normed = self.hc_norm(hyper)
@@ -113,6 +115,44 @@ class Qwen4GatedResidual(nn.Module):
             return mixed, None
         inject = 2 * torch.sigmoid(self.block_inject_weight(normed) / self.hc_count)
         return mixed, inject
+
+    def fuse_projections(self) -> None:
+        """Store ``[input_mix_weight_down; block_inject_weight]`` as one tensor.
+
+        Both ``Linear`` weights become row views of it (no extra memory), so decode
+        reads the down and inject projections with one GEMM.
+        """
+        parts = [self.input_mix_weight_down.weight.data]
+        if self.block_inject_weight is not None:
+            parts.append(self.block_inject_weight.weight.data)
+        fused = torch.cat(parts)
+        lowrank = self.input_mix_weight_down.out_features
+        self.input_mix_weight_down.weight.data = fused[:lowrank]
+        if self.block_inject_weight is not None:
+            self.block_inject_weight.weight.data = fused[lowrank:]
+        self.projection_weight = fused
+
+    def decode(
+        self, hyper: Tensor, pending: tuple[Tensor, Tensor] | None
+    ) -> tuple[Tensor, Tensor, Tensor | None]:
+        """``forward`` on [rows, hc * hidden] with the previous block's ``inject`` folded in.
+
+        ``pending`` is ``(output, raw inject logits)`` of the previous block (None
+        when nothing is pending). Returns the injected hyper state, the mixed input
+        of this block and this block's raw inject logits (None without combine).
+        """
+        projection = self.projection_weight
+        if projection is None:
+            raise RuntimeError("Qwen4GatedResidual.decode needs fuse_projections() first")
+        return hyper_decode(
+            hyper,
+            pending,
+            norm_weight=self.hc_norm.weight,
+            eps=self.hc_norm.eps,
+            streams=self.hc_count,
+            projection=projection,
+            up_weight=self.input_mix_weight_up.weight,
+        )
 
 
 def inject(hyper: Tensor, output: Tensor, weights: Tensor) -> Tensor:
@@ -488,6 +528,12 @@ class Qwen4TextModel(nn.Module):
             ** (torch.arange(0, dim, 2, dtype=torch.float32, device=device) / dim)
         )
 
+    def fuse_hyper_projections(self) -> None:
+        """Give every hyper-connection its one-GEMM decode projection (after loading)."""
+        for module in self.modules():
+            if isinstance(module, Qwen4GatedResidual):
+                module.fuse_projections()
+
     def rotary(self, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
         frequencies = positions.float().unsqueeze(-1) * self.inv_freq
         embedded = torch.cat((frequencies, frequencies), dim=-1)
@@ -507,37 +553,29 @@ class Qwen4TextModel(nn.Module):
     ) -> tuple[Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None]:
         """Prefill passes explicit states (one row) and gets the final ones back;
         decode (``recurrent_pool``) reads and writes every state in the arena."""
+        if recurrent_pool is not None:
+            hidden = self._decode(token_ids, positions, cache, attention, recurrent_pool)
+            return hidden, None, None, None
         config = self.config
         hyper = self.embed_tokens(token_ids).repeat(1, 1, config.hc_count)
         cos, sin = self.rotary(positions, hyper.dtype)
+        if recurrent_states is None or convolution_states is None or ple_states is None:
+            raise ValueError("Qwen4 prefill needs explicit recurrent, convolution and PLE states")
         ple_out = None
-        if recurrent_pool is not None:
-            read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
-            write = cache.state_slots(positions[:, 0])
         recurrent_out, convolution_out = [], []
         linear_index = 0
         for layer in self.layers:
             if layer.ple is not None:
-                if recurrent_pool is not None:
-                    context = cache.ngram_context[read]
-                    conv_state = cache.ple_conv_states[read][:, 0]
-                else:
-                    assert ple_states is not None
-                    context, conv_state = ple_states
+                context, conv_state = ple_states
                 added, context, conv_state = layer.ple(hyper, token_ids, context, conv_state)
                 hyper = hyper + added
-                if recurrent_pool is not None:
-                    cache.ngram_context[write] = context
-                    cache.ple_conv_states[write] = conv_state[:, None]
-                else:
-                    ple_out = (context, conv_state)
+                ple_out = (context, conv_state)
             mixed, weights = layer.attn_hyper_connection(hyper)
             if layer.layer_type == "linear_attention":
                 output, recurrent, convolution = layer.linear_attn(
                     mixed,
-                    None if recurrent_states is None else recurrent_states[:, linear_index],
-                    None if convolution_states is None else convolution_states[:, linear_index],
-                    None if recurrent_pool is None else (recurrent_pool, linear_index),
+                    recurrent_states[:, linear_index],
+                    convolution_states[:, linear_index],
                 )
                 recurrent_out.append(recurrent)
                 convolution_out.append(convolution)
@@ -548,14 +586,59 @@ class Qwen4TextModel(nn.Module):
             mixed, weights = layer.mlp_hyper_connection(hyper)
             hyper = inject(hyper, layer.mlp(mixed), weights)
         hidden, _ = self.hyper_connection_mixer(hyper)
-        if recurrent_pool is not None:
-            return hidden, None, None, None
         return (
             hidden,
             torch.stack(recurrent_out, dim=1),
             torch.stack(convolution_out, dim=1),
             ple_out,
         )
+
+    def _decode(self, token_ids: Tensor, positions: Tensor, cache, attention, recurrent_pool) -> Tensor:
+        """One token per row; every state is read from and written to the arena.
+
+        Same math as the prompt path, with each hyper-connection fused
+        (``Qwen4GatedResidual.decode``): a block's gated residual add is carried as
+        ``pending`` and applied by the next hyper-connection's norm kernel.
+        Returns the final hidden state [rows, 1, hidden].
+        """
+        config = self.config
+        rows, tokens = token_ids.shape
+        if tokens != 1:
+            raise ValueError("Qwen4 decode takes one token per row")
+        hyper = self.embed_tokens(token_ids[:, 0]).repeat(1, config.hc_count)
+        cos, sin = self.rotary(positions, hyper.dtype)
+        read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
+        write = cache.state_slots(positions[:, 0])
+        pending: tuple[Tensor, Tensor] | None = None
+        linear_index = 0
+        for layer in self.layers:
+            if layer.ple is not None:
+                if pending is not None:
+                    hyper = apply_pending(hyper, pending, config.hc_count)
+                    pending = None
+                context = cache.ngram_context[read]
+                conv_state = cache.ple_conv_states[read][:, 0]
+                added, context, conv_state = layer.ple(
+                    hyper[:, None], token_ids, context, conv_state
+                )
+                hyper = hyper + added[:, 0]
+                cache.ngram_context[write] = context
+                cache.ple_conv_states[write] = conv_state[:, None]
+            hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, pending)
+            if layer.layer_type == "linear_attention":
+                output, _, _ = layer.linear_attn(
+                    mixed[:, None], None, None, (recurrent_pool, linear_index)
+                )
+                linear_index += 1
+            else:
+                output = layer.self_attn(mixed[:, None], positions, cos, sin, cache, attention)
+            assert logits is not None
+            pending = (output.reshape(rows, -1), logits)
+            hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
+            assert logits is not None
+            pending = (layer.mlp(mixed[:, None]).reshape(rows, -1), logits)
+        _, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        return hidden[:, None]
 
 
 class _Backbone(nn.Module):
