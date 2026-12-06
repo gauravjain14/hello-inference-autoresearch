@@ -134,8 +134,12 @@ def check_fused_decode_matches_unfused():
         proj, conv_w, A_log, dt_bias, norm_w, EPS, pool, LAYER,
         num_key_heads=H, num_value_heads=HV, key_dim=K, value_dim=V,
     )
-    torch.testing.assert_close(out.float(), want_out.float(), atol=2e-2, rtol=2e-2)
-    torch.testing.assert_close(state_view[destination, LAYER], want_state, atol=1e-5, rtol=1e-5)
+    # The interpreter's FP32 -> BF16 casts do not round like the GPU's (one BF16 ulp of beta moved the state by up to
+    # 0.0057 here); on an H200 at the model's shapes the same check measured state error <= 2.4e-7 and graph replay
+    # equal to eager bit for bit (job j-kernels-r9-3-20, jobs/kernels-r9-3/gdn_check.py). A state written to the wrong
+    # slot misses by the state's own size (~0.1).
+    torch.testing.assert_close(out.float(), want_out.float(), atol=3e-2, rtol=3e-2)
+    torch.testing.assert_close(state_view[destination, LAYER], want_state, atol=2e-2, rtol=0)
     torch.testing.assert_close(conv_view[destination, LAYER], want_window, atol=0, rtol=0)
     # The crossing row's source slot keeps its old state and window.
     torch.testing.assert_close(state_view[2, LAYER], initial[1], atol=0, rtol=0)
