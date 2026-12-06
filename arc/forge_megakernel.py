@@ -946,7 +946,9 @@ def build_fusion_graph(
                         calls_eliminated=0,
                         kernels_targeted=pf_ks,
                         target_files=[
-                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/hopper.py",
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/cuda.py",
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/model.py",
+                            "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/engram_host.py",
                             "engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py",
                         ] if is_ds else [],
                         mechanism=anom["summary"],

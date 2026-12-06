@@ -62,7 +62,7 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "claude": {
         "candidates": [os.environ.get("ARC_CLAUDE", ""), "/home/gaurav/.local/bin/claude", shutil.which("claude") or ""],
         "build_cmd": lambda bin_path, prompt, cwd: [
-            bin_path, "-p", prompt, "--dangerously-skip-permissions", "--max-turns", "24", "--output-format", "text"
+            bin_path, "-p", prompt, "--dangerously-skip-permissions", "--max-turns", "64", "--output-format", "text"
         ],
     },
 }
@@ -208,9 +208,9 @@ Estimated recoverable latency: **~{proposal['est_save_ms']} ms** at `{proposal['
 ## Your Mandate (First-Principles Engineering — No Shortcuts!)
 1. Read the candidate source files and any existing Kernel Factory primitives/flags already present in the repo.
 2. Diagnose the exact physical root cause of the CUPTI anomaly above (do not guess; cite exact lines and math).
-3. Either select/tune an existing Kernel Factory capability OR implement a new clean, flag-gated kernel/schedule fix AND update the targeted Tier-1 CUDA-graph Oracle test (`{proposal.get('oracle_test')}`) to emit `[FORGE_ORACLE]` JSON lines using `_bench_graph_us`.
+3. Either select/tune an existing Kernel Factory capability OR implement a new clean, flag-gated (`RESIN_M_*`) kernel/runtime/schedule fix AND add a targeted `def test_...` function (either in a new `engine/resin/models/cuda/tests/test_..._gpu.py` or in `{proposal.get('oracle_test')}`) that emits `[FORGE_ORACLE]` JSON lines comparing baseline vs candidate (using CUDA-graph timing for decode ops or synchronized wall/host-gap timing for prefill/host-gap ops). Arc automatically runs ONLY your newly added test function(s) on 1x H200 via the Tier-1 Modal Oracle!
 4. Run Tier 0 (<5s): `pytest -q arc/tests/test_forge_system.py` and syntax-check every modified file (`python3 -m py_compile ...`).
-5. Stay tightly scoped (~12-18 tool turns, <5 min), preserve every existing optimized kernel, NEVER run Modal or 3,600s benchmarks yourself (Arc's orchestrator runs the Tier-1 Modal CUDA-Graph Oracle automatically after you exit), and finish cleanly with a short engineering summary.
+5. Stay focused (~20-50 tool turns), preserve every existing optimized kernel, NEVER run Modal or 3,600s benchmarks yourself (Arc's orchestrator runs the Tier-1 Modal Oracle automatically after you exit), leave your verified edits cleanly in this worktree, and finish with a short engineering summary.
 """
 
 
@@ -290,6 +290,7 @@ def run_autonomous_cycle(
     wt_dir.parent.mkdir(parents=True, exist_ok=True)
     branch = f"forge/{cycle_id}"
     subprocess.run(["git", "-C", str(ROOT), "worktree", "add", "-b", branch, str(wt_dir), "HEAD"], check=True, capture_output=True)
+    base_sha = subprocess.run(["git", "-C", str(wt_dir), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     record["worktree"] = str(wt_dir)
     record["branch"] = branch
 
@@ -312,37 +313,65 @@ def run_autonomous_cycle(
                 timed_out = True
                 rc = 124
         tier0_ok, t0_tail = _run_tier0_gate(wt_dir)
-        diff = subprocess.run(["git", "-C", str(wt_dir), "diff"], capture_output=True, text=True).stdout
+        # Include both newly created source/test files and committed or unstaged edits relative to base_sha
+        untracked = subprocess.run(
+            ["git", "-C", str(wt_dir), "ls-files", "--others", "--exclude-standard"],
+            capture_output=True, text=True,
+        ).stdout.splitlines()
+        add_new = [
+            p for p in untracked
+            if p and "__pycache__" not in p and ".pytest_cache" not in p
+            and Path(p).suffix in (".py", ".cu", ".cuh", ".h", ".cpp", ".json", ".md")
+        ]
+        if add_new:
+            subprocess.run(["git", "-C", str(wt_dir), "add", "-N", "--", *add_new], capture_output=True, text=True)
+        diff = subprocess.run(["git", "-C", str(wt_dir), "diff", base_sha], capture_output=True, text=True).stdout
         (run_dir / f"patch_attempt{attempt}.diff").write_text(diff)
+        diff_lines = len(diff.splitlines())
         att_rec: dict[str, Any] = {
             "attempt": attempt,
             "agent_rc": rc,
             "timed_out": timed_out,
             "agent_log": str(log_path.relative_to(ROOT)),
-            "diff_lines": len(diff.splitlines()),
+            "diff_lines": diff_lines,
             "tier0_passed": tier0_ok,
             "tier0_tail": t0_tail,
         }
-        if tier0_ok and run_oracle and prop.get("oracle_test"):
-            v = midstate_oracle.run_modal_oracle(
-                str(prop["oracle_test"]),
-                label=f"forge-{cycle_id}-a{attempt}",
-                gpus=1,
-                src=wt_dir,
-            )
-            forge_megakernel.record_oracle_verdict(v)
-            oracle_verdict = v.to_dict()
-            att_rec["oracle"] = {
-                "passed": v.passed,
-                "decision": v.decision,
-                "geomean_speedup": v.geomean_speedup,
-                "reasons": v.reasons,
-            }
+        if tier0_ok and diff_lines > 0 and run_oracle:
+            oracle_path, oracle_sel = _extract_oracle_target_from_diff(diff, str(prop.get("oracle_test") or ""))
+            if oracle_path:
+                v = midstate_oracle.run_modal_oracle(
+                    oracle_path,
+                    label=f"forge-{cycle_id}-a{attempt}",
+                    gpus=1,
+                    selector=oracle_sel,
+                    src=wt_dir,
+                )
+                forge_megakernel.record_oracle_verdict(v)
+                oracle_verdict = v.to_dict()
+                att_rec["oracle_target"] = {"test": oracle_path, "selector": oracle_sel}
+                att_rec["oracle"] = {
+                    "passed": v.passed,
+                    "decision": v.decision,
+                    "geomean_speedup": v.geomean_speedup,
+                    "reasons": v.reasons,
+                }
         record["attempts"].append(att_rec)
-        if tier0_ok and (not run_oracle or (oracle_verdict and oracle_verdict.get("passed"))):
+        if tier0_ok and diff_lines > 0 and (not run_oracle or (oracle_verdict and oracle_verdict.get("passed"))):
             break
         # Autonomous closed-loop feedback for next attempt
-        feedback = t0_tail if not tier0_ok else json.dumps(oracle_verdict, indent=2)[:1500]
+        if diff_lines == 0:
+            log_tail = log_path.read_text(errors="replace")[-600:] if log_path.exists() else ""
+            feedback = (
+                f"No code edits were produced (diff_lines=0, agent_rc={rc}). "
+                f"Agent log tail: {log_tail}\n"
+                "Do not spend all turns reading: inspect the target files concisely, implement your flag-gated fix "
+                "and a focused [FORGE_ORACLE] test directly in the worktree, run Tier-0, and exit."
+            )
+        elif not tier0_ok:
+            feedback = t0_tail
+        else:
+            feedback = json.dumps(oracle_verdict, indent=2)[:1500]
         prompt = (
             f"{brief}\n\n## Previous Attempt #{attempt} Feedback (Fix and Verify)\n"
             f"Gate failed:\n```\n{feedback}\n```\n"
@@ -498,6 +527,39 @@ def contribute_to_kernel_factory(
     return {"contributed": True, "entry": entry, **promo}
 
 
+def _extract_oracle_target_from_diff(diff_text: str, default_test: str) -> tuple[str, str | None]:
+    """Select the exact GPU oracle test file and newly added `def test_*` functions from a unified diff.
+
+    Running only the newly added test function(s) avoids polluting a candidate's Tier-1 verdict with
+    unrelated historical dead-end sweeps living in the same test file.
+    """
+    cur_file = ""
+    test_files: list[str] = []
+    added_tests: dict[str, list[str]] = {}
+    for ln in diff_text.splitlines():
+        if ln.startswith("+++ b/"):
+            cur_file = ln[6:].strip()
+            if cur_file.startswith("engine/resin/models/cuda/tests/test_") and cur_file.endswith(".py"):
+                rel = cur_file[len("engine/resin/"):]
+                if rel not in test_files:
+                    test_files.append(rel)
+        elif cur_file.startswith("engine/resin/models/cuda/tests/test_") and ln.startswith("+") and not ln.startswith("+++"):
+            m = re.match(r"^\+def\s+(test_[a-zA-Z0-9_]+)\s*\(", ln)
+            if m:
+                rel = cur_file[len("engine/resin/"):]
+                added_tests.setdefault(rel, [])
+                if m.group(1) not in added_tests[rel]:
+                    added_tests[rel].append(m.group(1))
+    # Prefer a test file that gained new `def test_*` functions
+    for tf in test_files:
+        fns = added_tests.get(tf) or []
+        if fns:
+            return tf, " or ".join(fns)
+    if test_files:
+        return test_files[0], None
+    return default_test, None
+
+
 def extract_env_flags_from_diff(diff_text: str) -> dict[str, str]:
     """Extract newly introduced flag-gated `RESIN_M_*` enable flags from a unified git diff."""
     added = [ln[1:] for ln in diff_text.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
@@ -580,6 +642,10 @@ def synthesize_next_setting(
     committed = False
     if commit:
         subprocess.run(["git", "-C", str(ROOT), "add", "-u"], check=False, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(ROOT), "add", "--", "engine/resin/models/cuda", "infra/launcher/deepseek_v41.json"],
+            check=False, capture_output=True,
+        )
         cp = subprocess.run(
             ["git", "-C", str(ROOT), "commit", "-m", f"Arc autonomous loop: synthesize {next_name} ({flags_txt}) from {cycle_id}"],
             capture_output=True, text=True,
@@ -632,7 +698,7 @@ def _run_tier2_profile_setting(setting_name: str, timeout_s: int = 1800) -> dict
         cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s,
     )
     tail = (proc.stdout or "")[-4000:]
-    out_summary: dict[str, Any] = {"rc": proc.returncode, "setting": setting_name, "decode": {}}
+    out_summary: dict[str, Any] = {"rc": proc.returncode, "setting": setting_name, "decode": {}, "prefill": {}}
     # Locate JSON summary emitted at the end of stdout
     idx = tail.rfind("\n{")
     if idx != -1:
@@ -643,6 +709,14 @@ def _run_tier2_profile_setting(setting_name: str, timeout_s: int = 1800) -> dict
             for r in ((doc.get("step") or {}).get("decode") or []):
                 if r.get("batch") is not None and r.get("wall_ms") is not None:
                     out_summary["decode"][int(r["batch"])] = float(r["wall_ms"])
+            for r in ((doc.get("step") or {}).get("prefill") or []):
+                if r.get("wall_ms") is not None:
+                    out_summary["prefill"] = {
+                        "wall_ms": float(r["wall_ms"]),
+                        "gpu_busy_ms": float(r.get("gpu_busy_ms") or 0.0),
+                        "host_gap_ms": round(float(r["wall_ms"]) - float(r.get("gpu_busy_ms") or 0.0), 3),
+                    }
+                    break
         except ValueError:
             pass
     return out_summary
@@ -686,6 +760,7 @@ def run_autonomous_loop(
         row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **fields}
         with open(ev_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
+        print(f"[forge-loop {loop_id}] {event}: {json.dumps(fields, default=str)[:240]}", flush=True)
 
     cur_setting = setting_name
     attempted_proposals: set[str] = set()
