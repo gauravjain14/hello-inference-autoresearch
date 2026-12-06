@@ -2092,7 +2092,8 @@ class Orchestrator:
         ref_code_dir = meta_dir / "reference_code"
         has_modeling = any(f.startswith("modeling_") and f.endswith(".py") for f in files)
         ref_files = sorted(str(p.relative_to(ref_code_dir)) for p in ref_code_dir.rglob("*.py")) if ref_code_dir.is_dir() else []
-        if not has_modeling and not ref_files and (meta_dir / "config.json").is_file():
+        has_vllm_ref = any(f.startswith(("vllm/", "vllm_plugin/")) for f in ref_files)
+        if not has_modeling and not has_vllm_ref and (meta_dir / "config.json").is_file():
             engs = [r for r in self.read("reference") if r.get("kind") == "reference_engine" and r.get("image")]
             img = engs[-1]["image"] if engs else None
             if img:
@@ -3331,11 +3332,16 @@ class Orchestrator:
                 from arc import invent  # an invented lever the KB never measured: the inventions' track record
                 prior, why = invent.track_prior()
             score *= prior
-            out.append({"lever": lever, "lane": lane, "phase": st.get("phase"), "regime": regime, "gap_ms": gap_ms,
-                        "est_gain_pct": st.get("est_gain_pct"), "score": round(score, 5),
-                        "expected_gain_pct": round(100 * score, 2), "source": st.get("source"), "status": "proposed",
-                        "kb_prior": prior, "kb": [{k: w.get(k) for k in ("id", "verdict", "condition", "date",
-                                                                          "older", "skipped")} for w in why]})
+            item = {"lever": lever, "lane": lane, "phase": st.get("phase"), "regime": regime, "gap_ms": gap_ms,
+                    "est_gain_pct": st.get("est_gain_pct"), "score": round(score, 5),
+                    "expected_gain_pct": round(100 * score, 2), "source": st.get("source"), "status": "proposed",
+                    "kb_prior": prior, "kb": [{k: w.get(k) for k in ("id", "verdict", "condition", "date",
+                                                                      "older", "skipped")} for w in why]}
+            if st.get("base_commit"):
+                item["base_commit"] = st["base_commit"]
+            if st.get("brief_note"):
+                item["brief_note"] = st["brief_note"]
+            out.append(item)
         return sorted(out, key=lambda x: -x["score"])
 
     def quant_text(self) -> str:
@@ -3370,9 +3376,16 @@ class Orchestrator:
                "CONFLICTS": (extra or {}).get("conflicts", ""),
                "KB": kb_txt, "WORKLOAD_REGIME": self._regime_text(), "CAPABILITIES": self._capability_text(),
                "QUANT": self.quant_text()}
+        note_parts = [x for x in (lever.get("brief_note"),) if x]
+        ref_dir = self.dir / "checkpoint_meta" / "reference_code"
+        if ref_dir.is_dir():
+            rfiles = sorted(str(p.relative_to(ref_dir)) for p in ref_dir.rglob("*.py"))
+            if rfiles:
+                shown = ", ".join(rfiles[:12]) + (f", +{len(rfiles) - 12} more" if len(rfiles) > 12 else "")
+                note_parts.append(f"Authoritative reference engine source is staged read-only at `{ref_dir}` ({shown}).")
         brief = agents.render(lane, ctx) + self.steer.brief_section(  # the owner's direction so far, and how
             {"agent": name, "lane": lane, "lever": lever.get("lever"),  # more arrives while it works
-             "round": getattr(self, "round_no", 0), "brief_note": lever.get("brief_note")}, agents.LANE_TOOLS)
+             "round": getattr(self, "round_no", 0), "brief_note": "\n\n".join(note_parts) or None}, agents.LANE_TOOLS)
         try:
             rec = agents.start(self.rid, name, lane, brief, wt, mock=self.mock_agents,
                                budget_usd=lever.get("budget_usd") or self.meter.cap_for(name),
@@ -3381,8 +3394,8 @@ class Orchestrator:
                                model_socket=self.proxy_socket(name))
         except agents.SandboxUnavailable as e:  # fail closed: no lane runs unsandboxed
             raise Halt("sandbox", f"lanes refused: no working sandbox ({e})") from e
-        self.rec("agents", "agent_start", **rec, branch=branch, base_commit=agents.head(wt), lever=lever.get("lever"),
-                 phase=lever.get("phase"),
+        self.rec("agents", "agent_start", **rec, branch=branch, base_commit=lever.get("review_base") or agents.head(wt),
+                 lever=lever.get("lever"), phase=lever.get("phase"),
                  regime=lever.get("regime"), round=getattr(self, "round_no", 0), kb=kb_ids)
         return rec
 
@@ -3428,6 +3441,8 @@ class Orchestrator:
                 cand = f"{pk['lane']}-r{self.round_no}-{idx}"
             named.append((cand, pk))
         for name, pk in self.steer.propose_lanes(self.round_no, named):  # `lane-<agent>`: the owner may veto or edit
+            if pk.get("base_commit") and not pk.get("review_base"):
+                pk = {**pk, "review_base": base}
             wt, branch = agents.lane_clone(self.rid, name, pk.get("base_commit") or base, sparse=self.sparse)
             if self.resume_cut_off(name):  # the model API cut its last session off: that session continues
                 started.append(name)
@@ -3607,6 +3622,20 @@ class Orchestrator:
         root = self.dir / "spool"
         if not root.is_dir():
             return
+        if not self.dry:
+            self._stage_checkpoint_meta()
+        ref_dir = self.dir / "checkpoint_meta" / "reference_code"
+        has_vllm_ref = ref_dir.is_dir() and any(
+            str(p.relative_to(ref_dir)).startswith(("vllm/", "vllm_plugin/")) for p in ref_dir.rglob("*.py")
+        )
+        last_agent_ev: dict[str, dict] = {}
+        for r in self.read("agents"):
+            if r.get("agent"):
+                last_agent_ev[r["agent"]] = r
+        budget_cut_agents = {
+            ag for ag, ev in last_agent_ev.items()
+            if ev.get("kind") == "agent_paused" and "budget_exhausted" in str(ev.get("reason") or "")
+        }
         starts = {r["agent"]: r for r in self.read("agents") if r.get("kind") == "agent_start"}
         done: dict[str, int] = {}
         for r in self.read("spool"):
@@ -4446,6 +4475,20 @@ class Orchestrator:
         """On (re)entering the loop: park advisor observations that were proposed as levers, recover any winner-pass
         proposals previously refused on strict field-length caps, and requeue levers whose agent is gone without a
         verdict (an interrupted run), so every lever can still be closed."""
+        if not self.dry:
+            self._stage_checkpoint_meta()
+        ref_dir = self.dir / "checkpoint_meta" / "reference_code"
+        has_vllm_ref = ref_dir.is_dir() and any(
+            str(p.relative_to(ref_dir)).startswith(("vllm/", "vllm_plugin/")) for p in ref_dir.rglob("*.py")
+        )
+        last_agent_ev: dict[str, dict] = {}
+        for r in self.read("agents"):
+            if r.get("agent"):
+                last_agent_ev[r["agent"]] = r
+        budget_cut_agents = {
+            ag for ag, ev in last_agent_ev.items()
+            if ev.get("kind") == "agent_paused" and "budget_exhausted" in str(ev.get("reason") or "")
+        }
         starts = {r["agent"]: r for r in self.read("agents") if r.get("kind") == "agent_start"}
         existing_sources = {r.get("source") for r in self.read("levers") if r.get("kind") == "lever_proposed"}
         recovered = False
@@ -4492,6 +4535,29 @@ class Orchestrator:
                 self.set_lever(lever, "parked", evidence="an inference-observe observation (status info), not a lever")
             elif st.get("status") in ("staffed", "testing") and st.get("owner") not in live and lever not in pending:
                 self.set_lever(lever, "proposed", evidence=f"requeued: agent {st.get('owner')} ended without a verdict")
+            elif (has_vllm_ref and st.get("status") == "failed"
+                  and "no reference" in str(st.get("evidence") or "").lower()):
+                self.set_lever(
+                    lever, "proposed",
+                    evidence="requeued: authoritative vLLM reference source is now staged in checkpoint_meta/reference_code",
+                )
+            elif (st.get("status") == "review_blocked" and st.get("owner") in budget_cut_agents
+                  and st.get("commit")):
+                chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", str(st["commit"])],
+                                     cwd=str(ROOT), capture_output=True)
+                if chk.returncode == 0:
+                    prev_ev = str(st.get("evidence") or "")
+                    self.set_lever(
+                        lever, "proposed",
+                        evidence=f"requeued: {st.get('owner')} hit API budget cap while addressing review findings",
+                        base_commit=str(st["commit"]),
+                        brief_note=(
+                            f"Continuing prior confirmed commit `{str(st['commit'])[:10]}` from `{st.get('owner')}`, "
+                            f"which hit the run's API budget cap while addressing a review finding (the cap has since "
+                            f"been raised). Your clone starts at that commit; the full diff against integration will be "
+                            f"reviewed. Blocking review finding to fix: {prev_ev}"
+                        ),
+                    )
 
     def upgrade_reference(self) -> None:
         """A reference recorded before the A/B pass existed has no band to gate against: score it again (A/B) once."""

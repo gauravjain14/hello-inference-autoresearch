@@ -6,8 +6,10 @@ recorded in docs/lane_m_notes.md (set a flag's variable to 0 to restore the stag
 
 from __future__ import annotations
 
+import math
 import os
 from functools import cache
+from typing import NamedTuple
 
 _FLAGS = {
     # Fused shifted-HC transition (expand + prenorm mixes + Sinkhorn + collapse + RMSNorm) for decode/verify/draft.
@@ -84,6 +86,11 @@ _FLAGS = {
     "fp8_cache_small_bf16": ("RESIN_M_FP8_CACHE_SMALL_BF16", "0"),
     # Neon v8 ForgeMegakernel: skip BF16->FP8->BF16 fake quant on cached-BF16 small dense projections (matches Humming W8A16).
     "fp8_skip_fake_quant": ("RESIN_M_FP8_SKIP_FAKE_QUANT", "0"),
+    # Neon M10 (prefill host gap): hc_transition re-reads ~14 RESIN_M_HC_* variables (plus RESIN_M_HC_PDL once per
+    # launch) from os.environ on every call and makes 8 allocator calls; a 4096-row prefill chunk runs it 81 times on a
+    # CPU-dispatch-bound step (~116 us GPU per call). Resolve the knobs once per process and carve the FP32 mixes and
+    # partial sums out of two allocations. Same kernels, same arguments: bit-identical outputs.
+    "hc_host_fast": ("RESIN_M_HC_HOST_FAST", "0"),
 }
 
 
@@ -261,8 +268,9 @@ def _hc_pdl_enabled() -> bool:
     return pdl_enabled()
 
 
-def _launch_hc(kernel, grid, *args, **kwargs):
-    if _hc_pdl_enabled():
+def _launch_hc(kernel, grid, *args, pdl: bool | None = None, **kwargs):
+    """`pdl`: the caller's resolved HC PDL decision (hc_host_fast); None reads RESIN_M_HC_PDL for this launch."""
+    if _hc_pdl_enabled() if pdl is None else pdl:
         return kernel[grid](*args, launch_pdl=True, **kwargs)
     return kernel[grid](*args, **kwargs)
 
@@ -596,6 +604,72 @@ def hc_precision() -> str:
     return "tf32" if os.environ.get("RESIN_M_HC_TF32") == "1" else HC_PRECISION
 
 
+class _HcKnobs(NamedTuple):
+    """hc_transition's environment-selected tactics for one hidden width (resolved exactly as it reads them)."""
+
+    fused_min: int
+    fused_max: int
+    fused_block_d: int
+    fused_warps: int
+    block_d: int
+    block_b: int
+    large_min: int
+    a_warps: int
+    b_warps: int
+    lazy_fn: bool
+    large_enabled: bool
+    precision: str
+    pdl: bool | None  # None: _launch_hc reads RESIN_M_HC_PDL per launch (the pre-M10 behavior)
+
+
+def _read_hc_knobs(dim: int, *, resolve_pdl: bool = False) -> _HcKnobs:
+    env = os.environ
+    block_d = int(env.get("RESIN_M_HC_BLOCK_D", str(HC_BLOCK_D)) or HC_BLOCK_D)
+    if dim % block_d != 0:
+        block_d = HC_BLOCK_D
+    block_b = int(env.get("RESIN_M_HC_BLOCK_B", str(HC_BLOCK_B)) or HC_BLOCK_B)
+    if dim % block_b != 0:
+        block_b = HC_BLOCK_B
+    return _HcKnobs(
+        fused_min=int(env.get("RESIN_M_HC_FUSED_MIN_ROWS", str(HC_FUSED_MIN_ROWS))),
+        fused_max=int(env.get("RESIN_M_HC_FUSED_MAX_ROWS", str(HC_FUSED_MAX_ROWS))),
+        fused_block_d=int(env.get("RESIN_M_HC_FUSED_BLOCK_D", str(HC_FUSED_BLOCK_D))),
+        fused_warps=int(env.get("RESIN_M_HC_FUSED_WARPS", "8")),
+        block_d=block_d,
+        block_b=block_b,
+        large_min=int(env.get("RESIN_M_HC_LARGE_MIN_ROWS", "512") or 512),
+        a_warps=int(env.get("RESIN_M_HC_A_WARPS", "4") or 4),
+        b_warps=int(env.get("RESIN_M_HC_B_WARPS", "2") or 2),
+        lazy_fn=env.get("RESIN_M_HC_LAZY_FN", "1" if block_d >= 128 else "0") == "1",
+        large_enabled=env.get("RESIN_M_HC_LARGE", "1") != "0",
+        precision=hc_precision(),
+        pdl=_hc_pdl_enabled() if resolve_pdl else None,
+    )
+
+
+@cache
+def _cached_hc_knobs(dim: int) -> _HcKnobs:
+    """RESIN_M_HC_HOST_FAST: once per process and width (tests: _cached_hc_knobs.cache_clear() after setenv)."""
+    return _read_hc_knobs(dim, resolve_pdl=True)
+
+
+def hc_knobs(dim: int) -> _HcKnobs:
+    return _cached_hc_knobs(dim) if flag("hc_host_fast") else _read_hc_knobs(dim)
+
+
+def _carve_f32(device, *shapes: tuple[int, ...]) -> tuple[torch.Tensor, ...]:
+    """Contiguous FP32 tensors of `shapes` carved from one allocation, each start 512-byte aligned (TMA/vector loads)."""
+    sizes = [math.prod(shape) for shape in shapes]
+    starts, total = [], 0
+    for size in sizes:
+        starts.append(total)
+        total += -(-size // 128) * 128
+    storage = torch.empty(max(total, 1), dtype=torch.float32, device=device)
+    return tuple(
+        storage.narrow(0, start, size).view(shape) for start, size, shape in zip(starts, sizes, shapes, strict=True)
+    )
+
+
 def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm_weight, *, norm_eps, hc_eps,
                   iters, quant=False):
     """Fused transition. output [..., D] bf16, hc.FfnParts, or None (fresh: residual is already materialized); residual
@@ -620,20 +694,24 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         res = res.contiguous()
     new_res = torch.empty_like(res) if has_post else res
     value = torch.empty((rows, dim), dtype=torch.bfloat16, device=device)
-    pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
-    post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
-    comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
+    # One environment resolution per call (or per process under RESIN_M_HC_HOST_FAST).
+    fast = flag("hc_host_fast")
+    knobs = hc_knobs(dim)
+    if fast:
+        pre_new, post_new, comb_new = _carve_f32(device, (rows, 4), (rows, 4), (rows, 4, 4))
+    else:
+        pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
+        post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
+        comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
 
-    fused_min = int(os.environ.get("RESIN_M_HC_FUSED_MIN_ROWS", str(HC_FUSED_MIN_ROWS)))
-    fused_max = int(os.environ.get("RESIN_M_HC_FUSED_MAX_ROWS", str(HC_FUSED_MAX_ROWS)))
+    fused_min, fused_max = knobs.fused_min, knobs.fused_max
     if flag("hc_fused") and fused_min <= rows <= fused_max and dim % HC_FUSED_BLOCK_D == 0:
         out_t = output.reshape(rows, dim).contiguous() if has_post else value
         shared_t = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
         quant_f = bool(quant and rows > 0)
         codes_f = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant_f else value
         scales_f = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant_f else value
-        fused_bd = int(os.environ.get("RESIN_M_HC_FUSED_BLOCK_D", str(HC_FUSED_BLOCK_D)))
-        fused_warps = int(os.environ.get("RESIN_M_HC_FUSED_WARPS", "8"))
+        fused_bd, fused_warps = knobs.fused_block_d, knobs.fused_warps
         _launch(
             _hc_transition_fused, (rows,),
             out_t, shared_t, res,
@@ -657,38 +735,33 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             comb_new.view(*lead, 4, 4),
         )
 
-    hc_block_d = int(os.environ.get("RESIN_M_HC_BLOCK_D", str(HC_BLOCK_D)) or HC_BLOCK_D)
-    if dim % hc_block_d != 0:
-        hc_block_d = HC_BLOCK_D
-    hc_block_b = int(os.environ.get("RESIN_M_HC_BLOCK_B", str(HC_BLOCK_B)) or HC_BLOCK_B)
-    if dim % hc_block_b != 0:
-        hc_block_b = HC_BLOCK_B
-    hc_large_min = int(os.environ.get("RESIN_M_HC_LARGE_MIN_ROWS", "512") or 512)
-    hc_a_warps = int(os.environ.get("RESIN_M_HC_A_WARPS", "4") or 4)
-    hc_b_warps = int(os.environ.get("RESIN_M_HC_B_WARPS", "2") or 2)
-    lazy_fn = os.environ.get("RESIN_M_HC_LAZY_FN", "1" if hc_block_d >= 128 else "0") == "1"
+    hc_block_d, hc_block_b = knobs.block_d, knobs.block_b
+    hc_a_warps, hc_b_warps, lazy_fn = knobs.a_warps, knobs.b_warps, knobs.lazy_fn
+    precision, pdl = knobs.precision, knobs.pdl
 
-    large = rows >= hc_large_min and hc_precision() == "tf32" and os.environ.get("RESIN_M_HC_LARGE", "1") != "0"
+    large = rows >= knobs.large_min and precision == "tf32" and knobs.large_enabled
     if large:
         import deep_gemm
 
         chunks = 16
         chunks_csq = dim // hc_block_b
         pmix_stride = nmix
-        pmix = torch.empty((chunks, rows, nmix), dtype=torch.float32, device=device)
-        psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
-        pcsq = torch.empty((chunks_csq, rows), dtype=torch.float32, device=device)
+        pmix_shape = (chunks, rows, nmix)
     else:
         chunks = dim // hc_block_d
         chunks_csq = chunks
         pmix_stride = 32
-        pmix = torch.empty((chunks, rows, 32), dtype=torch.float32, device=device)
+        pmix_shape = (chunks, rows, 32)
+    if fast:
+        pmix, psq, pcsq = _carve_f32(device, pmix_shape, (chunks, rows), (chunks_csq, rows))
+    else:
+        pmix = torch.empty(pmix_shape, dtype=torch.float32, device=device)
         psq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
-        pcsq = torch.empty((chunks, rows), dtype=torch.float32, device=device)
+        pcsq = torch.empty((chunks_csq, rows), dtype=torch.float32, device=device)
     # pre_new/post_new/comb_new allocated above (shared with fused path).
     # RESIN_M_HC_TF32: the tiled kernel A with the mixes product on TF32 tensor cores at every row count (faster than
     # the per-row kernel from 6 rows up: 13.0 against 13.4 us at 6, 23.5 against 52.9 at 96; runs/k3-many-rows-1204b)
-    small = 0 < rows <= HC_ROWS and hc_precision() != "tf32"
+    small = 0 < rows <= HC_ROWS and precision != "tf32"
     shared = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
     if small:
         out = output.reshape(rows, dim).contiguous() if has_post else value
@@ -698,7 +771,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
             rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_D=hc_block_d, HAS_SHARED=parts is not None,
-            num_warps=4,
+            num_warps=4, pdl=pdl,
         )
     elif large:
         out = output.reshape(rows, dim) if has_post else value
@@ -709,7 +782,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             out, shared, res, post.reshape(rows, 4).contiguous() if has_post else pre_new,
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), new_res, value, pcsq,
-            rows, D=dim, HAS_POST=has_post, BLOCK=hc_block_b, HAS_SHARED=parts is not None, num_warps=4,
+            rows, D=dim, HAS_POST=has_post, BLOCK=hc_block_b, HAS_SHARED=parts is not None, num_warps=4, pdl=pdl,
         )
         deep_gemm.tf32_hc_prenorm_gemm(new_res.view(rows, hc * dim), fn, pmix, psq, chunks)
     elif rows:
@@ -723,7 +796,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), fn, new_res, value, pmix, psq, pcsq,
             rows, D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32, BLOCK_R=block_r, BLOCK_D=hc_block_d,
-            HAS_SHARED=parts is not None, PREC=hc_precision(), LAZY_FN=lazy_fn, num_warps=hc_a_warps,
+            HAS_SHARED=parts is not None, PREC=precision, LAZY_FN=lazy_fn, num_warps=hc_a_warps, pdl=pdl,
         )
     # At rows > 64 without fp8_many_rows, downstream projections use BF16 (Humming / cuBLASLt), so skip unused FP8 writes.
     quant = quant and rows > 0 and (rows <= 64 or flag("fp8_many_rows"))
@@ -736,7 +809,7 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             rows, chunks, chunks_csq, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
             D=dim, PMIX_STRIDE=pmix_stride, NCH_P2=max(2, triton.next_power_of_2(chunks)),
             NCH_CSQ_P2=max(2, triton.next_power_of_2(chunks_csq)), ITERS=iters, BLOCK=hc_block_b,
-            QUANT=quant, num_warps=hc_b_warps,
+            QUANT=quant, num_warps=hc_b_warps, pdl=pdl,
         )
     value = value.view(*lead, dim)
     if quant:

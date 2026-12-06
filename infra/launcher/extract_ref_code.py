@@ -18,7 +18,16 @@ from pathlib import Path
 
 import modal
 
-IMAGE_REF = os.environ.get(
+def _argv_flag(name: str) -> str | None:
+    for i, a in enumerate(sys.argv[1:], 1):
+        if a == name and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if a.startswith(f"{name}="):
+            return a.split("=", 1)[1]
+    return None
+
+
+IMAGE_REF = _argv_flag("--image") or os.environ.get(
     "ARC_REF_IMAGE",
     "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e",
 )
@@ -89,33 +98,65 @@ def collect_code(cfg: dict, max_total_bytes: int = 2_500_000) -> dict:
         found[key] = data
         total += len(data)
 
-    # 1. Exact architecture resolution via vLLM ModelRegistry + direct relative imports
+    # 1. Exact architecture resolution via vLLM ModelRegistry (including MTP / speculative variants & plugins)
     vllm_root = None
     try:
         import vllm
         vllm_root = _P(vllm.__file__).resolve().parent
         notes.append(f"vllm {getattr(vllm, '__version__', '?')}")
+        try:
+            from vllm.plugins import load_general_plugins
+            load_general_plugins()
+        except Exception as pe:
+            notes.append(f"plugins: {type(pe).__name__}: {str(pe)[:100]}")
         from vllm.model_executor.models.registry import ModelRegistry
-        for arch in archs:
+        # Resolve directly from ModelRegistry.models / _models to stay compatible across vLLM versions
+        reg_map = getattr(ModelRegistry, "models", None) or getattr(ModelRegistry, "_models", None) or {}
+        want_archs: list[str] = list(archs)
+        for reg_arch in sorted(reg_map.keys()):
+            low = reg_arch.lower()
+            if reg_arch not in want_archs and any(st in low for st in stems):
+                want_archs.append(reg_arch)
+        notes.append(f"reg_matches={want_archs}")
+        for arch in want_archs:
             try:
-                cls, _ = ModelRegistry.resolve_model_cls(arch)
-                src = inspect.getsourcefile(cls)
+                entry = reg_map.get(arch)
+                mod_name = getattr(entry, "module_name", None) if entry is not None else None
+                cls_obj = getattr(entry, "model_cls", None) if entry is not None else None
+                if not mod_name and isinstance(entry, tuple) and len(entry) >= 1:
+                    mod_name = f"vllm.model_executor.models.{entry[0]}"
+                src = None
+                if mod_name:
+                    mod = importlib.import_module(mod_name)
+                    src = inspect.getsourcefile(mod)
+                elif cls_obj is not None:
+                    src = inspect.getsourcefile(cls_obj)
+                else:
+                    cls, _ = ModelRegistry.resolve_model_cls(arch)
+                    src = inspect.getsourcefile(cls)
                 if src:
                     fp = _P(src).resolve()
-                    add_file("vllm", vllm_root, fp)
+                    in_vllm = fp.is_relative_to(vllm_root)
+                    pkg_root = vllm_root if in_vllm else fp.parent
+                    pkg_prefix = "vllm" if in_vllm else f"vllm_plugin/{fp.parent.name}"
+                    add_file(pkg_prefix, pkg_root, fp)
+                    if not in_vllm:
+                        # External plugin package: include sibling .py files (e.g. MTP / indexer / layer helpers)
+                        for sib in sorted(fp.parent.rglob("*.py")):
+                            add_file(pkg_prefix, pkg_root, sib)
                     # Also follow same-package relative imports (e.g. from .qwen4_... import ...)
                     text = fp.read_text(errors="replace")
                     for m in re.finditer(r"from\s+\.([A-Za-z0-9_.]+)\s+import", text):
                         mod_rel = m.group(1).replace(".", "/")
                         for cand in (fp.parent / f"{mod_rel}.py", fp.parent / mod_rel / "__init__.py"):
-                            add_file("vllm", vllm_root, cand)
+                            add_file(pkg_prefix, pkg_root, cand)
                     for m in re.finditer(r"from\s+(vllm\.[A-Za-z0-9_.]+)\s+import", text):
-                        mod_name = m.group(1)
-                        if any(st in mod_name.lower() for st in stems) or any(
-                            kw in mod_name.lower() for kw in ("indexer", "hyper", "ple", "ngram", "engram", "gdn", "deltanet", "sparse", "mla", "mrope")
+                        mname = m.group(1)
+                        if any(st in mname.lower() for st in stems) or any(
+                            kw in mname.lower() for kw in ("indexer", "hyper", "ple", "ngram", "engram", "gdn", "deltanet", "sparse", "mla", "mrope", "mtp")
                         ):
                             try:
-                                mod = importlib.import_module(mod_name)
+                                mod = importlib.import_module(mname)
                                 ms = inspect.getsourcefile(mod)
                                 if ms:
                                     add_file("vllm", vllm_root, _P(ms).resolve())
@@ -126,15 +167,25 @@ def collect_code(cfg: dict, max_total_bytes: int = 2_500_000) -> dict:
     except Exception as e:
         notes.append(f"vllm import: {type(e).__name__}: {str(e)[:120]}")
 
-    # 2. Scan vllm model_executor/models + layers for stem-matching files
+    # 2. Scan vllm model_executor/models + layers + spec_decode for stem-matching or MTP files
     if vllm_root:
-        for sub in ("model_executor/models", "model_executor/layers", "attention"):
+        for sub in ("model_executor/models", "model_executor/layers", "attention", "v1/spec_decode", "spec_decode"):
             sdir = vllm_root / sub
             if not sdir.is_dir():
                 continue
             for fp in sorted(sdir.rglob("*.py")):
                 low = str(fp.relative_to(vllm_root)).lower()
-                if any(st in low for st in stems):
+                if any(st in low for st in stems) or ("spec_decode" in sub and "mtp" in low):
+                    add_file("vllm", vllm_root, fp)
+        # Also catch files in model_executor/models whose filename differs from stem but defines a stem arch/MTP
+        mdir_v = vllm_root / "model_executor" / "models"
+        if mdir_v.is_dir():
+            for fp in sorted(mdir_v.glob("*mtp*.py")):
+                try:
+                    txt = fp.read_text(errors="replace").lower()
+                except OSError:
+                    continue
+                if any(st in txt for st in stems):
                     add_file("vllm", vllm_root, fp)
 
     # 3. Scan transformers/models/<stem*> if present
@@ -161,6 +212,7 @@ def collect_code(cfg: dict, max_total_bytes: int = 2_500_000) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--image", default=None)
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
