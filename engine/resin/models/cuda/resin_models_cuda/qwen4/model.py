@@ -323,6 +323,45 @@ class Qwen4GatedDeltaNet(nn.Module):
         self.A_log = nn.Parameter(torch.zeros(config.linear_num_value_heads))
         self.norm = Qwen4GatedRMSNorm(config.linear_value_head_dim, config.rms_norm_eps)
         self.out_proj = nn.Linear(config.linear_value_dim, hidden, bias=False)
+        self.in_proj_weight: Tensor | None = None
+
+    def fuse_projections(self) -> None:
+        """Store ``[in_proj_qkv; in_proj_z; in_proj_a; in_proj_b]`` as one tensor.
+
+        The four ``Linear`` weights become row views of it (no extra memory), so
+        the fused decode reads all four projections with one GEMM.
+        """
+        parts = (self.in_proj_qkv, self.in_proj_z, self.in_proj_a, self.in_proj_b)
+        fused = torch.cat([part.weight.data for part in parts])
+        start = 0
+        for part in parts:
+            part.weight.data = fused[start : start + part.out_features]
+            start += part.out_features
+        self.in_proj_weight = fused
+
+    def _fused_decode(self, hidden: Tensor, pool: Any, linear_layer: int) -> Tensor:
+        from resin_models_cuda.qwen4.gdn_fused import gdn_fused_decode
+
+        if self.in_proj_weight is None:
+            raise ValueError("fused Qwen4 GDN decode needs fuse_projections() after loading")
+        config = self.config
+        batch = hidden.shape[0]
+        proj = F.linear(hidden.reshape(batch, -1), self.in_proj_weight)
+        core = gdn_fused_decode(
+            proj,
+            self.conv1d.weight,
+            self.A_log,
+            self.dt_bias,
+            self.norm.weight,
+            self.norm.eps,
+            pool,
+            linear_layer,
+            num_key_heads=config.linear_num_key_heads,
+            num_value_heads=config.linear_num_value_heads,
+            key_dim=config.linear_key_head_dim,
+            value_dim=config.linear_value_head_dim,
+        )
+        return self.out_proj(core).view(batch, 1, -1)
 
     def _output(self, core: Tensor, hidden: Tensor) -> Tensor:
         batch, tokens = hidden.shape[:2]
@@ -348,10 +387,13 @@ class Qwen4GatedDeltaNet(nn.Module):
             # Decode: GDN state and convolution windows update in the arena
             # (Qwen3.5's Triton decode kernels; identical GDN math).
             from resin_models_cuda.qwen3_5.gdn_decode import conv_decode, gdn_decode
+            from resin_models_cuda.qwen4.gdn_fused import fused_decode_enabled
 
             if tokens != 1:
                 raise ValueError("pooled Qwen4 GDN decode takes one token per row")
             pool, linear_layer = state_pool
+            if fused_decode_enabled():
+                return self._fused_decode(hidden, pool, linear_layer), None, None
             mixed = conv_decode(
                 self.in_proj_qkv(hidden).reshape(batch, self.conv_dim),
                 self.conv1d.weight,
@@ -563,9 +605,9 @@ class Qwen4TextModel(nn.Module):
         )
 
     def fuse_hyper_projections(self) -> None:
-        """Give every hyper-connection its one-GEMM decode projection (after loading)."""
+        """Give every hyper-connection and GDN block its one-GEMM decode projection (after loading)."""
         for module in self.modules():
-            if isinstance(module, Qwen4GatedResidual):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet)):
                 module.fuse_projections()
 
     def rotary(self, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:

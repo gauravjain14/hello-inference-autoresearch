@@ -1,0 +1,42 @@
+# Qwen4-35B-A3B-FP8 Gated DeltaNet decode layer (one token per row), Hopper sm_90a, H200.
+# merged in_proj (qkv|z|a|b, 2048 -> 12352, BF16) + conv-state step + q/k L2 norm + decay/beta + FP32 delta-rule
+# recurrence (state read and written once) + gated RMSNorm(z) + out_proj (4096 -> 2048, BF16).
+name = "qwen4_gdn_decode_layer"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+good = ["good/fused.py"]
+
+[tolerance]
+# Outputs: y BF16 O(0.5-1), new state FP32 O(0.05-0.5), new conv window BF16 O(1). The reference rounds where the
+# engine (and the checkpoint's modeling code) rounds: BF16 projections, BF16 conv output, BF16 sigmoid(beta), BF16
+# core output, BF16 normed row and weight product, BF16 y. atol/rtol only catch gross errors; precision is enforced
+# by the error ratio against that reference (kar default limits).
+atol = 0.03
+rtol = 0.03
+mean_err_ratio = 1.5
+max_err_ratio = 4.0
+
+[rules]
+precision = "Accumulation: FP32 for both GEMMs (BF16 operands, FP32 accumulate; split-K partials summed in FP32), FP32 conv taps, FP32 L2 norms, FP32 decay/beta math, FP32 recurrence with the state kept FP32 in memory and in registers (never narrowed), FP32 RMSNorm statistics. Rounding to BF16 exactly where the reference rounds (the projection output, the conv output before SiLU, sigmoid(beta), the core output o before the norm, the normed row, its weight product, the gated output, y); keeping more precision at any of those points is allowed. No FP8/FP16 anywhere, no TF32. The weights are the checkpoint's BF16 tensors: no requantization. Project fidelity gate: whole-engine KL vs vLLM and GSM8K."
+max_source_bytes = 600000
+# The engine runs this inside one CUDA graph per decode step: no host synchronization or data-dependent host shapes.
+forbidden_patterns = ["\\.item\\(", "\\.tolist\\(", "\\.cpu\\(", "\\.numpy\\(", "nonzero", "synchronize", "masked_select", "cudaStreamSynchronize", "cuStreamSynchronize", "cuCtxSynchronize"]
+
+[bench]
+reps = 40
+copies = 2
+
+[limits]
+shape = 600
+smoke = 60
+import = 300
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"
