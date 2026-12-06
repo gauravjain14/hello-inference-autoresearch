@@ -15,8 +15,8 @@ division (PyTorch's formula). The results differ from the PyTorch chains only by
 order of the per-row sum of squares and the rsqrt implementation; accumulation is FP32.
 """
 
-from __future__ import annotations
-
+# No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
+# parameters only by evaluated annotation.
 import os
 
 import torch
