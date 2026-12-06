@@ -75,17 +75,21 @@ def checks():
             problems = test.chain_mismatches(test.moe_decode_ops, rows)
             return {"rows": rows, "problems": problems, "pass": not problems}
         rows_out.append(run(f"chain_{rows}", chain))
+    return rows_out
+
+
+def plant_counter_reset():
+    """The chain check on a copy of moe_decode.py whose router never resets its counter. Run last: the planted
+    kernels read never-written routing tables and can fault, which ends the CUDA context (also a catch)."""
     source = MOE_DECODE.read_text()
     if source.count(COUNTER_RESET) != 1:
-        rows_out.append({"name": "plant_counter_reset", "error": "plant site not found exactly once"})
-    else:
-        planted = load_planted(MOE_DECODE, "moe_decode_planted_no_reset", source.replace(COUNTER_RESET, ""))
-
-        def plant():
-            problems = test.chain_mismatches(planted, 8)
-            return {"rows": 8, "problems": problems, "caught": bool(problems)}
-        rows_out.append(run("plant_counter_reset", plant))
-    return rows_out
+        return {"name": "plant_counter_reset", "error": "plant site not found exactly once", "caught": False}
+    planted = load_planted(MOE_DECODE, "moe_decode_planted_no_reset", source.replace(COUNTER_RESET, ""))
+    try:
+        problems = test.chain_mismatches(planted, 8)
+    except Exception as exc:  # noqa: BLE001
+        return {"name": "plant_counter_reset", "caught": True, "how": f"{type(exc).__name__}: {exc}"[:300]}
+    return {"name": "plant_counter_reset", "problems": problems, "caught": bool(problems)}
 
 
 def make_layers(rows, layers):
@@ -171,6 +175,9 @@ def main():
             rows, args.layers, args.reps, args.rounds))
         print(rows, json.dumps(result["timing"][str(rows)]), flush=True)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(result, indent=1))  # before the plant, which may end the process
+    result["plant"] = plant_counter_reset()
+    print(json.dumps(result["plant"]), flush=True)
     Path(args.out).write_text(json.dumps(result, indent=1))
 
 
