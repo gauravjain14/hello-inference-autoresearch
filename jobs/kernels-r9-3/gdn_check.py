@@ -38,7 +38,8 @@ def interpreter_check():
         f"spec = importlib.util.spec_from_file_location('gdn_checks', {str(TEST)!r})\n"
         "checks = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(checks)\n"
-        "checks.check_fused_decode_matches_unfused(checks._load_gdn_fused(interpret=True))\n"
+        "assert checks.INTERPRET and checks.DEVICE == 'cpu'\n"
+        "checks.check_fused_decode_matches_unfused(checks._load_gdn_fused())\n"
         "print('INTERPRETER CHECK OK')\n"
     )
     env = {**os.environ, "RESIN_QWEN4_GDN_PDL": "0", "CUDA_VISIBLE_DEVICES": ""}
@@ -55,7 +56,8 @@ def gpu_check():
         stub.importorskip = lambda name: __import__(name)
         sys.modules["pytest"] = stub
     checks = load(TEST, "gdn_checks_gpu")
-    fused = checks._load_gdn_fused(interpret=False)
+    fused = checks._load_gdn_fused()
+    checks.check_fused_decode_matches_unfused(fused, device="cuda")  # the small-shape test, on the GPU
     H, HV, K, V, W = 16, 32, 128, 128, 4
     CONV = 2 * H * K + HV * V
     # The checks module's unfused() uses its own module constants: point them at the model's shapes.

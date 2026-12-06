@@ -1,9 +1,10 @@
-"""CPU check of the fused Qwen4 GDN decode kernels (resin_models_cuda/qwen4/gdn_fused.py) in Triton's interpreter.
+"""The fused Qwen4 GDN decode kernels (resin_models_cuda/qwen4/gdn_fused.py) against the unfused decode math.
 
-Checks the kernels against the unfused decode math (qwen3_5 conv step + gated delta rule + Qwen4GatedRMSNorm) on the
-arena addressing the engine uses: a non-zero layer offset, one row whose destination slot differs from its source
-slot (a decode crossing a state block), and an untouched slot. Triton chooses the interpreter when a kernel is
-decorated, so the module is loaded by path with TRITON_INTERPRET=1 set only while it loads.
+The unfused math is qwen3_5's conv step + gated delta rule + Qwen4GatedRMSNorm. The check runs on the arena
+addressing the engine uses: a non-zero layer offset, one row whose destination slot differs from its source slot (a
+decode crossing a state block), and untouched slots. With CUDA the kernels run on the GPU; on a CPU-only host they
+run in Triton's interpreter, which must be on before Triton is imported (Triton's own jit functions such as
+tl.sigmoid are decorated at import), so this module turns it on when it is the first to import Triton there.
 """
 
 import importlib.util
@@ -16,16 +17,24 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+CUDA = torch.cuda.is_available()
+if not CUDA and "triton" not in sys.modules:
+    os.environ.setdefault("TRITON_INTERPRET", "1")
 pytest.importorskip("triton.language")
+INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
+DEVICE = "cuda" if CUDA and not INTERPRET else "cpu"
+pytestmark = pytest.mark.skipif(
+    not (CUDA or INTERPRET), reason="CUDA, or a CPU process where this module imports Triton first"
+)
 
 B, H, HV, K, V, W, LAYERS, LAYER, SLOTS = 3, 2, 4, 16, 16, 4, 2, 1, 8
 CONV = 2 * H * K + HV * V
 EPS = 1e-6
 
 
-def test_fused_decode_in_triton_interpreter(monkeypatch):
+def test_fused_decode_matches_unfused(monkeypatch):
     monkeypatch.setenv("RESIN_QWEN4_GDN_PDL", "0")
-    check_fused_decode_matches_unfused(_load_gdn_fused(interpret=True))
+    check_fused_decode_matches_unfused(_load_gdn_fused())
 
 
 def _bf(t):
@@ -76,37 +85,26 @@ class RecurrentStatePool:
         return self.source, self.destination, linear_layer * self.layer_stride
 
 
-def _load_gdn_fused(interpret):
-    """Load gdn_fused.py by path (runs without the engine's native build); its kernels are interpreted when
-    ``interpret`` (TRITON_INTERPRET is set only while the module's kernels are decorated)."""
+def _load_gdn_fused():
+    """Load gdn_fused.py by path: runs without the engine's native build."""
     path = Path(__file__).resolve().parents[1] / "resin_models_cuda" / "qwen4" / "gdn_fused.py"
-    name = "qwen4_gdn_fused_interpreted" if interpret else "qwen4_gdn_fused_under_test"
-    spec = importlib.util.spec_from_file_location(name, path)
+    spec = importlib.util.spec_from_file_location("qwen4_gdn_fused_under_test", path)
     module = importlib.util.module_from_spec(spec)
-    previous = os.environ.get("TRITON_INTERPRET")
-    if interpret:
-        os.environ["TRITON_INTERPRET"] = "1"
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        if previous is None:
-            os.environ.pop("TRITON_INTERPRET", None)
-        else:
-            os.environ["TRITON_INTERPRET"] = previous
-    sys.modules[name] = module
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
     return module
 
 
-def check_fused_decode_matches_unfused(module):
+def check_fused_decode_matches_unfused(module, device=DEVICE):
     gdn_fused_decode = module.gdn_fused_decode
 
     torch.manual_seed(0)
     state_elems = LAYERS * HV * K * V
     conv_elems = LAYERS * CONV * (W - 1)
-    states = torch.randn(SLOTS, state_elems) * 0.1
-    conv_states = torch.randn(SLOTS, conv_elems).to(torch.bfloat16)
-    source = torch.tensor([1, 2, 3])
-    destination = torch.tensor([1, 6, 3])  # row 1 crosses a state block
+    states = (torch.randn(SLOTS, state_elems) * 0.1).to(device)
+    conv_states = torch.randn(SLOTS, conv_elems).to(device, torch.bfloat16)
+    source = torch.tensor([1, 2, 3], device=device)
+    destination = torch.tensor([1, 6, 3], device=device)  # row 1 crosses a state block
     pool = RecurrentStatePool(
         states,
         source * state_elems,
@@ -117,17 +115,18 @@ def check_fused_decode_matches_unfused(module):
         convolution_destination=destination * conv_elems,
         convolution_layer_stride=CONV * (W - 1),
     )
-    proj = torch.randn(B, CONV + HV * V + 2 * HV).to(torch.bfloat16)
-    conv_w = (torch.randn(CONV, 1, W) * 0.3).to(torch.bfloat16)
-    A_log = (torch.rand(HV) * 2).to(torch.bfloat16)
-    dt_bias = (torch.randn(HV) * 0.5).to(torch.bfloat16)
-    norm_w = (1 + torch.randn(V) * 0.1).to(torch.bfloat16)
+    proj = torch.randn(B, CONV + HV * V + 2 * HV).to(device, torch.bfloat16)
+    conv_w = (torch.randn(CONV, 1, W) * 0.3).to(device, torch.bfloat16)
+    A_log = (torch.rand(HV) * 2).to(device, torch.bfloat16)
+    dt_bias = (torch.randn(HV) * 0.5).to(device, torch.bfloat16)
+    norm_w = (1 + torch.randn(V) * 0.1).to(device, torch.bfloat16)
 
     state_view = states.view(SLOTS, LAYERS, HV, K, V)
     conv_view = conv_states.view(SLOTS, LAYERS, CONV, W - 1)
     initial = state_view[source, LAYER].clone()
     window = conv_view[source, LAYER].clone()
-    untouched = (states[[0, 4, 5, 7]].clone(), conv_states[[0, 4, 5, 7]].clone())
+    kept = [0, 2, 4, 5, 7]  # slot 2 is row 1's source: it keeps its state and window
+    untouched = (states[kept].clone(), conv_states[kept].clone())
     other_layer = (state_view[:, 0].clone(), conv_view[:, 0].clone())
     want_out, want_state, want_window = unfused(proj, conv_w, A_log, dt_bias, norm_w, initial, window)
 
@@ -136,16 +135,13 @@ def check_fused_decode_matches_unfused(module):
         num_key_heads=H, num_value_heads=HV, key_dim=K, value_dim=V,
     )
     # The interpreter's FP32 -> BF16 casts do not round like the GPU's (one BF16 ulp of beta moved the state by up to
-    # 0.0057 here); on an H200 at the model's shapes the same check measured state error <= 2.4e-7 and graph replay
-    # equal to eager bit for bit (job j-kernels-r9-3-20, jobs/kernels-r9-3/gdn_check.py). A state written to the wrong
-    # slot misses by the state's own size (~0.1).
+    # 0.0057 there); on an H200 at the model's shapes the kernels measured state error <= 2.4e-7 and graph replay
+    # equal to eager bit for bit (job j-kernels-r9-3-20, jobs/kernels-r9-3/gdn_check.py). A state written to the
+    # wrong slot misses by the state's own size (~0.1) and changes a kept slot exactly.
     torch.testing.assert_close(out.float(), want_out.float(), atol=3e-2, rtol=3e-2)
     torch.testing.assert_close(state_view[destination, LAYER], want_state, atol=2e-2, rtol=0)
     torch.testing.assert_close(conv_view[destination, LAYER], want_window, atol=0, rtol=0)
-    # The crossing row's source slot keeps its old state and window.
-    torch.testing.assert_close(state_view[2, LAYER], initial[1], atol=0, rtol=0)
-    torch.testing.assert_close(conv_view[2, LAYER], window[1], atol=0, rtol=0)
-    torch.testing.assert_close(states[[0, 4, 5, 7]], untouched[0], atol=0, rtol=0)
-    torch.testing.assert_close(conv_states[[0, 4, 5, 7]], untouched[1], atol=0, rtol=0)
+    torch.testing.assert_close(states[kept], untouched[0], atol=0, rtol=0)
+    torch.testing.assert_close(conv_states[kept], untouched[1], atol=0, rtol=0)
     torch.testing.assert_close(state_view[:, 0], other_layer[0], atol=0, rtol=0)
     torch.testing.assert_close(conv_view[:, 0], other_layer[1], atol=0, rtol=0)
