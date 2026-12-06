@@ -102,14 +102,18 @@ export function homeV2(root: HTMLElement): () => void {
   loading(root);
   (async () => {
     const { models } = await fetch('/api/app/models').then((x) => x.json());
-    const [all, cap, forgeOv] = await Promise.all([
+    const [all, cap, forgeOv, launcherRuns] = await Promise.all([
       Promise.all(models.map((x: Any) => research(x.slug).then((d) => ({ x, ...d })).catch(() => null))),
       fetch('/api/app/capacity').then((x) => (x.ok ? x.json() : null)).catch(() => null),
       fetch('/api/app/forge/overview').then((x) => (x.ok ? x.json() : null)).catch(() => null),
+      fetch('/api/v1/runs').then((x) => (x.ok ? x.json() : null)).catch(() => null),
     ]);
     if (!alive) return;
     document.title = PRODUCT.name;
     const rs = all.filter(Boolean) as Any[];
+    const autoRuns = ((launcherRuns?.runs ?? launcherRuns ?? []) as Any[]).filter(
+      (r: Any) => r && r.id && !String(r.id).startsWith('fixedbench-') && r.status !== 'queued'
+    );
     const ready = rs.filter((d) => d.r.ship?.launchable).length;
     const seen = new Set<string>();
     const needs = rs.flatMap((d) => d.m.needs_you?.items ?? []).filter((n: Any) => !seen.has(n.title) && (seen.add(n.title), true));
@@ -125,17 +129,33 @@ export function homeV2(root: HTMLElement): () => void {
             + `${(forgeOv.oracle_history || []).length} Tier-1 Oracle run(s).`)),
         h('div', { class: 'ctl' },
           h('a', { class: 'btn sm blue', href: '/forge' }, 'Open Forge · SoL →'),
+          h('a', { class: 'btn sm', href: '/forge?model=Qwen%2FQwen4-35B-A3B-FP8&gpus=1' }, 'Qwen4 · SoL →'),
           h('a', { class: 'btn sm', href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Neon vs Opus ↗')))) : h('span');
+    const autoCards = autoRuns.map((r: Any) => {
+      const mName = String(r.model || r.id).split('/').pop();
+      const hwCount = r.hardware?.count ?? 1;
+      const hwGpu = r.hardware?.gpu ?? 'H200';
+      const st = String(r.status || 'running');
+      const tone = st === 'running' ? 'blue' : st === 'done' ? 'green' : 'amber';
+      const phase = r.phase ? ` · phase: ${r.phase}` : '';
+      return h('div', { class: 'card', dataset: { run: r.id } },
+        h('h3', null, `${mName} · ${hwCount}× ${hwGpu}`),
+        pill(tone, `Autonomous ${st}${phase}`),
+        h('p', { class: 'sub' }, r.note || 'End-to-end autonomous bring-up & optimization from scratch (0 engine support → verified kernels).'),
+        h('div', { class: 'ctl' },
+          link(`/runs/${r.id}`, 'Open live run'),
+          link(`/forge?model=${encodeURIComponent(String(r.model || ''))}&gpus=${hwCount}`, 'Forge · SoL')));
+    });
     page(root,
       h('div', { class: 'eyebrow' }, 'Home'),
-      h('h1', null, `${rs.length} model${rs.length === 1 ? '' : 's'} in research. ${ready ? `${ready} ready to deploy.` : 'None ready to deploy.'}`),
-      h('p', { class: 'lede' }, `Goal for ${rs.length === 2 ? 'both' : 'each'}: at least vLLM's speed on InferenceX AgentX at ${(rs[0]?.m.goal?.loads ?? [1, 2, 4, 8, 16]).join(', ').replace(/, (\d+)$/, ' and $1')} users, on the same GPUs, with quality within 1 point.`),
+      h('h1', null, `${rs.length + autoRuns.length} model${rs.length + autoRuns.length === 1 ? '' : 's'} in research. ${ready ? `${ready} ready to deploy.` : 'Autonomous optimization active.'}`),
+      h('p', { class: 'lede' }, `Goal for each model: beat vLLM on InferenceX AgentX and fixed benchmarks on the same GPUs, with 1,319-question GSM8K within 1 point.`),
       forgeCard,
       needs.length ? sect(null, 'Needs you', null, ...needs.map((n: Any) => h('div', { class: 'card soft', style: 'margin-top:12px' }, h('h3', null, n.title),
         h('p', { class: 'sub' }, n.command ? 'Pause, stop, nudge and approve are refused until it exists. Run once:' : n.what_to_do),
         n.command ? h('div', { class: 'ctl' }, h('code', null, n.command), h('button', { class: 'btn sm', type: 'button', onclick: () => navigator.clipboard?.writeText(n.command) }, 'Copy command')) : null,
         n.href ? link(n.href, 'Open') : null))) : h('span'),
-      sect(null, 'Your models', null, h('div', { class: 'grid2' }, ...rs.map((d) => {
+      sect(null, 'Your models', null, h('div', { class: 'grid2' }, ...autoCards, ...rs.map((d) => {
         const rows = goalRows(d.r, d.m), meas = rows.filter((x: Any) => x.ratio != null), behind = meas.filter((x: Any) => x.ratio < 1);
         const published = rows.some((x: Any) => x.reference?.kind === 'published' || x.vllm?.kind === 'published');
         return h('div', { class: 'card', dataset: { slug: d.x.slug } }, h('h3', null, `${d.x.model.split('/').pop()} \u00b7 ${d.res.count ?? 1}\u00d7 ${d.res.gpu ?? ''}`),

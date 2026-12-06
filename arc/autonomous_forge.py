@@ -691,7 +691,8 @@ def list_forge_loops(limit: int = 20) -> list[dict[str, Any]]:
     """Return recent autonomous Forge outer-loop records with latest event trace."""
     if not FORGE_LOOPS_DIR.exists():
         return []
-    out: list[dict[str, Any]] = []
+    real_loops: list[dict[str, Any]] = []
+    dry_loops: list[dict[str, Any]] = []
     for d in sorted(FORGE_LOOPS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
         if not d.is_dir():
             continue
@@ -711,10 +712,11 @@ def list_forge_loops(limit: int = 20) -> list[dict[str, Any]]:
                 except ValueError:
                     continue
         rec["events"] = events
-        out.append(rec)
-        if len(out) >= limit:
-            break
-    return out
+        if rec.get("dry_run"):
+            dry_loops.append(rec)
+        else:
+            real_loops.append(rec)
+    return (real_loops or dry_loops)[:limit]
 
 
 def _run_tier2_profile_setting(setting_name: str, timeout_s: int = 1800) -> dict[str, Any]:

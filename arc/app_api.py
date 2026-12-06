@@ -1375,7 +1375,12 @@ def forge_overview(
     seen_art = {h.get("source_artifact") for h in oracle_history if isinstance(h, dict)}
     gpu_test_dir = ROOT / "state" / "resin_gpu_tests"
     if gpu_test_dir.exists():
-        for p in sorted(gpu_test_dir.glob("neon-*oracle*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:8]:
+        cand_files = sorted(
+            [*gpu_test_dir.glob("neon-*oracle*.json"), *gpu_test_dir.glob("forge-*.json")],
+            key=lambda x: x.stat().st_mtime,
+            reverse=True,
+        )[:12]
+        for p in cand_files:
             rel = str(p.relative_to(ROOT))
             if rel in seen_art:
                 continue
@@ -1386,17 +1391,24 @@ def forge_overview(
                     seen_art.add(rel)
             except Exception:  # noqa: BLE001
                 continue
-    # Include live & completed Forge coding-agent cycles
+    # Include live & completed Forge coding-agent cycles (prioritize real non-dry-run runs over test dry runs)
     cycles = list(_running_forge_cycles.values())
     seen_cid = {c.get("cycle_id") for c in cycles}
+    real_cycles: list[dict] = []
+    dry_cycles: list[dict] = []
     if autonomous_forge.FORGE_RUNS_DIR.exists():
-        for p in sorted(autonomous_forge.FORGE_RUNS_DIR.glob("*/cycle.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:12]:
+        for p in sorted(autonomous_forge.FORGE_RUNS_DIR.glob("*/cycle.json"), key=lambda x: x.stat().st_mtime, reverse=True):
             try:
                 rec = json.loads(p.read_text())
-                if rec.get("cycle_id") not in seen_cid:
-                    cycles.append(rec)
+                if rec.get("cycle_id") in seen_cid:
+                    continue
+                if rec.get("dry_run"):
+                    dry_cycles.append(rec)
+                else:
+                    real_cycles.append(rec)
             except (OSError, ValueError):
                 pass
+    cycles.extend((real_cycles or dry_cycles)[:12])
     return {**ov, "oracle_history": oracle_history, "cycles": cycles, "now": time.time()}
 
 
