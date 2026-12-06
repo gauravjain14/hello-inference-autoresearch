@@ -3341,6 +3341,8 @@ class Orchestrator:
                 item["base_commit"] = st["base_commit"]
             if st.get("brief_note"):
                 item["brief_note"] = st["brief_note"]
+            if st.get("resume_agent"):
+                item["resume_agent"] = st["resume_agent"]
             out.append(item)
         return sorted(out, key=lambda x: -x["score"])
 
@@ -3434,6 +3436,10 @@ class Orchestrator:
         existing_done = {r.get("agent") for r in self.read("agents") if r.get("kind") == "agent_done"}
         named = []
         for i, pk in enumerate(picks):
+            res_ag = pk.get("resume_agent")
+            if res_ag and self.was_cut_off(res_ag):
+                named.append((res_ag, pk))
+                continue
             idx = i + 1
             cand = f"{pk['lane']}-r{self.round_no}-{idx}"
             while cand in existing_done and not self.was_cut_off(cand):
@@ -3445,6 +3451,10 @@ class Orchestrator:
                 pk = {**pk, "review_base": base}
             wt, branch = agents.lane_clone(self.rid, name, pk.get("base_commit") or base, sparse=self.sparse)
             if self.resume_cut_off(name):  # the model API cut its last session off: that session continues
+                self.steer.acted(f"lane-{name}", f"{name} resumed")
+                if pk["lane"] != "port":
+                    self.set_lever(pk["lever"], "staffed", owner=name,
+                                   evidence=f"round {self.round_no}: agent {name} resumed", resume_agent=None)
                 started.append(name)
                 continue
             rec = self.start_agent(name, pk["lane"], wt, branch, pk, port_reason=port_reason)
@@ -3622,20 +3632,6 @@ class Orchestrator:
         root = self.dir / "spool"
         if not root.is_dir():
             return
-        if not self.dry:
-            self._stage_checkpoint_meta()
-        ref_dir = self.dir / "checkpoint_meta" / "reference_code"
-        has_vllm_ref = ref_dir.is_dir() and any(
-            str(p.relative_to(ref_dir)).startswith(("vllm/", "vllm_plugin/")) for p in ref_dir.rglob("*.py")
-        )
-        last_agent_ev: dict[str, dict] = {}
-        for r in self.read("agents"):
-            if r.get("agent"):
-                last_agent_ev[r["agent"]] = r
-        budget_cut_agents = {
-            ag for ag, ev in last_agent_ev.items()
-            if ev.get("kind") == "agent_paused" and "budget_exhausted" in str(ev.get("reason") or "")
-        }
         starts = {r["agent"]: r for r in self.read("agents") if r.get("kind") == "agent_start"}
         done: dict[str, int] = {}
         for r in self.read("spool"):
@@ -4487,7 +4483,8 @@ class Orchestrator:
                 last_agent_ev[r["agent"]] = r
         budget_cut_agents = {
             ag for ag, ev in last_agent_ev.items()
-            if ev.get("kind") == "agent_paused" and "budget_exhausted" in str(ev.get("reason") or "")
+            if (ev.get("kind") == "agent_paused" and "budget_exhausted" in str(ev.get("reason") or ""))
+            or (ev.get("kind") == "agent_done" and "budget_exhausted" in str(ev.get("result") or ""))
         }
         starts = {r["agent"]: r for r in self.read("agents") if r.get("kind") == "agent_start"}
         existing_sources = {r.get("source") for r in self.read("levers") if r.get("kind") == "lever_proposed"}
@@ -4534,7 +4531,31 @@ class Orchestrator:
             elif lever in info and st.get("status") not in CLOSED:
                 self.set_lever(lever, "parked", evidence="an inference-observe observation (status info), not a lever")
             elif st.get("status") in ("staffed", "testing") and st.get("owner") not in live and lever not in pending:
-                self.set_lever(lever, "proposed", evidence=f"requeued: agent {st.get('owner')} ended without a verdict")
+                owner = str(st.get("owner") or "")
+                res_ag = None
+                if owner and owner in starts:
+                    if last_agent_ev.get(owner, {}).get("kind") != "agent_done":
+                        out = agents.outcome(self.rid, owner)
+                        if "budget_exhausted" in str(out.get("result") or ""):
+                            self.rec("agents", "agent_done", agent=owner, lane=starts[owner]["lane"], **out)
+                            if self.was_cut_off(owner):
+                                res_ag = owner
+                    elif self.was_cut_off(owner):
+                        res_ag = owner
+                self.set_lever(
+                    lever, "proposed",
+                    evidence=(f"requeued: agent {owner} hit API budget cap; resuming its session & worktree"
+                              if res_ag else f"requeued: agent {owner} ended without a verdict"),
+                    **({"resume_agent": res_ag} if res_ag else {}),
+                )
+            elif (st.get("status") == "failed" and st.get("owner") in budget_cut_agents
+                  and self.was_cut_off(str(st.get("owner") or ""))):
+                ag = str(st["owner"])
+                self.set_lever(
+                    lever, "proposed",
+                    evidence=f"requeued: {ag} hit API budget cap; resuming its session & worktree with raised cap",
+                    resume_agent=ag,
+                )
             elif (has_vllm_ref and st.get("status") == "failed"
                   and "no reference" in str(st.get("evidence") or "").lower()):
                 self.set_lever(

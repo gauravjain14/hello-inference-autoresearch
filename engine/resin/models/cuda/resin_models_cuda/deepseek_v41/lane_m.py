@@ -91,6 +91,16 @@ _FLAGS = {
     # CPU-dispatch-bound step (~116 us GPU per call). Resolve the knobs once per process and carve the FP32 mixes and
     # partial sums out of two allocations. Same kernels, same arguments: bit-identical outputs.
     "hc_host_fast": ("RESIN_M_HC_HOST_FAST", "0"),
+    # Neon M9 (decode launch compression, CUPTI neon-tp4-v8 b=16: 1526 kernels/step). Each removes one dependent
+    # launch per layer from the decode/verify graphs and is bit-identical to the path it replaces:
+    #   bmm_strided_out: the grouped O-A's BF16 dequant path (RESIN_M_FP8_GROUPED_BMM, rows > 64) lets cuBLAS write
+    #     [M, G, N] through a strided C view instead of bmm into [G, M, N] + a strided copy_ (at::native
+    #     elementwise_kernel direct_copy, 42.8 launches and 119 us per b=16 step).
+    #   hc_quant128: the FFN-side HC transition (fused kernel or kernel B) also writes vLLM's per-token 128-group
+    #     UE8M0 FP8 cast of its output; vllm_moe.per_token_group_quant_fp8 takes it instead of launching
+    #     _per_token_group_quant_fp8_ue8m0 (40.9 launches per step at every batch size).
+    "bmm_strided_out": ("RESIN_M_BMM_STRIDED_OUT", "0"),
+    "hc_quant128": ("RESIN_M_HC_QUANT128", "0"),
 }
 
 
@@ -414,12 +424,25 @@ def _block32_cast(y, fp8_max_inv):
 
 
 @triton.jit
+def _group128_cast(y, eps):
+    """y [G, 128] FP32 holding BF16 values -> (E4M3 [G, 128] float8e4nv, FP32 power-of-two scales [G]): M9
+    (RESIN_M_HC_QUANT128), vllm_moe._per_token_group_quant_fp8_ue8m0's arithmetic expression for expression (absmax
+    clamped to eps, scale 2^ceil(log2(max(absmax / 448, 1e-10))), clamped quotient, hardware e4m3 cast), so the codes
+    and scales are the bytes that kernel writes. Max is exact in any order, so the per-row reduction shape does not
+    matter."""
+    absmax = tl.maximum(tl.max(tl.abs(y), 1), eps)
+    scale = tl.math.exp2(tl.ceil(tl.log2(tl.maximum(absmax * (1.0 / 448.0), 1e-10))))
+    codes = tl.clamp(y / scale[:, None], -448.0, 448.0).to(tl.float8e4nv)
+    return codes, scale
+
+
+@triton.jit
 def _hc_transition_b(
     val_ptr, w_ptr, pmix_ptr, psq_ptr, pcsq_ptr, scale_ptr, base_ptr,
-    pre_out, post_out, comb_out, q_ptr, qs_ptr,
-    R, NCH, NCH_CSQ, eps_norm, hc_eps, fp8_max_inv,
+    pre_out, post_out, comb_out, q_ptr, qs_ptr, q128_ptr, qs128_ptr,
+    R, NCH, NCH_CSQ, eps_norm, hc_eps, fp8_max_inv, q128_eps,
     D: tl.constexpr, PMIX_STRIDE: tl.constexpr, NCH_P2: tl.constexpr, NCH_CSQ_P2: tl.constexpr,
-    ITERS: tl.constexpr, BLOCK: tl.constexpr, QUANT: tl.constexpr,
+    ITERS: tl.constexpr, BLOCK: tl.constexpr, QUANT: tl.constexpr, QUANT128: tl.constexpr = False,
 ):
     row = tl.program_id(0).to(tl.int64)
     pid = tl.program_id(1)
@@ -437,6 +460,10 @@ def _hc_transition_b(
         codes, exps = _block32_cast(tl.reshape(y.to(tl.float32), (BLOCK // 32, 32)), fp8_max_inv)
         tl.store(q_ptr + row * D + cols, tl.reshape(codes, (BLOCK,)))
         tl.store(qs_ptr + row * (D // 32) + pid * (BLOCK // 32) + tl.arange(0, BLOCK // 32), exps)
+    if QUANT128:  # M9: vLLM MoE's per-token 128-group cast of the same BF16 values (the routed experts' input)
+        c128, s128 = _group128_cast(tl.reshape(y.to(tl.float32), (BLOCK // 128, 128)), q128_eps)
+        tl.store(q128_ptr + row * D + cols, tl.reshape(c128, (BLOCK,)))
+        tl.store(qs128_ptr + row * (D // 128) + pid * (BLOCK // 128) + tl.arange(0, BLOCK // 128), s128)
     if pid == 0:
         ch = tl.arange(0, NCH_P2)
         chm = ch < NCH
@@ -470,10 +497,11 @@ def _hc_transition_b(
 def _hc_transition_fused(
     out_ptr, shared_ptr, res_ptr, post_ptr, comb_ptr, pre_ptr, fn_ptr, w_ptr,
     scale_ptr, base_ptr,
-    newres_ptr, val_ptr, pre_out, post_out, comb_out, q_ptr, qs_ptr,
-    R, eps_norm, hc_eps, fp8_max_inv,
+    newres_ptr, val_ptr, pre_out, post_out, comb_out, q_ptr, qs_ptr, q128_ptr, qs128_ptr,
+    R, eps_norm, hc_eps, fp8_max_inv, q128_eps,
     D: tl.constexpr, HAS_POST: tl.constexpr, NMIX: tl.constexpr, NMIX_P2: tl.constexpr,
     BLOCK_D: tl.constexpr, ITERS: tl.constexpr, HAS_SHARED: tl.constexpr, QUANT: tl.constexpr,
+    QUANT128: tl.constexpr = False,
 ):
     """Neon v6 ForgeMegakernel (M5): Single-launch 1-CTA-per-row fused HC transition.
 
@@ -581,6 +609,10 @@ def _hc_transition_fused(
             codes, exps = _block32_cast(tl.reshape(y.to(tl.float32), (BLOCK_D // 32, 32)), fp8_max_inv)
             tl.store(q_row + cols, tl.reshape(codes, (BLOCK_D,)))
             tl.store(qs_row + ch * (BLOCK_D // 32) + tl.arange(0, BLOCK_D // 32), exps)
+        if QUANT128:  # M9: vLLM MoE's per-token 128-group cast (replaces _per_token_group_quant_fp8_ue8m0)
+            c128, s128 = _group128_cast(tl.reshape(y.to(tl.float32), (BLOCK_D // 128, 128)), q128_eps)
+            tl.store(q128_ptr + row * D + cols, tl.reshape(c128, (BLOCK_D,)))
+            tl.store(qs128_ptr + row * (D // 128) + ch * (BLOCK_D // 128) + tl.arange(0, BLOCK_D // 128), s128)
 
     gdc_launch_dependents()
 
@@ -620,6 +652,10 @@ class _HcKnobs(NamedTuple):
     large_enabled: bool
     precision: str
     pdl: bool | None  # None: _launch_hc reads RESIN_M_HC_PDL per launch (the pre-M10 behavior)
+    # M9 (RESIN_M_HC_QUANT128): largest row count that writes the 128-group cast. The fused HC kernel is one CTA per
+    # row; up to 128 rows it is one wave on H200's 132 SMs whatever the cast does to its occupancy (b=16 verify is
+    # 96 rows). Above that the cast's extra registers can add a second wave (sm89 probe: +6.5 % at 192 rows).
+    quant128_max: int = 128
 
 
 def _read_hc_knobs(dim: int, *, resolve_pdl: bool = False) -> _HcKnobs:
@@ -644,6 +680,7 @@ def _read_hc_knobs(dim: int, *, resolve_pdl: bool = False) -> _HcKnobs:
         large_enabled=env.get("RESIN_M_HC_LARGE", "1") != "0",
         precision=hc_precision(),
         pdl=_hc_pdl_enabled() if resolve_pdl else None,
+        quant128_max=int(env.get("RESIN_M_HC_QUANT128_MAX_ROWS", "128") or 128),
     )
 
 
@@ -670,12 +707,31 @@ def _carve_f32(device, *shapes: tuple[int, ...]) -> tuple[torch.Tensor, ...]:
     )
 
 
+GROUP128 = 128  # vllm_moe.GROUP_SIZE
+GROUP128_EPS = 1e-10  # vllm_moe.per_token_group_quant_fp8's default eps
+
+
+def _quant128_wanted(requested: bool, rows: int, dim: int, block: int, knobs: _HcKnobs) -> bool:
+    """M9: write the 128-group cast in this launch (requested by the caller, flag on, decode-sized rows, and the
+    kernel's column block holds whole 128-column groups)."""
+    return bool(requested and flag("hc_quant128") and 0 < rows <= knobs.quant128_max
+                and dim % GROUP128 == 0 and block % GROUP128 == 0)
+
+
+def _group128_buffers(rows: int, dim: int, device) -> tuple[torch.Tensor, torch.Tensor]:
+    """(E4M3 codes [rows, dim], FP32 scales [rows, dim / 128]): per_token_group_quant_fp8's output layout."""
+    return (torch.empty((rows, dim), dtype=torch.float8_e4m3fn, device=device),
+            torch.empty((rows, dim // GROUP128), dtype=torch.float32, device=device))
+
+
 def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm_weight, *, norm_eps, hc_eps,
-                  iters, quant=False):
+                  iters, quant=False, quant128=False):
     """Fused transition. output [..., D] bf16, hc.FfnParts, or None (fresh: residual is already materialized); residual
     [..., 4, D] bf16; post [..., 4], comb [..., 4, 4], pre_shift [..., 4] FP32. Returns (value [..., D] bf16,
     new residual, pre, post, comb). quant (lane KF): kernel B also writes value's block-32 cast, attached to the
-    returned value (attach_block32), bytes equal to act_quant(value, 32, "ue8m0")."""
+    returned value (attach_block32), bytes equal to act_quant(value, 32, "ue8m0"). quant128 (M9, RESIN_M_HC_QUANT128;
+    the caller passes it for an MoE layer's FFN input): the kernel that normalizes value also writes vLLM's per-token
+    128-group cast, attached to value (attach_group128), bytes equal to vllm_moe.per_token_group_quant_fp8(value)."""
     from resin_models_cuda.deepseek_v41.hc import FfnParts
 
     hc, dim = residual.shape[-2:]
@@ -712,21 +768,25 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         codes_f = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant_f else value
         scales_f = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant_f else value
         fused_bd, fused_warps = knobs.fused_block_d, knobs.fused_warps
+        q128 = _quant128_wanted(quant128, rows, dim, fused_bd, knobs)
+        codes128, scales128 = _group128_buffers(rows, dim, device) if q128 else (value, value)
         _launch(
             _hc_transition_fused, (rows,),
             out_t, shared_t, res,
             post.reshape(rows, 4).contiguous() if has_post else pre_new,
             comb.reshape(rows, 16).contiguous() if has_post else comb_new,
             pre_shift.reshape(rows, 4).contiguous(), fn, norm_weight, scale, base,
-            new_res, value, pre_new, post_new, comb_new, codes_f, scales_f,
-            rows, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
+            new_res, value, pre_new, post_new, comb_new, codes_f, scales_f, codes128, scales128,
+            rows, float(norm_eps), float(hc_eps), _FP8_MAX_INV, GROUP128_EPS,
             D=dim, HAS_POST=has_post, NMIX=nmix, NMIX_P2=32,
-            BLOCK_D=fused_bd, ITERS=iters, HAS_SHARED=parts is not None, QUANT=quant_f,
+            BLOCK_D=fused_bd, ITERS=iters, HAS_SHARED=parts is not None, QUANT=quant_f, QUANT128=q128,
             num_warps=fused_warps,
         )
         value = value.view(*lead, dim)
         if quant_f:
             attach_block32(value, codes_f, scales_f)
+        if q128:
+            attach_group128(value, codes128, scales128)
         return (
             value,
             new_res.view(*lead, hc, dim),
@@ -802,18 +862,23 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
     quant = quant and rows > 0 and (rows <= 64 or flag("fp8_many_rows"))
     codes = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant else value
     scales = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant else value
+    q128 = _quant128_wanted(quant128, rows, dim, hc_block_b, knobs)
+    codes128, scales128 = _group128_buffers(rows, dim, device) if q128 else (value, value)
     if rows:
         _launch_hc(
             _hc_transition_b, (rows, dim // hc_block_b),
             value, norm_weight, pmix, psq, pcsq, scale, base, pre_new, post_new, comb_new, codes, scales,
-            rows, chunks, chunks_csq, float(norm_eps), float(hc_eps), _FP8_MAX_INV,
+            codes128, scales128,
+            rows, chunks, chunks_csq, float(norm_eps), float(hc_eps), _FP8_MAX_INV, GROUP128_EPS,
             D=dim, PMIX_STRIDE=pmix_stride, NCH_P2=max(2, triton.next_power_of_2(chunks)),
             NCH_CSQ_P2=max(2, triton.next_power_of_2(chunks_csq)), ITERS=iters, BLOCK=hc_block_b,
-            QUANT=quant, num_warps=hc_b_warps, pdl=pdl,
+            QUANT=quant, QUANT128=q128, num_warps=hc_b_warps, pdl=pdl,
         )
     value = value.view(*lead, dim)
     if quant:
         attach_block32(value, codes, scales)
+    if q128:
+        attach_group128(value, codes128, scales128)
     return (
         value,
         new_res.view(*lead, hc, dim),
@@ -846,6 +911,31 @@ def attach_block32(value: torch.Tensor, codes: torch.Tensor, scales: torch.Tenso
 def attached_block32(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
     """(codes, scales) attached to these exact rows of value ([..., K], contiguous), or None."""
     entry = _BLOCK32.get(value.data_ptr())
+    if entry is None or not value.is_contiguous():
+        return None
+    source, numel, version, codes, scales = entry
+    if source() is None or numel != value.numel() or version != value._version:
+        return None
+    return codes, scales
+
+
+# M9 (RESIN_M_HC_QUANT128): vLLM MoE's per-token 128-group FP8 cast attached to the HC value it was computed from,
+# under the same identity rules as the block-32 records above (address, size, version counter, liveness).
+_GROUP128: dict[int, tuple] = {}
+
+
+def attach_group128(value: torch.Tensor, codes: torch.Tensor, scales: torch.Tensor) -> None:
+    """Record value's 128-group cast: codes [rows, K] float8_e4m3fn, scales [rows, K / 128] FP32 powers of two."""
+    import weakref
+
+    for key in [key for key, entry in _GROUP128.items() if entry[0]() is None]:
+        del _GROUP128[key]
+    _GROUP128[value.data_ptr()] = (weakref.ref(value), value.numel(), value._version, codes, scales)
+
+
+def attached_group128(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """(codes, scales) attached to these exact rows of value ([rows, K], contiguous), or None."""
+    entry = _GROUP128.get(value.data_ptr())
     if entry is None or not value.is_contiguous():
         return None
     source, numel, version, codes, scales = entry

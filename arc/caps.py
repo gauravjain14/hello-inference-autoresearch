@@ -95,8 +95,8 @@ class ApiMeter:
             return self.by_agent.get(agent, 0.0) if agent else sum(self.by_agent.values())
 
     def cap_for(self, agent: str) -> float:
-        """Per-agent model-API cap: full from-scratch model port lanes need higher turn headroom than single-lever lanes."""
-        if agent.startswith("port-"):
+        """Per-agent model-API cap: full from-scratch model port and specdec/MTP bring-up lanes need higher headroom."""
+        if agent.startswith(("port-", "specdec-")):
             return max(self.agent_cap * 2.5, 65.0)
         return self.agent_cap
 

@@ -168,6 +168,15 @@ def per_token_group_quant_fp8(x: torch.Tensor, eps: float = 1e-10):
     prepare step calls it on Hopper (group 128, row-major scales, UE8M0)."""
     rows, columns = x.shape
     assert columns % GROUP_SIZE == 0 and x.stride(-1) == 1
+    if eps == 1e-10:
+        # M9 (RESIN_M_HC_QUANT128): the HC transition that produced x already wrote these exact bytes.
+        from resin_models_cuda.deepseek_v41.lane_m import attached_group128, flag
+
+        attached = attached_group128(x) if flag("hc_quant128") else None
+        if attached is not None:
+            x_q, x_s = attached
+            if x_q.shape == x.shape and x_s.shape == (rows, columns // GROUP_SIZE):
+                return x_q, x_s
     x_q = torch.empty(x.shape, device=x.device, dtype=torch.float8_e4m3fn)
     x_s = torch.empty(rows, columns // GROUP_SIZE, device=x.device, dtype=torch.float32)
     if rows:

@@ -881,6 +881,9 @@ class Block(nn.Module):
         # Lane KF: the value's next block-32 consumers (attention Q-A+KV; the shared expert's W1|W3) run on TileLang,
         # which then takes the cast kernel B writes instead of running act_quant over the same bytes.
         quant = flag("hc_quant") and fp8_gemm_backend() == "tilelang"
+        # M9 (RESIN_M_HC_QUANT128): an MoE layer's FFN input also gets vLLM's 128-group cast from the same kernel;
+        # vllm_moe.per_token_group_quant_fp8 takes it (hc_transition limits it to decode-sized row counts).
+        quant128 = name == "ffn" and flag("hc_quant128") and isinstance(self.ffn, MoE)
         return hc_transition(
             output,
             residual,
@@ -895,6 +898,7 @@ class Block(nn.Module):
             hc_eps=args.hc_eps,
             iters=args.hc_sinkhorn_iters,
             quant=quant,
+            quant128=quant128,
         )
 
     def attention_input(self, hidden, pre: HCLazyPost) -> torch.Tensor:

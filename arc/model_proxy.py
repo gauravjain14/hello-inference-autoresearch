@@ -34,6 +34,7 @@ import json
 import os
 import re
 import socketserver
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -439,9 +440,10 @@ class _Handler(BaseHTTPRequestHandler):
         conn = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(host, port, timeout=900)
         self.connection.settimeout(900)  # the response may take minutes
         tap = UsageTap(sse=bool(request.get("stream")))
-        status, n, err, gone = 502, 0, None, False
+        status, n, err, gone, sent, ssl_err = 502, 0, None, False, False, False
         try:
             conn.request(method, self.path, body=raw, headers=headers)
+            sent = True
             resp = conn.getresponse()
             status = resp.status
             tap.sse = tap.sse or "text/event-stream" in (resp.getheader("content-type") or "")
@@ -463,11 +465,14 @@ class _Handler(BaseHTTPRequestHandler):
                     gone = True  # the client left: stop the upstream; the usage is known only if it already came
         except (OSError, http.client.HTTPException) as e:
             err = str(e)[:200]
+            ssl_err = isinstance(e, ssl.SSLError)
         finally:
             conn.close()
             tap.close()
         if tap.complete:
             charge = self._settle(held, tap.model or request.get("model"), tap.usage, "usage")
+        elif (not sent or ssl_err) and status == 502 and n == 0:  # TLS/connect error before any upstream response
+            charge = self._settle(held, request.get("model"), {}, "transport error before response")
         elif gone or err or status == 200:  # it may have run: the reservation, the upper bound
             charge = self._settle(held, request.get("model"), None,
                                   "the client left before the usage" if gone else "no usage arrived")
@@ -524,9 +529,9 @@ class ModelProxy(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         m = self.meter
         if not m:
             return {"agent": self.agent, "api": None}
-        return {"agent": self.agent, "api": {"spent_usd": round(m.spent(self.agent), 4), "cap_usd": m.agent_cap,
+        return {"agent": self.agent, "api": {"spent_usd": round(m.spent(self.agent), 4), "cap_usd": m.cap_for(self.agent),
                                              "held_usd": round(m.held.get(self.agent, 0.0), 4),
-                                             "run_spent_usd": round(m.spent(), 4), "run_cap_usd": m.run_cap}}
+                                             "run_spent_usd": round(m.spent(), 4), "run_cap_usd": m.run_cap_for(self.agent)}}
 
     def note(self, method: str, path: str, status: int, size: int, error: str | None = None, **extra) -> None:
         rec = {"t": time.time(), "agent": self.agent, "method": method, "path": path.split("?", 1)[0][:200],

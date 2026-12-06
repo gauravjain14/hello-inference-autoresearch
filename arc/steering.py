@@ -725,15 +725,17 @@ class Steering:
         ahead, with the owner's budget and brief note."""
         items = [{"id": f"lane-{name}", "type": "lane", "round": round_no, "options": {},
                   "content": {"agent": name, "lane": pk["lane"], "lever": pk.get("lever"),
-                              "budget_usd": self.o.spec.lanes.max_agent_usd,
-                              "max_iterations": self.o.spec.lanes.max_iterations, "brief_note": None},
+                              "budget_usd": self.o.meter.cap_for(name),
+                              "max_iterations": self.o.spec.lanes.max_iterations,
+                              "brief_note": pk.get("brief_note")},
                   "rationale": f"staff {name} ({pk['lane']}) on: {str(pk.get('lever'))[:200]}"} for name, pk in picks]
         decided = self.propose(items) if items else []
         out = []
         for (name, pk), p in zip(picks, decided):
             if p["status"] != "vetoed":
                 c = p["content"] or {}
-                out.append((name, {**pk, "budget_usd": c.get("budget_usd"), "brief_note": c.get("brief_note")}))
+                out.append((name, {**pk, "budget_usd": c.get("budget_usd") or pk.get("budget_usd"),
+                                   "brief_note": c.get("brief_note") if c.get("brief_note") is not None else pk.get("brief_note")}))
         return out
 
     def propose_merge(self, round_no: int, confirmed: list[dict], pid: str | None = None) -> list[dict]:

@@ -823,6 +823,11 @@ class Fp8Block32Gemm:
                 deep_gemm.bf16_gemm_nt(v0, weight[0], out.view(m, n))
             return out
         if os.environ.get("RESIN_M_FP8_GROUPED_BMM", "0") == "1" and self.weight_bf16 is not None:
+            if flag("bmm_strided_out"):
+                # M9: cuBLAS writes [M, G, N] through the [G, M, N] view (ldc = G * N, batch stride N): the same GEMM
+                # without the strided copy_ launch that follows it below.
+                torch.bmm(values, weight.transpose(1, 2), out=out.transpose(0, 1))
+                return out
             # Single batched cuBLAS GEMM over all G groups; transpose back to [M, G, N]
             bmm_out = torch.bmm(values, weight.transpose(1, 2))
             out.copy_(bmm_out.transpose(0, 1))

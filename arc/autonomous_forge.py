@@ -560,14 +560,31 @@ def _extract_oracle_target_from_diff(diff_text: str, default_test: str) -> tuple
     return default_test, None
 
 
-def extract_env_flags_from_diff(diff_text: str) -> dict[str, str]:
-    """Extract newly introduced flag-gated `RESIN_M_*` enable flags from a unified git diff."""
-    added = [ln[1:] for ln in diff_text.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+def extract_env_flags_from_diff(
+    diff_text: str,
+    *,
+    existing_env: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Extract newly introduced flag-gated `RESIN_M_*` enable flags from non-test files in a unified git diff.
+
+    Never returns keys that already exist in `existing_env` (so an explicit `"0"` flag in the base
+    setting, such as `RESIN_M_HC_FUSED="0"`, is never silently clobbered to `"1"`).
+    """
+    existing = {str(k) for k in (existing_env or {})}
+    cur_file = ""
     raw_flags: list[str] = []
     pat = re.compile(r'["\'](RESIN_M_[A-Z0-9_]+)["\']')
-    for ln in added:
-        for m in pat.findall(ln):
-            if m not in raw_flags:
+    for ln in diff_text.splitlines():
+        if ln.startswith("+++ b/"):
+            cur_file = ln[6:].strip()
+            continue
+        if not ln.startswith("+") or ln.startswith("+++"):
+            continue
+        # Ignore unit/oracle test files so env references inside tests never leak into production settings
+        if "/tests/" in cur_file or Path(cur_file).name.startswith("test_"):
+            continue
+        for m in pat.findall(ln[1:]):
+            if m not in existing and m not in raw_flags:
                 raw_flags.append(m)
     # Exclude numeric tuning sub-knobs (_WARPS, _STAGES, _BLOCK_, _MIN_ROWS, _MAX_ROWS, _SPLITS) unless no bool flag exists
     sub_suffixes = ("_WARPS", "_STAGES", "_MIN_ROWS", "_MAX_ROWS", "_SPLITS", "_BLOCK_N", "_BLOCK_M", "_BLOCK_D", "_BLOCK_B")
@@ -623,10 +640,16 @@ def synthesize_next_setting(
     next_name = _next_setting_name(base_setting, set(settings.keys()))
     nxt = copy.deepcopy(settings[base_setting])
     env = dict(nxt.get("env") or {})
-    env.update({str(k): str(v) for k, v in env_updates.items()})
+    # Never silently flip an explicitly disabled ("0") flag in the base setting to "1"
+    safe_updates = {
+        str(k): str(v)
+        for k, v in env_updates.items()
+        if not (str(k) in env and str(env[str(k)]) == "0" and str(v) == "1")
+    }
+    env.update(safe_updates)
     nxt["env"] = env
     nxt["gate"] = "waiting"
-    flags_txt = ", ".join(f"{k}={v}" for k, v in sorted(env_updates.items())) or "kernel patch"
+    flags_txt = ", ".join(f"{k}={v}" for k, v in sorted(safe_updates.items())) or "kernel patch"
     nxt["label"] = f"Auto {next_name} (from {base_setting} + {flags_txt})"
     nxt["from"] = f"Arc autonomous outer loop ({cycle_id}): {summary}"
     nxt["gate_facts"] = {
@@ -862,7 +885,12 @@ def run_autonomous_loop(
 
             if rrec["promoted"]:
                 art = get_cycle_artifacts(cycle_id)
-                env_updates = extract_env_flags_from_diff(art.get("diff") or "")
+                cfg_p = config_path or (ROOT / "infra" / "launcher" / "deepseek_v41.json")
+                try:
+                    base_env = (json.loads(cfg_p.read_text()).get("settings") or {}).get(cur_setting, {}).get("env") or {}
+                except (OSError, ValueError):
+                    base_env = {}
+                env_updates = extract_env_flags_from_diff(art.get("diff") or "", existing_env=base_env)
                 best_desc = (
                     f"{wins[0]['name']} {wins[0]['baseline_us']}->{wins[0]['candidate_us']}us ({wins[0]['speedup']}x)"
                     if wins else prop_id
