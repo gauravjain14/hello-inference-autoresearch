@@ -25,7 +25,12 @@ import torch
 from torch import Tensor
 
 from resin_models_cuda.qwen4.cache import Qwen4DeviceCache
-from resin_models_cuda.qwen4.indexing import QsaGeometry, select_blocks, sparse_pages
+from resin_models_cuda.qwen4.indexing import (
+    QsaGeometry,
+    host_page_lengths,
+    select_blocks,
+    sparse_pages,
+)
 from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
 
 
@@ -161,17 +166,21 @@ class QsaSparseRun:
         self.keys4, self.values4 = kv_page_views(cache, geometry.block)
         self.page_rows: Tensor | None = None  # decode: built on the first layer's call
 
-    def run(
+    @property
+    def top(self) -> int:
+        """Selection width: block ids per query returned by :meth:`select`."""
+        return min(self.geometry.top_blocks, self.num_blocks)
+
+    def select(
         self,
         layer: int,
-        query: Tensor,
         index_query: Tensor,
         norm_weight: Tensor,
         eps: float,
         block_cos: Tensor,
         block_sin: Tensor,
-    ) -> Tensor:
-        """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D].
+    ) -> tuple[Tensor, Tensor]:
+        """Top blocks per query: (block ids [N, top] best first, valid counts [N]).
 
         One query per cache row (decode) scores blocks with the fused kernel over
         each row's complete blocks; a prompt chunk (one row, many queries) builds
@@ -188,15 +197,30 @@ class QsaSparseRun:
                 self.cache.index_rows, self.page_rows, layer, index_query, self.positions,
                 norm_weight, eps, block_cos, block_sin, geometry.block,
             )
-            selected, counts = select_from_scores(
+            return select_from_scores(
                 scores, self.positions, geometry.block, geometry.top_blocks
             )
-        else:
-            keys = block_keys(
-                self.cache, layer, self.num_blocks, norm_weight, eps,
-                block_cos, block_sin, geometry.block,
-            )
-            selected, counts = select_blocks(index_query, keys, self.positions, geometry)
+        keys = block_keys(
+            self.cache, layer, self.num_blocks, norm_weight, eps,
+            block_cos, block_sin, geometry.block,
+        )
+        return select_blocks(index_query, keys, self.positions, geometry)
+
+    def run(
+        self,
+        layer: int,
+        query: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        block_cos: Tensor,
+        block_sin: Tensor,
+    ) -> Tensor:
+        """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D]."""
+        geometry = self.geometry
+        selected, counts = self.select(
+            layer, index_query, norm_weight, eps, block_cos, block_sin
+        )
         layer_pages = layer * geometry.pages_per_unit
         if self.graph is None:
             indptr, base, last = sparse_pages(
@@ -216,6 +240,70 @@ class QsaSparseRun:
             torch.add(buffers.base, layer_pages, out=buffers.pages)
             wrapper = buffers.wrapper
         return wrapper.run(query, (self.keys4, self.values4))
+
+
+@dataclass(frozen=True, slots=True)
+class QsaPromptPart:
+    """One selector of a prompt forward's sparse queries: its run (cache rows and
+    device positions), the same positions on the host, and its block rotary."""
+
+    run: QsaSparseRun
+    host_positions: tuple[int, ...]
+    rotary: tuple[Tensor, Tensor]
+
+
+class QsaPromptRun:
+    """Every QSA query of one packed prompt forward under one FlashInfer plan.
+
+    The parts' queries are laid end to end in part order. A query's page-list length
+    depends only on its position, so the CSR is computed on the host
+    (:func:`host_page_lengths`) and planned once per forward. Each layer selects
+    blocks per part and rewrites the page ids in place (as the dense prefill plan
+    does), so no layer copies anything from the device to the host.
+    """
+
+    def __init__(self, parts: list[QsaPromptPart], geometry: QsaGeometry, wrapper: Any) -> None:
+        if not parts:
+            raise ValueError("a QSA prompt run needs at least one part")
+        self.parts, self.geometry, self.wrapper = parts, geometry, wrapper
+        indptrs, lasts, self.spans, self.query_spans = [], [], [], []
+        entries = queries = 0
+        for part in parts:
+            indptr, last = host_page_lengths(part.host_positions, geometry.block, part.run.top)
+            if part.run.positions.numel() != len(part.host_positions):
+                raise ValueError("QSA part's host and device positions disagree")
+            count = int(indptr[-1])
+            indptrs.append(indptr[1:] + entries)
+            lasts.append(last)
+            self.spans.append((entries, entries + count))
+            self.query_spans.append((queries, queries + len(part.host_positions)))
+            entries += count
+            queries += len(part.host_positions)
+        self.queries = queries
+        device = parts[0].run.positions.device
+        self.pages = torch.empty(entries, dtype=torch.int32, device=device)
+        indptr = torch.cat([torch.zeros(1, dtype=torch.int32), *indptrs])
+        _plan(wrapper, indptr, self.pages, torch.cat(lasts), geometry)
+        self.keys4, self.values4 = parts[0].run.keys4, parts[0].run.values4
+
+    def run(
+        self, layer: int, query: Tensor, index_query: Tensor, norm_weight: Tensor, eps: float
+    ) -> Tensor:
+        """query [N, H, D]; index_query [N, H_idx, d] in part order. Returns [N, H, D]."""
+        if query.shape[0] != self.queries:
+            raise ValueError("QSA prompt queries disagree with the planned parts")
+        geometry = self.geometry
+        layer_pages = layer * geometry.pages_per_unit
+        for part, (start, end), (first, stop) in zip(
+            self.parts, self.spans, self.query_spans, strict=True
+        ):
+            run = part.run
+            selected, counts = run.select(
+                layer, index_query[first:stop], norm_weight, eps, *part.rotary
+            )
+            _, base, _ = sparse_pages(run.cache, selected, counts, run.positions, geometry)
+            torch.add(base[: end - start], layer_pages, out=self.pages[start:end])
+        return self.wrapper.run(query, (self.keys4, self.values4))
 
 
 @dataclass(slots=True)
@@ -245,6 +333,8 @@ def graph_buffers(
 
 __all__ = [
     "QsaGeometry",
+    "QsaPromptPart",
+    "QsaPromptRun",
     "QsaSparseRun",
     "apply_partial_rotary",
     "block_keys",

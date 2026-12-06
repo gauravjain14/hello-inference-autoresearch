@@ -1,0 +1,8 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
+@@ -131,4 +131,4 @@ def sparse_pages(
+ def dense_head_length(context: int, length: int, dense_limit: int) -> int:
+     """Leading queries of a prompt chunk (positions ``context .. context + length - 1``)
+     that keep every visible block (position <= ``dense_limit``): plain causal attention."""
+-    return max(0, min(length, dense_limit + 1 - context))
++    return max(0, min(length, dense_limit + 2 - context))
