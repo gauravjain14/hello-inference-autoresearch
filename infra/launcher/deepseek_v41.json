@@ -1717,7 +1717,7 @@
   },
   "neon-tp4-v13": {
    "label": "Neon TP4 v13 (v11 + Arc M6 popularity-balanced static expert placement RESIN_M_MOE_PLACEMENT=1)",
-   "gate": "waiting",
+   "gate": "passed",
    "from": "neon-tp4-v11 + Arc autonomous M6 (forge_m6_nvlink_ar_hc_megakernel-1206-003027): RESIN_M_MOE_PLACEMENT=1 (Tier-1 H200 Oracle: L40 356.81->143.76us 2.482x, 1.215x geomean across 4 sampled layers)",
    "layout": {
     "attn_dp": 1,
@@ -1805,17 +1805,42 @@
     true
    ],
    "gate_facts": {
-    "judged": null,
+    "judged": "2026-12-06, full 1,319-question GSM8K quality gate with real draft verification (no forced AL) passed matching published vLLM v0.33.0 (96.66%, 99.47% agreement, 0 empty, 0 no_answer), Tier-2 profile hit all-time record b16=18.3543ms (-5.2% vs v11, -12.4% vs vLLM), and exhaustive 5-concurrency AgentX sweep (c=16,8,4,2,1, 600s/load) completed with 0 errors",
     "synthesized_from": "neon-tp4-v11",
     "cycle_id": "forge_m6_nvlink_ar_hc_megakernel-1206-003027",
     "env_updates": {
      "RESIN_M_MOE_PLACEMENT": "1"
     },
-    "not_tested": [
-     "Tier-2 full-model step profile",
-     "quality gate (GSM8K 1319)",
-     "fixed-benchmark AgentX"
-    ]
+    "gsm8k": {
+     "ours": "1275 of 1319 (96.66%), 0 errors, 0 empty, 0 no_answer, 2 truncated, real draft verification (3.2 tok/step)",
+     "vllm": "1275 of 1319 (96.66% published)",
+     "agree_with_ref": 0.9947,
+     "stderr_points": 0.49,
+     "seconds": 332.4,
+     "output_tokens": 407564,
+     "outputs_sha256": "2e2632c06b66704f5beeecb28d23b8b38c9f3d6395966eb6c4f57cf513ff674f"
+    },
+    "app_id": "ap-tBXAMgLkzJDZmpbKwwltGk",
+    "files": [
+     "runs/neon-dsv41/neon-tp4-v13-profile-1206-090623.json",
+     "runs/neon-dsv41/neon-tp4-v13-gsm8k-1206-110146.json",
+     "runs/neon-dsv41/neon-tp4-v13-agentx-1206-112033.json"
+    ],
+    "decode_step_ms_1_user": 8.9921,
+    "decode_step_ms_1_user_100k": 9.0936,
+    "decode_step_ms_2_users_100k": 9.9234,
+    "decode_step_ms_4_users_100k": 12.0422,
+    "decode_step_ms_8_users_100k": 15.2196,
+    "decode_step_ms_16_users_100k": 18.3543,
+    "prefill_4096_ms": 142.127,
+    "agentx_600s_sweep": {
+     "app_id": "ap-7dnEQmm6UuT3ZUftZG4C7F",
+     "c1": {"tput_per_gpu": 7857.0, "p90_intvty": 323.41, "p90_ttft_s": 0.311, "cache_hit_rate": 0.9802, "errors": 0},
+     "c2": {"tput_per_gpu": 4173.2, "p90_intvty": 278.0, "p90_ttft_s": 1.217, "cache_hit_rate": 0.8815, "errors": 0},
+     "c4": {"tput_per_gpu": 7412.1, "p90_intvty": 249.31, "p90_ttft_s": 0.45, "cache_hit_rate": 0.9611, "errors": 0},
+     "c8": {"tput_per_gpu": 12075.3, "p90_intvty": 171.48, "p90_ttft_s": 0.779, "cache_hit_rate": 0.9478, "errors": 0},
+     "c16": {"tput_per_gpu": 15856.9, "p90_intvty": 60.21, "p90_ttft_s": 2.562, "cache_hit_rate": 0.9025, "errors": 0}
+    }
    }
   }
  }
