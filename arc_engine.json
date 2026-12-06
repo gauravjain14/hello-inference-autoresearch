@@ -1,1 +1,5 @@
-{}
+{
+  "env": {
+    "RESIN_QWEN4_GDN_FUSED": "1"
+  }
+}
