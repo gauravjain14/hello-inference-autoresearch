@@ -39,6 +39,11 @@ if TYPE_CHECKING:  # type only: keeps this module importable without the engine'
     from resin_models_cuda.qwen3_5.cache import RecurrentStatePool
 
 try:
+    from triton.language.extra import libdevice
+except ImportError:
+    from triton.language.extra.cuda import libdevice
+
+try:
     from triton.language.extra.cuda import gdc_launch_dependents, gdc_wait
 
     HAS_GDC = True
@@ -353,15 +358,19 @@ def _gated_rms_norm_proj_kernel(
     DIM: tl.constexpr,
     ROWS: tl.constexpr,
     ROUND_PRODUCT: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
     """Fused gated RMSNorm reading gate directly from merged ``proj`` [B*T, P] at Z_OFF."""
     row_ids = (tl.program_id(0) * ROWS + tl.arange(0, ROWS)).to(tl.int64)
     columns = tl.arange(0, DIM)
     live = (row_ids < total_rows)[:, None]
+    w = tl.load(weight_ptr + columns).to(tl.float32)[None, :]
+    if USE_PDL:
+        gdc_wait()
     x = tl.load(x_ptr + row_ids[:, None] * DIM + columns[None, :], mask=live, other=0.0).to(tl.float32)
     inverse = tl.rsqrt(tl.sum(x * x, axis=1) / DIM + eps)
     normed = _round_bf16_verify(x * inverse[:, None])
-    scaled = tl.load(weight_ptr + columns).to(tl.float32)[None, :] * normed
+    scaled = w * normed
     if ROUND_PRODUCT:
         scaled = _round_bf16_verify(scaled)
     tok_ids = row_ids // HV
@@ -371,12 +380,14 @@ def _gated_rms_norm_proj_kernel(
         mask=live,
         other=0.0,
     ).to(tl.float32)
-    gate = 1.0 / (1.0 + tl.exp(-logits))
+    gate = libdevice.div_rn(1.0, 1.0 + libdevice.exp(-logits))
     tl.store(
         out_ptr + row_ids[:, None] * DIM + columns[None, :],
         (scaled * gate).to(tl.bfloat16),
         mask=live,
     )
+    if USE_PDL:
+        gdc_launch_dependents()
 
 
 def gdn_fused_verify(
@@ -457,6 +468,7 @@ def gdn_fused_verify(
         key_dim=key_dim,
         value_dim=value_dim,
         block_v=32,
+        use_pdl=use_pdl,
     )
 
     total_rows = batch * tokens * num_value_heads
@@ -475,7 +487,9 @@ def gdn_fused_verify(
         DIM=value_dim,
         ROWS=rows_per_cta,
         ROUND_PRODUCT=norm_weight.dtype == torch.bfloat16,
+        USE_PDL=use_pdl,
         num_warps=4,
+        **pdl,
     )
     return out, window
 

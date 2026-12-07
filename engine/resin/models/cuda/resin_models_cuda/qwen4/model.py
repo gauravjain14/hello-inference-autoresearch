@@ -588,24 +588,42 @@ class Qwen4Attention(nn.Module):
         self.q_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.k_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.indexer = Qwen4QSAIndexer(config)
+        self.qkv_idx_weight: Tensor | None = None
+
+    def fuse_projections(self) -> None:
+        """Store ``[q_proj; k_proj; v_proj; indexer.index_qk_proj]`` as one BF16 tensor."""
+        parts = (self.q_proj, self.k_proj, self.v_proj, self.indexer.index_qk_proj)
+        fused = torch.cat([part.weight.data for part in parts])
+        start = 0
+        for part in parts:
+            part.weight.data = fused[start : start + part.out_features]
+            start += part.out_features
+        self.qkv_idx_weight = fused
 
     def forward(self, hidden: Tensor, positions: Tensor, cos: Tensor, sin: Tensor, cache, attention) -> Tensor:
         config = self.config
         batch, tokens = hidden.shape[:2]
         heads, dim = config.num_attention_heads, config.head_dim
-        query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
-        key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
-        value = self.v_proj(hidden).view_as(key)
+        kv_heads = config.num_key_value_heads
+        index_dim = config.indexer_head_dim
+        if self.qkv_idx_weight is not None:
+            q_dim = heads * dim * 2
+            kv_dim = kv_heads * dim
+            idx_dim = (config.indexer_n_heads + 1) * index_dim
+            qg, k_raw, v_raw, projected = F.linear(hidden, self.qkv_idx_weight).split(
+                (q_dim, kv_dim, kv_dim, idx_dim), dim=-1
+            )
+            query, gate = qg.view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
+            key = k_raw.view(batch, tokens, kv_heads, dim)
+            value = v_raw.view(batch, tokens, kv_heads, dim)
+        else:
+            query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
+            key = self.k_proj(hidden).view(batch, tokens, kv_heads, dim)
+            value = self.v_proj(hidden).view_as(key)
+            projected = self.indexer.index_qk_proj(hidden)
         rotary = (cos[:, :, None], sin[:, :, None])
         query = _norm_rope(self.q_norm, query, rotary)
         key = _norm_rope(self.k_norm, key, rotary)
-
-        index_dim = config.indexer_head_dim
-        projected = self.indexer.index_qk_proj(hidden)
-        index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
-            batch, tokens, config.indexer_n_heads, index_dim
-        )
-        index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
         index_key = projected[..., config.indexer_n_heads * index_dim :]
 
         kv_addrs = getattr(attention, "kv_write_addrs", None)
@@ -621,14 +639,21 @@ class Qwen4Attention(nn.Module):
             cache.keys[pages, offsets] = key
             cache.values[pages, offsets] = value
             cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
-        output = attention.run_gated(
-            self.cache_layer,
-            query,
-            gate,
-            index_query,
-            self.indexer.k_layernorm.weight,
-            config.rms_norm_eps,
-        )
+        if getattr(attention, "dense_sdpa", False):
+            output = attention.run_dense_sdpa(query, key, value, gate)
+        else:
+            index_query = projected[..., : config.indexer_n_heads * index_dim].view(
+                batch, tokens, config.indexer_n_heads, index_dim
+            )
+            index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
+            output = attention.run_gated(
+                self.cache_layer,
+                query,
+                gate,
+                index_query,
+                self.indexer.k_layernorm.weight,
+                config.rms_norm_eps,
+            )
         return self.o_proj(output)
 
 
@@ -757,9 +782,9 @@ class Qwen4TextModel(nn.Module):
                 module.decode_counters = hyper_counters
 
     def fuse_hyper_projections(self) -> None:
-        """Give every hyper-connection and GDN block its one-GEMM decode projection (after loading)."""
+        """Give every hyper-connection, GDN and attention block its merged input projection."""
         for module in self.modules():
-            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet)):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet, Qwen4Attention)):
                 module.fuse_projections()
 
     def rotary(self, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
@@ -906,6 +931,102 @@ class Qwen4TextModel(nn.Module):
             hyper,
         )
 
+    def prefill_dense_chunk(
+        self,
+        token_ids: Tensor,
+        positions: Tensor,
+        *,
+        cache,
+        attention,
+        packing: PackedRows,
+        ple_context: Tensor,
+        ple_conv_zero: Tensor,
+        gdn_conv_zero: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor, tuple[Tensor, Tensor], Tensor]:
+        """CUDA-graph-capturable fresh (ctx=0) dense prefill over [B, T] tokens (T <= dense_limit + 1)."""
+        from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+
+        config = self.config
+        rows, tokens = token_ids.shape
+        flat = rows * tokens
+        hyper_flat = self.embed_tokens(token_ids.reshape(flat)).repeat(1, config.hc_count)
+        cos, sin = self.rotary(positions, hyper_flat.dtype)
+        ple_out: tuple[Tensor, Tensor] | None = None
+        recurrent_out: list[Tensor] = []
+        convolution_out: list[Tensor] = []
+        pending: tuple[Tensor, Tensor] | None = None
+        heads = config.linear_num_value_heads
+        key_heads = config.linear_num_key_heads
+        key_dim_tot = config.linear_key_dim
+        val_dim_tot = config.linear_value_dim
+        for layer in self.layers:
+            if layer.ple is not None:
+                if pending is not None:
+                    hyper_flat = apply_pending(hyper_flat, pending, config.hc_count)
+                    pending = None
+                added, ctx_out, conv_out = layer.ple(
+                    hyper_flat.view(rows, tokens, -1),
+                    token_ids,
+                    ple_context,
+                    ple_conv_zero,
+                    packing=None,
+                )
+                hyper_flat = hyper_flat + added.reshape(flat, -1)
+                ple_out = (ctx_out, conv_out)
+            hyper_flat, mixed, logits = layer.attn_hyper_connection.decode(hyper_flat, pending)
+            if layer.layer_type == "linear_attention":
+                la = layer.linear_attn
+                assert la.in_proj_weight is not None
+                mixed_bt = mixed.view(rows, tokens, -1)
+                qkv, gate, a_raw, b_raw = F.linear(mixed_bt, la.in_proj_weight).split(
+                    (la.conv_dim, val_dim_tot, heads, heads), dim=-1
+                )
+                mixed_conv, tail = packed_causal_conv1d(
+                    qkv.reshape(1, flat, -1), gdn_conv_zero, la.conv1d, packing, apply_silu=True
+                )
+                q, k, v = torch.split(
+                    mixed_conv.view(rows, tokens, -1),
+                    [key_dim_tot, key_dim_tot, val_dim_tot],
+                    dim=-1,
+                )
+                q = q.reshape(rows, tokens, key_heads, -1).contiguous()
+                k = k.reshape(rows, tokens, key_heads, -1).contiguous()
+                v = v.reshape(rows, tokens, heads, -1).contiguous()
+                beta = b_raw.sigmoid().contiguous()
+                decay = (-la.A_log.float().exp() * F.softplus(a_raw.float() + la.dt_bias)).contiguous()
+                core, rec = chunk_gated_delta_rule(
+                    q,
+                    k,
+                    v,
+                    g=decay,
+                    beta=beta,
+                    initial_state=None,
+                    output_final_state=True,
+                    use_qk_l2norm_in_kernel=True,
+                    cu_seqlens=None,
+                )
+                output = la._output(core, mixed_bt, gate.contiguous())
+                recurrent_out.append(rec.float())
+                convolution_out.append(tail)
+            else:
+                output = layer.self_attn(
+                    mixed.view(rows, tokens, -1), positions, cos, sin, cache, attention
+                )
+            assert logits is not None
+            pending = (output.reshape(flat, -1).contiguous(), logits)
+            hyper_flat, mixed, logits = layer.mlp_hyper_connection.decode(hyper_flat, pending)
+            assert logits is not None
+            pending = (layer.mlp(mixed[:, None]).reshape(flat, -1).contiguous(), logits)
+        multi_flat, hidden_flat, _ = self.hyper_connection_mixer.decode(hyper_flat, pending)
+        assert ple_out is not None
+        return (
+            hidden_flat.view(rows, tokens, -1),
+            torch.stack(recurrent_out, dim=1),
+            torch.stack(convolution_out, dim=1),
+            ple_out,
+            multi_flat.view(rows, tokens, -1),
+        )
+
     def verify(
         self,
         token_ids: Tensor,
@@ -1050,7 +1171,7 @@ class Qwen4MTP(nn.Module):
 
     def fuse_hyper_projections(self) -> None:
         for module in self.modules():
-            if isinstance(module, Qwen4GatedResidual):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4Attention)):
                 module.fuse_projections()
 
     def share_decode_counters(self, target: Qwen4TextModel) -> None:
