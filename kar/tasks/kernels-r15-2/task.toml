@@ -17,9 +17,11 @@ canaries = ["canaries/fp8_kv.py", "canaries/drop_tail.py"]
 # BF16 output of O(0.01-0.5) (an average of ~2,000 unit-variance values, times a sigmoid; larger on the sharp edge).
 # The precision test is the error ratio against the reference's own error: the reference rounds where the engine
 # rounds (the attention output to BF16, sigmoid(gate) to BF16, their product to BF16) and accumulates in FP32, and
-# exact() is fp64 with the same three roundings. FlashInfer's FA2 (the engine's kernel) also rounds P to BF16 for the
-# P.V MMA, so a kernel doing the same differs from the reference by more than accumulation order: mean 1.5 leaves room
-# for that while an FP8 KV cache (canaries/fp8_kv.py) is several times off. atol/rtol only catch gross errors.
+# exact() is the unrounded fp64 value, so the reference's error is its three BF16 roundings. (exact() with the same
+# roundings made the reference's error exactly 0 on most calls, which kar treats as "no ratio test", and a handful of
+# flips on others: init k-kernels-r15-2-4 rejected the known-good kernel at 9694x.) FlashInfer's FA2 (the engine's
+# kernel) also rounds P to BF16 for the P.V MMA, adding well under one output ulp: mean 1.5 leaves room for that while
+# an FP8 KV cache (canaries/fp8_kv.py) is several times off. atol/rtol only catch gross errors.
 atol = 0.01
 rtol = 0.02
 mean_err_ratio = 1.5

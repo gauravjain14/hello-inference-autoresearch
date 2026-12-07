@@ -11,8 +11,7 @@ tensors. Same math and rounding points:
   out    = bf16(o * bf16(sigmoid(gate)))    [B, 16*256]
 
 Written without host synchronization (kar times the baseline, which is this function, by CUDA-graph replay): every
-row gathers 513 entries x 4 token slots and masks the slots it does not attend. exact() is fp64 with the same BF16
-roundings, so the reference's own error is its FP32 accumulation.
+row gathers 513 entries x 4 token slots and masks the slots it does not attend. exact() is the unrounded fp64 value.
 """
 import numpy  # noqa: F401  (before torch: MKL threading layer vs libgomp, see geometry.py)
 import torch
@@ -62,5 +61,7 @@ def reference(query, gate, keys, values, units, selected, positions):
 
 
 def exact(query, gate, keys, values, units, selected, positions):
-    bf = lambda t: t.to(torch.bfloat16).double()  # noqa: E731
-    return _layer(query, gate, keys, values, units, selected, positions, torch.float64, bf)
+    """fp64 with no rounding: the true value of the op on these BF16 inputs. (Rounding at the reference's own points
+    made the reference bit-equal to it on most calls, and kar skips the error ratio when the reference's error is 0:
+    init k-kernels-r15-2-4.)"""
+    return _layer(query, gate, keys, values, units, selected, positions, torch.float64, lambda t: t)
