@@ -4868,9 +4868,9 @@ class Orchestrator:
             stop = self.target_checkpoint(gaps, ranked, inflight) or self.stop_verdict(gaps, ranked, inflight)
             capped = self.spec.max_rounds is not None and self.round_no > self.spec.max_rounds
             if stop:
-                if stop["verdict"] == "no_open_levers" and fresh_passes < 2 and not capped:
+                if stop["verdict"] in ("no_open_levers", "review_blocked") and gaps and fresh_passes < 2 and not capped:
                     fresh_passes += 1
-                    self.log(f"round {self.round_no}: gaps remain and no lever is open: fresh winner pass")
+                    self.log(f"round {self.round_no}: gaps remain and no lever is open ({stop['verdict']}): fresh winner pass")
                     # its own agent each time: a round can take two fresh passes (their levers may all be in lanes
                     # the spec turned off, which leaves the round where it was)
                     if self.winner_pass(self.round_no, tag=f"-fresh{fresh_passes}"):
