@@ -32,7 +32,14 @@ from resin_models_cuda.qwen4.indexing import (
     sparse_pages,
     stack_page_lists,
 )
+from resin_models_cuda.qwen4.qsa_decode import qsa_decode, unit_rows
 from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
+
+
+def sigmoid_gate(output: Tensor, gate: Tensor) -> Tensor:
+    """The attention output [B, T, H, D] times ``sigmoid(gate)``, flattened to [B, T, H * D] (BF16 ops)."""
+    batch, tokens = output.shape[:2]
+    return output.reshape(batch, tokens, -1) * torch.sigmoid(gate.reshape(batch, tokens, -1))
 
 
 def rotate_half(x: Tensor) -> Tensor:
@@ -166,6 +173,7 @@ class QsaSparseRun:
         self.graph = graph
         self.keys4, self.values4 = kv_page_views(cache, geometry.block)
         self.page_rows: Tensor | None = None  # decode: built on the first layer's call
+        self.units: Tensor | None = None  # split decode: KV units per page, built on the first layer's call
 
     @property
     def top(self) -> int:
@@ -241,6 +249,43 @@ class QsaSparseRun:
             torch.add(buffers.base, layer_pages, out=buffers.pages)
             wrapper = buffers.wrapper
         return wrapper.run(query, (self.keys4, self.values4))
+
+    def decode_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        block_cos: Tensor,
+        block_sin: Tensor,
+        *,
+        pdl: bool,
+    ) -> Tensor:
+        """Split-KV decode (qsa_decode.py), one query per cache row: query and gate [N, H, D] give
+        ``attention(query) * sigmoid(gate)`` [N, H * D]. Reads the selected blocks straight from the
+        128-token KV units: no per-layer page list and no FlashInfer plan."""
+        geometry = self.geometry
+        rows = self.cache.groups[0].slab_ids.shape[0]
+        if query.shape[0] != rows:
+            raise ValueError("split QSA decode takes one query per cache row")
+        selected, _ = self.select(layer, index_query, norm_weight, eps, block_cos, block_sin)
+        if self.units is None:
+            self.units = unit_rows(self.cache, rows, self.num_blocks, geometry.block)
+        return qsa_decode(
+            query,
+            gate,
+            self.cache.keys,
+            self.cache.values,
+            self.units,
+            layer,
+            selected,
+            self.positions,
+            scale=geometry.softmax_scale,
+            block=geometry.block,
+            pdl=pdl,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,5 +379,6 @@ __all__ = [
     "kv_page_views",
     "rms_norm_one_centered",
     "select_blocks",
+    "sigmoid_gate",
     "sparse_pages",
 ]

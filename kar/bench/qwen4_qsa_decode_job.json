@@ -1,0 +1,17 @@
+{
+  "name": "qwen4-qsa-decode-bench",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "kar/tasks/kernels-r15-2",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py"
+  ],
+  "workdir": "kar/bench",
+  "command": ["python", "qwen4_qsa_decode_bench.py"],
+  "outputs": ["results/*.json"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 900,
+  "max_usd": 2.0,
+  "cache": true
+}

@@ -2,6 +2,7 @@
   "env": {
     "RESIN_QWEN4_DECODE_PDL": "1",
     "RESIN_QWEN4_GDN_FUSED": "1",
-    "RESIN_QWEN4_MOE_DECODE": "fused"
+    "RESIN_QWEN4_MOE_DECODE": "fused",
+    "RESIN_QWEN4_QSA_DECODE": "split"
   }
 }
