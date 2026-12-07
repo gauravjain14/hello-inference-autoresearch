@@ -116,13 +116,14 @@ def _qsa_split_kernel(
             unit = tl.load(units + row * units_stride + token // PAGE, mask=valid, other=0) + layer
             address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + kv_head * DIM
             k = tl.load(keys + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
+            # Issued before the scores need it, so the K and V reads are in flight together.
+            v = tl.load(values + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
             s = tl.dot(q, tl.trans(k)) * scale
             s = tl.where(valid[None, :], s, float("-inf"))
             m_new = tl.maximum(m_i, tl.max(s, axis=1))
             alpha = tl.exp(m_i - m_new)
             p = tl.exp(s - m_new[:, None])
             l_i = l_i * alpha + tl.sum(p, axis=1)
-            v = tl.load(values + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
             acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
             m_i = m_new
     if USE_PDL:
