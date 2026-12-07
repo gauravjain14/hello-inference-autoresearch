@@ -1,0 +1,25 @@
+{
+  "name": "qwen4-arith-graph-checks-and-plants",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "jobs/arith-r12-3",
+    "engine/resin/models/cuda/tests/bench_qwen4_norms.py",
+    "engine/resin/models/cuda/tests/bench_qwen4_moe.py",
+    "engine/resin/models/cuda/tests/qwen4_graph_check.py",
+    "engine/resin/models/cuda/tests/test_qwen4_norms.py",
+    "engine/resin/models/cuda/tests/test_qwen4_moe.py",
+    "engine/resin/models/cuda/tests/test_qwen4_moe_decode.py",
+    "engine/resin/models/cuda/tests/plants/qwen4_rope_partner_index.patch",
+    "engine/resin/models/cuda/tests/plants/qwen4_gated_norm_drops_product_round.patch",
+    "engine/resin/models/cuda/tests/plants/qwen4_moe_swiglu_up_scale_group.patch",
+    "engine/resin/models/cuda/tests/plants/qwen4_moe_combine_drops_slot.patch",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4"
+  ],
+  "workdir": "jobs/arith-r12-3",
+  "command": ["python", "run_checks.py"],
+  "outputs": ["results/*"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 1800,
+  "max_usd": 3.0
+}

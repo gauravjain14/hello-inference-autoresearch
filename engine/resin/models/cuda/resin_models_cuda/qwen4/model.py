@@ -16,6 +16,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
+from resin_models_cuda.qwen4 import norms
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
@@ -309,6 +310,8 @@ class Qwen4GatedRMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x: Tensor, gate: Tensor) -> Tensor:
+        if x.is_cuda:  # one kernel, the same BF16 rounding points as the PyTorch chain below
+            return norms.gated_rms_norm(x, gate, self.weight, self.eps)
         dtype = x.dtype
         hidden = x.float()
         hidden = hidden * torch.rsqrt(hidden.square().mean(-1, keepdim=True) + self.eps)
@@ -474,6 +477,13 @@ class Qwen4QSAIndexer(nn.Module):
         self.k_layernorm = Qwen4RMSNorm(config.indexer_head_dim, config.rms_norm_eps)
 
 
+def _norm_rope(norm: Qwen4RMSNorm, x: Tensor, rotary: tuple[Tensor, Tensor]) -> Tensor:
+    """Per-head one-centered RMSNorm then the partial rotary (one kernel on CUDA)."""
+    if x.is_cuda:
+        return norms.rms_norm_rope(x, norm.weight, norm.eps, *rotary)
+    return apply_partial_rotary(norm(x), *rotary)
+
+
 class Qwen4Attention(nn.Module):
     def __init__(self, config: Qwen4Config, cache_layer: int) -> None:
         super().__init__()
@@ -501,15 +511,15 @@ class Qwen4Attention(nn.Module):
         key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
         value = self.v_proj(hidden).view_as(key)
         rotary = (cos[:, :, None], sin[:, :, None])
-        query = apply_partial_rotary(self.q_norm(query), *rotary)
-        key = apply_partial_rotary(self.k_norm(key), *rotary)
+        query = _norm_rope(self.q_norm, query, rotary)
+        key = _norm_rope(self.k_norm, key, rotary)
 
         index_dim = config.indexer_head_dim
         projected = self.indexer.index_qk_proj(hidden)
         index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
             batch, tokens, config.indexer_n_heads, index_dim
         )
-        index_query = apply_partial_rotary(self.indexer.q_layernorm(index_query), *rotary)
+        index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
         index_key = projected[..., config.indexer_n_heads * index_dim :]
 
         pages, offsets = cache.page_locations(
@@ -588,10 +598,11 @@ class Qwen4SparseMoeBlock(nn.Module):
         if self.config.norm_topk_prob:
             weights = weights / weights.sum(-1, keepdim=True)
         experts = self.experts
-        routed = fused_experts_fp8(
-            flat, experts.w13, experts.w13_scale, experts.w2, experts.w2_scale, weights, ids
-        )
-        return (routed + shared).view_as(hidden)
+        # SwiGLU + BF16 round + FP8 group quant in the w13 GEMM epilogue; the routed sum and its add to the gated
+        # shared expert in one combine kernel (the same BF16 rounding points as routed + shared).
+        return fused_experts_fp8(
+            flat, experts.w13, experts.w13_scale, experts.w2, experts.w2_scale, weights, ids, shared
+        ).view_as(hidden)
 
 
 class Qwen4DecoderLayer(nn.Module):
