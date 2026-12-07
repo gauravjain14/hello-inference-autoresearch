@@ -162,6 +162,50 @@ def test_d():
     assert torch.isfinite(out[:, :, 0]).all()
 
 
+def _merge(module, args, fill):
+    out_parts, lse, splits = _stage(module, args)
+    out_parts = torch.where(torch.isfinite(lse)[..., None], out_parts, fill)
+    gate = args[1]
+    rows = gate.shape[0]
+    out = torch.full((rows, HEADS * DIM), 5.0, dtype=torch.float32)
+    try:
+        module._qsa_merge_kernel[(rows * HEADS,)](
+            out_parts, lse, gate, gate.stride(0), gate.stride(1), out, HEADS=HEADS, DIM=DIM, SPLITS=splits,
+            SPLITS_POW2=triton_next_pow2(splits), USE_PDL=False)
+    except Exception as error:  # noqa: BLE001
+        pytest.fail(f"{type(error).__name__} {error}"[:200], pytrace=False)
+    return out
+
+
+def triton_next_pow2(n):
+    return 1 << (n - 1).bit_length()
+
+
+def test_e():
+    _merge(_load(), _inputs(0), 7.0)
+
+
+def test_f():
+    assert torch.isfinite(_merge(_load(), _inputs(0), 7.0)).all()
+
+
+def test_g():
+    assert torch.isfinite(_merge(_load(), _inputs(0), float("nan"))).all()
+
+
+def test_h():
+    module = _load()
+    args = _inputs(0)
+    try:
+        _run(module, args)
+    except Exception as error:  # noqa: BLE001
+        pytest.fail(f"{type(error).__name__} {error}"[:200], pytrace=False)
+
+
+def test_i():
+    assert _run(_load(), _inputs(0)).shape == (len(POSITIONS), HEADS * DIM)
+
+
 def test_split_decode_runs_and_is_finite():
     got = _run(_load(), _inputs(0))
     assert got.shape == (len(POSITIONS), HEADS * DIM)
