@@ -40,6 +40,7 @@ PAGE_TOKENS = 128
 ENTRIES = 8  # 4-token entries per inner step: 32 tokens, the N of each tl.dot
 QUERY_ROWS = 16  # tl.dot needs 16 rows; a KV head's 8 query heads are padded by masking
 TARGET_PROGRAMS = 264  # two per SM on an H200 (132 SMs)
+MERGE_CHUNK = 8  # splits per merge step: [8, 256] FP32 partials, 32 registers per thread at 2 warps
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
 PDL_KERNELS = {"_qsa_split_kernel": (), "_qsa_merge_kernel": ()}
 
@@ -149,6 +150,7 @@ def _qsa_merge_kernel(
     DIM: tl.constexpr,
     SPLITS: tl.constexpr,
     SPLITS_POW2: tl.constexpr,
+    CHUNK: tl.constexpr,
     USE_PDL: tl.constexpr,
 ):
     program = tl.program_id(0)
@@ -156,22 +158,29 @@ def _qsa_merge_kernel(
     head = program % HEADS
     dims = tl.arange(0, DIM)
     splits = tl.arange(0, SPLITS_POW2)
+    chunk = tl.arange(0, CHUNK)
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     lse = tl.load(part_lse + program * SPLITS + splits, mask=splits < SPLITS, other=float("-inf"))
     top = tl.max(lse, axis=0)
     total = tl.sum(tl.exp(lse - top), axis=0)
     acc = tl.zeros([DIM], tl.float32)
-    for split in range(SPLITS):
-        part = tl.load(part_lse + program * SPLITS + split)
-        live = (dims < DIM) & (part > float("-inf"))  # empty splits wrote no output
-        acc += tl.exp(part - top) * tl.load(part_out + (program * SPLITS + split) * DIM + dims, mask=live, other=0.0)
-    raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims).to(tl.float32)
+    for first in range(0, SPLITS, CHUNK):
+        index = first + chunk
+        part = tl.load(part_lse + program * SPLITS + index, mask=index < SPLITS, other=float("-inf"))
+        live = part > float("-inf")  # empty splits wrote no output
+        weight = tl.where(live, tl.exp(part - top), 0.0)
+        partial = tl.load(
+            part_out + (program * SPLITS + index)[:, None] * DIM + dims[None, :], mask=live[:, None], other=0.0
+        )
+        acc += tl.sum(weight[:, None] * partial, axis=0)
+    raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims)
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
-    attended = (acc / total).to(out.dtype.element_ty).to(tl.float32)
-    sigmoid = (1.0 / (1.0 + tl.exp(-raw))).to(out.dtype.element_ty).to(tl.float32)
-    tl.store(out + program * DIM + dims, (attended * sigmoid).to(out.dtype.element_ty))
+    # The output's dtype is the gate's (qsa_decode checks): round where the model's BF16 ops round.
+    attended = (acc / total).to(raw.dtype).to(tl.float32)
+    sigmoid = (1.0 / (1.0 + tl.exp(-raw.to(tl.float32)))).to(raw.dtype).to(tl.float32)
+    tl.store(out + program * DIM + dims, (attended * sigmoid).to(raw.dtype))
 
 
 def split_plan(rows: int, kv_heads: int, top: int) -> tuple[int, int]:
@@ -276,6 +285,7 @@ def qsa_decode(
         DIM=dim,
         SPLITS=splits,
         SPLITS_POW2=triton.next_power_of_2(splits),
+        CHUNK=MERGE_CHUNK,
         USE_PDL=pdl,
         num_warps=2,
         **launch,

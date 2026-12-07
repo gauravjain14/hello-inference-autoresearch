@@ -70,24 +70,30 @@ def _qsa_split_kernel(query, keys, values, units, units_stride, selected, select
 
 @triton.jit
 def _qsa_merge_kernel(part_out, part_lse, gate, gate_row_stride, gate_head_stride, out,
-                      HEADS: tl.constexpr, DIM: tl.constexpr, SPLITS: tl.constexpr, SPLITS_POW2: tl.constexpr):
+                      HEADS: tl.constexpr, DIM: tl.constexpr, SPLITS: tl.constexpr, SPLITS_POW2: tl.constexpr,
+                      CHUNK: tl.constexpr):
     program = tl.program_id(0)
     row = program // HEADS
     head = program % HEADS
     dims = tl.arange(0, DIM)
     splits = tl.arange(0, SPLITS_POW2)
+    chunk = tl.arange(0, CHUNK)
     lse = tl.load(part_lse + program * SPLITS + splits, mask=splits < SPLITS, other=float("-inf"))
     top = tl.max(lse, axis=0)
     total = tl.sum(tl.exp(lse - top), axis=0)
     acc = tl.zeros([DIM], tl.float32)
-    for split in range(SPLITS):
-        part = tl.load(part_lse + program * SPLITS + split)
-        live = (dims < DIM) & (part > float("-inf"))
-        acc += tl.exp(part - top) * tl.load(part_out + (program * SPLITS + split) * DIM + dims, mask=live, other=0.0)
-    raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims).to(tl.float32)
-    attended = (acc / total).to(out.dtype.element_ty).to(tl.float32)
-    sigmoid = (1.0 / (1.0 + tl.exp(-raw))).to(out.dtype.element_ty).to(tl.float32)
-    tl.store(out + program * DIM + dims, (attended * sigmoid).to(out.dtype.element_ty))
+    for first in range(0, SPLITS, CHUNK):
+        index = first + chunk
+        part = tl.load(part_lse + program * SPLITS + index, mask=index < SPLITS, other=float("-inf"))
+        live = part > float("-inf")
+        weight = tl.where(live, tl.exp(part - top), 0.0)
+        partial = tl.load(part_out + (program * SPLITS + index)[:, None] * DIM + dims[None, :], mask=live[:, None],
+                          other=0.0)
+        acc += tl.sum(weight[:, None] * partial, axis=0)
+    raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims)
+    attended = (acc / total).to(raw.dtype).to(tl.float32)
+    sigmoid = (1.0 / (1.0 + tl.exp(-raw.to(tl.float32)))).to(raw.dtype).to(tl.float32)
+    tl.store(out + program * DIM + dims, (attended * sigmoid).to(raw.dtype))
 
 
 def kernel_fn(query, gate, keys, values, units, selected, positions):
@@ -109,5 +115,5 @@ def kernel_fn(query, gate, keys, values, units, selected, positions):
         SPLIT_ENTRIES=split_entries, ENTRIES=ENTRIES, QUERY_ROWS=QUERY_ROWS, num_warps=4)
     _qsa_merge_kernel[(rows * heads,)](
         part_out, part_lse, gate, gate.stride(0), gate.stride(1), out,
-        HEADS=heads, DIM=dim, SPLITS=splits, SPLITS_POW2=triton.next_power_of_2(splits), num_warps=2)
+        HEADS=heads, DIM=dim, SPLITS=splits, SPLITS_POW2=triton.next_power_of_2(splits), CHUNK=8, num_warps=2)
     return out

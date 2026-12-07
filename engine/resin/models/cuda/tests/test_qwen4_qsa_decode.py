@@ -171,7 +171,7 @@ def _merge(module, args, fill):
     try:
         module._qsa_merge_kernel[(rows * HEADS,)](
             out_parts, lse, gate, gate.stride(0), gate.stride(1), out, HEADS=HEADS, DIM=DIM, SPLITS=splits,
-            SPLITS_POW2=triton_next_pow2(splits), USE_PDL=False)
+            SPLITS_POW2=triton_next_pow2(splits), CHUNK=module.MERGE_CHUNK, USE_PDL=False)
     except Exception as error:  # noqa: BLE001
         pytest.fail(f"{type(error).__name__} {error}"[:200], pytrace=False)
     return out
