@@ -1,0 +1,59 @@
+{
+  "target_id": "deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m",
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "hardware": {
+    "gpu": "H200",
+    "count": 4,
+    "interconnect": "NVLink-4 (450 GB/s bidirectional per GPU)",
+    "hbm_gb_per_gpu": 141,
+    "host_tier_pinned_gb": 100
+  },
+  "regime": {
+    "precision": "fp8",
+    "parallelism": {
+      "world_size": 4,
+      "attn_dp": 1,
+      "attn_tp": 4,
+      "cp": 1,
+      "ep": 4
+    },
+    "max_context": 1048576
+  },
+  "launcher_setting": "neon-tp4-v14",
+  "base_template": "engine/resin",
+  "specializations": [
+    "True 8,192-token prefill chunks with scheduler prefill_budget_while_decoding=8192 (-22.9% to -29.2% prefill latency vs 2x4096)",
+    "Replicated TP4 Host-DRAM KV Tier (100 GiB pinned on Rank 0) with 64 MiB chunked coalesced NVLink broadcast (RESIN_TP_HOST_TIER=1) and fused torch._foreach_copy_ follower unpack",
+    "Overlap-safe cache_broadcast wire command in CommandTransport (preserves in-flight async decode completions without draining GPU pipeline)",
+    "HBM KV expansion to gmu=0.94 (+1.4 GB/GPU KV slabs while maintaining ~1.7 GB/GPU activation/graph headroom)",
+    "Auto MoE placement (M6), strided BMM output (M9), fast HC host staging (M10), ordered stream-K Humming MoE, sharded TP4 prefill/decode indexer"
+  ],
+  "formal_gate": {
+    "z3_obligations": 12,
+    "collective_determinism_checked": true,
+    "overlap_completion_preservation_verified": true,
+    "bit_exact_2rank_gloo_verified": true
+  },
+  "baselines": {
+    "vllm_v033_agentx_c16_3600s_tput_per_gpu": 26463.0,
+    "vllm_v033_decode_b16_100k_ms": 20.96,
+    "vllm_v033_gsm8k_accuracy": 0.9666
+  },
+  "verified_milestones": {
+    "neon_tp4_v13_chunk4096_3600s_c16": {
+      "tput_per_gpu": 24664.2,
+      "p50_intvty_tok_s_u": 162.1,
+      "p50_itl_ms": 6.17,
+      "cache_hit_rate": 0.9505,
+      "kv_evictions": 1631,
+      "gsm8k_accuracy": 0.9666,
+      "decode_b16_100k_ms": 18.3543
+    },
+    "neon_tp4_v13_chunk8192_profile": {
+      "decode_b16_100k_ms": 18.3136,
+      "prefill_8192_32k_ms": 199.1,
+      "prefill_8192_98k_ms": 201.2,
+      "kv_parent_slabs": 16035
+    }
+  }
+}

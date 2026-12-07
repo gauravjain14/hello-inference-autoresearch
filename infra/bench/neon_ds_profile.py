@@ -65,11 +65,13 @@ def main() -> int:
     tag = args.tag or f"{args.setting}-{args.mode}-{stamp}"
     app_name = f"neon-arc-ds-{args.mode}-{args.setting}"
 
+    host_tier_gb = float(spec["engine"].get("prefix_cache_storage_gb") or 0)
     os.environ.update(
         ARC_JOB_APP=app_name,
         ARC_JOB_GPU="H200:4",
         ARC_JOB_TIMEOUT=str(args.timeout),
         ARC_JOB_FAMILY="deepseek_v41",
+        ARC_JOB_HOST_TIER_GB=str(host_tier_gb),
         ARC_RESIN_SRC=str(ROOT),
     )
 
@@ -81,6 +83,10 @@ def main() -> int:
     overrides = {**spec["engine"], "env": spec["env"]}
     if args.chunk:
         overrides["chunk"] = args.chunk
+        sched = dict(overrides.get("scheduler") or {})
+        if sched.get("prefill_budget_while_decoding", 0) < args.chunk:
+            sched["prefill_budget_while_decoding"] = args.chunk
+            overrides["scheduler"] = sched
     ctx = int(overrides.get("context", 1_048_576))
 
     conc: list[int] = []

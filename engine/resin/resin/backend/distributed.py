@@ -422,7 +422,7 @@ class DistributedWorker:
             return
         error = None
         try:
-            if self._completion is not None:
+            if operation != "cache_broadcast" and self._completion is not None:
                 self._completion.result()
                 self._completion = None
             if operation == "metrics":
@@ -443,18 +443,101 @@ class DistributedWorker:
                 if release is not None:
                     release(command["ids"])
                 self._plans.release(command["ids"])
+            elif operation == "cache_broadcast":
+                self._broadcast_cache_storage(
+                    command["groups"], prefix_length=command["prefix_length"]
+                )
             else:
                 raise ValueError(f"unknown worker operation: {operation}")
         except BaseException as exc:
             error = _message(exc)
         self._consensus(self.groups.replica, error)
 
+    def _broadcast_cache_storage(
+        self, groups, *, prefix_length, _chunk_bytes: int = 64 << 20
+    ):
+        """Coalesced chunked broadcast of restored prefix cache pages from replica driver to TP followers.
+
+        Runs on all ranks of `self.groups.replica` in lockstep (via `_local_command`) strictly after the
+        driver's Host->GPU DMA has retired and before any forward pass touches the restored slabs.
+        Uses Hopper NVLink (`device_replica`) on CUDA tensors and `replica` (Gloo) on CPU tensors.
+        Caps peak staging scratch to `<= _chunk_bytes` (64 MiB default) and unpacks with fused
+        `torch._foreach_copy_` to avoid per-page launch overhead.
+        """
+        export = getattr(self.runner, "cache_storage_buffers", None)
+        if not callable(export):
+            raise NotImplementedError("prefix storage requires cache_storage_buffers")
+        blocks = export(groups, prefix_length=prefix_length)
+        views = []
+        for regions in blocks:
+            for name in sorted(regions.keys()):
+                t = regions[name]
+                if t.nbytes:
+                    views.append(t.view(-1))
+        if not views:
+            return
+        device = views[0].device
+        bcast_group = (
+            self.groups.device_replica if device.type == "cuda" else self.groups.replica
+        )
+        chunk_views = []
+        chunk_bytes = 0
+
+        def _flush(batch_views, batch_bytes):
+            if self.groups.is_driver:
+                packed = (
+                    batch_views[0].contiguous()
+                    if len(batch_views) == 1
+                    else torch.cat(batch_views, dim=0).contiguous()
+                )
+            else:
+                packed = torch.empty(batch_bytes, dtype=torch.uint8, device=device)
+            self.groups.distributed.broadcast(
+                packed, src=bcast_group.source, group=bcast_group.handle
+            )
+            if not self.groups.is_driver:
+                cursor = 0
+                slices = []
+                for v in batch_views:
+                    n = v.numel()
+                    slices.append(packed[cursor : cursor + n])
+                    cursor += n
+                torch._foreach_copy_(batch_views, slices)
+
+        for v in views:
+            n = v.numel()
+            if chunk_views and chunk_bytes + n > _chunk_bytes:
+                _flush(chunk_views, chunk_bytes)
+                chunk_views, chunk_bytes = [], 0
+            chunk_views.append(v)
+            chunk_bytes += n
+        if chunk_views:
+            _flush(chunk_views, chunk_bytes)
+
+    def sync_restored_cache_storage(self, groups, *, prefix_length):
+        """Synchronize Host->GPU restored prefix cache pages from the replica driver to all TP followers."""
+        if self.groups.replica.size <= 1 or self.closed or not any(rows for _, rows in groups):
+            return
+        if self.failure:
+            raise DistributedExecutionError(self.failure)
+        command = {
+            "operation": "cache_broadcast",
+            "groups": [
+                (int(first), [(int(s), int(sl)) for s, sl in rows])
+                for first, rows in groups
+            ],
+            "prefix_length": int(prefix_length),
+        }
+        self._send(command)
+        self._local_command(command)
+
     def cache_storage_buffers(self, groups, *, prefix_length):
-        """Prefix-storage export of this rank's own cache pages. Only a single-rank replica (attention DP) owns its
-        cache alone; replicated or sharded replicas would need every rank's pages in one transfer, so they keep
-        prefix storage unsupported."""
+        """Prefix-storage export of this rank's own cache pages. Single-rank replicas (attention DP) export directly;
+        replicated TP replicas (cp.size == 1) export on the replica driver when `RESIN_TP_HOST_TIER=1` and mirror
+        restored pages to follower ranks via coalesced NVLink broadcast (`sync_restored_cache_storage`)."""
         if self.groups.replica.size != 1:
-            raise NotImplementedError("prefix storage requires single-rank attention replicas")
+            if os.environ.get("RESIN_TP_HOST_TIER") != "1" or self.groups.cp.size != 1:
+                raise NotImplementedError("prefix storage requires single-rank attention replicas")
         export = getattr(self.runner, "cache_storage_buffers", None)
         if not callable(export):
             raise NotImplementedError("prefix storage requires cache_storage_buffers")

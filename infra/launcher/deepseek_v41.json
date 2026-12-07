@@ -1843,6 +1843,113 @@
      "c16": {"tput_per_gpu": 15856.9, "p90_intvty": 60.21, "p90_ttft_s": 2.562, "cache_hit_rate": 0.9025, "errors": 0}
     }
    }
+  },
+  "neon-tp4-v14": {
+   "label": "TP4+EP4 v14 · Chunk 8K + Replicated TP4 Host-DRAM KV Tier",
+   "gate": "waiting",
+   "from": "neon-tp4-v13 + (1) true 8192-token prefill chunks with prefill_budget_while_decoding=8192 (-22.9% to -29.2% prefill latency verified in chunk8192 profile: 199.1/201.2ms vs 258.3/284.3ms for 2x4k), (2) 100 GiB pinned Rank-0 Host-DRAM prefix cache tier with coalesced 64 MiB chunked NVLink broadcast to TP4 followers (RESIN_TP_HOST_TIER=1 + RESIN_HOST_TIER_REFRESH=1 + RESIN_HOST_TIER_EVICTION_HINT=1 + RESIN_RESTORE_AT_ADMIT=1 + RESIN_PROMPT_BOUNDARY_WRITE_THROUGH=1) eliminating c16 HBM KV evictions (1,631 -> ~0), and (3) gmu=0.94 (+1.4 GB/GPU HBM KV headroom while keeping ~1.7 GB/GPU safety margin)",
+   "layout": {
+    "attn_dp": 1,
+    "attn_tp": 4,
+    "cp": 1,
+    "ep": 4
+   },
+   "env": {
+    "ARC_HOPPER_MOE": "vllm",
+    "ARC_HOPPER_MOE_DETERMINISTIC": "1",
+    "ARC_HOPPER_INDEXER": "vllm",
+    "ARC_HOPPER_FP8_GEMM": "native",
+    "ARC_HOPPER_ATTN_PREFILL": "vllm",
+    "RESIN_KF_MOE_EPILOGUE": "1",
+    "RESIN_KF_HC_QUANT": "1",
+    "RESIN_STACK_PREFILL_HC": "1",
+    "RESIN_STACK_PREFILL_ROUTER_GEMM": "1",
+    "RESIN_STACK_SKIP_PLACEHOLDER": "1",
+    "RESIN_STACK_CP_MOE_REDUCE": "1",
+    "RESIN_STACK_TURN_EVICTION": "1",
+    "RESIN_STACK_SHORT_FIRST": "1",
+    "RESIN_STACK_NO_TAIL_SPLIT": "1",
+    "RESIN_STACK_TOKEN_MEMO": "1",
+    "RESIN_STACK_TURN_OVERLAP": "1",
+    "RESIN_M_FP8_HUMMING": "1",
+    "RESIN_M_FP8_HUMMING_INVARIANT": "0",
+    "RESIN_M_FP8_HUMMING_ORDERED": "1",
+    "RESIN_M_FP8_HUMMING_MAX_ROWS": "512",
+    "RESIN_M_FP8_HUMMING_MIN_NK": "10000000",
+    "RESIN_M_FP8_MANY_ROWS": "0",
+    "RESIN_M_FP8_CACHE_SMALL_BF16": "1",
+    "RESIN_M_FP8_SKIP_FAKE_QUANT": "1",
+    "RESIN_M_FP8_CUBLAS_MM": "1",
+    "RESIN_M_FP8_GROUPED_BMM": "1",
+    "RESIN_M_BMM_STRIDED_OUT": "1",
+    "RESIN_M_HC_TF32": "1",
+    "RESIN_M_HC_LARGE": "1",
+    "RESIN_M_HC_LARGE_MIN_ROWS": "64",
+    "RESIN_M_HC_BLOCK_B": "1024",
+    "RESIN_M_HC_B_WARPS": "4",
+    "RESIN_M_HC_FUSED": "0",
+    "RESIN_M_HC_HOST_FAST": "1",
+    "RESIN_M_HC_LAZY_FN": "1",
+    "RESIN_M_HC_QUANT128": "0",
+    "RESIN_M_K1_VEC32": "1",
+    "RESIN_M_K1_PREFETCH": "1",
+    "RESIN_M_K1_BK_LARGE": "64",
+    "RESIN_M_K1_BK_LARGE_MIN_ROWS": "64",
+    "RESIN_M_ROUTER_TC": "1",
+    "RESIN_M_FUSED_ALIGN": "1",
+    "RESIN_M_SHARED_K_LOGITS": "0",
+    "RESIN_M_MASK_TO_LENGTH": "1",
+    "RESIN_M_SOURCE_TO_LENGTH": "1",
+    "RESIN_M_MOE_ORDERED": "1",
+    "RESIN_M_MOE_REDUCE_BF16": "1",
+    "RESIN_M_MOE_PLACEMENT": "1",
+    "RESIN_M_NVLINK_ALLREDUCE": "auto",
+    "RESIN_M_PREFILL_KV_CACHE": "1",
+    "RESIN_M_ENGRAM_PREFETCH": "1",
+    "RESIN_M_FUSED_MARKOV": "1",
+    "RESIN_M_PDL": "1",
+    "RESIN_M_TP_PREFILL_INDEXER": "1",
+    "RESIN_M_TP_DECODE_INDEXER": "1",
+    "RESIN_TP_HOST_TIER": "1",
+    "RESIN_HOST_TIER_REFRESH": "1",
+    "RESIN_HOST_TIER_EVICTION_HINT": "1",
+    "RESIN_RESTORE_AT_ADMIT": "1",
+    "RESIN_PROMPT_BOUNDARY_WRITE_THROUGH": "1",
+    "ARC_K1_PLAN": "rows"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.94,
+    "draft_tokens": 5,
+    "checkpoint_interval": 131072,
+    "prefix_cache_storage_gb": 100,
+    "prefix_cache_storage_policy": "write_through"
+   },
+   "runner": {
+    "swa_replay_mode": "compact",
+    "swa_replay_tokens": 140,
+    "mixed_steps": false
+   },
+   "scheduler": {
+    "max_batch_tokens": 131072,
+    "prefill_budget_while_decoding": 8192
+   },
+   "decode_turns": [
+    6,
+    true
+   ],
+   "gate_facts": {
+    "judged": null,
+    "synthesized_from": "neon-tp4-v13",
+    "target_dir": "targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m",
+    "not_tested": [
+     "Tier-2 full-model step profile with TP4 host tier",
+     "quality gate (GSM8K 1319)",
+     "official 3600s fresh AgentX c=16 sweep"
+    ]
+   }
   }
  }
 }

@@ -69,7 +69,12 @@ HOPPER_REVS = {"deep_select": "bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18",  # the
                "flash_mla_sm90": "15f13e5030374295491c5ce31b02d7e63a7772c6"}
 # What this module reads when it is imported again inside the container: without it the container takes the defaults above
 # (one GPU, one hour) whatever was asked for.
-CONTAINER_ENV = {"ARC_JOB_GPU": GPU, "ARC_JOB_TIMEOUT": str(TIMEOUT), "ARC_JOB_FAMILY": FAMILY}
+CONTAINER_ENV = {
+    "ARC_JOB_GPU": GPU,
+    "ARC_JOB_TIMEOUT": str(TIMEOUT),
+    "ARC_JOB_FAMILY": FAMILY,
+    "ARC_JOB_HOST_TIER_GB": os.environ.get("ARC_JOB_HOST_TIER_GB", "0"),
+}
 # DeepSeek keeps about 200 GB of lookup tables in host memory, besides what the workers use
 HOST_TIER_MIB = int(float(os.environ.get("ARC_JOB_HOST_TIER_GB") or 0) * 1024)  # a setting's host prefix tier (pinned)
 MEMORY = (max(65536 * NGPU, 327680 if FAMILY == "deepseek_v41" else 0) + HOST_TIER_MIB, 196608 * NGPU + HOST_TIER_MIB)

@@ -122,7 +122,23 @@ class _PrefixStorage:
         buffers.append(tail)
         buffers = tuple(buffers)
         future = (self.store.load if load else self.store.store)(tuple(keys), buffers)
-        return _Operation(self, future, buffers=buffers)
+        finish = lambda value: value
+        if load:
+            sync = getattr(self.runner, "sync_restored_cache_storage", None)
+            if callable(sync):
+                prefix_len = len(tokens)
+                groups_copy = tuple(
+                    (int(first), tuple((int(s), int(sl)) for s, sl in rows))
+                    for first, rows in groups
+                )
+
+                def _finish_load(value):
+                    if value:
+                        sync(groups_copy, prefix_length=prefix_len)
+                    return value
+
+                finish = _finish_load
+        return _Operation(self, future, finish=finish, buffers=buffers)
 
     def wants_eviction_hints(self):
         """Whether the store orders itself by the device cache's evictions (MemoryCacheStorage.promote_on_evict)."""

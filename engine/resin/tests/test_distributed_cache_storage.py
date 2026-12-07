@@ -207,3 +207,60 @@ def test_tensor_parallel_engine_refuses_prefix_storage(tmp_path):
         # (failure reports may append the raising location, so compare the reported error, not the whole text)
         assert (tmp_path / f"rank{rank}.txt").read_text().startswith(
             "refused: rank 0: NotImplementedError: prefix storage requires single-rank attention replicas")
+
+
+def _tp_replicated_host_tier_rank(rank, rendezvous, output):
+    import os
+
+    os.environ["RESIN_TP_HOST_TIER"] = "1"
+    groups = _init(rank, rendezvous, Parallelism(world_size=2, attn_tp=2))
+    runner = ArenaRunner(base=40)
+    original = runner.arena.clone()
+    worker = DistributedWorker(runner, groups)
+    if groups.is_driver:
+        store = RecordingStorage(runner.arena, drop=False)
+        engine = DistributedEngine(
+            worker,
+            prefix_cache=True,
+            prefix_cache_storage=store,
+            prefix_cache_storage_policy="write_through",
+            prefix_cache_max_inflight=2,
+        )
+        first = _complete(engine, "tp-shared")
+        engine.local.clear_prefix_cache()
+        runner.arena.zero_()
+        second = _complete(engine, "tp-shared")
+        loaded = dict(store.loaded)
+        stored = dict(store.stored)
+        exact = bool(loaded) and all(
+            region in stored and int(runner.arena[slab]) == int(original[stored[region]])
+            for region, slab in loaded.items()
+        )
+        # Share restored slab indices with follower so follower verifies its own bytes too
+        slabs_info = [(int(slab), int(original[stored[region]])) for region, slab in loaded.items()]
+        Path(output, "slabs.txt").write_text(" ".join(f"{s}:{v}" for s, v in slabs_info))
+        engine.close()
+        store.close()
+        dist.barrier(group=groups.replica.handle)
+        Path(output, f"rank{rank}.txt").write_text(f"{first} {second} {len(loaded)} {exact}")
+    else:
+        # Follower starts with an all-zero arena: ONLY coalesced cache_broadcast can restore its bytes!
+        runner.arena.zero_()
+        worker.serve()
+        dist.barrier(group=groups.replica.handle)
+        pairs = [tuple(int(x) for x in item.split(":")) for item in Path(output, "slabs.txt").read_text().split()]
+        exact = bool(pairs) and all(int(runner.arena[s]) == v for s, v in pairs)
+        Path(output, f"rank{rank}.txt").write_text(f"0 4 {len(pairs)} {exact}")
+    dist.destroy_process_group()
+
+
+def test_tensor_parallel_replicated_host_tier_broadcasts_bit_exact(tmp_path):
+    """With RESIN_TP_HOST_TIER=1, TP driver stores to host DRAM and coalesced-broadcasts restored bytes to all followers."""
+    mp.start_processes(
+        _tp_replicated_host_tier_rank,
+        args=(str(tmp_path / "rendezvous"), str(tmp_path)),
+        nprocs=2,
+        start_method="spawn",
+    )
+    for rank in range(2):
+        assert (tmp_path / f"rank{rank}.txt").read_text() == "0 4 2 True"

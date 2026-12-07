@@ -1,0 +1,48 @@
+{
+  "target_id": "qwen4-35b-a3b/h200x1/fp8_tp1_32k",
+  "model": "Qwen/Qwen4-35B-A3B-FP8",
+  "hardware": {
+    "gpu": "H200",
+    "count": 1,
+    "hbm_gb_per_gpu": 141
+  },
+  "regime": {
+    "precision": "fp8",
+    "parallelism": {
+      "world_size": 1,
+      "attn_dp": 1,
+      "attn_tp": 1,
+      "cp": 1,
+      "ep": 1
+    },
+    "max_context": 32768
+  },
+  "discovery_mode": "100_percent_autonomous",
+  "run_id": "qwen4-35b-a3b-fp8-h200x1-1205-033736",
+  "base_template": "engine/resin",
+  "baselines": {
+    "v0_baseline_c16_tput_per_gpu": 3070.0,
+    "vllm_c16_tput_per_gpu": 14146.0,
+    "vllm_gsm8k_accuracy": 0.9697
+  },
+  "verified_milestones": {
+    "integration_r15": {
+      "c16_tput_per_gpu": 9357.0,
+      "c1_intvty_tok_s_u": 173.49,
+      "gsm8k_accuracy": 0.9719
+    },
+    "arith_r17_2": {
+      "c16_tput_per_gpu": 9770.0,
+      "c8_tput_per_gpu": 6726.9,
+      "c1_intvty_tok_s_u": 191.08,
+      "gsm8k_accuracy": 0.9689
+    },
+    "integration_r17_specdec": {
+      "c1_p90_intvty_tok_s_u": 238.77,
+      "c1_p50_itl_ms": 3.93,
+      "c1_acceptance_length": 2.087,
+      "c16_tput_per_gpu": 9322.8,
+      "gsm8k_accuracy": 0.9719
+    }
+  }
+}

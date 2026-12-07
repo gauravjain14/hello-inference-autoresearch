@@ -31,6 +31,7 @@ class CommandTransport:
         "close",
         "metrics",
         "metrics_snapshot",
+        "cache_broadcast",
     )
     _version = 3
     _header_size = 13
@@ -54,7 +55,17 @@ class CommandTransport:
     def send(self, command):
         packet = command.get("payload")
         sizes = np.asarray(command.get("sizes", ()), dtype=np.uint64).reshape(-1)
-        ids = np.asarray(command.get("ids", ()), dtype=np.uint64)
+        if command["operation"] == "cache_broadcast":
+            packed_groups = [int(command["prefix_length"]), len(command["groups"])]
+            for first, rows in command["groups"]:
+                packed_groups.append(int(first))
+                packed_groups.append(len(rows))
+                for slab, slot in rows:
+                    packed_groups.append(int(slab))
+                    packed_groups.append(int(slot))
+            ids = np.asarray(packed_groups, dtype=np.uint64)
+        else:
+            ids = np.asarray(command.get("ids", ()), dtype=np.uint64)
         error = (command.get("error") or "").encode()
         header = np.array(
             [
@@ -116,8 +127,10 @@ class CommandTransport:
         details = body[:details_size].view(np.uint64)
         offset = details_size + error_size
         admitted = tuple(self._receive_registration() for _ in range(registrations))
-        return {
-            "operation": self._operations[operation],
+        op_name = self._operations[operation]
+        raw_ids = details[size_count * 2 :].tolist()
+        decoded = {
+            "operation": op_name,
             "step_id": step,
             "phase": "decode" if phase else "prefill",
             "enqueue": bool(enqueue),
@@ -127,10 +140,29 @@ class CommandTransport:
             "sizes": tuple(
                 map(tuple, details[: size_count * 2].reshape(-1, 2).tolist())
             ),
-            "ids": details[size_count * 2 :].tolist(),
+            "ids": raw_ids,
             "error": body[details_size:offset].tobytes().decode() or None,
             "payload": PlanPacket(body[offset:], admitted) if plan_size else None,
         }
+        if op_name == "cache_broadcast":
+            prefix_length = raw_ids[0]
+            n_groups = raw_ids[1]
+            pos = 2
+            groups_out = []
+            for _ in range(n_groups):
+                first = raw_ids[pos]
+                count = raw_ids[pos + 1]
+                pos += 2
+                rows = [
+                    (raw_ids[pos + 2 * j], raw_ids[pos + 2 * j + 1])
+                    for j in range(count)
+                ]
+                pos += 2 * count
+                groups_out.append((first, rows))
+            decoded["prefix_length"] = prefix_length
+            decoded["groups"] = tuple(groups_out)
+            decoded["ids"] = []
+        return decoded
 
     def _send_registration(self, registration):
         descriptor = json.dumps(
