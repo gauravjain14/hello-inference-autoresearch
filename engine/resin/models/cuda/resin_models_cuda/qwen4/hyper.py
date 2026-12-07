@@ -189,6 +189,8 @@ _MIX_WARPS = 4
 _DOWN_ROWS = 16  # rows per down-projection program (tl.dot minimum; masked)
 _DOWN_N = 16  # projection rows per program: 260 -> 17 blocks
 _DOWN_SPLIT = 16  # K slices: 8192 / 16 = 512 columns, 16 KB of weight per program; 17 x 16 = 272 programs
+# Rows the down GEMV takes (decode 1-16, speculative verify B * (k + 1)); more rows go to F.linear.
+DOWN_MAX_ROWS = 64
 # Counters for one stream of down projections: (row blocks) x (n blocks) of them, each left zero by its call.
 DOWN_COUNTERS = 1024
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
@@ -353,13 +355,18 @@ def down_projection(
 ) -> Tensor:
     """``normed @ projection.T`` -> BF16 [rows, outputs] (the HC down + inject GEMM).
 
-    CUDA (or ``interpreted``: Triton's CPU interpreter) runs ``_down_kernel``; other CPU
-    tensors take ``F.linear``. ``counters`` (``counters_for``) may be shared by the calls
+    CUDA (or ``interpreted``: Triton's CPU interpreter) runs ``_down_kernel`` for 1 to
+    ``DOWN_MAX_ROWS`` rows; more rows, and other CPU tensors, take ``F.linear``. ``counters`` (``counters_for``) may be shared by the calls
     of one stream; without it the call allocates its own. ``pdl`` as in ``inject_norm``.
     """
     if not normed.is_cuda and not interpreted:
         return torch.nn.functional.linear(normed, projection)
     rows, width = normed.shape
+    if not 1 <= rows <= DOWN_MAX_ROWS:
+        # Prompt-sized blocks (the MTP drafter reads a whole prompt chunk through the decode HC) are a GEMM,
+        # cuBLAS's job; the split-K GEMV would re-read the weight per 16-row block. Chosen by shape only, so
+        # eager runs and graph captures of one shape take the same path.
+        return torch.nn.functional.linear(normed, projection)
     outputs = projection.shape[0]
     if interpreted and normed.dtype == projection.dtype == torch.float32:
         pass  # Triton's interpreter does not read BF16 correctly; its tests run FP32 (results still rounded to BF16)
@@ -430,6 +437,7 @@ def hyper_decode(
 
 __all__ = [
     "DOWN_COUNTERS",
+    "DOWN_MAX_ROWS",
     "PDL_KERNELS",
     "apply_pending",
     "counters_for",

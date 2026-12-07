@@ -129,7 +129,7 @@ def test_projection_rows_are_checked():
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
-@pytest.mark.parametrize("rows", [1, 5, 16])
+@pytest.mark.parametrize("rows", [1, 5, 16, 300])
 def test_triton_matches_torch_at_model_shapes(rows):
     hidden, streams, lowrank = 2048, 4, 256
     generator = torch.Generator().manual_seed(rows)
@@ -156,7 +156,7 @@ def test_triton_matches_torch_at_model_shapes(rows):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
-@pytest.mark.parametrize("rows", [1, 3, 16, 17])
+@pytest.mark.parametrize("rows", [1, 3, 16, 17, 64, 65, 4096])  # > DOWN_MAX_ROWS (the drafter's prompt): F.linear
 @pytest.mark.parametrize("pdl", [False, True])
 def test_down_projection_matches_linear_at_model_shapes(rows, pdl):
     width, generator = 4 * 2048, torch.Generator().manual_seed(rows)
