@@ -138,7 +138,6 @@ export function homeV2(root: HTMLElement): () => void {
     const q4Peak = Math.round(q4Pulse?.compiled_best_c16_tput_per_gpu ?? q4AutoPeak);
     const q4C8Tput = Number(q4BestTurbo?.points?.['8']?.tput_per_gpu ?? 0);
     const q4BestC1P90 = Number((q4Pulse?.compiled_best_c1_p90_intvty ?? q4Pulse?.best_c1_p90_intvty ?? 251.12).toFixed(1));
-    const q4BestC1P50 = Number((q4Pulse?.compiled_best_c1_p50_intvty ?? q4Pulse?.best_c1_p50_intvty ?? 274.28).toFixed(1));
     const q4Ref = Math.round(q4Pulse?.vllm_c16_tput_per_gpu ?? 14146);
     const q4GainX = q4Peak / Math.max(1, q4V0);
     const q4Gsm = Number((q4Pulse?.compiled_gsm8k_pct ?? q4Pulse?.gsm8k_accuracy_pct ?? 97.19).toFixed(2));
@@ -530,7 +529,7 @@ export function homeV2(root: HTMLElement): () => void {
         }
         const ry = yOf(26463.2);
         svg.append(svgEl('line', { x1: PL, x2: W - PR, y1: ry, y2: ry, stroke: 'var(--chart-ref)', 'stroke-width': 1.5, 'stroke-dasharray': '4 4' }));
-        svg.append(svgEl('text', { x: W - PR, y: ry - 7, 'text-anchor': 'end', fill: 'var(--chart-ref)', 'font-size': 10, 'font-family': 'var(--mono)', 'font-weight': 500 }, 'vLLM 26,463 (3,600s ref)'));
+        svg.append(svgEl('text', { x: PL + 4, y: ry - 13, 'text-anchor': 'start', fill: 'var(--chart-ref)', 'font-size': 10, 'font-family': 'var(--mono)', 'font-weight': 500 }, 'vLLM 26,463 (3,600s ref)'));
         const slot = cw / runs.length;
         const bw = Math.min(44, slot * 0.52);
         runs.forEach((r, i) => {

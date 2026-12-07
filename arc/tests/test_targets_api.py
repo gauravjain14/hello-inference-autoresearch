@@ -16,10 +16,14 @@ def test_targets_payload_discovers_and_validates_policies():
     ds = next(t for t in payload["targets"] if "deepseek" in t["target_id"])
     assert ds["policy_validation"]["valid"] is True
     assert ds["policy_validation"]["errors"] == []
-    assert ds["launcher_config"]["setting"] == "neon-tp4-v14"
+    assert ds["launcher_config"]["setting"] == "neon-tp4-v15"
     assert ds["launcher_config"]["engine"]["chunk"] == 8192
-    assert ds["launcher_config"]["engine"]["prefix_cache_storage_gb"] == 100
     assert ds["launcher_config"]["scheduler"]["prefill_budget_while_decoding"] == 8192
+    assert ds["launcher_config"]["host_tier_flags"].get("RESIN_M_WINDOW_PUBLISH") == "1"
+    q4 = next(t for t in payload["targets"] if "qwen4" in t["target_id"])
+    assert q4["policy_validation"]["present"] is True
+    assert q4["policy_validation"]["valid"] is True
+    assert q4["policy_validation"]["errors"] == []
 
 
 def test_app_api_targets_endpoint():
