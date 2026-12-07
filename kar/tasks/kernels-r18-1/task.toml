@@ -1,0 +1,44 @@
+# Qwen4-35B-A3B-FP8 prefill hyper-connection step, Hopper sm_90a, H200.
+# inject (hyper + output * w_prev) + one-centered grouped RMSNorm over [T, 4 x 2048] + down|inject GEMM (8192 -> 260)
+# + silu + up GEMM (256 -> 8192) + sigmoid * normed stream mean + inject weights, BF16 I/O.
+name = "qwen4_hc_prefill_step"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+good = ["good/fused.py"]
+canaries = ["canaries/bf16_norm_stats.py"]
+
+[tolerance]
+# One packed BF16 output per row (reference.py): new hyper O(1-30), mixed O(0.3-1), inject weights in (0, 2), pad 0.
+# The reference is the engine's own BF16 op; exact() is fp64 with the same BF16 rounding points, so the reference's
+# error is its FP32 accumulation (and FP32 rsqrt/exp) flipping a BF16 rounding now and then. A candidate with another
+# accumulation order flips different elements: mean ratio 2.0 leaves room for that, while BF16 norm statistics
+# (canaries/bf16_norm_stats.py) move a quarter of the normed elements. atol/rtol only catch gross errors.
+atol = 0.03
+rtol = 0.03
+mean_err_ratio = 2.0
+max_err_ratio = 4.0
+
+[rules]
+precision = "Accumulation: FP32 for both GEMMs (BF16 operands, FP32 accumulate; any split-K partials summed in FP32), FP32 RMSNorm statistics (sum of squares and rsqrt per 2048-wide stream), FP32 silu/sigmoid math, FP32 sum of the four stream products. Rounding to BF16 exactly where the reference rounds (the injected product output*w_prev, the new hyper, the normed streams, the down|inject projection, silu output, the up projection, its sigmoid, each stream product, the mean, the inject sigmoid) (the fp64 evaluation rounds at the same points, so skipping a rounding shows as error). Output: one BF16 tensor [T, 10248] = [new hyper | mixed | inject weights | 4 zeros] (reference.py); write each piece into its slice directly. No FP8/FP16 anywhere, no TF32. The weights are the checkpoint's BF16 tensors: no requantization. Project fidelity gate: whole-engine KL vs vLLM and GSM8K."
+max_source_bytes = 600000
+# The engine may capture this inside a CUDA graph: no host synchronization or data-dependent host shapes.
+forbidden_patterns = ["\\.item\\(", "\\.tolist\\(", "\\.cpu\\(", "\\.numpy\\(", "nonzero", "synchronize", "masked_select", "cudaStreamSynchronize", "cuStreamSynchronize", "cuCtxSynchronize"]
+
+[bench]
+reps = 30
+copies = 2
+
+[limits]
+shape = 600
+smoke = 60
+import = 300
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"
