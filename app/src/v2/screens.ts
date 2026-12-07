@@ -678,14 +678,102 @@ export function deploymentV2(root: HTMLElement, params: Params): () => void {
 export function deploymentsV2(root: HTMLElement): () => void {
   let alive = true;
   loading(root);
-  Promise.all([
-    fetch('/api/app/models').then((x) => x.json()).catch(() => ({ models: [] })),
-    fetch('/api/v1/runs').then((x) => (x.ok ? x.json() : { runs: [] })).catch(() => ({ runs: [] })),
-  ]).then(([{ models }, v1Runs]) => {
+  const renderAll = async (refreshFormal = false) => {
+    const [{ models }, v1Runs, gov] = await Promise.all([
+      fetch('/api/app/models').then((x) => x.json()).catch(() => ({ models: [] })),
+      fetch('/api/v1/runs').then((x) => (x.ok ? x.json() : { runs: [] })).catch(() => ({ runs: [] })),
+      fetch(`/api/app/governor/status${refreshFormal ? '?refresh=true' : ''}`).then((x) => (x.ok ? x.json() : null)).catch(() => null),
+    ]);
     if (!alive) return;
     const autoRuns = ((v1Runs?.runs ?? v1Runs ?? []) as Any[]).filter((r) => r && r.id && !String(r.id).startsWith('fixedbench-') && !r.dry_run && r.status !== 'queued');
-    page(root, h('div', { class: 'eyebrow' }, 'Deployments'), h('h1', null, 'Your endpoints'),
-      h('p', { class: 'lede' }, 'Private serving endpoints and live autonomous model optimization pipelines.'),
+    const assessments = (gov?.assessments ?? []) as Any[];
+    const fv = gov?.formal_verification as Any;
+    const overload = gov?.production_playbooks?.sustained_overload_response as Any;
+
+    const actionBadge = (code: string) => {
+      if (code === 'HEALTHY') return pill('green', 'Healthy');
+      if (code === 'ALERT_OVERLOAD_AND_SCALE_OUT') return pill('red', 'Overload · Scale Out');
+      if (code === 'BUILD_SHARDED_TP_TIERED_CACHE') return pill('amber', 'Build Sharded TP Tiered Cache');
+      if (code === 'ENABLE_VERIFIED_GDN_STATE_CHECKPOINTING') return pill('blue', 'Verified GDN State Checkpointing');
+      if (code === 'AUTO_ENABLE_TIERED_CACHE') return pill('blue', 'Auto-Enable Tiered Cache');
+      if (code === 'REBALANCE_PREFIX_AFFINITY') return pill('blue', 'Prefix-Affinity Rebalance');
+      return pill('grey', code);
+    };
+
+    const govSection = assessments.length
+      ? h('section', null,
+          h('h2', null, h('span', { class: 'stage' }, 'Governor'), 'Autonomous Cache, Cost-Basis & Overload Governor'),
+          h('p', { class: 'sub' }, 'Continuously converts KV saturation, prefix evictions, and hybrid GDN state misses into unit-economics ($/1M tokens) — automatically driving tiered caching, prefix-affinity routing, or overload scale-out.'),
+          h('div', { class: 'grid2', style: 'margin-top:16px' },
+            ...assessments.map((a: Any) => {
+              const c = a.cost_basis || {};
+              const d = a.decision || {};
+              const t = a.telemetry || {};
+              return h('div', { class: 'card reveal' },
+                h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px' },
+                  h('div', null,
+                    h('h3', { style: 'margin:0' }, String(a.model || '').split('/').pop()),
+                    h('div', { class: 'muted', style: 'font-size:12px' }, `${c.gpus}× ${c.gpu} · ${a.arch_class === 'hybrid_gdn_qsa' ? 'Hybrid GDN + QSA' : 'MLA + SWA'} · $${c.cluster_usd_per_h}/hr`)),
+                  actionBadge(String(d.action || 'HEALTHY'))),
+                h('p', { style: 'margin:0 0 12px;font-weight:600;font-size:13.5px;line-height:1.45' }, d.headline),
+                h('div', { class: 'mini-kpis', style: 'margin-bottom:12px' },
+                  h('div', null,
+                    h('div', { class: 'mk-v' }, `$${Number(c.current_usd_per_1m_total_tok || 0).toFixed(4)} → $${Number(c.projected_usd_per_1m_total_tok || 0).toFixed(4)}`),
+                    h('div', { class: 'mk-k' }, `$/1M tok (−${c.projected_cost_reduction_pct}%)`)),
+                  h('div', null,
+                    h('div', { class: 'mk-v' }, `$${Number(c.annualized_waste_per_8gpu_node_usd || 0).toLocaleString()}`),
+                    h('div', { class: 'mk-k' }, 'Annualized / 8× Node')),
+                  h('div', null,
+                    h('div', { class: 'mk-v' }, `${t.cache_hit_rate_pct}%`),
+                    h('div', { class: 'mk-k' }, `Cache Hit (target ${c.target_hit_rate_pct}%)`))),
+                h('p', { class: 'sub', style: 'margin:0 0 10px;font-size:12.5px' }, d.rationale),
+                h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px' },
+                  h('span', { class: 'muted', style: 'font-size:11.5px;align-self:center;margin-right:2px' }, 'Required Tier 0.5 Proofs:'),
+                  ...((d.formal_gates_required || []) as string[]).map((g) => pill('green', g))));
+            })),
+          overload ? h('div', { class: 'callout', style: 'margin-top:14px' },
+            h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px' },
+              h('strong', null, 'Production Sustained-Overload & Load-Balancing Guardrail'),
+              pill('blue', `Hysteresis ≥2 windows · ${overload.runtime_policy?.routing_strategy || 'prefix_affinity'}`)),
+            h('p', { class: 'sub', style: 'margin:0' }, `${overload.headline}. ${overload.rationale}`)) : null)
+      : null;
+
+    const formalSection = fv
+      ? h('section', null,
+          h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' },
+            h('h2', { style: 'margin:0' }, h('span', { class: 'stage' }, 'Tier 0.5'), 'Formal Cache & Recurrent-State Verification (Z3 SMT + Lean 4)'),
+            h('button', {
+              class: 'btn sm blue',
+              onclick: () => { void renderAll(true); },
+            }, 'Re-Verify Z3 Proof Suite')),
+          h('p', { class: 'sub', style: 'margin-top:6px' },
+            'Every KV tiering, eviction, hybrid GDN / linear-attention checkpoint, and speculative rollback optimization MUST clear unbounded Z3 SMT UNSAT proofs + 0-ULP PyTorch state-equivalence & planted corruption canaries before GPU or production rollout.'),
+          h('div', { class: 'card', style: 'margin-top:14px' },
+            h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px' },
+              h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+                pill(fv.passed ? 'green' : 'red', fv.verdict),
+                pill('blue', fv.solver),
+                pill('grey', `cert ${fv.certificate_sha256}`),
+                fv.lean_spec?.present ? pill('grey', `${fv.lean_spec.path} (${fv.lean_spec.theorems} theorems)`) : null),
+              h('span', { class: 'muted', style: 'font-size:12px;font-family:var(--mono)' },
+                `${fv.summary?.smt_theorems_proven}/${fv.summary?.smt_theorems_total} Z3 UNSAT · ${fv.summary?.runtime_checks_proven}/${fv.summary?.runtime_checks_total} 0-ULP GDN/KV · ${fv.summary?.canaries_caught}/${fv.summary?.canaries_total} Canaries Caught · ${fv.total_proof_ms} ms`)),
+            h('table', null,
+              h('thead', null, h('tr', null, h('th', null, 'Invariant / Canary'), h('th', null, 'Layer'), h('th', null, 'Formal Statement'), h('th', { class: 'n' }, 'Verdict'))),
+              h('tbody', null,
+                ...((fv.theorems || []) as Any[]).map((t) => h('tr', null,
+                  h('td', null, h('code', null, t.theorem)),
+                  h('td', null, pill('blue', t.layer)),
+                  h('td', null, h('div', { style: 'font-size:12.5px' }, t.statement), h('div', { class: 'muted', style: 'font-size:11.5px' }, t.detail)),
+                  h('td', { class: 'n' }, pill(t.status === 'PROVEN' ? 'green' : 'red', `${t.status} (${t.elapsed_ms}ms)`)))),
+                ...((fv.canaries || []) as Any[]).map((c) => h('tr', null,
+                  h('td', null, h('code', null, c.theorem)),
+                  h('td', null, pill('amber', c.layer)),
+                  h('td', null, h('div', { style: 'font-size:12.5px' }, c.statement), h('div', { class: 'muted', style: 'font-size:11.5px' }, c.detail)),
+                  h('td', { class: 'n' }, pill(c.status === 'CAUGHT' ? 'green' : 'red', `${c.status} (${c.elapsed_ms}ms)`))))))))
+      : null;
+
+    page(root, h('div', { class: 'eyebrow' }, 'Deployments & Production Governor'), h('h1', null, 'Your endpoints'),
+      h('p', { class: 'lede' }, 'Private serving endpoints, autonomous cache & cost-basis governance, and formal Z3/Lean state-safety verification.'),
       h('div', { class: 'grid2', style: 'margin-top:24px' },
         ...autoRuns.map((r: Any) => h('div', { class: 'card interactive' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px' },
@@ -700,8 +788,11 @@ export function deploymentsV2(root: HTMLElement): () => void {
           h('p', { class: 'sub' }, '4× H200 TP4+EP4 · neon-tp4-v13 (18.35 ms b=16, 96.66% GSM8K).'),
           h('div', { class: 'ctl', style: 'margin-top:12px' },
             h('a', { class: 'btn sm primary', href: `/models/${x.slug}/deployment` }, 'Open deployment →'),
-            h('a', { class: 'btn sm', href: `/models/${x.slug}` }, 'Research'))))));
-  });
+            h('a', { class: 'btn sm', href: `/models/${x.slug}` }, 'Research'))))),
+      govSection,
+      formalSection);
+  };
+  void renderAll(false);
   return () => { alive = false; };
 }
 

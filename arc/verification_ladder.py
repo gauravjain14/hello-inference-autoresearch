@@ -12,12 +12,12 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from arc import rule_engine
+from arc import formal_verify, rule_engine
 
 
 @dataclass(frozen=True)
 class VerificationTier:
-    tier: int
+    tier: float
     name: str
     max_wall_s: int
     gpus: int
@@ -33,6 +33,14 @@ TIERS: list[VerificationTier] = [
         gpus=0,
         purpose="Python/Triton AST check, unit tests, and KB historical regression replay.",
         pass_criteria="0 test failures, 0 KB rule conflicts.",
+    ),
+    VerificationTier(
+        tier=0.5,
+        name="Formal Proof Gate (Z3 SMT + Lean 4)",
+        max_wall_s=10,
+        gpus=0,
+        purpose="Prove KV slab conservation, zero UAF/DMA races, tiered value identity, hybrid GDN/conv1d state alignment & spec rollback idempotence; verify 6/6 planted corruption canaries are caught.",
+        pass_criteria="7/7 Z3 SMT UNSAT + 2/2 0-ULP GDN/KV differential + 6/6 canaries caught + Lean 4 spec hashed.",
     ),
     VerificationTier(
         tier=1,
@@ -64,22 +72,36 @@ TIERS: list[VerificationTier] = [
 def recommend_tier(
     *,
     change_kind: str,
+    scope_text: str = "",
     tier0_passed: bool = False,
+    tier05_passed: bool = False,
     tier1_speedup: float | None = None,
     tier2_b16_delta_pct: float | None = None,
     beats_reference: bool = False,
 ) -> dict[str, Any]:
-    """Select the cheapest valid verification tier so GPUs are never wasted on premature long runs."""
+    """Select the cheapest valid verification tier; enforce Tier 0.5 formal proofs on any cache/GDN/specdec change."""
     policy = rule_engine.get_rule("tiered_verification_ladder_policy") or {}
     min_milestone_pct = float(policy.get("tier3_min_b16_improvement_pct", 5.0))
+    by_tier = {t.tier: t for t in TIERS}
 
     if not tier0_passed:
-        return {"next_tier": 0, "tier": asdict(TIERS[0]), "reason": "Run <5s CPU + rule replay gate first."}
+        return {"next_tier": 0, "tier": asdict(by_tier[0]), "reason": "Run <5s CPU + rule replay gate first."}
+
+    if formal_verify.requires_formal_gate(change_kind, scope_text) and not tier05_passed:
+        return {
+            "next_tier": 0.5,
+            "tier": asdict(by_tier[0.5]),
+            "reason": (
+                "Mandatory Tier 0.5 Formal Proof Gate: change touches KV cache, tiered memory, "
+                "GDN/linear-attention recurrent state, or speculative rollback — must clear Z3 SMT "
+                "UNSAT proofs & 6/6 corruption canaries before GPU execution."
+            ),
+        }
 
     if change_kind in ("kernel", "megakernel", "fusion", "precision") and tier1_speedup is None:
         return {
             "next_tier": 1,
-            "tier": asdict(TIERS[1]),
+            "tier": asdict(by_tier[1]),
             "reason": "Run 30s isolated Mid-State Oracle first; reject broken/slow kernels before full model load.",
         }
 
@@ -93,7 +115,7 @@ def recommend_tier(
     if tier2_b16_delta_pct is None:
         return {
             "next_tier": 2,
-            "tier": asdict(TIERS[2]),
+            "tier": asdict(by_tier[2]),
             "reason": "Tier 1 passed; run 4-min full-model step profile + 120s screen + 128-Q smoke.",
         }
 
@@ -101,7 +123,7 @@ def recommend_tier(
         if tier2_b16_delta_pct < 0 or beats_reference:
             return {
                 "next_tier": 3,
-                "tier": asdict(TIERS[3]),
+                "tier": asdict(by_tier[3]),
                 "reason": (
                     f"MILESTONE REACHED (b16 {tier2_b16_delta_pct:+.1f}%, beats_ref={beats_reference}): "
                     "promote to full 1,319-Q GSM8K + official 3,600s AgentX sweep."
@@ -110,7 +132,7 @@ def recommend_tier(
 
     return {
         "next_tier": 1,
-        "tier": asdict(TIERS[1]),
+        "tier": asdict(by_tier[1]),
         "reason": (
             f"Keep iterating at Tier 1/2 (b16 delta {tier2_b16_delta_pct:+.1f}% < milestone {min_milestone_pct:.1f}%): "
             "stack next megakernel win before spending a 60-min official sweep."

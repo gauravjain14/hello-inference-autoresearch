@@ -406,7 +406,7 @@ export function forgeV2(root: HTMLElement): () => void {
       ['overview', 'Overview & SoL'],
       ['milestones', `M1 → M10 & CUPTI (${proposals.length || (forge.anomalies || []).length})`],
       ['factory', `Oracle & Kernel Factory (${cycles.length} cycles)`],
-      ['rules', `Rules & Playbooks (${rules.length})`],
+      ['rules', `Formal Proofs & Rules (${rules.length})`],
     ];
     const tabBar = h('div', { class: 'tabs', style: 'margin-top:20px' },
       ...tabDef.map(([id, label]) =>
@@ -618,23 +618,31 @@ export function forgeV2(root: HTMLElement): () => void {
                           h('td', { class: 'n' }, c.bit_exact ? pill('green', '0 ULP') : Number(c.max_abs_diff || 0).toExponential(1)),
                           h('td', { class: 'n' }, pill(c.graph_eq && c.replay_self_eq ? 'green' : 'red', c.graph_eq && c.replay_self_eq ? 'Exact' : 'Fail')))))))))));
 
-    // Tab 4: Rules, Verification Ladder & Playbooks
+    // Tab 4: Formal Proofs, Verification Ladder, Cache Governor & Playbooks
+    const fv: Any = ov.formal_verification || null;
     const secLadderPlaybooks = h('section', null,
-      h('h2', null, h('span', { class: 'stage' }, 'Tractability'), '4-Tier Verification Ladder & Encoded Optimization Playbooks'),
+      h('h2', null, h('span', { class: 'stage' }, 'Tractability & Safety'), '5-Tier Verification Ladder (incl. Tier 0.5 Z3/Lean Formal Gate) & Playbooks'),
+      fv ? h('div', { class: 'callout', style: 'margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' },
+        h('div', null,
+          pill(fv.passed ? 'green' : 'red', `Tier 0.5 ${fv.verdict}`),
+          ' ',
+          h('strong', null, `${fv.solver} · ${fv.summary?.smt_theorems_proven}/${fv.summary?.smt_theorems_total} UNSAT · ${fv.summary?.runtime_checks_proven}/${fv.summary?.runtime_checks_total} 0-ULP GDN/KV · ${fv.summary?.canaries_caught}/${fv.summary?.canaries_total} Corruption Canaries Caught`),
+          h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `Lean 4 spec: ${fv.lean_spec?.path} (${fv.lean_spec?.theorems} theorems, sha ${fv.lean_spec?.sha256}) · cert ${fv.certificate_sha256}`)),
+        h('a', { class: 'btn sm blue', href: '/deployments' }, 'Open Cache Governor & Proofs →')) : null,
       h('div', { class: 'grid2', style: 'margin-top:16px' },
         h('div', { class: 'card' },
-          h('h3', null, '4-Tier Verification Ladder (Zero Wasted GPU Hours)'),
+          h('h3', null, '5-Tier Verification Ladder (Formal Safety + Zero Wasted GPUs)'),
           h('table', null,
             h('thead', null, h('tr', null, h('th', null, 'Tier'), h('th', null, 'Budget'), h('th', null, 'Purpose & Gate'))),
             h('tbody', null,
               ...(ladder.tiers || []).map((t: Any) =>
                 h('tr', null,
-                  h('td', null, pill(t.tier === 3 ? 'amber' : 'blue', `Tier ${t.tier}`)),
+                  h('td', null, pill(t.tier === 0.5 ? 'green' : t.tier === 3 ? 'amber' : 'blue', `Tier ${t.tier}`)),
                   h('td', null, `${t.max_wall_s}s · ${t.gpus} GPU`),
                   h('td', null, h('strong', null, t.name), h('div', { class: 'muted', style: 'font-size:12px' }, t.pass_criteria))))))),
         h('div', { class: 'card' },
           h('h3', null, `Reusable Optimization Playbooks (${playbooks.length})`),
-          h('div', { style: 'max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:10px' },
+          h('div', { style: 'max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:10px' },
             ...playbooks.map((pb) =>
               h('div', { style: 'border-top:1px solid var(--line);padding-top:8px' },
                 h('div', null, pill('grey', pb.stage), ' ', h('strong', null, pb.pattern)),
@@ -655,7 +663,7 @@ export function forgeV2(root: HTMLElement): () => void {
             ...rules.map((r) =>
               h('tr', null,
                 h('td', null, h('code', null, r.rule_id)),
-                h('td', null, h('code', null, typeof r.value === 'object' ? JSON.stringify(r.value) : String(r.value))),
+                h('td', null, h('code', { style: 'word-break:break-word;white-space:normal;display:inline-block;max-width:320px' }, typeof r.value === 'object' ? JSON.stringify(r.value) : String(r.value))),
                 h('td', null, r.description || ''),
                 h('td', { class: 'n' }, pill('green', `v${r.version}`))))))),
       auditLog.length > 0
@@ -667,7 +675,7 @@ export function forgeV2(root: HTMLElement): () => void {
       activeTab === 'overview' ? [secStages, secRoof]
         : activeTab === 'milestones' ? [secForge]
           : activeTab === 'factory' ? [secCycles, secFactory, secOracle]
-            : [secRules, secLadderPlaybooks];
+            : [secLadderPlaybooks, secRules];
 
     root.replaceChildren(
       h('div', { class: 'v2' },

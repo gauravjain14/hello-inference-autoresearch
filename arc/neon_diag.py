@@ -475,16 +475,26 @@ def audit_cache_slabs(
         actions.append(f"keep chunk={new_chunk:,} (KB: smaller chunks double cold TTFT)")
     action_text = " and ".join(actions) if actions else "increase KV cache capacity or enable prefix compression"
 
+    tp_blocked = bool(tp > 1 and (kb_signals or {}).get("tp_blocks_host_tier"))
     host_note = (
-        " (2-tier CPU RAM prefix cache requires single-rank DP replicas, so on TP4 we expand GPU gmu directly.)"
-        if tp > 1 and (kb_signals or {}).get("tp_blocks_host_tier")
+        " (KB `tp_blocks_host_tier` blocks naive CPU host tier on TP>1 — Arc refuses to accept this cost-basis "
+        "drag: dispatching rank-sharded TP host-tier KV offload gated by Tier 0.5 Z3 formal proofs.)"
+        if tp_blocked
         else ""
     )
 
     return {
         "status": "bottleneck",
-        "severity": "high" if (evictions > 0 and bloat) else "medium",
-        "code": "kv_window_slab_bloat" if bloat else "kv_cache_pressure",
+        "severity": "high" if (evictions > 0 and (bloat or tp_blocked)) else "medium",
+        "code": "kv_window_slab_bloat" if bloat else ("tp_host_tier_architecture_gap" if tp_blocked else "kv_cache_pressure"),
+        "formal_gate_required": True,
+        "formal_theorems": [
+            "SlabConservation",
+            "NoUseAfterFree",
+            "NoWriteDuringDMA",
+            "TieredValueIdentity",
+            "PrefixLineageExactness",
+        ],
         "title": "Short-term window buffers are crowding out long-term conversation memory" if bloat else "Conversation cache is evicting active sessions",
         "plain_summary": (
             f"Temporary sliding-window/compressor rings take {100 * swa_share:.0f}% of the GPU memory pool "

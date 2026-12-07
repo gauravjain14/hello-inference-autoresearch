@@ -119,6 +119,22 @@ OPTIMIZATION_PLAYBOOKS: list[dict[str, Any]] = [
         "proven_result": "DeepSeek prefill sparse indexer: 3.90x at 131k keys (14.51->3.72 ms/layer), 3.91x at 262k keys (28.78->7.35 ms/layer), -32% p90 TTFT.",
     },
     {
+        "id": "pb_sharded_tp_tiered_kv_offload",
+        "stage": "v3/v4",
+        "pattern": "Rank-local sharded CPU/NVMe host-tier KV offload for multi-rank TP with fenced async DMA & cost-basis governor.",
+        "trigger": "sustained kv_slab_use >= 0.90 & evictions > 0 & host_tier OFF (including tp_blocks_host_tier)",
+        "method": "Shard host-DRAM KV buffers rank-locally per TP rank (zero cross-rank sync), fence slab reclaim against DMA completion, and require Tier 0.5 Z3 SMT proofs (SlabConservation, NoUseAfterFree, NoWriteDuringDMA, TieredValueIdentity) + 6/6 corruption canaries before GPU/prod rollout.",
+        "proven_result": "Targets DeepSeek 4x H200 1,708 evictions (95.05% -> >=97.4% cache hit, -14.5% $/1M tok, $50.8k/yr per 8x node).",
+    },
+    {
+        "id": "pb_verified_gdn_recurrent_checkpointing",
+        "stage": "v3/v4",
+        "pattern": "Formally verified block-aligned hybrid GatedDeltaNet (GDN) + causal conv1d + KV prefix state checkpointing.",
+        "trigger": "hybrid linear-attention/GDN model with prefix cache hit < 5% & prefill GPU share >= 12%",
+        "method": "Checkpoint (KV blocks, GDN hidden matrix S_t, causal conv1d ring window, PLE state) atomically on 128-token block boundaries with coupled speculative rollback; enforce Tier 0.5 Z3 SMT GDNRecurrentAlignment + SpecRollbackIdempotence + 0-ULP PyTorch checkpoint/restore & 3/3 corruption canaries.",
+        "proven_result": "Targets Qwen4-35B-A3B-FP8 0.0% -> ~46.6% prefix hit (-10.8% $/1M tok, $37.7k/yr per 8x node) with zero state corruption.",
+    },
+    {
         "id": "pb_local_argmax_tp_drafting",
         "stage": "v3",
         "pattern": "Replace full-vocab NCCL AllGatherV during greedy speculative drafting with local per-rank argmax + scalar reduction.",

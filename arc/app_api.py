@@ -1412,7 +1412,37 @@ def forge_overview(
             except (OSError, ValueError):
                 pass
     cycles.extend((real_cycles or dry_cycles)[:12])
-    return {**ov, "oracle_history": oracle_history, "cycles": cycles, "now": time.time()}
+    from arc import cache_governor
+    gov = cache_governor.governor_overview()
+    return {
+        **ov,
+        "oracle_history": oracle_history,
+        "cycles": cycles,
+        "governor": gov,
+        "formal_verification": gov.get("formal_verification"),
+        "now": time.time(),
+    }
+
+
+@app.get("/app/governor/status")
+def governor_status(refresh: bool = Query(False)) -> dict:
+    """Autonomous Production Cache, Cost-Basis & Overload Governor + Tier 0.5 Formal Proof Certificate."""
+    from arc import cache_governor
+    return cache_governor.governor_overview(refresh_formal=refresh)
+
+
+@app.get("/app/formal/status")
+def formal_status() -> dict:
+    """Current Tier 0.5 Formal Verification Certificate (Z3 SMT + Lean 4 + GDN/KV differential & canaries)."""
+    from arc import cache_governor
+    return cache_governor.governor_overview(refresh_formal=False)["formal_verification"]
+
+
+@app.post("/app/formal/verify")
+def formal_verify_run() -> dict:
+    """Execute the live Tier 0.5 Formal Verification suite (Z3 SMT + PyTorch GDN/KV Oracle + 6 Canaries)."""
+    from arc import cache_governor
+    return cache_governor.governor_overview(refresh_formal=True)["formal_verification"]
 
 
 @app.post("/app/forge/run-cycle")
