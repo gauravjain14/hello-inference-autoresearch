@@ -90,7 +90,7 @@ export function modelsV2(root: HTMLElement): () => void {
         h('div', { class: 'stat-v' }, `${dsB16.toFixed(2)}`, h('span', { class: 'unit' }, 'ms')),
         h('div', { class: 'stat-d' }, h('span', { class: 'up' }, `−${(((20.96 - dsB16) / 20.96) * 100).toFixed(1)}%`), ' DeepSeek b=16 @ 100K')),
       h('div', { class: 'stat-cell' },
-        h('div', { class: 'stat-k' }, `03 · Qwen4 Compiled (${q4Tag})`),
+        h('div', { class: 'stat-k' }, `03 · Qwen4 Destination (${q4Tag})`),
         h('div', { class: 'stat-v' }, `${(q4Peak / Math.max(1, q4V0)).toFixed(2)}×`, h('span', { class: 'unit' }, 'vs v0')),
         h('div', { class: 'stat-d' }, h('span', { class: 'up' }, `${int(q4Peak)} c=16`), ` · ${(q4Peak / 14146.4).toFixed(2)}× vLLM`)),
       h('div', { class: 'stat-cell' },

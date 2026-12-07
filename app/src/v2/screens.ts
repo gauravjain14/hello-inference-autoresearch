@@ -193,7 +193,7 @@ export function homeV2(root: HTMLElement): () => void {
         h('div', { class: `pill ${q4BeatsC16 ? 'green' : 'blue'}` },
           h('span', { class: 'pulse-dot' }),
           q4BeatsC16
-            ? `Qwen4 ${q4Tag} (21/21) & DeepSeek v15 beat vLLM · GSM8K ${q4Gsm}%`
+            ? `Destination ${q4Tag} (21/21) & DeepSeek v15 beat vLLM · Auto Climb Live`
             : `Qwen4 Round ${q4Round} live · ${q4BestC1P90} p90 tok/s/u`),
         h('div', { class: 'ctl' },
           h('a', { class: 'btn primary', href: '/targets' }, 'Compiled Targets'),
@@ -310,8 +310,8 @@ export function homeV2(root: HTMLElement): () => void {
 
         q4ChartHost.replaceChildren(readout, svg,
           h('div', { class: 'chart-legend' },
-            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Beats vLLM (100% measured H200)'),
-            h('span', null, h('i', { style: 'background:var(--line2)' }), 'Autonomous climb (v0 → r17)'),
+            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Destination blueprint (T-v3..T-v5, measured)'),
+            h('span', null, h('i', { style: 'background:var(--line2)' }), 'Autonomous zero-touch (v0 → r18)'),
             h('span', null, h('i', { style: 'background:var(--chart-ref)' }), `vLLM ${int(q4Ref)}`)));
       } else if (q4Mode === 'conc') {
         const subBtns: Record<string, HTMLButtonElement> = {};
@@ -878,7 +878,7 @@ export function homeV2(root: HTMLElement): () => void {
                   h('h3', { style: 'margin:0 0 6px;font-size:18px;font-weight:400' }, t.model),
                   h('p', { class: 'sub', style: 'margin:0 0 12px' },
                     `${t.hardware?.count ?? 1}× ${t.hardware?.gpu ?? 'H200'} · ${String(t.regime?.precision ?? 'fp8').toUpperCase()} · TP${par.attn_tp ?? 1}${par.ep > 1 ? `+EP${par.ep}` : ''} · ${Math.round((t.regime?.max_context ?? 32768) / 1024)}K ctx`
-                    + (isDs ? ` · ${t.hardware?.host_tier_pinned_gb ?? 100} GiB Host-DRAM KV` : ' · 100% Autonomous Discovery')),
+                    + (isDs ? ` · ${t.hardware?.host_tier_pinned_gb ?? 100} GiB Host-DRAM KV` : ' · Auto R18 + Engineered Destination')),
                   (t.specializations?.length ?? 0) > 0
                     ? h('div', { class: 'muted', style: 'font:400 12px/1.45 var(--mono)' }, `${t.specializations.length} target-owned overrides · ${(t.files ?? []).length} self-contained files`)
                     : h('div', { class: 'muted', style: 'font:400 12px/1.45 var(--mono)' }, `Zero manual kernel overrides · ${(t.files ?? []).length} manifest files`)),
