@@ -18,14 +18,12 @@ Returns (query, gate, keys, values, units, selected, positions):
 Positions are a deterministic function of the shape (opmodel.py needs them); the seed draws the data.
 edge: None | "sharp" (query x 6: near one-hot softmax rows)
 """
+import numpy  # noqa: F401  (before torch: MKL threading layer vs libgomp, see geometry.py)
 import torch
 
-HEADS, KV_HEADS, DIM, BLOCK, PAGE, TOP = 16, 2, 256, 4, 128, 512
+from geometry import BLOCK, DIM, HEADS, KV_HEADS, PAGE, TOP, positions_for
+
 SPACING = 2  # arena units per row page: neighbouring pages of a row are never adjacent units
-
-
-def positions_for(rows, base, spread):
-    return [base + (row * 37) % spread for row in range(rows)]
 
 
 def make(seed, rows, base, spread, edge=None, device="cuda"):

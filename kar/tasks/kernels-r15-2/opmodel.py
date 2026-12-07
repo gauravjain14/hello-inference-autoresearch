@@ -1,7 +1,7 @@
 """Compulsory bytes and flops per call: the attended tokens' keys and values for both KV heads read once (BF16), the
 query, gate, block ids and page units read once, the BF16 output written once. FLOPs: Q.K^T and P.V on BF16 tensor
 cores (16 heads x 256 dims per token)."""
-from inputs import BLOCK, DIM, HEADS, KV_HEADS, PAGE, TOP, positions_for
+from geometry import BLOCK, DIM, HEADS, KV_HEADS, PAGE, TOP, positions_for
 
 
 def _tokens(position):

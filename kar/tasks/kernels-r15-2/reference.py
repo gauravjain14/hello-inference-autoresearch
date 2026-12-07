@@ -14,9 +14,10 @@ Written without host synchronization (kar times the baseline, which is this func
 row gathers 513 entries x 4 token slots and masks the slots it does not attend. exact() is fp64 with the same BF16
 roundings, so the reference's own error is its FP32 accumulation.
 """
+import numpy  # noqa: F401  (before torch: MKL threading layer vs libgomp, see geometry.py)
 import torch
 
-from inputs import BLOCK, DIM, HEADS, KV_HEADS, PAGE
+from geometry import BLOCK, DIM, HEADS, KV_HEADS, PAGE
 
 SCALE = DIM ** -0.5
 
