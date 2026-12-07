@@ -161,9 +161,9 @@ def run(name, fn):
 
 def checks():
     out = []
-    for rows in (1, 5, 16):
+    for rows in (1, 5, 16, 300):
         out.append(run(f"hyper_triton_vs_torch_{rows}", lambda r=rows: hyper_test.test_triton_matches_torch_at_model_shapes(r)))
-    for rows in (1, 3, 16, 17):
+    for rows in (1, 3, 16, 17, 64, 65, 4096):
         for pdl in (False, True):
             out.append(run(f"down_vs_linear_{rows}_pdl{int(pdl)}",
                            lambda r=rows, p=pdl: hyper_test.test_down_projection_matches_linear_at_model_shapes(r, p)))
@@ -173,6 +173,31 @@ def checks():
         if problems:
             raise AssertionError(problems)
     out.append(run("pdl_contract_hyper", contract))
+    def prompt_sized(rows=4096):
+        """hyper_decode at a drafter-prompt row count (F.linear down) vs the PyTorch forms, graph == eager."""
+        norm_weight, projection, up_weight = moe_test.hyper_weights(1, "cuda", seed=11)[0]
+        g = torch.Generator(device="cuda").manual_seed(5)
+        state = (torch.randn(rows, 4 * 2048, device="cuda", generator=g) * 0.5).bfloat16()
+        pending = ((torch.randn(rows, 2048, device="cuda", generator=g) * 0.5).bfloat16(),
+                   torch.randn(rows, 4, device="cuda", generator=g).bfloat16())
+        kwargs = dict(norm_weight=norm_weight, eps=1e-6, streams=4, projection=projection, up_weight=up_weight,
+                      pdl=True, counters=hyper_ops.counters_for("cuda"))
+        got_state, got_mixed, got_logits = hyper_ops.hyper_decode(state, pending, **kwargs)
+        want_state, normed = hyper_ops.inject_norm_reference(state, pending, norm_weight, 1e-6, 4)
+        projected = torch.nn.functional.linear(normed, projection)
+        want_mixed = hyper_ops.mix_up_reference(projected[:, :256], up_weight, normed, 4)
+        torch.testing.assert_close(got_state, want_state, atol=2e-2, rtol=1.6e-2)
+        torch.testing.assert_close(got_mixed, want_mixed, atol=2e-2, rtol=1.6e-2)
+        torch.testing.assert_close(got_logits, projected[:, 256:], atol=2e-2, rtol=1.6e-2)
+        captured = []
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            captured.extend(hyper_ops.hyper_decode(state, pending, **kwargs))
+        graph.replay()
+        torch.cuda.synchronize()
+        if not all(torch.equal(a, b) for a, b in zip(captured, (got_state, got_mixed, got_logits))):
+            raise AssertionError("graph replay differs from eager at prompt-sized rows")
+    out.append(run("prompt_sized_4096", prompt_sized))
     for rows in (1, 3, 8, 16):
         def chain(r=rows):
             problems = moe_test.chain_mismatches(moe_ops, r)
