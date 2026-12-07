@@ -19,6 +19,7 @@ import triton
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "kar" / "tasks" / "kernels-r15-2"))
 import inputs as task_inputs  # noqa: E402
+import reference as task_reference  # noqa: E402
 
 _SPEC = importlib.util.spec_from_file_location(
     "qsa_decode_parts", ROOT / "engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py"
@@ -27,7 +28,7 @@ qsa = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(qsa)
 
 SHAPES = {"b1": dict(rows=1, base=2176, spread=1), "b16": dict(rows=16, base=2048, spread=256)}
-VARIANTS = [(8, 4), (8, 8), (16, 4), (16, 8), (32, 8)]  # (ENTRIES, num_warps)
+VARIANTS = [(e, w, s) for e in (8, 16) for w in (4, 8) for s in (1, 2, 3)]  # (ENTRIES, num_warps, STAGES)
 LAYERS, REPLAYS = 10, 30
 
 
@@ -58,7 +59,7 @@ def timed(fn, flush):
     return round(sorted(times)[REPLAYS // 2], 2)
 
 
-def split_launch(args, entries, warps, top=512):
+def split_launch(args, entries, warps, stages, top=512):
     query, gate, keys, values, units, selected, positions = args
     rows, heads, dim = query.shape
     qsa.ENTRIES = entries
@@ -71,7 +72,7 @@ def split_launch(args, entries, warps, top=512):
             query, keys, values, units, units.stride(0), selected, selected.stride(0), positions, part_out,
             part_lse, 0, dim**-0.5, keys.stride(0), keys.stride(1), HEADS=heads, KV_HEADS=2, DIM=dim, BLOCK=4,
             PAGE=128, TOP=top, SPLITS=splits, SPLIT_ENTRIES=split_entries, ENTRIES=entries,
-            QUERY_ROWS=qsa.QUERY_ROWS, USE_PDL=False, num_warps=warps)
+            QUERY_ROWS=qsa.QUERY_ROWS, STAGES=stages, USE_PDL=False, num_warps=warps)
 
     return launch, part_out, part_lse, splits
 
@@ -89,17 +90,18 @@ def main():
     results["empty_two_launches_us"] = timed(empty, flush)
     for name, shape in SHAPES.items():
         layers = [task_inputs.make(seed=i, **shape) for i in range(LAYERS)]
-        for entries, warps in VARIANTS:
-            launches = [split_launch(args, entries, warps) for args in layers]
+        for entries, warps, stages in VARIANTS:
+            launches = [split_launch(args, entries, warps, stages) for args in layers]
             us = timed(lambda: [launch() for launch, *_ in launches], flush)
             compiled = launches[0][0]()
-            row = {"shape": name, "part": "split", "entries": entries, "warps": warps, "splits": launches[0][3],
+            row = {"shape": name, "part": "split", "entries": entries, "warps": warps, "stages": stages,
+                   "splits": launches[0][3],
                    "us": us, "regs": getattr(compiled, "n_regs", None), "spills": getattr(compiled, "n_spills", None),
                    "shared": getattr(getattr(compiled, "metadata", None), "shared", None)}
             results["rows"].append(row)
             print(json.dumps(row), flush=True)
         qsa.ENTRIES = 8
-        launches = [split_launch(args, 8, 4) for args in layers]
+        launches = [split_launch(args, 8, qsa.SPLIT_WARPS, qsa.SPLIT_STAGES) for args in layers]
         for launch, *_ in launches:
             launch()
         rows = shape["rows"]
@@ -108,9 +110,9 @@ def main():
         def merges():
             for (launch, part_out, part_lse, splits), args, out in zip(launches, layers, outs):
                 gate = args[1]
-                qsa._qsa_merge_kernel[(rows * 16,)](
+                qsa._qsa_merge_kernel[(rows * 16, 256 // qsa.MERGE_SLICE)](
                     part_out, part_lse, gate, gate.stride(0), gate.stride(1), out, HEADS=16, DIM=256,
-                    SPLITS=splits, SPLITS_POW2=triton.next_power_of_2(splits), CHUNK=qsa.MERGE_CHUNK,
+                    SPLITS=splits, SPLITS_POW2=triton.next_power_of_2(splits), SLICE=qsa.MERGE_SLICE,
                     USE_PDL=False, num_warps=2)
 
         row = {"shape": name, "part": "merge", "us": timed(merges, flush)}
@@ -123,7 +125,13 @@ def main():
                 qsa.qsa_decode(query, gate, keys, values, units, 0, selected, positions, scale=256**-0.5, block=4,
                                pdl=False)
 
-        row = {"shape": name, "part": "both", "us": timed(both, flush)}
+        query, gate, keys, values, units, selected, positions = layers[0]
+        got = qsa.qsa_decode(query, gate, keys, values, units, 0, selected, positions, scale=256**-0.5, block=4,
+                             pdl=False).double()
+        exact = task_reference.exact(*layers[0])
+        row = {"shape": name, "part": "both", "us": timed(both, flush),
+               "mean_err": (got - exact).abs().mean().item(),
+               "ref_mean_err": (task_reference.reference(*layers[0]).double() - exact).abs().mean().item()}
         results["rows"].append(row)
         print(json.dumps(row), flush=True)
     out = Path("results")

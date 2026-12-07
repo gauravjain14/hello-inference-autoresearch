@@ -32,7 +32,7 @@ pytestmark = pytest.mark.skipif(
     not (CUDA or INTERPRET), reason="CUDA, or a CPU process where this module imports Triton first"
 )
 
-HEADS, KV_HEADS, DIM, BLOCK, PAGE, TOP, LAYERS, LAYER = 4, 2, 16, 4, 128, 8, 3, 1
+HEADS, KV_HEADS, DIM, BLOCK, PAGE, TOP, LAYERS, LAYER = 4, 2, 64, 4, 128, 8, 3, 1  # DIM: two merge slices
 POSITIONS = (2, 13, 31, 300, 511)
 
 

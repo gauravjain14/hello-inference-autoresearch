@@ -16,7 +16,7 @@ Here two kernels do the same per layer:
    of its KV head (Q.K^T in FP32, BF16 operands), and keeps an online softmax in FP32
    with P rounded to the KV dtype for the P.V product (as FA2). It writes the split's
    normalized FP32 output and its log-sum-exp.
-2. ``_qsa_merge_kernel``, one program per (row, head): merges the splits by
+2. ``_qsa_merge_kernel``, one program per (row, head, 32 dims): merges the splits by
    log-sum-exp in FP32, rounds the attention output to BF16 (FlashInfer's output
    dtype), multiplies by the BF16-rounded ``sigmoid(gate)`` and rounds once more,
    exactly the model's ``output * torch.sigmoid(gate)`` on BF16 tensors.
@@ -40,7 +40,9 @@ PAGE_TOKENS = 128
 ENTRIES = 8  # 4-token entries per inner step: 32 tokens, the N of each tl.dot
 QUERY_ROWS = 16  # tl.dot needs 16 rows; a KV head's 8 query heads are padded by masking
 TARGET_PROGRAMS = 264  # two per SM on an H200 (132 SMs)
-MERGE_CHUNK = 8  # splits per merge step: [8, 256] FP32 partials, 32 registers per thread at 2 warps
+SPLIT_WARPS = 8
+SPLIT_STAGES = 2  # software-pipelined gather steps in flight per split program
+MERGE_SLICE = 32  # head dims per merge program: [<=128 splits, 32] FP32 partials, <= 64 registers at 2 warps
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
 PDL_KERNELS = {"_qsa_split_kernel": (), "_qsa_merge_kernel": ()}
 
@@ -79,6 +81,7 @@ def _qsa_split_kernel(
     SPLIT_ENTRIES: tl.constexpr,
     ENTRIES: tl.constexpr,
     QUERY_ROWS: tl.constexpr,
+    STAGES: tl.constexpr,
     USE_PDL: tl.constexpr,
 ):
     row = tl.program_id(0)
@@ -103,29 +106,28 @@ def _qsa_split_kernel(
     m_i = tl.full([QUERY_ROWS], float("-inf"), tl.float32)
     l_i = tl.zeros([QUERY_ROWS], tl.float32)
     acc = tl.zeros([QUERY_ROWS, DIM], tl.float32)
-    for step in range(0, SPLIT_ENTRIES, ENTRIES):
-        start = first + step
-        if start < stop:  # entry `start` holds at least one token, so every m_new below is finite
-            entry = start + lanes // BLOCK
-            offset = lanes % BLOCK
-            chosen = entry < count
-            block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
-            block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
-            valid = (entry < stop) & (chosen | (offset < tail))
-            token = block * BLOCK + offset
-            unit = tl.load(units + row * units_stride + token // PAGE, mask=valid, other=0) + layer
-            address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + kv_head * DIM
-            k = tl.load(keys + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
-            # Issued before the scores need it, so the K and V reads are in flight together.
-            v = tl.load(values + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
-            s = tl.dot(q, tl.trans(k)) * scale
-            s = tl.where(valid[None, :], s, float("-inf"))
-            m_new = tl.maximum(m_i, tl.max(s, axis=1))
-            alpha = tl.exp(m_i - m_new)
-            p = tl.exp(s - m_new[:, None])
-            l_i = l_i * alpha + tl.sum(p, axis=1)
-            acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
-            m_i = m_new
+    # Every step starts below `stop`, so its entry `start` holds at least one token and m_new is finite. A loop
+    # without branches lets Triton pipeline the gathers over STAGES steps.
+    for start in tl.range(first, stop, ENTRIES, num_stages=STAGES):
+        entry = start + lanes // BLOCK
+        offset = lanes % BLOCK
+        chosen = entry < count
+        block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
+        block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
+        valid = (entry < stop) & (chosen | (offset < tail))
+        token = block * BLOCK + offset
+        unit = tl.load(units + row * units_stride + token // PAGE, mask=valid, other=0) + layer
+        address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + kv_head * DIM
+        k = tl.load(keys + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
+        v = tl.load(values + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
+        s = tl.dot(q, tl.trans(k)) * scale
+        s = tl.where(valid[None, :], s, float("-inf"))
+        m_new = tl.maximum(m_i, tl.max(s, axis=1))
+        alpha = tl.exp(m_i - m_new)
+        p = tl.exp(s - m_new[:, None])
+        l_i = l_i * alpha + tl.sum(p, axis=1)
+        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+        m_i = m_new
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
     has = stop > first
@@ -151,35 +153,30 @@ def _qsa_merge_kernel(
     DIM: tl.constexpr,
     SPLITS: tl.constexpr,
     SPLITS_POW2: tl.constexpr,
-    CHUNK: tl.constexpr,
+    SLICE: tl.constexpr,
     USE_PDL: tl.constexpr,
 ):
+    # One program per (row, head, SLICE dims): every split's partial is read at once, no serial loop.
     program = tl.program_id(0)
     row = program // HEADS
     head = program % HEADS
-    dims = tl.arange(0, DIM)
+    dims = tl.program_id(1) * SLICE + tl.arange(0, SLICE)
     splits = tl.arange(0, SPLITS_POW2)
-    chunk = tl.arange(0, CHUNK)
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     lse = tl.load(part_lse + program * SPLITS + splits, mask=splits < SPLITS, other=float("-inf"))
+    live = lse > float("-inf")  # empty splits wrote no output
     top = tl.max(lse, axis=0)
-    total = tl.sum(tl.exp(lse - top), axis=0)
-    acc = tl.zeros([DIM], tl.float32)
-    for first in range(0, SPLITS, CHUNK):
-        index = first + chunk
-        part = tl.load(part_lse + program * SPLITS + index, mask=index < SPLITS, other=float("-inf"))
-        live = part > float("-inf")  # empty splits wrote no output
-        weight = tl.where(live, tl.exp(part - top), 0.0)
-        partial = tl.load(
-            part_out + (program * SPLITS + index)[:, None] * DIM + dims[None, :], mask=live[:, None], other=0.0
-        )
-        acc += tl.sum(weight[:, None] * partial, axis=0)
+    weight = tl.where(live, tl.exp(lse - top), 0.0)
+    partial = tl.load(
+        part_out + (program * SPLITS + splits)[:, None] * DIM + dims[None, :], mask=live[:, None], other=0.0
+    )
+    acc = tl.sum(weight[:, None] * partial, axis=0) / tl.sum(weight, axis=0)
     raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims)
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
     # The output's dtype is the gate's (qsa_decode checks): round where the model's BF16 ops round.
-    attended = (acc / total).to(raw.dtype).to(tl.float32)
+    attended = acc.to(raw.dtype).to(tl.float32)
     sigmoid = (1.0 / (1.0 + tl.exp(-raw.to(tl.float32)))).to(raw.dtype).to(tl.float32)
     tl.store(out + program * DIM + dims, (attended * sigmoid).to(raw.dtype))
 
@@ -224,7 +221,7 @@ def qsa_decode(
     """
     rows, heads, dim = query.shape
     _, page, kv_heads, key_dim = keys.shape
-    if key_dim != dim or dim & (dim - 1) or heads % kv_heads or heads // kv_heads > QUERY_ROWS:
+    if key_dim != dim or dim & (dim - 1) or dim < MERGE_SLICE or heads % kv_heads or heads // kv_heads > QUERY_ROWS:
         raise ValueError(f"unsupported QSA decode geometry heads={heads} kv_heads={kv_heads} dim={dim}")
     if page != PAGE_TOKENS or PAGE_TOKENS % block:
         raise ValueError(f"QSA decode needs {PAGE_TOKENS}-token pages of whole {block}-token blocks")
@@ -271,11 +268,12 @@ def qsa_decode(
         SPLIT_ENTRIES=split_entries,
         ENTRIES=ENTRIES,
         QUERY_ROWS=QUERY_ROWS,
+        STAGES=SPLIT_STAGES,
         USE_PDL=pdl,
-        num_warps=4,
+        num_warps=SPLIT_WARPS,
         **launch,
     )
-    _qsa_merge_kernel[(rows * heads,)](
+    _qsa_merge_kernel[(rows * heads, dim // MERGE_SLICE)](
         part_out,
         part_lse,
         gate,
@@ -286,7 +284,7 @@ def qsa_decode(
         DIM=dim,
         SPLITS=splits,
         SPLITS_POW2=triton.next_power_of_2(splits),
-        CHUNK=MERGE_CHUNK,
+        SLICE=MERGE_SLICE,
         USE_PDL=pdl,
         num_warps=2,
         **launch,
