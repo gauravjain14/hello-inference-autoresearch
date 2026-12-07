@@ -542,6 +542,13 @@ impl<P> Request<P> {
 /// Whether a prefill step spends its token budget on the prompts with the fewest
 /// tokens left first (`RESIN_STACK_SHORT_FIRST=1`; off: the oldest first). A long
 /// prompt still gets what the short ones leave of every step's budget.
+fn continuation_tail_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("RESIN_M_CONTINUATION_TAIL").is_ok_and(|value| value == "1")
+    })
+}
+
 fn reads_short_prompts_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("RESIN_STACK_SHORT_FIRST").is_ok_and(|value| value == "1"))
@@ -1600,6 +1607,11 @@ impl<P: Clone> EngineCore<P> {
                     .decode_write_tokens()
                     .expect("validated decode write footprint"),
             );
+        let min_remaining = if continuation_tail_enabled() {
+            1
+        } else {
+            2 * maximum
+        };
         let context_limit = u64::from(self.context_length.get());
         for row in &batch.rows {
             let remaining = row
@@ -1607,7 +1619,7 @@ impl<P: Clone> EngineCore<P> {
                 .max_output_tokens
                 .saturating_sub(row.request.generated.len()) as u64;
             let write_end = u64::from(row.scheduled.token_start()) + two_step_writes;
-            if row.terminal || remaining <= 2 * maximum || write_end > context_limit {
+            if row.terminal || remaining <= min_remaining || write_end > context_limit {
                 return false;
             }
         }
@@ -1837,6 +1849,8 @@ impl<P: Clone> EngineCore<P> {
                 }
                 selection.truncate(scheduled_rows.len());
                 let maximum = u64::from(self.runner_config.max_accepted_per_step);
+                let tail_opt = continuation_tail_enabled();
+                let min_remaining = if tail_opt { 1 } else { 2 * maximum };
                 let reserve_continuation = overlap
                     && self.runner_config.cache_layout.is_some()
                     && scheduled_rows
@@ -1848,7 +1862,7 @@ impl<P: Clone> EngineCore<P> {
                                     .max_output_tokens
                                     .saturating_sub(request.generated.len())
                                     as u64
-                                    > 2 * maximum
+                                    > min_remaining
                         });
                 let lookahead = if reserve_continuation {
                     let layout = self.runner_config.cache_layout.as_ref().unwrap();
@@ -1860,10 +1874,11 @@ impl<P: Clone> EngineCore<P> {
                         .map(|group| u64::from(group.block_tokens().get()))
                         .max()
                         .unwrap_or(0);
-                    // Reserve one history page of progress plus the two-step
+                    // Reserve history pages of progress plus the two-step
                     // physical write envelope. The plan's actual CSR, rather than
                     // a second runner setting, authenticates the resulting lease.
-                    let mut span = page + maximum + writes;
+                    let pages_ahead = if tail_opt { 4 } else { 1 };
+                    let mut span = pages_ahead * page + maximum + writes;
                     for group in layout.groups() {
                         if let Some(limit) = group.max_write_tokens() {
                             span = span.min(u64::from(limit.get()));
@@ -1874,11 +1889,16 @@ impl<P: Clone> EngineCore<P> {
                             .max_output_tokens
                             .saturating_sub(request.generated.len())
                             as u64;
+                        let rem_cap = if tail_opt {
+                            (remaining - 1 + writes).max(maximum + writes)
+                        } else {
+                            remaining - 1 + writes
+                        };
                         span = span
                             .min(u64::from(
                                 self.context_length.get().saturating_sub(row.token_start()),
                             ))
-                            .min(remaining - 1 + writes);
+                            .min(rem_cap);
                         for group in layout.groups() {
                             if let Some(limit) = group.max_write_tokens() {
                                 let start = u64::from(row.token_start());
@@ -2540,8 +2560,11 @@ impl<P: Clone> EngineCore<P> {
             if progress.resident_tokens == 0 {
                 continue;
             }
-            // a prefill step that does not sample ends inside the prompt (paged_kv: prompt boundaries)
-            let prompt_interior = row.scheduled.phase == Phase::Prefill && !row.scheduled.sample;
+            // a prefill step that does not sample ends inside the prompt (paged_kv: prompt boundaries);
+            // with RESIN_M_WINDOW_PUBLISH=1, the aligned prompt end on a sampling prefill is also retained.
+            let prompt_interior = row.scheduled.phase == Phase::Prefill
+                && (!row.scheduled.sample
+                    || crate::resources::paged_kv::window_publish_enabled());
             let request = &mut row.request;
             let Some(identity) = &request.cache_identity else {
                 continue;

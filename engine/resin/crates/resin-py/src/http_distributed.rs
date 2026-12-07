@@ -155,7 +155,12 @@ pub(crate) fn run(
         }
         let collect_metrics = metrics.is_some() && Instant::now() >= next_metrics;
         if collect_metrics {
-            next_metrics = Instant::now() + Duration::from_secs(1);
+            let interval_secs = std::env::var("RESIN_METRICS_INTERVAL_SECS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|&s| s >= 1)
+                .unwrap_or(1);
+            next_metrics = Instant::now() + Duration::from_secs(interval_secs);
         }
         let mut admissions = Vec::new();
         let mut canceled = std::mem::take(&mut canceled_next);

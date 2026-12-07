@@ -181,6 +181,13 @@ pub struct PagedKvResources {
 
 /// Whether a conversation's older turns are evicted before other conversations'
 /// snapshots (`RESIN_STACK_TURN_EVICTION=1`; off: plain recency order).
+pub(crate) fn window_publish_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("RESIN_M_WINDOW_PUBLISH").is_ok_and(|value| value == "1")
+    })
+}
+
 fn evicts_older_turns_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("RESIN_STACK_TURN_EVICTION").is_ok_and(|value| value == "1"))
@@ -969,12 +976,55 @@ impl PagedKvResources {
         let Some(cache) = &self.prefix_cache else {
             return Ok(false);
         };
-        let length = resident_tokens as usize;
-        if length == 0 || length > key.len() || !resident_tokens.is_multiple_of(cache.alignment()) {
+        let align = cache.alignment();
+        let window_pub = window_publish_enabled();
+        let target_tokens = if window_pub {
+            (resident_tokens / align) * align
+        } else {
+            resident_tokens
+        };
+        let length = target_tokens as usize;
+        if length == 0 || length > key.len() || !target_tokens.is_multiple_of(align) {
             return Ok(false);
         }
-        let demands = self.demands(resident_tokens);
-        let pages = self.pool.share_request_prefix(state, &demands)?;
+        if window_pub
+            && self
+                .latest_prefixes
+                .get(&state.sequence().get())
+                .is_some_and(|&(_, prev_len)| prev_len == target_tokens)
+        {
+            return Ok(false);
+        }
+        let demands = self.demands(target_tokens);
+        let pages = if window_pub {
+            let masks = self.window_masks(state, target_tokens);
+            let window_only = !masks.is_empty() && self.ensure_placeholders(state, &masks);
+            if self
+                .layout
+                .groups()
+                .iter()
+                .zip(state.groups())
+                .enumerate()
+                .any(|(i, (&group, table))| {
+                    (!window_only || masks.get(i).is_none_or(Option::is_none))
+                        && writes_into_shared_ring(
+                            group,
+                            table.pages().len(),
+                            target_tokens,
+                            resident_tokens,
+                        )
+                })
+            {
+                return Ok(false);
+            }
+            if window_only {
+                self.pool.share_request_window(state, &demands, &masks)?
+            } else {
+                self.pool.share_request_prefix(state, &demands)?
+            }
+        } else {
+            self.pool.share_request_prefix(state, &demands)?
+        };
         self.cache_prefix(
             state.sequence().get(),
             pages,

@@ -281,6 +281,9 @@ class GraphPageTableArena:
 
     def graph_plan_inputs(self, cache, plan: PagedCachePlan) -> dict[str, object]:
         inputs = {}
+        bufs = getattr(self, "_graph_plan_bufs", None)
+        if bufs is None:
+            bufs = self._graph_plan_bufs = {}
         for index, (target, source) in enumerate(
             zip(cache.groups, plan.groups, strict=True)
         ):
@@ -289,26 +292,45 @@ class GraphPageTableArena:
                 raise ValueError(
                     f"{self.graph_label} cache batch exceeds CUDA graph capacity"
                 )
-            ids, slots = (
-                np.zeros(shape, dtype=np.uint32),
-                np.zeros(shape, dtype=np.uint32),
-            )
-            # Padded requests may still write dummy tokens during graph replay.
-            # Use capture's scratch storage without making absent live history valid.
-            for row in range(plan.rows, shape[0]):
-                ids[row], slots[row] = self._graph_padding_address(index, row)
+            key = (index, shape)
+            entry = bufs.get(key)
+            if entry is None:
+                ids = np.zeros(shape, dtype=np.uint32)
+                slots = np.zeros(shape, dtype=np.uint32)
+                first = np.zeros(shape[0], dtype=np.uint32)
+                pad_addrs = tuple(
+                    self._graph_padding_address(index, r) for r in range(shape[0])
+                )
+                entry = (ids, slots, first, pad_addrs, [0] * shape[0], 0)
+                bufs[key] = entry
+            ids, slots, first, pad_addrs, prev_lens, prev_rows = entry
+            # Zero only previously written live entries instead of allocating fresh MB arrays.
             for row in range(plan.rows):
                 row_ids, row_slots = source.block_slabs(row), source.block_slots(row)
-                if len(row_ids) > shape[1]:
+                n = len(row_ids)
+                if n > shape[1]:
                     raise ValueError(
                         f"{self.graph_label} cache table exceeds CUDA graph capacity"
                     )
-                ids[row, : len(row_ids)], slots[row, : len(row_slots)] = (
-                    row_ids,
-                    row_slots,
-                )
-            first = np.zeros(shape[0], dtype=np.uint32)
+                if row >= prev_rows:
+                    # Previously held padding addresses across the full width; clear trailing cols.
+                    ids[row, n:] = 0
+                    slots[row, n:] = 0
+                elif n < prev_lens[row]:
+                    ids[row, n : prev_lens[row]] = 0
+                    slots[row, n : prev_lens[row]] = 0
+                ids[row, :n] = row_ids
+                slots[row, :n] = row_slots
+                prev_lens[row] = n
+            # Padded requests may still write dummy tokens during graph replay.
+            # Use capture's scratch storage without making absent live history valid.
+            pad_end = shape[0] if prev_rows == 0 else max(prev_rows, plan.rows)
+            for row in range(plan.rows, pad_end):
+                ids[row], slots[row] = pad_addrs[row]
+                prev_lens[row] = 0
+            first.fill(0)
             first[: plan.rows] = source.block_table_start_indices
+            bufs[key] = (ids, slots, first, pad_addrs, prev_lens, plan.rows)
             for name, value in zip(self.graph_input_names, (ids, slots, first)):
                 inputs[f"cache.{index}.{name}"] = value
         return inputs

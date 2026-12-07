@@ -290,9 +290,22 @@ class CudaRunner(Runner):
         operation = f"cuda_graph_select:{mode}"
         if agreement is not None:
             operation += f":{agreement!r}"
-        records = self._distributed_graph_vote(
-            operation, record, validation_error=validation_error
-        )
+        import os as _os
+        groups = getattr(self, "_parallel_graph_groups", None)
+        if (
+            _os.environ.get("RESIN_M_FAST_TP_CONTROL") == "1"
+            and groups is not None
+            and groups.topology.attn_dp == 1
+            and not changed
+            and len(required_shape) <= 3
+        ):
+            if validation_error is not None:
+                raise ValueError(validation_error)
+            records = [record]
+        else:
+            records = self._distributed_graph_vote(
+                operation, record, validation_error=validation_error
+            )
         if any(row[2] != len(required_shape) for row in records):
             raise ValueError("distributed CUDA graph demand dimensions must agree")
         if any(row[1] for row in records) or len(required_shape) > 3:

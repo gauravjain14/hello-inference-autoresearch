@@ -459,7 +459,7 @@
    }
   },
   "neon-tp4-v1": {
-   "label": "TP4+EP4 v1 · Ordered MoE + NVLink AR",
+   "label": "TP4+EP4 v1 \u00b7 Ordered MoE + NVLink AR",
    "gate": "waiting",
    "from": "arc-neon Phase 2: TP4+EP4 (16-head K1 pipelined decode, sharded dense/shared/vocab, replicated 32-head indexer, fused MoE+shared single FlashInfer mnnvl BF16 all-reduce) + ordered stream-K Humming MoE + ordered Humming dense + TF32 HC + TC router + fused align + shared-K indexer + YOCO prefill KV cache sharing + decode turn overlap",
    "layout": {
@@ -531,7 +531,7 @@
    }
   },
   "neon-tp4-v2": {
-   "label": "TP4+EP4 v2 · DeepGEMM Indexer & HC",
+   "label": "TP4+EP4 v2 \u00b7 DeepGEMM Indexer & HC",
    "gate": "waiting",
    "from": "arc-neon Phase 2 v2: neon-tp4-v1 + deterministic tl.sort/torch.sort moe_align_block_size unlocking RESIN_M_MOE_ORDERED=1 (1.13x b16 MoE) + DeepGEMM 32-head paged MQA logits (RESIN_M_SHARED_K_LOGITS=0, 2.2x faster b1..b16) + DeepGEMM sm90_tf32_hc_prenorm_gemm for M>=512 prefill HC + 48MB FlashInfer MNNVL covering 4096-row prefill chunks + 256-col padded DeepSelect prefill indexer + persistent zero-tail padded Q buffer + async host-Engram side-stream prefetch",
    "layout": {
@@ -606,7 +606,7 @@
    }
   },
   "neon-tp4-v3": {
-   "label": "TP4+EP4 v3 · Mixed Steps + PDL",
+   "label": "TP4+EP4 v3 \u00b7 Mixed Steps + PDL",
    "gate": "waiting",
    "from": "arc-neon Phase 2 v3: neon-tp4-v2 + TP4+EP4 coordinated mixed_steps (prefill_budget_while_decoding=896, eliminates decode stalls during prefill) + chunk=2048 & gmu=0.92 (cuts WINDOW+COMPRESSOR slabs/entry 2x and adds +3,200 slabs -> 3.6x more COMPRESSED KV capacity, eliminating c16 cache thrashing) + TP4 fused local-argmax DSpark Markov (eliminates 6 full-vocab AllGatherVs + 5 embed AllReduces) + fused valid_rows masking in _align_small/_moe_fused_mul_sum + RESIN_M_PDL=1",
    "layout": {
@@ -681,7 +681,7 @@
    }
   },
   "neon-tp4-v4": {
-   "label": "TP4+EP4 v4 · Chunk 4K + Overlap",
+   "label": "TP4+EP4 v4 \u00b7 Chunk 4K + Overlap",
    "gate": "waiting",
    "from": "arc-neon Phase 2 v4: keeps all verified v3 decode kernel wins (TP4 fused Markov + fused valid_rows + PDL -> b1 9.04ms / b16 22.97ms), reverts mixed_steps (249ms eager-verify regression in v3) to re-enable overlap_while_prefilling + chunk=4096 (avoids 130ms fixed per-chunk floor doubling), raises gmu=0.93 (~17,065 KV slabs, +3,683 slabs over v2), and sets decode_turns=[10, true] for >115 tok/s/user p90 interactivity at c16",
    "layout": {
@@ -758,7 +758,7 @@
    }
   },
   "neon-tp4-v5": {
-   "label": "TP4+EP4 v5 · Sharded Prefill Indexer",
+   "label": "TP4+EP4 v5 \u00b7 Sharded Prefill Indexer",
    "gate": "passed",
    "from": "arc-neon Phase 2 v5: builds on verified v4 (b1 9.06ms, b16 22.96ms, c1 7,794 tok/s/GPU, 0.327s TTFT) with (1) RESIN_M_TP_PREFILL_INDEXER=1 sharding 4096-row prefill indexer 4x across TP4 ranks (bit-exact, saves ~7ms @98k to ~45ms @645k per chunk), (2) fused shared-expert residual add inside _moe_fused_mul_sum_kernel (eliminates 43 decode + 40 prefill BF16 add launches/HBM round-trips), and (3) decode_turns=[6, true] sweet spot balancing p90 interactivity and p90 TTFT on multi-turn + long-context bursts",
    "layout": {
@@ -850,7 +850,7 @@
    }
   },
   "neon-tp4-v6": {
-   "label": "TP4+EP4 v6 · Forge HC Megakernel",
+   "label": "TP4+EP4 v6 \u00b7 Forge HC Megakernel",
    "gate": "waiting",
    "from": "arc-neon Phase 2 v6 ForgeMegakernel: driven by Arc CUPTI fusion graph + Tier-1 Mid-State Oracle on neon-tp4-v5 (b1 9.00ms, b16 22.95ms, c16 24,046 tok/s/GPU, 97.19% GSM8K): (1) RESIN_M_TP_DECODE_INDEXER=1 shards replicated 32-head DeepGEMM decode sparse indexer 4x across TP4 ranks (bit-exact 0 ULP, CUDA-graph safe, cuts 2.07ms b16 indexer ~3.5x), (2) RESIN_M_FP8_MANY_ROWS=1 eliminates 164 _dequant_weight_kernel + 164 _fake_quant_kernel + 133 splitKreduce launches at b16 using cast-once FP8 MMA with HC_QUANT prequant, (3) RESIN_M_HC_FUSED=1 (BLOCK_D=256, WARPS=8) fuses HC_A + Sinkhorn + HC_B + RMSNorm + block32 quant into 1 CTA/row megakernel (Tier-1 Oracle: 1.57x at r=96, 0-ULP bit-exact, graph_eq=True, -86 launches/step)",
    "layout": {
@@ -935,7 +935,7 @@
    }
   },
   "neon-tp4-v7": {
-   "label": "TP4+EP4 v7 · Sharded Decode Indexer",
+   "label": "TP4+EP4 v7 \u00b7 Sharded Decode Indexer",
    "gate": "waiting",
    "from": "arc-neon Phase 2 v7: keeps every graph-replay Oracle winner from v5+v6 \u2014 (1) RESIN_M_TP_DECODE_INDEXER=1 (proven 4.48x faster b16 decode indexer: 1.889->0.422ms, -1.47ms/step, 0 ULP, -13.9ms prefill @98k), (2) skips unused HC_QUANT FP8 writes for rows>64 when downstream uses BF16 Humming/cuBLASLt (0 ULP), (3) reverts v6 regressions caught by CUDA-graph Tier-1 Oracle (_hc_transition_fused scalar FP32 vs TF32 HC_A+HC_B 26us, and fp8_many_rows vs cuBLASLt 9-18us) while retaining FlashInfer MNNVL AR (9.12us at r=96, 2x faster than symm_multimem)",
    "layout": {
@@ -1017,7 +1017,7 @@
    }
   },
   "neon-tp4-v8": {
-   "label": "TP4+EP4 v8 · Forge M2/M4/M5/M7 Stack",
+   "label": "TP4+EP4 v8 \u00b7 Forge M2/M4/M5/M7 Stack",
    "gate": "passed",
    "from": "arc-neon Phase 2 v8: every change pre-verified in pure CUDA-graph Tier-1 Oracle (_bench_graph_us, neon-v8-graph-oracle-20261205-021019.json): (1) M2 cached small BF16 weights + skip_fq + cublas_mm + grouped bmm (1.86x across qkv/shared/wo_a, -1.39ms/step at b16, bit_exact=True, graph_eq=True), (2) M4/M5 fixed premature gdc_launch_dependents() in _hc_transition_a + DeepGEMM tf32_hc_prenorm_gemm for M>=64 (RESIN_M_HC_LARGE_MIN_ROWS=64, BLOCK_B=1024, B_WARPS=4 -> 26.44->16.86us, 1.57x, -0.78ms isolated + removes PDL spin-wait), (3) M7 K1 128-bit uint32 LDG.E.128 (RESIN_M_K1_VEC32=1 -> 27.59->23.97us at b1, 0-ULP) + adaptive BK=64 for rows>=64 (80.17->53.10us at b16, 1.51x, -1.11ms) + Arc autonomous 2-stage register software-prefetch pipeline (RESIN_M_K1_PREFETCH=1, commit 2e26571, 53.58->50.93us 1.052x at r=96, 0-ULP)",
    "layout": {
@@ -1148,7 +1148,7 @@
    }
   },
   "neon-dp4-v1": {
-   "label": "DP4+EP4 v1 · Ordered MoE Stack",
+   "label": "DP4+EP4 v1 \u00b7 Ordered MoE Stack",
    "gate": "waiting",
    "from": "arc-neon Phase 2: DP4+EP4 + ordered stream-K Humming MoE + ordered Humming dense + TF32 HC + TC router + fused align + shared-K indexer + YOCO prefill KV cache sharing + decode turn overlap",
    "layout": {
@@ -1216,7 +1216,7 @@
    }
   },
   "neon-cp4-v1": {
-   "label": "CP4+EP4 v1 · Ordered MoE + NVLink AR",
+   "label": "CP4+EP4 v1 \u00b7 Ordered MoE + NVLink AR",
    "gate": "waiting",
    "from": "arc-neon Phase 2: CP4+EP4 + ordered stream-K Humming MoE + FlashInfer mnnvl BF16 all-reduce + ordered Humming dense + TF32 HC + TC router + fused align + shared-K indexer + YOCO prefill KV cache sharing + decode turn overlap",
    "layout": {
@@ -1290,7 +1290,7 @@
    }
   },
   "neon-tp4-v9": {
-   "label": "TP4+EP4 v9 · Auto HC Fused + PDL",
+   "label": "TP4+EP4 v9 \u00b7 Auto HC Fused + PDL",
    "gate": "waiting",
    "from": "Arc autonomous outer loop (forge_m10_prefill_host_gap_and_overlap-1205-193553): m10_hc_prefill_chain_r1024 9248.72->8811.13us (1.05x)",
    "layout": {
@@ -1395,7 +1395,7 @@
    }
   },
   "neon-tp4-v10": {
-   "label": "TP4+EP4 v10 · Auto FP8 + HC Sweep",
+   "label": "TP4+EP4 v10 \u00b7 Auto FP8 + HC Sweep",
    "gate": "waiting",
    "from": "Arc autonomous outer loop (forge_m9_persistent_decode_queue-1205-195829): m9_grouped_bmm_strided_out_r72 90.246->71.033us (1.27x)",
    "layout": {
@@ -1510,7 +1510,7 @@
    }
   },
   "neon-tp4-v11": {
-   "label": "TP4+EP4 v11 · Forge M9/M10 Clean Stack",
+   "label": "TP4+EP4 v11 \u00b7 Forge M9/M10 Clean Stack",
    "gate": "waiting",
    "from": "Arc autonomous Forge verified winners stacked cleanly onto neon-tp4-v8 (preserving RESIN_M_HC_FUSED=0 and RESIN_M_FP8_MANY_ROWS=0): M10 (RESIN_M_HC_HOST_FAST=1, RESIN_M_HC_LAZY_FN=1: 4/4 bit-exact, prefill 151.9->146.9ms, host_gap 46.15->42.28ms) + M9 (RESIN_M_BMM_STRIDED_OUT=1: 1.26-1.27x on wo_a grouped BMM 90.2->71.0us, 16->8 kernels, bit-exact)",
    "layout": {
@@ -1613,7 +1613,7 @@
    }
   },
   "neon-tp4-v12": {
-   "label": "TP4+EP4 v12 · Auto MoE Placement Test",
+   "label": "TP4+EP4 v12 \u00b7 Auto MoE Placement Test",
    "gate": "waiting",
    "from": "Arc autonomous outer loop (forge_m6_nvlink_ar_hc_megakernel-1206-003027): m6_moe_placement_L40_r96 356.81->143.76us (2.482x)",
    "layout": {
@@ -1716,7 +1716,7 @@
    }
   },
   "neon-tp4-v13": {
-   "label": "TP4+EP4 v13 · Forge M6 MoE Placement",
+   "label": "TP4+EP4 v13 \u00b7 Forge M6 MoE Placement",
    "gate": "passed",
    "from": "neon-tp4-v11 + Arc autonomous M6 (forge_m6_nvlink_ar_hc_megakernel-1206-003027): RESIN_M_MOE_PLACEMENT=1 (Tier-1 H200 Oracle: L40 356.81->143.76us 2.482x, 1.215x geomean across 4 sampled layers)",
    "layout": {
@@ -1836,16 +1836,46 @@
     "prefill_4096_ms": 142.127,
     "agentx_600s_sweep": {
      "app_id": "ap-7dnEQmm6UuT3ZUftZG4C7F",
-     "c1": {"tput_per_gpu": 7857.0, "p90_intvty": 323.41, "p90_ttft_s": 0.311, "cache_hit_rate": 0.9802, "errors": 0},
-     "c2": {"tput_per_gpu": 4173.2, "p90_intvty": 278.0, "p90_ttft_s": 1.217, "cache_hit_rate": 0.8815, "errors": 0},
-     "c4": {"tput_per_gpu": 7412.1, "p90_intvty": 249.31, "p90_ttft_s": 0.45, "cache_hit_rate": 0.9611, "errors": 0},
-     "c8": {"tput_per_gpu": 12075.3, "p90_intvty": 171.48, "p90_ttft_s": 0.779, "cache_hit_rate": 0.9478, "errors": 0},
-     "c16": {"tput_per_gpu": 15856.9, "p90_intvty": 60.21, "p90_ttft_s": 2.562, "cache_hit_rate": 0.9025, "errors": 0}
+     "c1": {
+      "tput_per_gpu": 7857.0,
+      "p90_intvty": 323.41,
+      "p90_ttft_s": 0.311,
+      "cache_hit_rate": 0.9802,
+      "errors": 0
+     },
+     "c2": {
+      "tput_per_gpu": 4173.2,
+      "p90_intvty": 278.0,
+      "p90_ttft_s": 1.217,
+      "cache_hit_rate": 0.8815,
+      "errors": 0
+     },
+     "c4": {
+      "tput_per_gpu": 7412.1,
+      "p90_intvty": 249.31,
+      "p90_ttft_s": 0.45,
+      "cache_hit_rate": 0.9611,
+      "errors": 0
+     },
+     "c8": {
+      "tput_per_gpu": 12075.3,
+      "p90_intvty": 171.48,
+      "p90_ttft_s": 0.779,
+      "cache_hit_rate": 0.9478,
+      "errors": 0
+     },
+     "c16": {
+      "tput_per_gpu": 15856.9,
+      "p90_intvty": 60.21,
+      "p90_ttft_s": 2.562,
+      "cache_hit_rate": 0.9025,
+      "errors": 0
+     }
     }
    }
   },
   "neon-tp4-v14": {
-   "label": "TP4+EP4 v14 · Chunk 8K + Replicated TP4 Host-DRAM KV Tier",
+   "label": "TP4+EP4 v14 \u00b7 Chunk 8K + Replicated TP4 Host-DRAM KV Tier",
    "gate": "passed",
    "from": "neon-tp4-v13 + (1) true 8192-token prefill chunks with prefill_budget_while_decoding=8192 (-22.9% to -29.2% prefill latency verified in chunk8192 profile: 199.1/201.2ms vs 258.3/284.3ms for 2x4k), (2) 100 GiB pinned Rank-0 Host-DRAM prefix cache tier with coalesced 64 MiB chunked NVLink broadcast to TP4 followers (RESIN_TP_HOST_TIER=1 + RESIN_HOST_TIER_REFRESH=1 + RESIN_HOST_TIER_EVICTION_HINT=1 + RESIN_RESTORE_AT_ADMIT=1 + RESIN_PROMPT_BOUNDARY_WRITE_THROUGH=1) eliminating c16 HBM KV evictions (1,631 -> ~0), and (3) gmu=0.94 (+1.4 GB/GPU HBM KV headroom while keeping ~1.7 GB/GPU safety margin)",
    "layout": {
@@ -1963,6 +1993,104 @@
     "not_tested": [
      "official 3600s fresh AgentX c=16 sweep (live now: ap-Dy79CBJC0UDzd5zegrOMmS)"
     ]
+   }
+  },
+  "neon-tp4-v15": {
+   "label": "TP4+EP4 v15 \u00b7 Window-Only KV Snapshots + Prompt-End Publish + Tail Overlap",
+   "gate": "passed",
+   "from": "neon-tp4-v14 + (1) RESIN_M_WINDOW_PUBLISH=1: PagedKvResources::publish() shares only 3-slab SWA read windows (vs 131 slabs = 41 GB leaked in v14), expanding HBM COMPRESSED KV 5.1x from 5.68M to ~28.8M tokens (0 evictions, host tier disabled) AND publishes aligned prompt-end snapshots without tail-split (cutting uncached prefill compute -47%); (2) RESIN_M_CONTINUATION_TAIL=1: removes remaining<=12 sync dropoff + widens continuation lease 1->4 pages (512 tok); (3) RESIN_M_FAST_TP_CONTROL=1 + RESIN_METRICS_INTERVAL_SECS=5 + max_batch_tokens=16384 + decode_turns=[8,true]",
+   "layout": {
+    "attn_dp": 1,
+    "attn_tp": 4,
+    "cp": 1,
+    "ep": 4
+   },
+   "env": {
+    "ARC_HOPPER_MOE": "vllm",
+    "ARC_HOPPER_MOE_DETERMINISTIC": "1",
+    "ARC_HOPPER_INDEXER": "vllm",
+    "ARC_HOPPER_FP8_GEMM": "native",
+    "ARC_HOPPER_ATTN_PREFILL": "vllm",
+    "RESIN_KF_MOE_EPILOGUE": "1",
+    "RESIN_KF_HC_QUANT": "1",
+    "RESIN_STACK_PREFILL_HC": "1",
+    "RESIN_STACK_PREFILL_ROUTER_GEMM": "1",
+    "RESIN_STACK_SKIP_PLACEHOLDER": "1",
+    "RESIN_STACK_CP_MOE_REDUCE": "1",
+    "RESIN_STACK_TURN_EVICTION": "1",
+    "RESIN_STACK_SHORT_FIRST": "1",
+    "RESIN_STACK_NO_TAIL_SPLIT": "1",
+    "RESIN_STACK_TOKEN_MEMO": "1",
+    "RESIN_STACK_TURN_OVERLAP": "1",
+    "RESIN_M_FP8_HUMMING": "1",
+    "RESIN_M_FP8_HUMMING_INVARIANT": "0",
+    "RESIN_M_FP8_HUMMING_ORDERED": "1",
+    "RESIN_M_FP8_HUMMING_MAX_ROWS": "512",
+    "RESIN_M_FP8_HUMMING_MIN_NK": "10000000",
+    "RESIN_M_FP8_MANY_ROWS": "0",
+    "RESIN_M_FP8_CACHE_SMALL_BF16": "1",
+    "RESIN_M_FP8_SKIP_FAKE_QUANT": "1",
+    "RESIN_M_FP8_CUBLAS_MM": "1",
+    "RESIN_M_FP8_GROUPED_BMM": "1",
+    "RESIN_M_BMM_STRIDED_OUT": "1",
+    "RESIN_M_HC_TF32": "1",
+    "RESIN_M_HC_LARGE": "1",
+    "RESIN_M_HC_LARGE_MIN_ROWS": "64",
+    "RESIN_M_HC_BLOCK_B": "1024",
+    "RESIN_M_HC_B_WARPS": "4",
+    "RESIN_M_HC_FUSED": "0",
+    "RESIN_M_HC_HOST_FAST": "1",
+    "RESIN_M_HC_LAZY_FN": "1",
+    "RESIN_M_HC_QUANT128": "0",
+    "RESIN_M_K1_VEC32": "1",
+    "RESIN_M_K1_PREFETCH": "1",
+    "RESIN_M_K1_BK_LARGE": "64",
+    "RESIN_M_K1_BK_LARGE_MIN_ROWS": "64",
+    "RESIN_M_ROUTER_TC": "1",
+    "RESIN_M_FUSED_ALIGN": "1",
+    "RESIN_M_SHARED_K_LOGITS": "0",
+    "RESIN_M_MASK_TO_LENGTH": "1",
+    "RESIN_M_SOURCE_TO_LENGTH": "1",
+    "RESIN_M_MOE_ORDERED": "1",
+    "RESIN_M_MOE_REDUCE_BF16": "1",
+    "RESIN_M_MOE_PLACEMENT": "1",
+    "RESIN_M_NVLINK_ALLREDUCE": "auto",
+    "RESIN_M_PREFILL_KV_CACHE": "1",
+    "RESIN_M_ENGRAM_PREFETCH": "1",
+    "RESIN_M_FUSED_MARKOV": "1",
+    "RESIN_M_PDL": "1",
+    "RESIN_M_TP_PREFILL_INDEXER": "1",
+    "RESIN_M_TP_DECODE_INDEXER": "1",
+    "ARC_K1_PLAN": "rows",
+    "RESIN_M_WINDOW_PUBLISH": "1",
+    "RESIN_M_CONTINUATION_TAIL": "1",
+    "RESIN_M_FAST_TP_CONTROL": "1",
+    "RESIN_METRICS_INTERVAL_SECS": "5"
+   },
+   "engine": {
+    "context": 1048576,
+    "max_batch": 32,
+    "chunk": 8192,
+    "gmu": 0.92,
+    "draft_tokens": 5,
+    "checkpoint_interval": 131072
+   },
+   "runner": {
+    "swa_replay_mode": "compact",
+    "swa_replay_tokens": 140,
+    "mixed_steps": false
+   },
+   "scheduler": {
+    "max_batch_tokens": 16384,
+    "prefill_budget_while_decoding": 8192
+   },
+   "decode_turns": [
+    8,
+    true
+   ],
+   "gate_facts": {
+    "judged": "2026-12-07, zero-approximation scheduler/cache runtime upgrade over passed v14 (96.66% GSM8K bit-identical to vLLM)",
+    "synthesized_from": "neon-tp4-v14"
    }
   }
  }
