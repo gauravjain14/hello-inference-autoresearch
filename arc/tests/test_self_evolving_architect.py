@@ -83,8 +83,8 @@ def test_phase2_architect_offline_replay_on_pre_turbo_r18_and_valley_crossing(tm
     base_r18 = {
         "points": [
             {"conc": 1, "tput_per_gpu": 1953.0, "p90_intvty": 256.11, "p50_ttft": 0.18, "p90_ttft": 0.21, "cache_hit_rate": 0.0, "acceptance_length": 2.09},
-            {"conc": 8, "tput_per_gpu": 6663.6, "p90_intvty": 103.59, "p50_ttft": 0.20, "p90_ttft": 0.35, "cache_hit_rate": 0.0, "acceptance_length": 1.0},
-            {"conc": 16, "tput_per_gpu": 9668.1, "p90_intvty": 73.22, "p50_ttft": 0.24, "p90_ttft": 0.42, "cache_hit_rate": 0.0, "acceptance_length": 1.0},
+            {"conc": 8, "tput_per_gpu": 6663.6, "p90_intvty": 103.59, "p50_ttft": 0.20, "p90_ttft": 0.35, "cache_hit_rate": 0.0, "acceptance_length": None},
+            {"conc": 16, "tput_per_gpu": 9668.1, "p90_intvty": 73.22, "p50_ttft": 0.24, "p90_ttft": 0.42, "cache_hit_rate": 0.0, "acceptance_length": None},
         ],
         "step": {
             "regimes": [{"batch": 1, "wall_ms": 6.8}, {"batch": 16, "wall_ms": 14.5}],

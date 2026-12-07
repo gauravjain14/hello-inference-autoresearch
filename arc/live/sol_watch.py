@@ -208,14 +208,19 @@ def extract_engine_signals(
         else None
     )
 
-    # SpecDec acceptance across concurrency ladder
+    # SpecDec acceptance across concurrency ladder (None at high conc when c=1 drafts => drafting disabled => AL=1.0)
     al_by_c = {
         c: float(p["acceptance_length"])
         for c, p in pts_by_c.items()
         if _safe_float(p.get("acceptance_length")) is not None
     }
     c1_al = al_by_c.get(1)
-    high_c_als = [v for c, v in al_by_c.items() if c >= 4]
+    high_c_als = [
+        (al_by_c[c] if c in al_by_c else (1.0 if c1_al is not None and c1_al >= 1.25 else None))
+        for c in pts_by_c
+        if c >= 4
+    ]
+    high_c_als = [v for v in high_c_als if v is not None]
     high_c_al = min(high_c_als) if high_c_als else None
 
     # Throughput gap vs reference at highest measured concurrency

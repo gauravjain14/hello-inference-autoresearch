@@ -4890,13 +4890,16 @@ class Orchestrator:
             rows = self.latest_rows()
             gate_vs = [r for r in self.read("gate") if r.get("kind") == "gate_verdict"]
             loop_done = [r for r in self.read("loop") if r.get("kind") == "round_done"]
+            cal = self.result("calibration") or {}
+            ref = self.result("reference") or {}
+            ref_with_pts = cal if (cal.get("points") or []) else ref
             diag = architect.diagnose_full_stack(
                 model_id=self.spec.model,
                 hw_name=self.spec.hardware.gpu,
                 gpus=int(self.spec.hardware.count),
                 model_features=self.kb_features() or [],
                 baseline_result=self.baseline(),
-                reference_result=self.result("reference") or {},
+                reference_result=ref_with_pts,
                 live_metrics=self._latest_live_metrics(),
                 accounting_rows=rows,
                 workload_regime=self.workload_regime(),
