@@ -15,16 +15,16 @@
 }
 
 body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"]) { min-width: 0; background: var(--fx-bg); color: var(--fx-ink); font-family: var(--fx-font); -webkit-font-smoothing: antialiased; }
-body .shell-header { background: color-mix(in srgb, var(--fx-bg) 80%, transparent); backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid var(--fx-line); box-shadow: none; }
+body .shell-header { background: var(--header-bg); backdrop-filter: saturate(140%) blur(12px);
+  border-bottom: 1px solid var(--border); box-shadow: none; }
 body .shell-header .brand-sub { display: none; }
-body .shell-header-inner { position: relative; }
-@media (min-width: 721px) { body .shell-header .nav { position: absolute; left: 50%; transform: translateX(-50%); gap: var(--fx-s4); } }
-body .shell-header .nav a { font-family: var(--fx-font); font-size: 14px; color: var(--fx-ink-2); background: none; }
-body .shell-header .nav a[aria-current="page"] { color: var(--fx-ink); }
-body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"]) main { background: var(--fx-bg); }
+body .shell-header-inner { display: flex; align-items: center; justify-content: space-between; position: relative; }
+body .shell-header .nav { gap: 2px; }
+body .shell-header .nav a { font-family: var(--font-sans); font-size: 13px; color: var(--text-2); }
+body .shell-header .nav a[aria-current="page"] { color: var(--primary-on); background: var(--primary); }
+body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"], [data-route="v2road"]) main { background: var(--bg); }
 body .shell-header .btn { border-radius: 999px; }
-body .shell-header [data-act="new-run"] { font-family: var(--fx-font); }   /* one header everywhere: Launch a model on every page */
+body .shell-header [data-act="new-run"] { font-family: var(--font-sans); }
 
 .fx { font-family: var(--fx-font); color: var(--fx-ink); font-variant-numeric: tabular-nums; }
 .fx-wrap { max-width: 1040px; margin: 0 auto; padding: var(--fx-s12) var(--fx-s4) var(--fx-s16); }

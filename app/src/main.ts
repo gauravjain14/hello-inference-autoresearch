@@ -36,28 +36,26 @@ import './v2/v2.css';
 import { flagsReady } from './flags';
 
 const navHome = link('/home', 'Home');
-const navForge = link('/forge', 'Forge · SoL');
-const navRuns = link('/runs', 'Runs');
 const navModels = link('/models', 'Models');
-const navInsights = link('/insights', 'Insights');
-const navDeployments = link('/deployments', 'Deployments');
+const navForge = link('/forge', 'Forge');
+const navRuns = link('/runs', 'Runs');
+const navDeployments = link('/deployments', 'Deploy');
 const navRoadmap = link('/roadmap', 'Roadmap');
+const navInsights = link('/insights', 'Insights');
 const navSettings = link('/settings', 'Settings');
 const navAlerts = link('/alerts', 'Alerts');
-const navCompare = h('a', { href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Comparison ↗');
 const header = h('header', { class: 'shell-header' },
   h('div', { class: 'shell-header-inner' },
     (() => {
-      // a typographic wordmark: the name, set tight, with one accent point (docs/design_direction.md)
-      const b = link('/home', h('span', { class: 'wordmark' }, PRODUCT.name, h('i', { 'aria-hidden': 'true' })), h('span', { class: 'brand-sub' }, PRODUCT.tagline));
+      const b = link('/home', h('span', { class: 'wordmark' }, PRODUCT.name, h('i', { 'aria-hidden': 'true' })));
       b.className = 'brand';
       b.setAttribute('aria-label', `${PRODUCT.name}, home`);
       return b;
     })(),
-    h('nav', { class: 'nav', 'aria-label': 'Main' }, navHome, navModels, navForge, navRuns, navDeployments, navRoadmap, navSettings, navCompare),   // the owner's v2 (Dec 4) + Forge SoL + Roadmap
-    h('div', { class: 'spacer' }),
-    themeToggle(),
-    button({ label: 'Launch a model', icon: 'plus', variant: 'primary', href: '/launch', attrs: { 'data-act': 'new-run' } })));
+    h('nav', { class: 'nav', 'aria-label': 'Main' }, navHome, navModels, navForge, navRuns, navDeployments, navRoadmap),
+    h('div', { class: 'header-actions' },
+      themeToggle(),
+      button({ label: 'Launch model', icon: 'plus', variant: 'primary', href: '/launch', attrs: { 'data-act': 'new-run' } }))));
 
 /** Light is the default; dark is a choice kept per browser. */
 function themeToggle(): HTMLElement {

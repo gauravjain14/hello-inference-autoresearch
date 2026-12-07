@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -31,6 +32,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 LEAN_SPEC_PATH = ROOT / "formal" / "ArcCacheInvariants.lean"
+_Z3_LOCK = threading.Lock()
 
 # Optimization scopes that MUST clear Tier 0.5 Formal Verification before Tier 1/2/3 or deploy.
 FORMAL_GATED_KEYWORDS = (
@@ -496,7 +498,8 @@ def run_formal_verification_suite() -> dict[str, Any]:
     """Execute the full Tier 0.5 Formal Proof Gate (Z3 SMT + Lean 4 spec + PyTorch GDN/KV Oracle + Canaries)."""
     t0 = time.perf_counter()
     lean_info = _lean_spec_info()
-    solver_label, smt_theorems, smt_canaries = run_smt_proofs()
+    with _Z3_LOCK:
+        solver_label, smt_theorems, smt_canaries = run_smt_proofs()
     rt_checks, rt_canaries = run_runtime_gdn_kv_oracle()
 
     all_theorems = smt_theorems + rt_checks

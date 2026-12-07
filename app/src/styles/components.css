@@ -2,10 +2,10 @@
 .shell-header {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 30;
   height: var(--header-h);
   background: var(--header-bg);
-  backdrop-filter: saturate(180%) blur(8px);
+  backdrop-filter: saturate(140%) blur(12px);
   border-bottom: 1px solid var(--border);
 }
 
@@ -14,44 +14,65 @@
   max-width: var(--page-max);
   margin: 0 auto;
   padding: 0 var(--page-pad);
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: var(--s-3);
+  gap: var(--s-2);
 }
 
 .brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--s-1);
   color: var(--text);
-  font-weight: 600;
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
+  font-weight: 500;
+  font-size: 16px;
+  letter-spacing: -0.025em;
+  justify-self: start;
 }
 
 .brand:hover { text-decoration: none; }
-.brand-mark { width: 24px; height: 24px; display: block; }
-.brand-sub { color: var(--text-3); font-weight: 400; font-size: var(--text-14); }
+.brand-mark { width: 22px; height: 22px; display: block; }
+.brand-sub { color: var(--text-3); font-weight: 400; font-size: var(--text-13); }
 
 .nav {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--s-half);
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
 }
 
 .nav a {
   color: var(--text-2);
-  height: 32px;
+  height: 30px;
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--s-1);
-  border-radius: var(--radius-sm);
-  font-weight: 500;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 400;
   white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .nav a:hover { color: var(--text); background: var(--hover); text-decoration: none; }
-.nav a[aria-current="page"] { color: var(--text); background: var(--surface-2); }
+.nav a[aria-current="page"] { color: var(--primary-on); background: var(--primary); font-weight: 500; }
+
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: end;
+}
+
+@media (max-width: 960px) {
+  .shell-header-inner { grid-template-columns: auto 1fr auto; }
+  .nav { overflow-x: auto; max-width: 100%; }
+}
 
 .page {
   max-width: var(--page-max);

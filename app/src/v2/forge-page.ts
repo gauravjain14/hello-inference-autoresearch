@@ -375,7 +375,7 @@ export function forgeV2(root: HTMLElement): () => void {
         h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
           ov.live_run?.run_id ? h('a', { class: 'btn blue', href: `/runs/${encodeURIComponent(ov.live_run.run_id)}` }, `Open Live Run (Round ${ov.live_run.round ?? 'Live'}) →`) : null,
           h('a', { class: 'btn primary', href: '/launch' }, '+ Launch Model'),
-          h('a', { class: 'btn', href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Neon vs Opus ↗'),
+          h('a', { class: 'btn', href: '/deployments' }, 'Cache Governor & Proofs'),
           h('button', {
             class: `btn ${autoRefresh ? 'blue' : ''}`,
             onclick: () => {

@@ -33,6 +33,7 @@ import argparse
 import json
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -450,13 +451,16 @@ def _collect_qwen4_live() -> dict[str, Any] | None:
 
 
 _FORMAL_CACHE: dict[str, Any] | None = None
+_FORMAL_LOCK = threading.Lock()
 
 
 def governor_overview(refresh_formal: bool = False) -> dict[str, Any]:
     """Return live Cost-Basis & Cache Governor diagnoses for all active models + Tier 0.5 Formal Proof Certificate."""
     global _FORMAL_CACHE
-    if refresh_formal or _FORMAL_CACHE is None:
-        _FORMAL_CACHE = formal_verify.run_formal_verification_suite()
+    with _FORMAL_LOCK:
+        if refresh_formal or _FORMAL_CACHE is None:
+            _FORMAL_CACHE = formal_verify.run_formal_verification_suite()
+        fv_snapshot = _FORMAL_CACHE
 
     assessments: list[dict[str, Any]] = []
     for collector in (_collect_deepseek_live, _collect_qwen4_live):
@@ -496,7 +500,7 @@ def governor_overview(refresh_formal: bool = False) -> dict[str, Any]:
         "production_playbooks": {
             "sustained_overload_response": overload_demo["decision"],
         },
-        "formal_verification": _FORMAL_CACHE,
+        "formal_verification": fv_snapshot,
     }
 
 
