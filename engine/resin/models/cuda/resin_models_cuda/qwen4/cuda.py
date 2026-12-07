@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -375,6 +376,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._continuation = CudaContinuation()
         # Interior state checkpoints materialized directly during prefill waves.
         self._materialized_state_slots: set[tuple[int, int]] | None = None
+        self._prefill_timing_left = 12 if os.environ.get("RESIN_QWEN4_PREFILL_TIMING") == "1" else 0
 
         self.cache_geometry = Qwen4CacheGeometry.from_config(config, include_mtp=drafting)
         torch.cuda.synchronize(self.device)
@@ -465,10 +467,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         )
         # Add a compact 4096-token graph width bucket alongside max_seq_len so typical
         # contexts (<= 4K) run QSA block scoring and top-k over 1,024 blocks instead of
-        # 10,240 blocks (saving ~750 us/step while keeping long contexts on max_seq_len).
+        # 10,240 blocks (saving ~600 us/step while keeping long contexts on max_seq_len).
         if (
-            cuda_graph_decode_shapes is None
-            and self.cuda_graph_decode != "disabled"
+            self.cuda_graph_decode != "disabled"
             and self.max_seq_len > _SHORT_GRAPH_WIDTH
         ):
             short_decode = tuple(
@@ -708,6 +709,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         context_list = [int(context) for context in plan.context_lengths]
         if len(context_list) != packing.count:
             raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
+        do_time = self._prefill_timing_left > 0 and (
+            packing.tokens >= 1024 or any(c >= 1024 for c in context_list)
+        )
+        if do_time:
+            torch.cuda.synchronize(self.device)
+            t0 = time.perf_counter()
         contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
         recurrent, convolution, ple = self._initial_state(cache, contexts)
         prior_drafting = set(self._drafting)
@@ -745,8 +752,16 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
         used_waves = bool(interior_by_row)
         attention = None
+        if do_time:
+            torch.cuda.synchronize(self.device)
+            t_init = (time.perf_counter() - t0) * 1000
+            t1 = time.perf_counter()
         if not used_waves:
             attention = self._packed_attention(cache, packing, context_list, positions)
+            if do_time:
+                torch.cuda.synchronize(self.device)
+                t_attn_plan = (time.perf_counter() - t1) * 1000
+                t2 = time.perf_counter()
             hidden, recurrent, convolution, ple, multi = self._model.language_model(
                 token_ids[None],
                 positions[None],
@@ -757,10 +772,15 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 ple_states=ple,
                 packing=packing,
             )
+            if do_time:
+                torch.cuda.synchronize(self.device)
+                t_model = (time.perf_counter() - t2) * 1000
             last_hidden = hidden[0].index_select(0, packing.last_tokens)
             full_hidden = hidden[0] if plan.needs_prompt_logprobs else None
             full_multi = multi[0] if multi is not None else None
         else:
+            t_attn_plan = 0.0
+            t_model = 0.0
             num_rows = packing.count
             row_lens = [end - start for start, end in rows]
             cursors = [0] * num_rows
@@ -892,6 +912,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if materialized:
                 self._materialized_state_slots = materialized
 
+        if do_time:
+            torch.cuda.synchronize(self.device)
+            t3 = time.perf_counter()
         logits = self._model.logits(last_hidden)
         scores = (
             prompt_scores(plan, full_hidden, self._model.logits)
@@ -909,6 +932,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # The first token reaches the host before the drafter's prompt pass is
         # enqueued, so that pass stays off the time to first token.
         output = format_output(logits, sampled, plan, prompt_logprobs=scores)
+        if do_time:
+            torch.cuda.synchronize(self.device)
+            t_post = (time.perf_counter() - t3) * 1000
+            t4 = time.perf_counter()
         if previous_multi is not None:
             assert full_multi is not None
             self._prefill_draft(
@@ -916,6 +943,16 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 sampled, full_multi, previous_multi,
                 reuse_attention=not used_waves,
                 skip_prev_rows=cache_hit_rows,
+            )
+        if do_time:
+            torch.cuda.synchronize(self.device)
+            t_draft = (time.perf_counter() - t4) * 1000
+            t_tot = (time.perf_counter() - t0) * 1000
+            self._prefill_timing_left -= 1
+            _LOG.warning(
+                "PREFILL_TIMING T=%d rows=%d ctx=%s waves=%s hit=%s | tot=%.1fms (init=%.1f attn_plan=%.1f model=%.1f post=%.1f draft=%.1f)",
+                packing.tokens, packing.count, context_list[:4], used_waves, sorted(cache_hit_rows),
+                t_tot, t_init, t_attn_plan, t_model, t_post, t_draft,
             )
         return output
 
