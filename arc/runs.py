@@ -1003,7 +1003,11 @@ def api_spend(rid: str) -> dict:
                 continue
     for a in _agents(rid):
         metered[a["id"]] = max(metered.get(a["id"], 0.0), float(a.get("cost_usd") or 0))
-    return {"spent_usd": round(sum(metered.values()), 4), "cap_usd": spec.api_cap(),
+    base_cap = spec.api_cap()
+    has_port = any(k.startswith("port-") for k in metered)
+    port_cap = max(float(spec.lanes.max_agent_usd) * 2.5, 65.0)
+    cap_usd = max(base_cap, base_cap + port_cap) if has_port else base_cap
+    return {"spent_usd": round(sum(metered.values()), 4), "cap_usd": cap_usd,
             "cap_derived": spec.lanes.max_api_usd is None, "agent_cap_usd": spec.lanes.max_agent_usd,
             "job_cap_usd": spec.lanes.max_job_usd}
 

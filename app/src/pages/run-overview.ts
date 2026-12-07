@@ -37,7 +37,35 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
       run.stop.verdict === 'at_floor' ? 'Every part of the step measured at its hardware floor, and every optimization was tried and closed.'
         : gaps ? `${gaps} gap${gaps === 1 ? '' : 's'} to the hardware floor remain; the report lists them.` : String(run.stop.reason ?? '')));
   }
-  for (const v of alertViews(run.alerts)) parts.push(alertBanner(v, !!run.dry_run));
+  const views = alertViews(run.alerts);
+  const curRunCap = (run as any).api?.cap_usd as number | undefined;
+  const curAgentCap = (run as any).api?.agent_cap_usd as number | undefined;
+  const isHistorical = (v: AlertView): boolean => {
+    if (v.kind === 'spend' && v.spend) {
+      if (v.spend.scope === 'run:api' && curRunCap && v.spend.cap_usd < curRunCap) return true;
+      if (v.spend.scope.startsWith('agent:') && curAgentCap && v.spend.cap_usd < curAgentCap) return true;
+      if (!v.loud) return true;
+    }
+    if (v.kind === 'other' && /not a rejection|outside the reference's A\/B band/i.test(v.text)) return true;
+    return false;
+  };
+  const activeAlerts = views.filter((v) => !isHistorical(v));
+  const earlierAlerts = views.filter(isHistorical);
+  for (const v of activeAlerts) parts.push(alertBanner(v, !!run.dry_run));
+  if (earlierAlerts.length) {
+    const nSpend = earlierAlerts.filter((v) => v.kind === 'spend').length;
+    const nOther = earlierAlerts.length - nSpend;
+    const summaryBits = [
+      nSpend ? `${nSpend} superseded spend cap${nSpend === 1 ? '' : 's'} from earlier limits` : '',
+      nOther ? `${nOther} non-blocking fidelity notice${nOther === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(', ');
+    parts.push(banner('accent', 'info',
+      h('strong', null, `${earlierAlerts.length} earlier ledger notice${earlierAlerts.length === 1 ? '' : 's'}. `),
+      `${summaryBits}. Current API budget: ${curRunCap ? `${usd((run as any).api?.spent_usd ?? 0)} of ${usd(curRunCap)} (agent cap ${usd(curAgentCap ?? 0)})` : 'active'}.`,
+      h('details', { class: 'err-details' },
+        h('summary', null, `Show all ${earlierAlerts.length}`),
+        h('div', { class: 'stack gap-1', style: 'margin-top:8px' }, earlierAlerts.map((v) => alertBanner(v, !!run.dry_run))))));
+  }
   if (run.status === 'refused') {
     const ph = run.phases.find((p) => p.state === 'refused');
     const need = minGpus(ph?.summary ?? '');
@@ -303,7 +331,7 @@ function alertBanner(v: AlertView, dry: boolean): HTMLElement {
   const tone = !v.loud ? 'accent' : v.kind === 'spend' ? 'warn' : 'bad';
   const s = v.spend;
   const el = banner(tone, v.loud ? 'alertCircle' : 'info', h('strong', null, `${v.title.replace(/\.$/, '')}. `),
-    s ? `${scopeLabel(s.scope)}: ${usd(s.spent_usd)} of ${usd(s.cap_usd)} (${Math.round((s.spent_usd / s.cap_usd) * 100)}%)${s.level === 'reached' ? '. Further spend in this scope is refused.' : '.'}${dry ? ' Simulated.' : ''}` : v.text,
+    s ? `${scopeLabel(s.scope)}: ${usd(s.spent_usd)} of ${usd(s.cap_usd)} (${Math.round((s.spent_usd / s.cap_usd) * 100)}%)${s.level === 'reached' ? (s.spent_usd < s.cap_usd ? ' — next in-flight request reservation exceeded this cap.' : '. Further spend in this scope is refused.') : '.'}${dry ? ' Simulated.' : ''}` : v.text,
     v.facts.length ? h('div', { class: 'alert-facts t-13' }, v.facts.map(([k, x]) => h('div', null, h('span', { class: 'subtle' }, `${k}: `), x))) : null,
     v.resolutions.map((r) => h('div', { class: ['alert-resolution', 't-13', r.trusted ? 'is-trusted' : 'is-claim'] },
       h('div', null, h('strong', null, r.how), r.t !== null ? ` at ${dateTime(r.t)}.` : '.', r.trusted && r.alsoConfirmed ? ' It was also confirmed from this computer.' : ''),
