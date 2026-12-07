@@ -57,6 +57,20 @@ def decode_mode() -> str:
     return mode
 
 
+MAX_ROWS_ENV = "RESIN_QWEN4_QSA_SPLIT_MAX_ROWS"
+
+
+def split_max_rows() -> int | None:
+    """The largest decode batch the split kernels take (larger ones use FlashInfer); None (unset) = every batch.
+    A value that is not a positive integer is an error."""
+    raw = os.environ.get(MAX_ROWS_ENV)
+    if raw is None:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{MAX_ROWS_ENV}={raw!r}: expected a positive integer")
+    return int(raw)
+
+
 @triton.jit
 def _qsa_split_kernel(
     query,
@@ -301,12 +315,14 @@ def qsa_decode(
 
 
 __all__ = [
+    "MAX_ROWS_ENV",
     "MODES",
     "MODE_ENV",
     "PDL_KERNELS",
     "decode_mode",
     "launch_config",
     "qsa_decode",
+    "split_max_rows",
     "split_plan",
     "unit_rows",
 ]

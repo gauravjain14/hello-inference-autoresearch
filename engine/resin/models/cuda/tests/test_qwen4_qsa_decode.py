@@ -124,6 +124,14 @@ def test_mode_switch(monkeypatch):
     monkeypatch.setenv(module.MODE_ENV, "Split")
     with pytest.raises(ValueError, match="RESIN_QWEN4_QSA_DECODE"):
         module.decode_mode()
+    monkeypatch.delenv(module.MAX_ROWS_ENV, raising=False)
+    assert module.split_max_rows() is None
+    monkeypatch.setenv(module.MAX_ROWS_ENV, "4")
+    assert module.split_max_rows() == 4
+    for bad in ("0", "-1", "four", ""):
+        monkeypatch.setenv(module.MAX_ROWS_ENV, bad)
+        with pytest.raises(ValueError, match="RESIN_QWEN4_QSA_SPLIT_MAX_ROWS"):
+            module.split_max_rows()
 
 
 def test_split_decode_runs_and_is_finite():

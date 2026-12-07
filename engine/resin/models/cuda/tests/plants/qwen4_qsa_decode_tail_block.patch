@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py
-@@ -117,5 +117,5 @@
+@@ -131,5 +131,5 @@
          block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
 -        block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
 +        block = tl.where(chosen, block, tl.maximum(complete - 1, 0))  # the entry after the selected ones is the tail

@@ -72,6 +72,7 @@ from resin_models_cuda.qwen4.indexing import dense_head_length
 from resin_models_cuda.qwen4.packing import PackedRows
 from resin_models_cuda.qwen4.pdl import decode_pdl
 from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
+from resin_models_cuda.qwen4.qsa_decode import split_max_rows as qsa_split_max_rows
 
 if TYPE_CHECKING:
     from resin import BatchPlan, ForwardOutput
@@ -89,16 +90,17 @@ def _no_prefill_graph(shape: GraphShape):
 class _Attention:
     """What a Qwen4 attention layer calls for QSA: one sparse run and its block rotary."""
 
-    def __init__(self, *, sparse: QsaSparseRun, rotary, split: bool, pdl: bool):
+    def __init__(self, *, sparse: QsaSparseRun, rotary, split: bool, split_rows: int | None, pdl: bool):
         self.sparse, self.rotary = sparse, rotary
-        self.split, self.pdl = split, pdl
+        self.split, self.split_rows, self.pdl = split, split_rows, pdl
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
         """``attention(query) * sigmoid(gate)`` as [B, T, H * D]: the split-KV kernels
-        (RESIN_QWEN4_QSA_DECODE=split) or FlashInfer then the PyTorch gate."""
-        if not self.split:
-            return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
+        (RESIN_QWEN4_QSA_DECODE=split, up to RESIN_QWEN4_QSA_SPLIT_MAX_ROWS query rows) or
+        FlashInfer then the PyTorch gate."""
         batch, tokens, heads, dim = query.shape
+        if not self.split or (self.split_rows is not None and batch * tokens > self.split_rows):
+            return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
         output = self.sparse.decode_gated(
             layer,
             query.reshape(batch * tokens, heads, dim),
@@ -295,10 +297,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # Decode-step QSA attention (every query is one per cache row there): FlashInfer
         # or the split-KV kernels of qsa_decode.py; prompt steps always take FlashInfer.
         self._qsa_split = qsa_decode_mode() == "split"
+        self._qsa_split_rows = qsa_split_max_rows()
         self._qsa_pdl = decode_pdl()
         _LOG.info(
-            "qwen4 QSA decode attention: %s (PDL %s)",
+            "qwen4 QSA decode attention: %s (rows <= %s; PDL %s)",
             "split-KV" if self._qsa_split else "flashinfer",
+            "any" if self._qsa_split_rows is None else self._qsa_split_rows,
             "on" if self._qsa_pdl else "off",
         )
         decode_graph_shapes = resolve_decode_graph_shapes(
@@ -352,6 +356,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             sparse=run,
             rotary=self._block_rotary(num_blocks) if rotary is None else rotary,
             split=self._qsa_split,
+            split_rows=self._qsa_split_rows,
             pdl=self._qsa_pdl,
         )
 
