@@ -3061,7 +3061,10 @@ class Orchestrator:
                      status="proposed", source="engine kernel plan (stand-in)")
 
     def p_winner(self) -> tuple[dict, str]:
-        tuned = self.tune("initial")  # levers are proposed, and judged, on the tuned engine
+        # Skip redundant initial config sweep when continuing from a previously tuned parent commit;
+        # retuning still triggers automatically after any >=10% merge in p_loop().
+        tuned = None if (self.spec.origin and self.spec.origin.parent_commit) else self.tune("initial")
+        self.architect_turn()
         n = self.winner_pass(0)
         return {"levers": n, "tuned": (tuned or {}).get("summary")}, f"{n} levers proposed for the open gaps"
 
@@ -5020,7 +5023,8 @@ class Orchestrator:
         rounds = [r for r in self.read("loop") if r.get("kind") == "round_done"]
         self.round_no = (rounds[-1]["round"] if rounds else 0)
         try:
-            self.tune("initial")  # a run whose winner phase predates the config search tunes before any lane starts
+            if not (self.spec.origin and self.spec.origin.parent_commit):
+                self.tune("initial")  # a run whose winner phase predates the config search tunes before any lane starts
         except Halt as h:
             if h.kind == "stopped":
                 raise
