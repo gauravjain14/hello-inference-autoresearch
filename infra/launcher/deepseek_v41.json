@@ -1921,7 +1921,7 @@
     "context": 1048576,
     "max_batch": 32,
     "chunk": 8192,
-    "gmu": 0.94,
+    "gmu": 0.92,
     "draft_tokens": 5,
     "checkpoint_interval": 131072,
     "prefix_cache_storage_gb": 100,

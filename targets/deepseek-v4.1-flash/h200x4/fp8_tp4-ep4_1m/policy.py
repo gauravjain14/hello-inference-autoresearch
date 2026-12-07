@@ -12,7 +12,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class DeepSeekH200x4Policy:
     gpu_hbm_gb: float = 141.0
-    gmu: float = 0.94
+    gmu: float = 0.92
     prefill_chunk_tokens: int = 8192
     prefill_budget_while_decoding: int = 8192
     host_tier_pinned_gb: int = 100

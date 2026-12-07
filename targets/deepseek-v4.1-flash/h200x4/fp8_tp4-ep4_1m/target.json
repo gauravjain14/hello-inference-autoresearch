@@ -25,7 +25,7 @@
     "True 8,192-token prefill chunks with scheduler prefill_budget_while_decoding=8192 (-22.9% to -29.2% prefill latency vs 2x4096)",
     "Replicated TP4 Host-DRAM KV Tier (100 GiB pinned on Rank 0) with 64 MiB chunked coalesced NVLink broadcast (RESIN_TP_HOST_TIER=1) and fused torch._foreach_copy_ follower unpack",
     "Overlap-safe cache_broadcast wire command in CommandTransport (preserves in-flight async decode completions without draining GPU pipeline)",
-    "HBM KV expansion to gmu=0.94 (+1.4 GB/GPU KV slabs while maintaining ~1.7 GB/GPU activation/graph headroom)",
+    "HBM KV sized to gmu=0.92 (~3 GB/GPU activation/broadcast safety margin for chunk=8192 + 64 MiB NVLink broadcast) backed by 100 GiB Host-DRAM KV tier",
     "Auto MoE placement (M6), strided BMM output (M9), fast HC host staging (M10), ordered stream-K Humming MoE, sharded TP4 prefill/decode indexer"
   ],
   "formal_gate": {
