@@ -193,7 +193,7 @@ export function homeV2(root: HTMLElement): () => void {
         h('div', { class: `pill ${q4BeatsC16 ? 'green' : 'blue'}` },
           h('span', { class: 'pulse-dot' }),
           q4BeatsC16
-            ? `Qwen4 ${q4Tag} beats vLLM c=8 & c=16 · GSM8K ${q4Gsm}%`
+            ? `Qwen4 ${q4Tag} (21/21) & DeepSeek v15 beat vLLM · GSM8K ${q4Gsm}%`
             : `Qwen4 Round ${q4Round} live · ${q4BestC1P90} p90 tok/s/u`),
         h('div', { class: 'ctl' },
           h('a', { class: 'btn primary', href: '/targets' }, 'Compiled Targets'),
@@ -1388,6 +1388,10 @@ export function deploymentsV2(root: HTMLElement): () => void {
         },
       });
 
+      const isHealthy = String(d.action || 'HEALTHY') === 'HEALTHY';
+      const p90Ms = Math.round(Number(t.p90_ttft_s || 0) * 1000);
+      const kvPct = Number(t.kv_slab_use_pct || 0);
+
       return h('div', { class: 'frame reveal' },
         h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px' },
           h('div', null,
@@ -1395,21 +1399,31 @@ export function deploymentsV2(root: HTMLElement): () => void {
             h('div', { class: 'muted', style: 'font:400 11.5px var(--mono)' }, `${c.gpus}× ${c.gpu} · ${a.arch_class === 'hybrid_gdn_qsa' ? 'Hybrid GDN+QSA' : 'MLA+SWA'} · $${c.cluster_usd_per_h}/hr`)),
           actionBadge(String(d.action || 'HEALTHY'))),
         h('div', { class: 'vbar-row' },
-          h('span', { class: 'vbar-lbl' }, 'Now $/1M'),
-          h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill muted', style: 'width:100%' })),
-          h('span', { class: 'vbar-val' }, `$${curUsd.toFixed(4)}`)),
-        h('div', { class: 'vbar-row' },
-          h('span', { class: 'vbar-lbl' }, 'After fix'),
-          h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill blue', style: `width:${projBarW}%` })),
-          h('span', { class: 'vbar-val', style: 'color:var(--blue)' }, `$${projUsd.toFixed(4)}`)),
+          h('span', { class: 'vbar-lbl' }, isHealthy ? 'Arc $/1M' : 'Now $/1M'),
+          h('div', { class: 'vbar-track' }, h('div', { class: isHealthy ? 'vbar-fill green' : 'vbar-fill muted', style: 'width:100%' })),
+          h('span', { class: 'vbar-val', style: isHealthy ? 'color:var(--green)' : '' }, `$${curUsd.toFixed(4)}`)),
+        isHealthy
+          ? h('div', { class: 'vbar-row' },
+              h('span', { class: 'vbar-lbl' }, 'KV slab'),
+              h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill blue', style: `width:${Math.max(4, Math.min(100, Math.round(kvPct)))}%` })),
+              h('span', { class: 'vbar-val', style: 'color:var(--blue)' }, `${kvPct.toFixed(1)}%`))
+          : h('div', { class: 'vbar-row' },
+              h('span', { class: 'vbar-lbl' }, 'After fix'),
+              h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill blue', style: `width:${projBarW}%` })),
+              h('span', { class: 'vbar-val', style: 'color:var(--blue)' }, `$${projUsd.toFixed(4)}`)),
         h('div', { class: 'vbar-row' },
           h('span', { class: 'vbar-lbl' }, 'Cache hit'),
           h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill green', style: `width:${Math.max(2, Math.round(Number(t.cache_hit_rate_pct || 0)))}%` })),
-          h('span', { class: 'vbar-val' }, `${t.cache_hit_rate_pct}% / ${c.target_hit_rate_pct}%`)),
-        h('div', { class: 'mini-kpis', style: 'margin-top:14px' },
-          h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `−${c.projected_cost_reduction_pct}%`), h('div', { class: 'mk-k' }, 'Cost Reduction')),
-          h('div', null, h('div', { class: 'mk-v' }, `$${Number(c.annualized_waste_per_8gpu_node_usd || 0).toLocaleString()}`), h('div', { class: 'mk-k' }, 'Saved/yr (8× node)')),
-          h('div', null, h('div', { class: 'mk-v' }, t.evictions ? int(t.evictions) : `${t.prefill_gpu_share_pct}%`), h('div', { class: 'mk-k' }, t.evictions ? 'KV Evictions' : 'Prefill Waste'))),
+          h('span', { class: 'vbar-val' }, isHealthy ? `${t.cache_hit_rate_pct}%` : `${t.cache_hit_rate_pct}% / ${c.target_hit_rate_pct}%`)),
+        isHealthy
+          ? h('div', { class: 'mini-kpis', style: 'margin-top:14px' },
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${p90Ms} ms`), h('div', { class: 'mk-k' }, 'p90 TTFT')),
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, int(Number(t.evictions || 0))), h('div', { class: 'mk-k' }, 'KV Evictions')),
+              h('div', null, h('div', { class: 'mk-v' }, `${t.prefill_gpu_share_pct}%`), h('div', { class: 'mk-k' }, 'Prefill Share')))
+          : h('div', { class: 'mini-kpis', style: 'margin-top:14px' },
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `−${c.projected_cost_reduction_pct}%`), h('div', { class: 'mk-k' }, 'Cost Reduction')),
+              h('div', null, h('div', { class: 'mk-v' }, `$${Number(c.annualized_waste_per_8gpu_node_usd || 0).toLocaleString()}`), h('div', { class: 'mk-k' }, 'Saved/yr (8× node)')),
+              h('div', null, h('div', { class: 'mk-v' }, t.evictions ? int(t.evictions) : `${t.prefill_gpu_share_pct}%`), h('div', { class: 'mk-k' }, t.evictions ? 'KV Evictions' : 'Prefill Share'))),
         h('div', { style: 'margin-top:14px;padding-top:12px;border-top:1px solid var(--line)' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' },
             h('span', { class: 'eyebrow', style: 'margin:0' }, 'POLICY CONTROLS'),

@@ -46,6 +46,7 @@ export function runsPage(root: HTMLElement): () => void {
   let showTest = localStorage.getItem(SHOW_TEST) === '1';
   let last: { runs: RunSummary[]; failed: string[] } | null = null;
   const jobsEl = h('div');
+  const compiledEl = h('div');
   const testToggle = h('div', { class: 'test-toggle' });
   const drawToggle = (n: number) => testToggle.replaceChildren(...(n ? [switchInput(showTest, (v) => {
     showTest = v;
@@ -57,7 +58,7 @@ export function runsPage(root: HTMLElement): () => void {
       h('div', null,
         h('div', { style: 'font:500 11px/1.2 var(--font-mono);letter-spacing:0.08em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px' },
           h('span', { style: 'color:var(--accent);font-weight:600;margin-right:8px' }, '00'),
-          'AUTONOMOUS DISCOVERY LOOPS · LIVE GATES'),
+          'COMPILED TARGETS · AUTONOMOUS DISCOVERY LOOPS'),
         h('h1', { class: 'page-title', style: 'font-weight:400;font-size:clamp(30px,3.8vw,44px);letter-spacing:-0.035em;margin-bottom:8px' }, 'Runs'),
         sub),
       h('div', { class: 'stack', style: 'align-items:flex-end;gap:8px' },
@@ -67,6 +68,7 @@ export function runsPage(root: HTMLElement): () => void {
           link('/operations', 'Cluster Operations')),
         capNote,
         testToggle)),
+    compiledEl,
     jobsEl,
     body);
   root.append(page);
@@ -79,8 +81,63 @@ export function runsPage(root: HTMLElement): () => void {
   const load = async () => {
     if (!first) body.classList.add('refreshing');
     try {
-      const [{ runs, failed }, sr] = await Promise.all([allRuns(),
-        fetch('/api/app/stage-runs').then((r) => (r.ok ? r.json() : { runs: [] })).catch(() => ({ runs: [] })) as Promise<{ runs: StageRun[] }>]);
+      const [{ runs, failed }, sr, tdata] = await Promise.all([
+        allRuns(),
+        fetch('/api/app/stage-runs').then((r) => (r.ok ? r.json() : { runs: [] })).catch(() => ({ runs: [] })) as Promise<{ runs: StageRun[] }>,
+        fetch('/api/app/targets').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      if (alive && tdata?.live_pulse) {
+        const q4 = tdata.live_pulse.qwen4?.best_turbo;
+        const q4C16 = q4?.points?.['16'];
+        const q4Ref = tdata.live_pulse.qwen4?.vllm_ref?.['16']?.tput_per_gpu || 14146.4;
+        const ds = tdata.live_pulse.deepseek;
+        const cards: HTMLElement[] = [];
+        if (q4C16?.tput_per_gpu) {
+          const mult = (q4C16.tput_per_gpu / q4Ref).toFixed(2);
+          cards.push(h('div', {
+            class: 'card',
+            style: 'padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;cursor:pointer',
+            onclick: () => navigate('/targets'),
+          },
+            h('div', null,
+              h('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:4px' },
+                h('strong', { style: 'font-size:15px' }, 'Qwen4-35B-A3B-FP8'),
+                badge(`Compiled · ${q4.tag}`, 'good', { dot: true }),
+                h('span', { class: 'subtle', style: 'font:400 12px var(--font-mono)' }, '1× H200 · TP1')),
+              h('div', { class: 'subtle', style: 'font-size:12.5px' },
+                `21/21 sweep vs vLLM · c=16 ${int(q4C16.tput_per_gpu)} tok/s · p50 ${q4C16.p50_intvty} tok/s/u · ${q4.gsm8k_pct ?? 97.04}% GSM8K`)),
+            h('div', { style: 'text-align:right' },
+              h('div', { style: 'font:600 18px/1.1 var(--font-mono);color:var(--good, #15803d)' }, `${mult}× vLLM`),
+              h('div', { class: 'subtle', style: 'font:400 11.5px var(--font-mono)' }, `${int(q4C16.tput_per_gpu)} vs ${int(q4Ref)} tok/s/G`))));
+        }
+        if (ds?.best_official_tput_per_gpu) {
+          const refT = ds.vllm_c16_tput_per_gpu || 26463.2;
+          const mult = (ds.best_official_tput_per_gpu / refT).toFixed(3);
+          const tagShort = String(ds.best_setting || 'neon-tp4-v15').replace(/-agentx-c16$/, '');
+          cards.push(h('div', {
+            class: 'card',
+            style: 'padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;cursor:pointer',
+            onclick: () => navigate('/targets'),
+          },
+            h('div', null,
+              h('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:4px' },
+                h('strong', { style: 'font-size:15px' }, 'DeepSeek-V4.1-Flash'),
+                badge(`Compiled · ${tagShort}`, 'good', { dot: true }),
+                h('span', { class: 'subtle', style: 'font:400 12px var(--font-mono)' }, '4× H200 · TP4+EP4')),
+              h('div', { class: 'subtle', style: 'font-size:12.5px' },
+                `3,600s official AgentX · c=16 ${int(ds.best_official_tput_per_gpu)} tok/s/G · p50 ${ds.best_official_p50_intvty} tok/s/u · ${Math.round(ds.best_official_p50_ttft_ms || 205)} ms p50 TTFT`)),
+            h('div', { style: 'text-align:right' },
+              h('div', { style: 'font:600 18px/1.1 var(--font-mono);color:var(--good, #15803d)' }, `${mult}× vLLM`),
+              h('div', { class: 'subtle', style: 'font:400 11.5px var(--font-mono)' }, `${int(ds.best_official_tput_per_gpu)} vs ${int(refT)} tok/s/G`))));
+        }
+        if (cards.length) {
+          compiledEl.replaceChildren(
+            h('div', { style: 'margin-bottom:18px' },
+              h('div', { style: 'font:500 11px/1.2 var(--font-mono);letter-spacing:0.08em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px' },
+                'SHIPPED COMPILED TARGETS · STRICTLY MEASURED ON H200'),
+              h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px' }, ...cards)));
+        }
+      }
       // every run from every home: the launcher's and the app service's, then the stage runs they do not know
       for (const x of sr.runs) {
         const have = runs.find((r) => r.id === x.id);

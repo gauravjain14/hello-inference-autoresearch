@@ -109,7 +109,7 @@ export function modelsV2(root: HTMLElement): () => void {
             pill('green', `GSM8K ${dsGsm}%`),
             pill(dsC16 >= 26463 ? 'green' : 'blue', dsBestTag))),
         h('p', { class: 'sub', style: 'margin:8px 0 14px' },
-          'Compiled target with 16-head K1 pipelined decode, auto MoE placement, chunk-8K prefill scheduler, window-only SWA KV publish (5.1× HBM KV), and continuation tail release.'),
+          'Compiled target with 16-head K1 pipelined decode, auto MoE placement, chunk-8K prefill scheduler, window-only SWA KV publish (6.2× HBM KV · 35.2M), and continuation tail release.'),
         h('div', { class: 'mini-kpis' },
           h('div', null, h('div', { class: 'mk-v', style: 'color:var(--blue)' }, `${dsB16.toFixed(2)} ms`), h('div', { class: 'mk-k' }, 'b=16 Decode @ 100K')),
           h('div', null, h('div', { class: 'mk-v', style: dsC16 >= 26463 ? 'color:var(--green)' : '' }, int(dsC16)), h('div', { class: 'mk-k' }, 'c=16 Official 3600s')),

@@ -63,7 +63,7 @@ function renderArchitectureDiagram(targets: Any[]): HTMLElement {
       accent: 'var(--blue)',
       path: dsT?.path ?? 'targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m',
       badge: `4× H200 · TP4+EP4 · 1M · ${String(dsT?.live_telemetry?.best_setting ?? 'v14/v15').replace(/-agentx-c16$/, '')}`,
-      sub: 'Window SWA publish (5.1× KV) · Chunk-8K · Tail overlap',
+      sub: 'Window SWA publish (6.2× KV) · Chunk-8K · Tail overlap',
     },
     {
       y: 124,
