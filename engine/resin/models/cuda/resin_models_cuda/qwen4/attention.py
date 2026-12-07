@@ -31,6 +31,7 @@ from resin_models_cuda.qwen4.indexing import (
     select_blocks,
     sparse_pages,
     stack_page_lists,
+    verify_rows,
 )
 from resin_models_cuda.qwen4.qsa_decode import qsa_decode, unit_rows
 from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
@@ -162,18 +163,37 @@ class QsaSparseRun:
         *,
         eager_wrapper: Any = None,
         graph: _GraphBuffers | None = None,
+        queries_per_row: int | None = None,
     ) -> None:
         if (eager_wrapper is None) == (graph is None):
             raise ValueError("QSA attention runs either eagerly or from graph buffers")
+        rows = cache.groups[0].slab_ids.shape[0]
+        if queries_per_row is not None and positions.shape != (rows * queries_per_row,):
+            raise ValueError("verification positions must be [rows * queries_per_row]")
         self.cache = cache
         self.geometry = geometry
         self.positions = positions
         self.num_blocks = num_blocks
+        # Speculative verification: each cache row's T queries (row-major) score and
+        # attend like decode queries, each against its own row's page table.
+        self.queries_per_row = queries_per_row
         self.eager_wrapper = eager_wrapper
         self.graph = graph
         self.keys4, self.values4 = kv_page_views(cache, geometry.block)
         self.page_rows: Tensor | None = None  # decode: built on the first layer's call
         self.units: Tensor | None = None  # split decode: KV units per page, built on the first layer's call
+
+    @property
+    def decode_queries(self) -> int:
+        """Queries of a decode/verify run: one per cache row, or T per row when verifying."""
+        rows = self.cache.groups[0].slab_ids.shape[0]
+        return rows * (self.queries_per_row or 1)
+
+    def _per_query(self, table: Tensor) -> Tensor:
+        """[rows, ...] per-row table -> one row per decode/verify query (row-major)."""
+        if self.queries_per_row is None:
+            return table
+        return verify_rows(table, self.queries_per_row)
 
     @property
     def top(self) -> int:
@@ -197,10 +217,10 @@ class QsaSparseRun:
         """
         geometry = self.geometry
         rows = self.cache.groups[0].slab_ids.shape[0]
-        if rows == index_query.shape[0]:
+        if self.queries_per_row is not None or rows == index_query.shape[0]:
             if self.page_rows is None:
-                self.page_rows = index_page_rows(
-                    self.cache, rows, self.num_blocks, geometry.block
+                self.page_rows = self._per_query(
+                    index_page_rows(self.cache, rows, self.num_blocks, geometry.block)
                 )
             scores = block_scores(
                 self.cache.index_rows, self.page_rows, layer, index_query, self.positions,
@@ -263,16 +283,19 @@ class QsaSparseRun:
         *,
         pdl: bool,
     ) -> Tensor:
-        """Split-KV decode (qsa_decode.py), one query per cache row: query and gate [N, H, D] give
-        ``attention(query) * sigmoid(gate)`` [N, H * D]. Reads the selected blocks straight from the
-        128-token KV units: no per-layer page list and no FlashInfer plan."""
+        """Split-KV decode (qsa_decode.py), one query per cache row (T per row when verifying):
+        query and gate [N, H, D] give ``attention(query) * sigmoid(gate)`` [N, H * D]. Reads the
+        selected blocks straight from the 128-token KV units: no per-layer page list and no
+        FlashInfer plan. A verify query reads its own row's units up to its own position."""
         geometry = self.geometry
         rows = self.cache.groups[0].slab_ids.shape[0]
-        if query.shape[0] != rows:
-            raise ValueError("split QSA decode takes one query per cache row")
+        if query.shape[0] != self.decode_queries:
+            raise ValueError("split QSA decode takes one query per cache row (T when verifying)")
         selected, _ = self.select(layer, index_query, norm_weight, eps, block_cos, block_sin)
         if self.units is None:
-            self.units = unit_rows(self.cache, rows, self.num_blocks, geometry.block)
+            self.units = self._per_query(
+                unit_rows(self.cache, rows, self.num_blocks, geometry.block)
+            ).contiguous()
         return qsa_decode(
             query,
             gate,

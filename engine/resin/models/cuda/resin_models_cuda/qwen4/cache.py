@@ -70,12 +70,16 @@ class Qwen4CacheGeometry:
     include_mtp: bool = False
 
     @classmethod
-    def from_config(cls, config: Qwen4Config) -> Qwen4CacheGeometry:
+    def from_config(cls, config: Qwen4Config, *, include_mtp: bool = False) -> Qwen4CacheGeometry:
+        """With ``include_mtp`` the MTP drafter's attention layer is one more full layer
+        (KV and index keys, the last of each), and the state atom's hidden field holds
+        the target's pre-mixer multi stream (hc * H) that seeds the drafter."""
+        full_layers = config.full_layer_count + int(include_mtp)
         unit_elements = 2 * PAGE_TOKENS * config.num_key_value_heads * config.head_dim
-        index_elements = config.full_layer_count * PAGE_TOKENS * config.indexer_head_dim
+        index_elements = full_layers * PAGE_TOKENS * config.indexer_head_dim
         index_units = math.ceil(index_elements / unit_elements)
         geometry = cls(
-            full_layers=config.full_layer_count,
+            full_layers=full_layers,
             index_units=index_units,
             linear_layers=config.linear_layer_count,
             kv_heads=config.num_key_value_heads,
@@ -86,7 +90,7 @@ class Qwen4CacheGeometry:
             linear_value_head_dim=config.linear_value_head_dim,
             conv_dim=config.linear_conv_dim,
             conv_state_length=config.linear_conv_kernel_dim - 1,
-            hidden_size=config.hidden_size,
+            hidden_size=config.hc_hidden_size if include_mtp else config.hidden_size,
             ple_layers=len(config.ple_layers),
             ple_channels=config.hc_hidden_size,
             ple_state_length=config.ple_conv_state_length,
@@ -94,6 +98,7 @@ class Qwen4CacheGeometry:
             slab_units=0,
             target_blocks_per_slab=0,
             state_blocks_per_slab=0,
+            include_mtp=include_mtp,
         )
         block_bytes = geometry.block_units * geometry.unit_bytes
         slab_bytes = math.ceil(geometry.state_bytes / block_bytes) * block_bytes

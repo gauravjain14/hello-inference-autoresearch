@@ -4,7 +4,8 @@ BF16 tensors load as-is. Routed experts (FP8 E4M3, block-128 ``weight_scale_inv`
 stack into ``w13 [E, 2I, H]`` (gate rows then up rows) and ``w2 [E, H, I]`` without
 any requantization. The PLE n-gram table (FP8 shards + ``weight_scale``) is kept in
 FP8 on the GPU and dequantized per looked-up row. Every checkpoint tensor in the
-text model's scope must land somewhere; MTP and vision tensors are out of scope.
+text model's scope must land somewhere; ``mtp.*`` is in scope only with
+``include_mtp`` (the speculative drafter); vision tensors are out of scope.
 """
 
 from __future__ import annotations
@@ -31,9 +32,24 @@ TOKENIZER_FILES = (
 )
 
 _EXPERT = re.compile(
-    r"^model\.language_model\.layers\.(\d+)\.mlp\.experts\.(\d+)\."
+    r"^(model\.language_model|mtp)\.layers\.(\d+)\.mlp\.experts\.(\d+)\."
     r"(gate_proj|up_proj|down_proj)\.(weight|weight_scale_inv)$"
 )
+
+
+def _check_mtp(text: dict[str, Any], config: Qwen4Config) -> None:
+    """The bundled predictor must be the one layer ``Qwen4MTP`` implements."""
+    mtp = text.get("mtp")
+    if text.get("mtp_num_hidden_layers") != 1 or not isinstance(mtp, dict):
+        raise ValueError("Qwen4 MTP drafting needs exactly one bundled MTP layer")
+    if list(mtp.get("layer_types") or ()) != ["full_attention"]:
+        raise ValueError(f"unsupported Qwen4 MTP layer types {mtp.get('layer_types')!r}")
+    if "rope_theta" in mtp and float(mtp["rope_theta"]) != config.rope_theta:
+        raise ValueError("Qwen4 MTP rope_theta differs from the target's")
+    if text.get("mtp_use_dedicated_embeddings"):
+        raise ValueError("Qwen4 MTP with dedicated embeddings is not supported")
+
+
 _NGRAM = re.compile(
     r"^model\.language_model\.layers\.(\d+)\.ple\.ple_embedding\."
     r"(ngram_embedding\.shard_(\d+)\.weight|ngram_embedding\.weight_scale|"
@@ -81,17 +97,19 @@ def _scale_grouping(scale: torch.Tensor, rows: int, shard_rows: list[int]) -> tu
 
 
 def load_model(
-    model_path: str | Path, *, device: str | torch.device
+    model_path: str | Path, *, device: str | torch.device, include_mtp: bool = False
 ) -> tuple[Qwen4ForCausalLM, Qwen4Config, dict[str, Any]]:
     root = Path(model_path).expanduser().resolve()
     raw = read_config(root)
     _check_quantization(raw)
     config = Qwen4Config.from_hugging_face(raw)
+    if include_mtp:
+        _check_mtp(raw["text_config"], config)
     target = torch.device(device)
     if target.type != "cuda":
         raise ValueError("the Qwen4 CUDA runner loads weights on CUDA only")
     with use_default_dtype(torch.bfloat16), torch.device("meta"):
-        model = Qwen4ForCausalLM(config)
+        model = Qwen4ForCausalLM(config, include_mtp=include_mtp)
     dense = set(model.state_dict())
     language = model.language_model
     # Hash buffers were built under the meta device: rebuild them for real.
@@ -108,18 +126,23 @@ def load_model(
     scope = {
         key: path
         for key, path in tensor_files.items()
-        if key.startswith("model.language_model.") or key.startswith("lm_head.")
+        if key.startswith("model.language_model.")
+        or key.startswith("lm_head.")
+        or (include_mtp and key.startswith("mtp."))
     }
     # Allocate the stacked expert storage once per layer.
     experts, intermediate = config.num_experts, config.moe_intermediate_size
     hidden = config.hidden_size
-    for layer in language.layers:
+    expert_layers = {"model.language_model": list(language.layers)}
+    if model.mtp is not None:
+        expert_layers["mtp"] = list(model.mtp.layers)
+    for layer in (layer for layers in expert_layers.values() for layer in layers):
         stack = layer.mlp.experts
         stack.w13 = torch.empty(experts, 2 * intermediate, hidden, dtype=torch.float8_e4m3fn, device=target)
         stack.w13_scale = torch.empty(experts, 2 * intermediate // 128, hidden // 128, dtype=torch.float32, device=target)
         stack.w2 = torch.empty(experts, hidden, intermediate, dtype=torch.float8_e4m3fn, device=target)
         stack.w2_scale = torch.empty(experts, hidden // 128, intermediate // 128, dtype=torch.float32, device=target)
-    expert_seen: set[tuple[int, int, str, str]] = set()
+    expert_seen: set[tuple[str, int, int, str, str]] = set()
     ngram: dict[int, dict[str, Any]] = {}
     unexpected: list[str] = []
 
@@ -130,12 +153,13 @@ def load_model(
                 dense.discard(key)
                 continue
             if match := _EXPERT.match(key):
-                layer_id, expert = int(match[1]), int(match[2])
-                projection, kind = match[3], match[4]
-                if not (0 <= layer_id < config.num_hidden_layers and 0 <= expert < experts):
+                owner, layer_id, expert = match[1], int(match[2]), int(match[3])
+                projection, kind = match[4], match[5]
+                layers = expert_layers.get(owner, [])
+                if not (0 <= layer_id < len(layers) and 0 <= expert < experts):
                     unexpected.append(key)
                     continue
-                stack = language.layers[layer_id].mlp.experts
+                stack = layers[layer_id].mlp.experts
                 tensor = reader.read(path, key)
                 if projection == "down_proj":
                     destination = stack.w2 if kind == "weight" else stack.w2_scale
@@ -149,7 +173,7 @@ def load_model(
                     store[expert, rows].copy_(tensor)
                 if projection == "down_proj" and tuple(tensor.shape) != tuple(destination[expert].shape):
                     raise ValueError(f"shape mismatch for {key!r}: {tuple(tensor.shape)}")
-                expert_seen.add((layer_id, expert, projection, kind))
+                expert_seen.add((owner, layer_id, expert, projection, kind))
                 continue
             if match := _NGRAM.match(key):
                 entry = ngram.setdefault(int(match[1]), {"shards": {}})
@@ -164,7 +188,7 @@ def load_model(
         raise ValueError(f"checkpoint has unexpected tensors: {sorted(unexpected)[:8]}")
     if dense:
         raise ValueError(f"checkpoint is missing tensors: {sorted(dense)[:8]}")
-    wanted = config.num_hidden_layers * experts * 6
+    wanted = sum(len(layers) for layers in expert_layers.values()) * experts * 6
     if len(expert_seen) != wanted:
         raise ValueError(f"checkpoint has {len(expert_seen)} of {wanted} routed expert tensors")
 
@@ -207,10 +231,14 @@ def load_model(
         del parts, shards
 
     language.materialize_buffers(target)
+    if model.mtp is not None:
+        model.mtp.share_decode_counters(language)
     for name, tensor in (*model.named_parameters(), *model.named_buffers()):
         if tensor.is_meta:
             raise ValueError(f"{name!r} was not loaded or materialized")
     language.fuse_hyper_projections()
+    if model.mtp is not None:
+        model.mtp.fuse_hyper_projections()
     # Fusing copies each GDN block's four input projections into one tensor (1.5 GB over 30 layers); return the
     # originals' freed segments to the driver so the cache sizing (mem_get_info) does not count them as used.
     torch.cuda.empty_cache()
