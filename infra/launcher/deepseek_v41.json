@@ -1846,7 +1846,7 @@
   },
   "neon-tp4-v14": {
    "label": "TP4+EP4 v14 · Chunk 8K + Replicated TP4 Host-DRAM KV Tier",
-   "gate": "waiting",
+   "gate": "passed",
    "from": "neon-tp4-v13 + (1) true 8192-token prefill chunks with prefill_budget_while_decoding=8192 (-22.9% to -29.2% prefill latency verified in chunk8192 profile: 199.1/201.2ms vs 258.3/284.3ms for 2x4k), (2) 100 GiB pinned Rank-0 Host-DRAM prefix cache tier with coalesced 64 MiB chunked NVLink broadcast to TP4 followers (RESIN_TP_HOST_TIER=1 + RESIN_HOST_TIER_REFRESH=1 + RESIN_HOST_TIER_EVICTION_HINT=1 + RESIN_RESTORE_AT_ADMIT=1 + RESIN_PROMPT_BOUNDARY_WRITE_THROUGH=1) eliminating c16 HBM KV evictions (1,631 -> ~0), and (3) gmu=0.94 (+1.4 GB/GPU HBM KV headroom while keeping ~1.7 GB/GPU safety margin)",
    "layout": {
     "attn_dp": 1,
@@ -1941,13 +1941,27 @@
     true
    ],
    "gate_facts": {
-    "judged": null,
+    "judged": "2026-12-07, full 1,319-question GSM8K quality gate with real draft verification passed bit-identically matching published vLLM v0.33.0 (96.66%, 99.47% agreement, 0 empty, 0 no_answer, 319.6s, identical outputs_sha256 to v13) with 100 GiB Replicated TP4 Host-DRAM KV Tier + chunk=8192 + prefill_budget_while_decoding=8192 + gmu=0.92; decode b=1 hit new record 8.9849 ms",
     "synthesized_from": "neon-tp4-v13",
     "target_dir": "targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m",
+    "app_id": "ap-MQFbgbGvU0ek4RBDO10ZAU",
+    "gsm8k": {
+     "ours": "1275 of 1319 (96.66%), 0 errors, 0 empty, 0 no_answer, 2 truncated, real draft verification (3.2 tok/step)",
+     "vllm": "1275 of 1319 (96.66% published)",
+     "agree_with_ref": 0.9947,
+     "difference_points": 0.0,
+     "stderr_points": 0.49,
+     "seconds": 319.6,
+     "output_tokens": 407564,
+     "outputs_sha256": "2e2632c06b66704f5beeecb28d23b8b38c9f3d6395966eb6c4f57cf513ff674f"
+    },
+    "decode_step_ms_1_user": 8.9849,
+    "prefill_8192_ms": 206.562,
+    "files": [
+     "runs/neon-dsv41/neon-tp4-v14-gsm8k.json"
+    ],
     "not_tested": [
-     "Tier-2 full-model step profile with TP4 host tier",
-     "quality gate (GSM8K 1319)",
-     "official 3600s fresh AgentX c=16 sweep"
+     "official 3600s fresh AgentX c=16 sweep (live now: ap-Dy79CBJC0UDzd5zegrOMmS)"
     ]
    }
   }

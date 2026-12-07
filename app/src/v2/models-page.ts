@@ -7,7 +7,7 @@ import { int } from '../format';
 
 type Any = Record<string, any>;
 
-const pill = (tone: string, text: Child) => h('span', { class: `pill ${tone}` }, text);
+const pill = (tone: string, ...text: Child[]) => h('span', { class: `pill ${tone}` }, ...text);
 
 function ratioBar(label: string, oursVal: number, refVal: number, unit: string, lowerIsBetter = false): HTMLElement {
   const max = Math.max(oursVal, refVal, 1);
