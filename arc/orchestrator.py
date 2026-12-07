@@ -3340,7 +3340,10 @@ class Orchestrator:
             if st.get("valley_followup") and st.get("base_commit"):
                 score = max(score * 4.0, 0.12)
             elif str(st.get("source") or "").startswith("architect"):
-                score = max(score * 1.6, 0.04)
+                score = max(score * 2.0, 0.06)
+            elif str(st.get("source") or "").startswith("seed catalog"):
+                # Fallback seed catalog uses broad uncalibrated mock gain %; let grounded architect/winner levers lead.
+                score *= 0.55
             if st.get("review_fix") and st.get("base_commit"):
                 score = max(score * 3.0, 0.05)
             item = {"lever": lever, "lane": lane, "phase": st.get("phase"), "regime": regime, "gap_ms": gap_ms,
@@ -4711,6 +4714,15 @@ class Orchestrator:
                 self.set_lever(
                     lever, "proposed",
                     evidence="requeued: authoritative vLLM reference source is now staged in checkpoint_meta/reference_code",
+                )
+            elif (st.get("status") == "failed"
+                  and any(m in str(st.get("evidence") or "").lower()
+                          for m in ("denied by your permission settings", "refused every file write",
+                                    "refuses every file write", "every write to my clone is being refused",
+                                    "every file write is denied"))):
+                self.set_lever(
+                    lever, "proposed",
+                    evidence="requeued: prior lane was blocked by host worktree write-permission path (now fixed)",
                 )
             elif (st.get("status") == "review_blocked" and st.get("owner") in budget_cut_agents
                   and st.get("commit")):

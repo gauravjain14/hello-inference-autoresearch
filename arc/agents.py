@@ -125,9 +125,22 @@ def _sparse(path: Path) -> None:
     _git("sparse-checkout", "set", *SPARSE, cwd=path)
 
 
+def _assert_wt_root_outside_repo() -> None:
+    """Lane clones MUST live outside ROOT: denied_tools() blocks Edit/Write under /{ROOT}/** to protect the shared
+    checkout, which would silently deny every file edit if ARC_WT_ROOT pointed inside ROOT."""
+    root_res = ROOT.resolve()
+    wt_res = WT_ROOT.resolve()
+    if wt_res == root_res or root_res in wt_res.parents:
+        raise RuntimeError(
+            f"ARC_WT_ROOT ({wt_res}) must be outside ARC_HOME ({root_res}); "
+            f"denied_tools() blocks Edit/Write under /{ROOT}/**"
+        )
+
+
 def worktree(rid: str, name: str, base: str, sparse: bool = False) -> tuple[Path, str]:
     """Create (or reuse) the worktree for `name` on branch run/<rid>/<name>, branched from `base`.
     sparse (dry runs): only top-level files and the SPARSE folders are checked out; commits keep every other file."""
+    _assert_wt_root_outside_repo()
     path = WT_ROOT / rid / name
     branch = f"run/{rid}/{name}"
     if (path / ".git").exists():
@@ -147,6 +160,7 @@ def worktree(rid: str, name: str, base: str, sparse: bool = False) -> tuple[Path
 def lane_clone(rid: str, name: str, base: str, sparse: bool = False) -> tuple[Path, str]:
     """A lane agent's own repository: a shared clone of the main repository (it reads the main repository's objects
     and writes only its own), on branch run/<rid>/<name> at `base`. The orchestrator fetches the branch back."""
+    _assert_wt_root_outside_repo()
     path = WT_ROOT / rid / name
     branch = f"run/{rid}/{name}"
     if (path / ".git").is_dir():
@@ -164,6 +178,7 @@ def lane_clone(rid: str, name: str, base: str, sparse: bool = False) -> tuple[Pa
 def blind_clone(rid: str, name: str, source_branch: str) -> tuple[Path, str]:
     """A blind test's agent repository: a clone of ONE commit (source_branch's, the blind base) with no history, no other
     branches and no shared objects, on branch run/<rid>/<name>. The orchestrator fetches the branch back as usual."""
+    _assert_wt_root_outside_repo()
     path = WT_ROOT / rid / name
     branch = f"run/{rid}/{name}"
     if (path / ".git").is_dir():
