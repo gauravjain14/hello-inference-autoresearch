@@ -18,12 +18,12 @@
 .x-key { color: var(--bad); font-weight: 700; width: 10px; text-align: center; }
 
 /* ---------- runs ---------- */
-.runs-table td { padding-top: var(--s-2); padding-bottom: var(--s-2); }
+.runs-table th, .runs-table td { padding: var(--s-2) 10px; }
 .runs-table .run-link { color: var(--text); }
 .runs-table .run-link:hover { text-decoration: none; }
 .runs-table tr.clickable:hover .run-link { color: var(--accent-text); }
 .runs-table .idchip.bare { font-size: var(--text-12); color: var(--text-3); }
-.result-cell { min-width: 280px; max-width: 480px; }
+.result-cell { min-width: 210px; max-width: 320px; }
 .result-ratio {
   font-variant-numeric: tabular-nums;
   font-weight: 600;

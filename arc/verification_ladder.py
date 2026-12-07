@@ -36,11 +36,11 @@ TIERS: list[VerificationTier] = [
     ),
     VerificationTier(
         tier=0.5,
-        name="Formal Proof Gate (Z3 SMT + Lean 4)",
+        name="Formal Proof Gate (Z3 SMT + Lean 4 + PTX Scanner)",
         max_wall_s=10,
         gpus=0,
-        purpose="Prove KV slab conservation, zero UAF/DMA races, tiered value identity, hybrid GDN/conv1d state alignment & spec rollback idempotence; verify 6/6 planted corruption canaries are caught.",
-        pass_criteria="7/7 Z3 SMT UNSAT + 2/2 0-ULP GDN/KV differential + 6/6 canaries caught + Lean 4 spec hashed.",
+        purpose="Prove KV/GDN cache safety + multi-rank collective deadlock/.sys-fence/ping-pong/canonical-reduction & megakernel DAG reordering; run static PTX determinism scan & 0-ULP oracles.",
+        pass_criteria="12/12 Z3 SMT UNSAT + 4/4 0-ULP/Scanner checks + 14/14 planted bug canaries caught + 11 Lean 4 theorems hashed.",
     ),
     VerificationTier(
         tier=1,
@@ -57,6 +57,14 @@ TIERS: list[VerificationTier] = [
         gpus=4,
         purpose="Full-model CUPTI step profile (b1..b16 + prefill) + 120s steady serving + 128-Q GSM8K smoke.",
         pass_criteria="Step wall improved (b1 or b16), 0 graph errors, smoke GSM8K >= 93%.",
+    ),
+    VerificationTier(
+        tier=2.5,
+        name="Async TensorLean PTX Proof (arXiv:2612.05654)",
+        max_wall_s=120,
+        gpus=0,
+        purpose="Asynchronous CPU-only Lean 4 + SMT PTX equivalence verification for winning kernels (>=1.03x at Tier 1) prior to production release.",
+        pass_criteria="0% serving overhead, 0 GPU overhead, ~40s median CPU proof certificate.",
     ),
     VerificationTier(
         tier=3,
@@ -113,10 +121,18 @@ def recommend_tier(
         }
 
     if tier2_b16_delta_pct is None:
+        from arc import collective_verify
+
+        t25 = (
+            collective_verify.evaluate_tier25_tensorlean(kernel_name=scope_text or change_kind, tier1_speedup=tier1_speedup)
+            if tier1_speedup is not None and tier1_speedup >= 1.03
+            else None
+        )
         return {
             "next_tier": 2,
             "tier": asdict(by_tier[2]),
-            "reason": "Tier 1 passed; run 4-min full-model step profile + 120s screen + 128-Q smoke.",
+            "async_tier25": t25,
+            "reason": "Tier 1 passed; run 4-min full-model step profile + 120s screen + 128-Q smoke (async Tier 2.5 TensorLean queued on CPU).",
         }
 
     if beats_reference or abs(tier2_b16_delta_pct) >= min_milestone_pct:

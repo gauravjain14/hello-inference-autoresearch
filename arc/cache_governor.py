@@ -452,6 +452,177 @@ def _collect_qwen4_live() -> dict[str, Any] | None:
 
 _FORMAL_CACHE: dict[str, Any] | None = None
 _FORMAL_LOCK = threading.Lock()
+_POLICY_LOCK = threading.Lock()
+_POLICY_STATE_PATH = ROOT / "runs" / ".governor_policies.json"
+
+_DEFAULT_POLICIES: dict[str, dict[str, Any]] = {
+    "deepseek-ai/DeepSeek-V4.1-Flash": {
+        "mode": "auto_actuate",
+        "tiered_kv_offload": True,
+        "chunked_prefill": True,
+        "gdn_checkpointing": False,
+        "prefix_affinity_routing": True,
+        "overload_shedding_429": True,
+        "kv_sat_trigger_pct": 90,
+        "ttft_slo_ms": 800,
+        "hysteresis_windows": 2,
+        "last_cert_sha256": None,
+        "updated_at": None,
+    },
+    "Qwen/Qwen4-35B-A3B-FP8": {
+        "mode": "auto_actuate",
+        "tiered_kv_offload": False,
+        "chunked_prefill": True,
+        "gdn_checkpointing": True,
+        "prefix_affinity_routing": True,
+        "overload_shedding_429": True,
+        "kv_sat_trigger_pct": 88,
+        "ttft_slo_ms": 500,
+        "hysteresis_windows": 2,
+        "last_cert_sha256": None,
+        "updated_at": None,
+    },
+}
+
+
+def _load_policies_unlocked() -> dict[str, dict[str, Any]]:
+    merged = {k: dict(v) for k, v in _DEFAULT_POLICIES.items()}
+    if _POLICY_STATE_PATH.is_file():
+        try:
+            saved = json.loads(_POLICY_STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for m, cfg in saved.items():
+                    if isinstance(cfg, dict):
+                        base = dict(merged.get(m) or next(iter(_DEFAULT_POLICIES.values())))
+                        base.update(cfg)
+                        merged[m] = base
+        except (OSError, ValueError):
+            pass
+    return merged
+
+
+def _save_policies_unlocked(policies: dict[str, dict[str, Any]]) -> None:
+    try:
+        _POLICY_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _POLICY_STATE_PATH.write_text(json.dumps(policies, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def get_policy_controls() -> dict[str, dict[str, Any]]:
+    with _POLICY_LOCK:
+        return _load_policies_unlocked()
+
+
+def update_policy_control(model: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """Update a deployment's autonomous governor policy controls, enforcing Tier 0.5 formal proof gate."""
+    global _FORMAL_CACHE
+    with _FORMAL_LOCK:
+        if _FORMAL_CACHE is None:
+            _FORMAL_CACHE = formal_verify.run_formal_verification_suite()
+        fv = _FORMAL_CACHE
+
+    if not fv.get("passed"):
+        raise RuntimeError("Formal Proof Gate FAILED: refusing to mutate autonomous cache/routing policy.")
+
+    allowed_bool = (
+        "tiered_kv_offload",
+        "chunked_prefill",
+        "gdn_checkpointing",
+        "prefix_affinity_routing",
+        "overload_shedding_429",
+    )
+    with _POLICY_LOCK:
+        policies = _load_policies_unlocked()
+        cur = dict(policies.get(model) or next(iter(_DEFAULT_POLICIES.values())))
+        if "mode" in patch and patch["mode"] in ("monitor", "auto_actuate"):
+            cur["mode"] = str(patch["mode"])
+        for k in allowed_bool:
+            if k in patch:
+                cur[k] = bool(patch[k])
+        if "kv_sat_trigger_pct" in patch:
+            cur["kv_sat_trigger_pct"] = max(50, min(99, int(patch["kv_sat_trigger_pct"])))
+        if "ttft_slo_ms" in patch:
+            cur["ttft_slo_ms"] = max(100, min(5000, int(patch["ttft_slo_ms"])))
+        if "hysteresis_windows" in patch:
+            cur["hysteresis_windows"] = max(1, min(6, int(patch["hysteresis_windows"])))
+        cur["last_cert_sha256"] = fv.get("certificate_sha256")
+        cur["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        policies[model] = cur
+        _save_policies_unlocked(policies)
+
+    return {
+        "model": model,
+        "policy": cur,
+        "formal_gate_cert": fv.get("certificate_sha256"),
+        "formal_gate_verdict": fv.get("verdict"),
+        "overview": governor_overview(refresh_formal=False),
+    }
+
+
+def simulate_load_scenario(
+    scenario: str,
+    *,
+    model: str = "deepseek-ai/DeepSeek-V4.1-Flash",
+    sustained_windows: int = 3,
+    kv_slab_use: float | None = None,
+    evictions: int | None = None,
+    p90_ttft_s: float | None = None,
+    replica_hit_skew: float | None = None,
+) -> dict[str, Any]:
+    """Run deterministic policy simulation for operator stress testing (clearly tagged simulated=True)."""
+    presets: dict[str, dict[str, Any]] = {
+        "transient_spike": {
+            "kv_slab_use": 0.96, "evictions": 420, "cache_hit_rate": 0.92, "target_hit_rate": 0.974,
+            "prefill_gpu_share": 0.28, "total_tput_per_gpu": 23500.0, "host_tier_enabled": False,
+            "host_dram_gb_avail": 256.0, "runtime_blockers": [], "sustained_windows": 1,
+        },
+        "kv_thrash_auto_tier": {
+            "kv_slab_use": 0.97, "evictions": 1850, "cache_hit_rate": 0.91, "target_hit_rate": 0.974,
+            "prefill_gpu_share": 0.34, "total_tput_per_gpu": 21200.0, "host_tier_enabled": False,
+            "host_dram_gb_avail": 256.0, "runtime_blockers": [], "sustained_windows": 3,
+        },
+        "multi_replica_skew": {
+            "kv_slab_use": 0.64, "evictions": 0, "cache_hit_rate": 0.71, "target_hit_rate": 0.965,
+            "prefill_gpu_share": 0.31, "total_tput_per_gpu": 18900.0, "host_tier_enabled": True,
+            "replica_count": 4, "replica_hit_skew": 0.24, "sustained_windows": 3,
+        },
+        "sustained_overload": {
+            "kv_slab_use": 0.99, "evictions": 4200, "cache_hit_rate": 0.81, "target_hit_rate": 0.974,
+            "host_tier_enabled": True, "host_tier_saturation": 0.96, "prefill_gpu_share": 0.45,
+            "total_tput_per_gpu": 16500.0, "p90_ttft_s": 2.45, "ttft_slo_s": 0.80,
+            "queue_depth": 8.5, "replica_count": 2, "sustained_windows": 3,
+        },
+        "hybrid_gdn_zero_cache": {
+            "model": "Qwen/Qwen4-35B-A3B-FP8", "gpus": 1, "arch_class": "hybrid_gdn_qsa",
+            "kv_slab_use": 0.06, "evictions": 0, "cache_hit_rate": 0.0, "target_hit_rate": 0.466,
+            "prefill_gpu_share": 0.231, "total_tput_per_gpu": 9315.0, "p90_ttft_s": 1.51, "ttft_slo_s": 0.50,
+            "sustained_windows": 4,
+        },
+    }
+    base = {
+        "model": model,
+        "gpu": "H200",
+        "gpus": 1 if "qwen" in model.lower() else 4,
+        "arch_class": "hybrid_gdn_qsa" if "qwen" in model.lower() else "mla_swa",
+        "sustained_windows": sustained_windows,
+    }
+    base.update(presets.get(scenario, presets["sustained_overload"]))
+    if kv_slab_use is not None:
+        base["kv_slab_use"] = float(kv_slab_use)
+    if evictions is not None:
+        base["evictions"] = int(evictions)
+    if p90_ttft_s is not None:
+        base["p90_ttft_s"] = float(p90_ttft_s)
+    if replica_hit_skew is not None:
+        base["replica_hit_skew"] = float(replica_hit_skew)
+    controls = get_policy_controls().get(base["model"], {})
+    hyst = int(controls.get("hysteresis_windows", 2))
+    res = evaluate_window(base, min_hysteresis_windows=hyst)
+    res["simulated"] = True
+    res["scenario"] = scenario
+    res["applied_hysteresis_windows"] = hyst
+    return res
 
 
 def governor_overview(refresh_formal: bool = False) -> dict[str, Any]:
@@ -462,41 +633,26 @@ def governor_overview(refresh_formal: bool = False) -> dict[str, Any]:
             _FORMAL_CACHE = formal_verify.run_formal_verification_suite()
         fv_snapshot = _FORMAL_CACHE
 
+    controls = get_policy_controls()
     assessments: list[dict[str, Any]] = []
     for collector in (_collect_deepseek_live, _collect_qwen4_live):
         raw = collector()
         if raw:
-            res = evaluate_window(raw)
+            ctrl = controls.get(raw.get("model", ""), {})
+            hyst = int(ctrl.get("hysteresis_windows", 2))
+            if ctrl.get("ttft_slo_ms"):
+                raw["ttft_slo_s"] = round(float(ctrl["ttft_slo_ms"]) / 1000.0, 3)
+            res = evaluate_window(raw, min_hysteresis_windows=hyst)
             res["source_artifact"] = raw.get("source_artifact")
+            res["controls"] = ctrl
             assessments.append(res)
 
-    # Also evaluate reference production playbooks (showing how Governor reacts to Overload & Multi-Replica Skew)
-    overload_demo = evaluate_window({
-        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
-        "gpu": "H200",
-        "gpus": 4,
-        "arch_class": "mla_swa",
-        "kv_slab_use": 0.99,
-        "evictions": 4200,
-        "cache_hit_rate": 0.81,
-        "target_hit_rate": 0.974,
-        "host_tier_enabled": True,
-        "host_tier_saturation": 0.96,
-        "prefill_gpu_share": 0.45,
-        "mean_prefill_ms": 185.0,
-        "mean_decode_ms": 18.4,
-        "total_tput_per_gpu": 16500.0,
-        "output_tput_per_gpu": 110.0,
-        "p90_ttft_s": 2.45,
-        "ttft_slo_s": 0.80,
-        "queue_depth": 8.5,
-        "replica_count": 2,
-        "sustained_windows": 3,
-    })
+    overload_demo = simulate_load_scenario("sustained_overload")
 
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "assessments": assessments,
+        "controls": controls,
         "production_playbooks": {
             "sustained_overload_response": overload_demo["decision"],
         },

@@ -27,6 +27,10 @@ def roadmap_payload() -> dict[str, Any]:
     q4_round = q4_live.get("round") or 14
     q4_gsm = q4_live.get("gsm8k_pct") or 96.97
 
+    cs = fv.get("combined_summary") or {}
+    coll = fv.get("collective_verification") or {}
+    coll_s = coll.get("summary") or {}
+
     shipped_v1: list[dict[str, Any]] = [
         {
             "id": "v1-qwen4-scratch",
@@ -34,8 +38,8 @@ def roadmap_payload() -> dict[str, Any]:
             "title": "Qwen4-35B-A3B-FP8 from zero engine support (1× H200)",
             "status": "live_running",
             "status_label": f"Live · Round {q4_round}",
-            "metric": f"{q4_v0:,} → {q4_best:,} tok/s/GPU ({q4_gain:.2f}×) · b=16 {q4_b16_first} → {q4_b16_now} ms",
-            "proof": f"1,319-Q GSM8K {q4_gsm:.2f}% (matches vLLM 96.97%); Round 14 re-gate at 8,934 tok/s/GPU & 164 tok/s/u @ c=1 (zero SpecDec yet).",
+            "metric": f"{q4_v0:,} → {q4_best:,} tok/s/GPU merged ({q4_gain:.2f}×) · r14 confirmed 9,315 tok/s (3.03×)",
+            "proof": f"1,319-Q GSM8K {q4_gsm:.2f}% merged / 97.19% on r14 arith-r14-2 (164.1 tok/s/u @ c=1, 6.09 ms ITL, zero SpecDec yet).",
             "href": "/runs/qwen4-35b-a3b-fp8-h200x1-1205-033736",
         },
         {
@@ -53,15 +57,15 @@ def roadmap_payload() -> dict[str, Any]:
             "area": "Unit Economics",
             "title": "Autonomous Production Cache, Cost-Basis & Overload Governor",
             "status": "shipped",
-            "status_label": "Shipped · Live",
-            "metric": "Live $/1M tok waste quantification & 5-regime autonomous policy engine",
+            "status_label": "Shipped · Live Controls",
+            "metric": "Live $/1M tok waste quantification, interactive policy control plane & 5-regime hysteresis engine",
             "proof": "Auto-detects DeepSeek 1,708 KV evictions (−14.5% $/1M tok, $50.8k/yr per 8× node) & Qwen4 0% hybrid GDN hit (−10.8% $/1M tok, $37.7k/yr per 8× node).",
             "href": "/deployments",
         },
         {
             "id": "v1-formal-tier05",
-            "area": "Formal Safety",
-            "title": "Tier 0.5 Formal Proof Gate (Z3 SMT + Lean 4 + GDN/KV Oracle)",
+            "area": "Formal Safety · Cache & GDN",
+            "title": "Tier 0.5 Formal Cache, GDN & Spec-Rollback Gate (Z3 SMT + Lean 4)",
             "status": "shipped",
             "status_label": f"PROVEN · {fv.get('solver', 'Z3')}",
             "metric": (
@@ -69,7 +73,24 @@ def roadmap_payload() -> dict[str, Any]:
                 f"{(fv.get('summary') or {}).get('runtime_checks_proven', 2)}/2 0-ULP GDN/KV · "
                 f"{(fv.get('summary') or {}).get('canaries_caught', 6)}/6 Canaries"
             ),
-            "proof": f"Lean 4 spec `formal/ArcCacheInvariants.lean` ({(fv.get('lean_spec') or {}).get('theorems', 6)} theorems), cert `{fv.get('certificate_sha256', '')}` in {fv.get('total_proof_ms', 800)} ms CPU (0 GPUs).",
+            "proof": f"Lean 4 spec `formal/ArcCacheInvariants.lean` ({(fv.get('lean_spec') or {}).get('theorems', 6)} theorems), cert `{fv.get('certificate_sha256', '')}` (0 GPUs, 0% serving overhead).",
+            "href": "/deployments",
+        },
+        {
+            "id": "v1-formal-collective",
+            "area": "Formal Safety · Collectives",
+            "title": "Deterministic Collective & Megakernel Reordering Gate + Static PTX Scanner",
+            "status": "shipped",
+            "status_label": f"PROVEN · {cs.get('smt_theorems_proven', 12)}/{cs.get('smt_theorems_total', 12)} Total UNSAT",
+            "metric": (
+                f"{coll_s.get('smt_theorems_proven', 5)}/5 Collective Z3 UNSAT · "
+                f"Static PTX/Triton Scanner · 0-ULP 32-Schedule Oracle · "
+                f"{coll_s.get('canaries_caught', 8)}/8 Canaries"
+            ),
+            "proof": (
+                f"Lean 4 spec `formal/ArcCollectiveInvariants.lean` ({(coll.get('lean_spec') or {}).get('theorems', 5)} theorems) proves empty-EP deadlock freedom, "
+                "Hopper .release.sys/.acquire.sys visibility, ping-pong non-aliasing, canonical reduction 0-ULP determinism & megakernel DAG soundness in ~35 ms CPU."
+            ),
             "href": "/deployments",
         },
     ]
@@ -125,20 +146,19 @@ def roadmap_payload() -> dict[str, Any]:
         {
             "id": "todo-collective-and-tensorlean",
             "priority": "P1",
-            "category": "Formal Verification · Collectives & Megakernels",
-            "title": "Multi-Rank Collective SMT Proofs + PTX/Triton Determinism Scanner + TensorLean (arXiv:2612.05654) Tier 2.5 Gate",
-            "status": "in_design",
-            "status_label": "P1 · Spec Ready",
+            "category": "Formal Verification · Full PTX Compiler",
+            "title": "End-to-End TensorLean (arXiv:2612.05654) Lean 4 PTX Compiler Worker on Async Tier 2.5",
+            "status": "in_progress",
+            "status_label": "P1 · Hook & SMT Shipped",
             "why_it_matters": (
-                "Custom NVLink/EP collectives and reordered megakernels fail silently under non-associative FP rounding, "
-                "missing Hopper `.sys` memory scopes, empty-expert barrier deadlocks, and CUDA-graph ping-pong races."
+                "Tier 0.5 Collective SMT (5/5 UNSAT), Static PTX/Triton Determinism Scanner, 0-ULP 32-schedule oracle, "
+                "and async Tier 2.5 eligibility hooks are live; next is wiring the full PTX-to-Lean 4 decompiler worker for "
+                "instruction-level equivalence proofs on winning Hopper/Blackwell kernels."
             ),
             "target_impact": (
-                "0% serving overhead; ~40 s median CPU PTX proof time (staged async Tier 2.5 for winners >=1.03×). "
-                "Enforces canonical reduction trees, bans unguarded FP atomics, proves multi-rank deadlock/`.sys`-fence safety, "
-                "and checks 0-ULP adversarial schedule invariance."
+                "0% serving overhead; ~40 s median CPU PTX proof time (staged async Tier 2.5 exclusively on winning kernels >=1.03×)."
             ),
-            "formal_gate": "CollectiveDeadlockFreedom + SysScopeFenceLinearizability + PingPongGenerationSafety + TensorLean Lean 4 PTX proof.",
+            "formal_gate": "Tier 2.5 TensorLean Lean 4 PTX equivalence certificate + Tier 0.5 12/12 UNSAT.",
             "owner_lane": "formal + compiler",
         },
         {

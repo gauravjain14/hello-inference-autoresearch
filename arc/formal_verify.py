@@ -53,6 +53,22 @@ FORMAL_GATED_KEYWORDS = (
     "spec_decode",
     "rollback",
     "mtp",
+    "collective",
+    "allreduce",
+    "all_reduce",
+    "allgather",
+    "all_gather",
+    "alltoall",
+    "all_to_all",
+    "reduce_scatter",
+    "nvlink",
+    "nvswitch",
+    "multimem",
+    "pingpong",
+    "ping_pong",
+    "reorder",
+    "ep_dispatch",
+    "ep_combine",
 )
 
 
@@ -495,33 +511,39 @@ def run_runtime_gdn_kv_oracle() -> tuple[list[ProofResult], list[ProofResult]]:
 
 
 def run_formal_verification_suite() -> dict[str, Any]:
-    """Execute the full Tier 0.5 Formal Proof Gate (Z3 SMT + Lean 4 spec + PyTorch GDN/KV Oracle + Canaries)."""
+    """Execute the full Tier 0.5 Formal Proof Gate (Cache/GDN/KV + Multi-Rank Collectives & Reordering)."""
+    from arc import collective_verify
+
     t0 = time.perf_counter()
     lean_info = _lean_spec_info()
     with _Z3_LOCK:
         solver_label, smt_theorems, smt_canaries = run_smt_proofs()
     rt_checks, rt_canaries = run_runtime_gdn_kv_oracle()
+    coll = collective_verify.run_collective_verification_suite()
 
     all_theorems = smt_theorems + rt_checks
     all_canaries = smt_canaries + rt_canaries
     theorems_ok = all(t.status == "PROVEN" for t in all_theorems)
     canaries_ok = all(c.status == "CAUGHT" for c in all_canaries)
-    passed = theorems_ok and canaries_ok and lean_info.get("present", False)
+    passed = theorems_ok and canaries_ok and lean_info.get("present", False) and bool(coll.get("passed"))
 
     payload_for_hash = {
         "lean_sha256": lean_info.get("sha256"),
+        "collective_cert": coll.get("certificate_sha256"),
         "solver": solver_label,
         "theorems": [(t.theorem, t.status, t.solver_verdict) for t in all_theorems],
         "canaries": [(c.theorem, c.status, c.solver_verdict) for c in all_canaries],
     }
     cert_sha = hashlib.sha256(json.dumps(payload_for_hash, sort_keys=True).encode()).hexdigest()[:16]
+    cs = coll.get("summary") or {}
 
     return {
-        "gate": "Tier 0.5 · Formal Cache & Recurrent-State Proof Gate",
+        "gate": "Tier 0.5 · Formal Cache, GDN & Collective/Reordering Proof Gate",
         "verdict": "PROVEN" if passed else "FAILED",
         "passed": passed,
         "solver": solver_label,
         "lean_spec": lean_info,
+        "collective_lean_spec": coll.get("lean_spec"),
         "certificate_sha256": cert_sha,
         "total_proof_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         "summary": {
@@ -532,8 +554,22 @@ def run_formal_verification_suite() -> dict[str, Any]:
             "canaries_caught": sum(1 for c in all_canaries if c.status == "CAUGHT"),
             "canaries_total": len(all_canaries),
         },
+        "combined_summary": {
+            "smt_theorems_proven": sum(1 for t in smt_theorems if t.status == "PROVEN") + int(cs.get("smt_theorems_proven", 0)),
+            "smt_theorems_total": len(smt_theorems) + int(cs.get("smt_theorems_total", 0)),
+            "oracle_and_scanner_proven": (
+                sum(1 for t in rt_checks if t.status == "PROVEN")
+                + int(cs.get("scanner_checks_proven", 0))
+                + int(cs.get("reordering_checks_proven", 0))
+            ),
+            "oracle_and_scanner_total": len(rt_checks) + 2,
+            "canaries_caught": sum(1 for c in all_canaries if c.status == "CAUGHT") + int(cs.get("canaries_caught", 0)),
+            "canaries_total": len(all_canaries) + int(cs.get("canaries_total", 0)),
+            "lean_theorems_total": int(lean_info.get("theorems", 0)) + int((coll.get("lean_spec") or {}).get("theorems", 0)),
+        },
         "theorems": [asdict(t) for t in all_theorems],
         "canaries": [asdict(c) for c in all_canaries],
+        "collective_verification": coll,
         "verified_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
 

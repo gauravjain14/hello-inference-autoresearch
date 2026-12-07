@@ -126,5 +126,84 @@ def test_api_governor_and_formal_endpoints():
     assert r3.status_code == 200
     d3 = r3.json()
     assert d3["release"] == "v1.0"
-    assert len(d3["shipped_v1"]) >= 4
+    assert len(d3["shipped_v1"]) >= 5
     assert len(d3["todos"]) >= 6
+
+
+def test_collective_smt_static_scanner_and_reordering_oracle():
+    """All 5 collective/reordering Z3 proofs prove UNSAT, 0-ULP 32-schedule oracle passes, and 8/8 canaries catch bugs."""
+    from arc import collective_verify
+
+    res = collective_verify.run_collective_verification_suite()
+    assert res["passed"] is True
+    assert res["verdict"] == "PROVEN"
+    assert res["lean_spec"]["present"] is True
+    assert res["lean_spec"]["theorems"] >= 5
+    s = res["summary"]
+    assert s["smt_theorems_proven"] == 5 and s["smt_theorems_total"] == 5
+    assert s["scanner_checks_proven"] == 1
+    assert s["reordering_checks_proven"] == 1
+    assert s["canaries_caught"] == 8 and s["canaries_total"] == 8
+    assert res["tensorlean_hook"]["eligible"] is True
+    assert res["tensorlean_hook"]["serving_overhead_pct"] == 0.0
+
+    # Combined formal_verify suite reports 12/12 UNSAT and 14/14 canaries
+    full = formal_verify.run_formal_verification_suite()
+    assert full["passed"] is True
+    cs = full["combined_summary"]
+    assert cs["smt_theorems_proven"] == 12 and cs["smt_theorems_total"] == 12
+    assert cs["canaries_caught"] == 14 and cs["canaries_total"] == 14
+
+    # Verification ladder enforces Tier 0.5 on collective/reordering scopes & queues async Tier 2.5 TensorLean
+    rec_coll = verification_ladder.recommend_tier(
+        change_kind="collective", scope_text="tp4 nvlink allreduce", tier0_passed=True, tier05_passed=False
+    )
+    assert rec_coll["next_tier"] == 0.5
+    rec_t2 = verification_ladder.recommend_tier(
+        change_kind="collective", scope_text="tp4 nvlink allreduce", tier0_passed=True, tier05_passed=True, tier1_speedup=1.12
+    )
+    assert rec_t2["next_tier"] == 2
+    assert rec_t2["async_tier25"]["eligible"] is True
+
+
+def test_api_governor_controls_simulate_and_ptx_scanner():
+    """Interactive /app/governor/policy, /app/governor/simulate, /app/formal/collective, and /app/formal/scan work live."""
+    client = TestClient(app_api.app)
+
+    r_coll = client.get("/app/formal/collective")
+    assert r_coll.status_code == 200
+    assert r_coll.json()["verdict"] == "PROVEN"
+
+    r_bad = client.post("/app/formal/scan", json={
+        "filename": "bad_kernel.cu",
+        "source": "void nvlink_peer(float* peer_out, float x) { atomicAdd(peer_out, x); asm(\"st.release.gpu.u32\"); }",
+    })
+    assert r_bad.status_code == 200
+    db = r_bad.json()
+    assert db["passed"] is False
+    rules = {f["rule"] for f in db["findings"]}
+    assert "BAN_UNGUARDED_FP_ATOMIC" in rules
+    assert "REQUIRE_SYS_SCOPE_ON_NVLINK" in rules
+
+    r_clean = client.post("/app/formal/scan", json={
+        "filename": "clean_sys.cu",
+        "source": "void peer_ar(uint32_t* peer_ping_pong) { asm(\"st.release.sys.global.u32\"); __syncthreads(); }",
+    })
+    assert r_clean.status_code == 200
+    assert r_clean.json()["passed"] is True
+
+    r_pol = client.post("/app/governor/policy", json={
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "patch": {"mode": "auto_actuate", "hysteresis_windows": 2, "ttft_slo_ms": 750, "tiered_kv_offload": True},
+    })
+    assert r_pol.status_code == 200
+    dp = r_pol.json()
+    assert dp["formal_gate_verdict"] == "PROVEN"
+    assert dp["policy"]["ttft_slo_ms"] == 750
+    assert dp["policy"]["last_cert_sha256"]
+
+    r_sim = client.post("/app/governor/simulate", json={"scenario": "multi_replica_skew"})
+    assert r_sim.status_code == 200
+    ds = r_sim.json()
+    assert ds["simulated"] is True
+    assert ds["decision"]["action"] == "REBALANCE_PREFIX_AFFINITY"

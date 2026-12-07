@@ -1431,18 +1431,70 @@ def governor_status(refresh: bool = Query(False)) -> dict:
     return cache_governor.governor_overview(refresh_formal=refresh)
 
 
+@app.post("/app/governor/policy")
+async def governor_update_policy(req: Request) -> dict:
+    """Update a deployment's live autonomous governor controls, gated by Tier 0.5 Z3 formal verification."""
+    from arc import cache_governor
+    body = await req.json()
+    model = str(body.get("model") or "").strip()
+    if not model:
+        raise HTTPException(400, "model is required")
+    patch = body.get("patch") if isinstance(body.get("patch"), dict) else body
+    try:
+        return cache_governor.update_policy_control(model, patch)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.post("/app/governor/simulate")
+async def governor_simulate(req: Request) -> dict:
+    """Simulate a production cache/overload regime through the autonomous governor & hysteresis engine."""
+    from arc import cache_governor
+    body = await req.json()
+    scenario = str(body.get("scenario") or "sustained_overload").strip()
+    return cache_governor.simulate_load_scenario(
+        scenario,
+        model=str(body.get("model") or "deepseek-ai/DeepSeek-V4.1-Flash"),
+        sustained_windows=int(body.get("sustained_windows") or 3),
+        kv_slab_use=body.get("kv_slab_use"),
+        evictions=body.get("evictions"),
+        p90_ttft_s=body.get("p90_ttft_s"),
+        replica_hit_skew=body.get("replica_hit_skew"),
+    )
+
+
 @app.get("/app/formal/status")
 def formal_status() -> dict:
-    """Current Tier 0.5 Formal Verification Certificate (Z3 SMT + Lean 4 + GDN/KV differential & canaries)."""
+    """Current Tier 0.5 Formal Verification Certificate (Cache/GDN/KV + Multi-Rank Collectives & Reordering)."""
     from arc import cache_governor
     return cache_governor.governor_overview(refresh_formal=False)["formal_verification"]
 
 
 @app.post("/app/formal/verify")
 def formal_verify_run() -> dict:
-    """Execute the live Tier 0.5 Formal Verification suite (Z3 SMT + PyTorch GDN/KV Oracle + 6 Canaries)."""
+    """Execute the live Tier 0.5 Formal Verification suite (12 Z3 SMT UNSAT + 14 Canaries + PTX Scanner + 0-ULP Oracles)."""
     from arc import cache_governor
     return cache_governor.governor_overview(refresh_formal=True)["formal_verification"]
+
+
+@app.get("/app/formal/collective")
+def formal_collective_status() -> dict:
+    """Multi-Rank Collective & Megakernel Reordering Formal Certificate + Static PTX Scanner + Tier 2.5 TensorLean hook."""
+    from arc import cache_governor
+    fv = cache_governor.governor_overview(refresh_formal=False)["formal_verification"]
+    return fv.get("collective_verification") or {}
+
+
+@app.post("/app/formal/scan")
+async def formal_scan_kernel(req: Request) -> dict:
+    """Run deterministic Static PTX / Triton / CUDA Determinism & Memory-Scope Scanner on candidate kernel source."""
+    from arc import collective_verify
+    body = await req.json()
+    source = str(body.get("source") or "")
+    filename = str(body.get("filename") or "<candidate.cu>")
+    if not source.strip():
+        raise HTTPException(400, "source is required")
+    return collective_verify.scan_kernel_source(source, filename)
 
 
 @app.get("/app/roadmap")
