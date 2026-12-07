@@ -238,6 +238,37 @@ def _mix_up_prompt_kernel(
     )
 
 
+@triton.jit
+def _gate_mean_kernel(
+    up,
+    normed,
+    mixed,
+    HIDDEN: tl.constexpr,
+    STREAMS: tl.constexpr,
+    BLOCK_COLUMNS: tl.constexpr,
+    USE_PDL: tl.constexpr,
+):
+    """``mean_s(bf16(bf16(sigmoid(up_s)) * normed_s))`` for one (row, column block): the epilogue of the prompt
+    path's cuBLAS up GEMM (``up`` is its BF16 output, as the reference rounds it)."""
+    row = tl.program_id(0).to(tl.int64)
+    columns = tl.program_id(1) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+    features = tl.arange(0, STREAMS)[:, None] * HIDDEN + columns[None, :]
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
+    raw = tl.load(up + row * (STREAMS * HIDDEN) + features).to(tl.float32)
+    values = tl.load(normed + row * (STREAMS * HIDDEN) + features).to(tl.float32)
+    if USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
+    gate = (1.0 / (1.0 + tl.exp(-raw))).to(tl.bfloat16).to(tl.float32)
+    products = (gate * values).to(tl.bfloat16).to(tl.float32)
+    total = tl.sum(products, axis=0)
+    tl.store(mixed + row * HIDDEN + columns, (total / STREAMS).to(tl.bfloat16))
+
+
+# Prompt-sized mix_up (rows > DOWN_MAX_ROWS): "tiles" = _mix_up_prompt_kernel; "cublas" = silu as PyTorch ops, the
+# up GEMM on cuBLAS (BF16 out), then _gate_mean_kernel.
+_PROMPT_MIX = "tiles"
+_GATE_COLUMNS = 256
 # Prompt-sized mix_up tiles (rows > DOWN_MAX_ROWS): 64 rows x 32 columns (x 4 streams), K in steps of 64.
 _PROMPT_ROWS = 64
 _PROMPT_COLUMNS = 32
@@ -260,6 +291,7 @@ PDL_KERNELS = {
     "_down_kernel": ("projection",),
     "_mix_up_kernel": ("up_weight",),
     "_mix_up_prompt_kernel": (),
+    "_gate_mean_kernel": (),
 }
 
 
@@ -398,6 +430,25 @@ def mix_up(
     mixed = torch.empty((rows, hidden), dtype=normed.dtype, device=normed.device)
     if rows > DOWN_MAX_ROWS:
         # Prompt-sized blocks, chosen by shape only (as down_projection), so eager and captured calls agree.
+        if _PROMPT_MIX == "cublas":
+            if hidden % _GATE_COLUMNS:
+                raise ValueError(f"unsupported HC geometry hidden={hidden}")
+            activated = torch.nn.functional.silu(projected / streams)
+            up = torch.nn.functional.linear(activated, up_weight)
+            _gate_mean_kernel[(rows, hidden // _GATE_COLUMNS)](
+                up,
+                normed,
+                mixed,
+                HIDDEN=hidden,
+                STREAMS=streams,
+                BLOCK_COLUMNS=_GATE_COLUMNS,
+                USE_PDL=pdl,
+                num_warps=4,
+                **_launch(pdl),
+            )
+            return mixed
+        if _PROMPT_MIX != "tiles":
+            raise ValueError(f"unknown prompt mix_up path {_PROMPT_MIX!r}")
         if hidden % _PROMPT_COLUMNS or lowrank % _PROMPT_K:
             raise ValueError(f"unsupported HC geometry hidden={hidden} lowrank={lowrank}")
         _mix_up_prompt_kernel[(hidden // _PROMPT_COLUMNS, triton.cdiv(rows, _PROMPT_ROWS))](

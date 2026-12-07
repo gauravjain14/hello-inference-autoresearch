@@ -206,6 +206,18 @@ def sweep(rows):
     finally:
         for name, value in zip(SWEEP_NAMES, saved):
             setattr(hyper_ops, name, value)
+    hyper_ops._PROMPT_MIX = "cublas"
+    try:
+        got = hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS)
+        entry = {"config": "cublas+gate_mean", "mismatch_frac": float((got != want).float().mean()),
+                 "max_abs": float((got.float() - want.float()).abs().max()),
+                 "ms": time_graph(lambda: hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS))}
+        activated = F.silu(projected[:, :LOWRANK] / STREAMS)
+        entry["up_linear_ms"] = time_graph(lambda: F.linear(activated, up))
+        out["mix"].append(entry)
+        print(json.dumps(entry), flush=True)
+    finally:
+        hyper_ops._PROMPT_MIX = "tiles"
     padded = {n: torch.cat((projection, projection.new_zeros(n - projection.shape[0], WIDTH))) for n in (272, 320, 384)}
     out["down"]["n260"] = time_graph(lambda: F.linear(normed, projection))
     out["down"]["n256"] = time_graph(lambda: F.linear(normed, down))
