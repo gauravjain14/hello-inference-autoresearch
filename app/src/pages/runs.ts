@@ -72,7 +72,7 @@ export function runsPage(root: HTMLElement): () => void {
         else runs.push({ id: x.id, model: x.model ?? x.id, hardware: x.hardware ?? { gpu: '', count: 0 }, created: x.created, updated: x.updated,
           status: STATE_STATUS[x.state ?? ''] ?? 'idle', dry_run: false, workload: { kind: 'agentx' }, phases: [], stageRun: x } as unknown as RunSummary);
       }
-      await withPareto(runs.filter((r) => !(r as any).stageRun || !(r as any).stageRun.stage));
+      await withPareto(runs.filter((r) => !(r as any).stageRun || !(r as any).stageRun.stage || r.status === 'running' || !!(r as any).result?.points?.length));
       void jobsPanel;   // the Modal-call and lease panel moved to Operations (/operations): live, actionable items only
       if (alive && !jobsEl.childElementCount) jobsEl.replaceChildren(h('p', { class: 'subtle t-13 ops-line' }, 'GPUs in use and work waiting for one: ', link('/operations', 'Operations')));
       if (!alive) return;
@@ -190,9 +190,10 @@ function rowFor(r: RunSummary): HTMLElement {
   const st = statusInfo(r.status);
   const hl = headline(r);
   const sp = spendInfo(r);
-  const href = `/next/runs/${encodeURIComponent(r.id)}`;   // every run opens on the stage page
   const sr = (r as any).stageRun as StageRun | undefined;
-  if (sr?.stage) return stageRow(r, sr, href);
+  const isFullLauncherRun = r.source === 'launcher' || r.status === 'running' || !!(r as any).result?.points?.length;
+  const href = isFullLauncherRun ? `/runs/${encodeURIComponent(r.id)}` : `/next/runs/${encodeURIComponent(r.id)}`;
+  if (sr?.stage && !isFullLauncherRun) return stageRow(r, sr, href);
   const tr = h('tr', { class: 'clickable', tabindex: 0, dataset: { run: r.id }, 'aria-label': `${modelName(r.model)}, ${st.label}` },
     h('td', null, h('div', { class: 'run-cell' },
       h('div', { class: 'row gap-half' }, h('a', { class: 'cell-title run-link', href, onclick: (e: MouseEvent) => { e.preventDefault(); } }, modelName(r.model)), r.dry_run ? tag('Dry run', '', 'A rehearsal with simulated GPUs and agents. No spend.') : null),

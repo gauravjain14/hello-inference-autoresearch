@@ -95,7 +95,8 @@ const openNudges = new Set<string>();  // composers you opened stay open when th
 /** The optimization queue: what the agent tries next, in order. Veto one, reorder (drag or the arrows), nudge one, or
  *  accept the whole queue. Vetoed items sit below with Undo. */
 export function leverQueue(_run: RunDetail, s: SteerState, steer: Steer, onState: OnState): HTMLElement {
-  const q = s.proposals.find((p): p is LeversProposal => p.type === 'levers');
+  const qs = s.proposals.filter((p): p is LeversProposal => p.type === 'levers');
+  const q = qs[qs.length - 1];
   if (!q) return h('p', { class: 'subtle' }, 'Nothing queued yet. The agent proposes optimizations after profiling, ranked by the gap each can close.');
   const live = q.items.filter((i) => !i.vetoed);
   const vetoed = q.items.filter((i) => i.vetoed);
@@ -168,7 +169,7 @@ export function leverQueue(_run: RunDetail, s: SteerState, steer: Steer, onState
       h('div', { class: 'row gap-1 base wrap' }, h('span', { class: 'subtle t-13' }, `${int(live.length)} queued${q.rationale ? `. ${q.rationale}` : ''}`), stateLine, windowNote(q.until)),
       q.status !== 'accepted' ? button({ label: 'Accept this order', icon: 'check', variant: 'secondary', size: 'sm', attrs: { 'data-act': 'queue-accept' },
         onClick: () => doAct(() => steer.approve(q.id), 'Queue accepted') }) : null),
-    live.length ? list : h('p', { class: 'subtle' }, 'Everything in the queue is vetoed.'),
+    live.length ? list : h('p', { class: 'subtle' }, vetoed.length ? 'Everything in the queue is vetoed.' : 'All proposed levers for this round are already staffed or completed — see the Optimizations table below.'),
     vetoed.length ? h('details', { class: 'disclosure' }, h('summary', null, `Vetoed (${int(vetoed.length)})`),
       h('ul', { class: 'plain-list vetoed-list' }, vetoed.map((i) => h('li', { class: 'row between gap-2' }, h('span', { class: 'strike' }, i.title),
         button({ label: 'Undo', icon: 'rotate', variant: 'ghost', size: 'sm', onClick: () => doAct(() => steer.vetoLevers(q.id, vetoSet(null, i.id)), `Back in the queue: ${i.title}`) }))))) : null);

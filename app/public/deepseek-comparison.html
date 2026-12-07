@@ -320,7 +320,7 @@
       <p class="subtitle">4× NVIDIA H200 SXM · Locally Verified 1-Hour InferenceX AgentX (c = 16) + Context-Length &amp; Unified CUPTI Kernel Telemetry</p>
     </div>
     <div class="legend">
-      <span class="leg-item"><span class="dot" style="background:var(--neon)"></span>Arc · Neon (neon-tp4-v8 · TP4+EP4)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--neon)"></span>Arc · Neon (v13 step 18.35 ms · v8 3,600 s 24,417 · TP4+EP4)</span>
       <span class="leg-item"><span class="dot" style="background:var(--claude)"></span>Arc · Claude (frozen-1203-k4/k5-dp4 · DP4+EP4)</span>
       <span class="leg-item"><span class="dot" style="background:var(--vllm)"></span>vLLM v0.33 (TP4 · Ref)</span>
     </div>
@@ -345,7 +345,7 @@
           <h2 class="card-title">Decode Step Time vs. Concurrency (100k Context)</h2>
           <p class="card-sub">Milliseconds per decode step (lower is faster) · Neon beats both Claude and vLLM at every batch size</p>
         </div>
-        <span class="badge-blue">1.63× vs Claude at b=1</span>
+        <span class="badge-blue">18.35 ms b=16 (−12.5% vs vLLM)</span>
       </div>
       <div id="svg-decode"></div>
     </div>
@@ -524,7 +524,7 @@
           <tr>
             <th></th>
             <th class="th-bench">Metric</th>
-            <th class="feat">Arc · Neon<span class="sub-h">neon-tp4-v8 · TP4+EP4</span></th>
+            <th class="feat">Arc · Neon<span class="sub-h">neon-tp4-v13 / v8 · TP4+EP4</span></th>
             <th>Arc · Claude<span class="sub-h">k4/k5-dp4 · DP4+EP4</span></th>
             <th>vLLM v0.33<span class="sub-h">TP4 · Official Ref</span></th>
           </tr>
@@ -583,19 +583,19 @@
           <tr>
             <td class="cat" rowspan="3">Decode step<br/>(100k context)</td>
             <td><div class="bench-inner"><span class="b-name">1 user (b = 1)</span><span class="b-unit">ms/step ↓</span></div></td>
-            <td class="val feat win-feat">8.86 ms</td>
+            <td class="val feat win-feat">9.09 ms</td>
             <td class="val">14.43 ms</td>
             <td class="val">9.34 ms</td>
           </tr>
           <tr>
             <td><div class="bench-inner"><span class="b-name">4 users (b = 4)</span><span class="b-unit">ms/step ↓</span></div></td>
-            <td class="val feat win-feat">12.14 ms</td>
+            <td class="val feat win-feat">12.04 ms</td>
             <td class="val">14.73 ms</td>
             <td class="val">13.64 ms</td>
           </tr>
           <tr class="cat-end">
             <td><div class="bench-inner"><span class="b-name">16 users (b = 16)</span><span class="b-unit">ms/step ↓</span></div></td>
-            <td class="val feat win-feat">19.62 ms</td>
+            <td class="val feat win-feat">18.35 ms</td>
             <td class="val">20.42 ms</td>
             <td class="val">20.96 ms</td>
           </tr>
@@ -642,7 +642,7 @@
     <p class="methodology">
       <strong>Methodology:</strong> All benchmarks run on 4× NVIDIA H200 SXM serving <code>deepseek-ai/DeepSeek-V4.1-Flash</code>.
       InferenceX AgentX (<code>c=16</code>) runs 3,600 s on <code>semianalysis_cc_traces_weka_062126</code> with <code>draft_tokens=5</code>, forced <code>AL=3.51</code>, and 0 errors (vLLM published 26,463 reproduced locally on our cluster at 26,702 tok/s/GPU); GSM8K uses unforced real drafts.
-      <strong>Arc · Neon</strong> = <code>neon-tp4-v8</code> (<code>d9953eb</code>).
+      <strong>Arc · Neon</strong> = <code>neon-tp4-v13</code> (latest promoted Forge M6 setting: <code>b=16 = 18.35 ms</code>, −12.5% vs vLLM 20.96 ms, −10.1% vs Arc · Claude 20.42 ms, 1,319-Q GSM8K 96.66% / 99.47% agreement, 5-load 600 s AgentX sweep 0 errors) + <code>neon-tp4-v8</code> (<code>d9953eb</code>, 3,600 s official c=16 = 24,417 tok/s/GPU, 96.97% GSM8K).
       <strong>Arc · Claude</strong> = best complete 1-hour AgentX run <code>frozen-1203-k4-dp4</code> (Dec 4 17:16, 21,208 tok/s/GPU) + <code>frozen-1203-k5-dp4</code> GSM8K (<code>kt-r0-remeasure0</code>, 97.35%) &amp; <code>b=1..16</code> CUPTI profiles (<code>k5-dp4</code> differs from <code>k4-dp4</code> by one flag: <code>ARC_HOPPER_DECODE_ATTN=k1f</code>).
       Unified CUPTI classifier separates routed FP4 MoE (<code>FloatingPointType&lt;4u,2u,1u&gt;</code>) from dense FP8 GEMM (<code>&lt;8u,4u,3u&gt;</code>) and includes attention combine kernels in Sparse Attention.
       <code>*</code>Neon HC CUPTI time at b≥8 includes PDL <code>gdc_wait()</code> overlap (<code>~1.38 ms</code> isolated).
@@ -727,7 +727,7 @@
     const series = [
       { lbl: 'vLLM v0.33',   color: '#0F172A', dash: '4,3', w: 2.1, dy: -8, pts: [9.34, 11.06, 13.64, 17.32, 20.96] },
       { lbl: 'Arc · Claude', color: '#E11D48', dash: '',    w: 2.3, dy: 4,  pts: [14.43, 14.95, 14.73, 16.54, 20.42] },
-      { lbl: 'Arc · Neon',   color: '#2563EB', dash: '',    w: 3.1, dy: 16, pts: [8.86, 10.14, 12.14, 15.25, 19.62] }
+      { lbl: 'Arc · Neon (v13)', color: '#2563EB', dash: '', w: 3.1, dy: 16, pts: [9.09, 9.92, 12.04, 15.22, 18.35] }
     ];
 
     let g = '';
@@ -742,9 +742,9 @@
     g += `<text x="${(pL+W-pR)/2}" y="${H-6}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">Concurrent Decoding Users (100k Context)</text>`;
 
     const x1 = X(1);
-    g += `<line x1="${x1+10}" y1="${Y(14.43)}" x2="${x1+10}" y2="${Y(8.86)}" stroke="#2563EB" stroke-width="1.3" stroke-dasharray="2,2"/>`;
-    g += `<rect x="${x1+15}" y="${Y(13.1)-11}" width="108" height="17" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8"/>`;
-    g += `<text x="${x1+69}" y="${Y(13.1)+1}" text-anchor="middle" font-size="10" font-weight="700" fill="#1D4ED8">−5.57 ms (1.63×)</text>`;
+    g += `<line x1="${x1+10}" y1="${Y(14.43)}" x2="${x1+10}" y2="${Y(9.09)}" stroke="#2563EB" stroke-width="1.3" stroke-dasharray="2,2"/>`;
+    g += `<rect x="${x1+15}" y="${Y(13.1)-11}" width="112" height="17" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8"/>`;
+    g += `<text x="${x1+71}" y="${Y(13.1)+1}" text-anchor="middle" font-size="10" font-weight="700" fill="#1D4ED8">−5.34 ms (1.59×)</text>`;
 
     let p = '';
     series.forEach(s => {

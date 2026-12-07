@@ -51,21 +51,8 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
   };
   const activeAlerts = views.filter((v) => !isHistorical(v));
   const earlierAlerts = views.filter(isHistorical);
+  // Only genuinely active alerts sit above the Result hero; superseded / non-blocking notices sit neatly below the fold.
   for (const v of activeAlerts) parts.push(alertBanner(v, !!run.dry_run));
-  if (earlierAlerts.length) {
-    const nSpend = earlierAlerts.filter((v) => v.kind === 'spend').length;
-    const nOther = earlierAlerts.length - nSpend;
-    const summaryBits = [
-      nSpend ? `${nSpend} superseded spend cap${nSpend === 1 ? '' : 's'} from earlier limits` : '',
-      nOther ? `${nOther} non-blocking fidelity notice${nOther === 1 ? '' : 's'}` : '',
-    ].filter(Boolean).join(', ');
-    parts.push(banner('accent', 'info',
-      h('strong', null, `${earlierAlerts.length} earlier ledger notice${earlierAlerts.length === 1 ? '' : 's'}. `),
-      `${summaryBits}. Current API budget: ${curRunCap ? `${usd((run as any).api?.spent_usd ?? 0)} of ${usd(curRunCap)} (agent cap ${usd(curAgentCap ?? 0)})` : 'active'}.`,
-      h('details', { class: 'err-details' },
-        h('summary', null, `Show all ${earlierAlerts.length}`),
-        h('div', { class: 'stack gap-1', style: 'margin-top:8px' }, earlierAlerts.map((v) => alertBanner(v, !!run.dry_run))))));
-  }
   if (run.status === 'refused') {
     const ph = run.phases.find((p) => p.state === 'refused');
     const need = minGpus(ph?.summary ?? '');
@@ -74,19 +61,7 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
         href: `/runs/new?model=${encodeURIComponent(run.model)}&gpu=${encodeURIComponent(need.gpu)}&count=${need.count}` })) : null));
   }
 
-  // steering first: what you can do to this run right now
-  const steerHost = h('div', { class: 'collapse-empty' });
-  const steerable = isActive(run.status) || ['stopped', 'failed', 'over_budget', 'timeline'].includes(run.status);
-  if (steerable) parts.push(steerHost);
-  let unsubSteer = () => {};
-  if (steerable) {
-    steerClient(run).then((steer) => {
-      unsubSteer = onSteer(run.id, (st) => steerHost.replaceChildren(steerCard(run, st, steer)));
-      return refreshSteer(run);
-    }).catch(() => steerHost.replaceChildren());
-  }
-
-  // row A: the result when there is one; otherwise why the run stopped, or what it is doing now. Never an empty card.
+  // row A FIRST (above the fold): the live Result hero + Budget card!
   const measured = hl.kind === 'result' || hl.kind === 'measured' || hl.text === 'No standard result yet';
   const failedPhase = run.status === 'failed' ? run.phases.find((p) => p.state === 'failed') ?? null : null;
   const cur = currentPhase(run);
@@ -117,15 +92,7 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
   // a run of saved results has several engines and no decisions, so one line through them would mean nothing
   const stopTurning = (run.extras as any)?.release ? () => {} : turningCard(turnHost, run);
 
-  // the deployment and the capabilities come from the run's extras (detail fields, or its ledger)
-  const planHost = h('div', null, loadingBlock('Loading the plan'));
-  const intHost = h('div', { class: 'collapse-empty' });
-  parts.splice(run.dry_run ? 1 : 0, 0, intHost);
-  const capsHost = h('div', null, loadingBlock('Loading capabilities'));
-  const deployCard = card({ title: 'Deployment', sub: 'Planned in phase 0 from the model and the hardware', actions: button({ label: 'Plan', size: 'sm', variant: 'ghost', iconRight: 'arrowRight', href: `${base}/plan` }), body: planHost });
-  const capsCard = card({ title: 'Capabilities', sub: 'Turned on from the template engine\u2019s registry before any lane starts', actions: button({ label: 'All', size: 'sm', variant: 'ghost', iconRight: 'arrowRight', href: `${base}/plan` }), body: capsHost });
-
-  // progress: the now panel sits here only when the lead card is the result (otherwise the lead card is the now card)
+  // progress right under the results & turning points
   const now = measured && isActive(run.status) && cur
     ? h('div', { class: 'now-panel' }, h('div', { class: 'now-label' }, run.status === 'waiting' ? 'Waiting' : 'Now'),
       h('div', { class: 'stack gap-half grow' }, h('div', { class: 'medium' }, run.status === 'waiting' ? `${phaseLabel(cur.name)}: waiting for a GPU to free up` : phaseDoing(cur.name)),
@@ -133,6 +100,25 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
     : null;
   parts.push(card({ title: 'Progress', sub: run.phases.some((p) => p.derived) ? 'Phases read from the run’s ledger records' : undefined,
     body: h('div', { class: 'stack gap-3' }, phaseStepper(run.phases), now) }));
+
+  // steering controls (below the result & progress so results stay hero-first)
+  const steerHost = h('div', { class: 'collapse-empty' });
+  const steerable = isActive(run.status) || ['stopped', 'failed', 'over_budget', 'timeline'].includes(run.status);
+  if (steerable) parts.push(steerHost);
+  let unsubSteer = () => {};
+  if (steerable) {
+    steerClient(run).then((steer) => {
+      unsubSteer = onSteer(run.id, (st) => steerHost.replaceChildren(steerCard(run, st, steer)));
+      return refreshSteer(run);
+    }).catch(() => steerHost.replaceChildren());
+  }
+
+  // the deployment and the capabilities come from the run's extras (detail fields, or its ledger)
+  const planHost = h('div', null, loadingBlock('Loading the plan'));
+  const intHost = h('div', { class: 'collapse-empty' });
+  const capsHost = h('div', null, loadingBlock('Loading capabilities'));
+  const deployCard = card({ title: 'Deployment', sub: 'Planned in phase 0 from the model and the hardware', actions: button({ label: 'Plan', size: 'sm', variant: 'ghost', iconRight: 'arrowRight', href: `${base}/plan` }), body: planHost });
+  const capsCard = card({ title: 'Capabilities', sub: 'Turned on from the template engine\u2019s registry before any lane starts', actions: button({ label: 'All', size: 'sm', variant: 'ghost', iconRight: 'arrowRight', href: `${base}/plan` }), body: capsHost });
 
   // activity + optimizations
   const activity = h('div', null, loadingBlock('Loading activity'));
@@ -156,6 +142,23 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
     optBody ? card({ title: 'Optimizations', sub: `${total} tracked, ${c.merged} merged`,
       actions: button({ label: 'All', size: 'sm', variant: 'ghost', iconRight: 'arrowRight', href: `${base}/optimizations` }), body: optBody }) : null);
   parts.push(pairs);
+
+  // Quiet collapsed audit trail banners (operator actions + superseded spend caps / non-blocking fidelity notices)
+  parts.push(intHost);
+  if (earlierAlerts.length) {
+    const nSpend = earlierAlerts.filter((v) => v.kind === 'spend').length;
+    const nOther = earlierAlerts.length - nSpend;
+    const summaryBits = [
+      nSpend ? `${nSpend} superseded spend cap${nSpend === 1 ? '' : 's'} from earlier limits` : '',
+      nOther ? `${nOther} non-blocking fidelity notice${nOther === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(', ');
+    parts.push(banner('accent', 'info',
+      h('strong', null, `${earlierAlerts.length} earlier ledger notice${earlierAlerts.length === 1 ? '' : 's'}. `),
+      `${summaryBits}. Current API budget: ${curRunCap ? `${usd((run as any).api?.spent_usd ?? 0)} of ${usd(curRunCap)} (agent cap ${usd(curAgentCap ?? 0)})` : 'active'}.`,
+      h('details', { class: 'err-details' },
+        h('summary', null, `Show all ${earlierAlerts.length}`),
+        h('div', { class: 'stack gap-1', style: 'margin-top:8px' }, earlierAlerts.map((v) => alertBanner(v, !!run.dry_run))))));
+  }
 
   el.append(h('div', { class: 'stack gap-3' }, ...parts));
 
@@ -202,7 +205,7 @@ export function overviewTab(el: HTMLElement, run: RunDetail): () => void {
 function steerCard(run: RunDetail, st: SteerState, steer: Steer): HTMLElement {
   const base = `/runs/${encodeURIComponent(run.id)}`;
   const pub = (x: SteerState) => publishSteer(run.id, x);
-  const q = st.proposals.find((p): p is LeversProposal => p.type === 'levers');
+  const q = [...st.proposals].reverse().find((p): p is LeversProposal => p.type === 'levers');
   // a run the launcher does not own has no queue: its list of ideas is a note, and nothing in it waits to start
   const queue = run.source === 'app_api' ? [] : (q?.items ?? []).filter((i) => !i.vetoed);
   const plan = st.proposals.find((p) => p.type === 'plan');

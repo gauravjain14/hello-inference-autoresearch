@@ -365,7 +365,7 @@ export function forgeV2(root: HTMLElement): () => void {
           `${SUBSYSTEM_LABELS[k] || k}: ${v.sol_ms} ms`)));
 
     // Header Hero + Live HF Model Bar
-    const hero = h('section', { style: 'padding-top:8px' },
+    const hero = h('div', { class: 'hero-panel reveal', style: 'margin-bottom:10px' },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap' },
         h('div', null,
           h('div', { class: 'eyebrow' }, 'Arc · Neon Autonomous Inference Autoresearcher'),
@@ -373,6 +373,7 @@ export function forgeV2(root: HTMLElement): () => void {
           h('p', { class: 'lede' },
             'Paste any HuggingFace model to compute its Speed-of-Light floor, parallelism layout, and M1 → M10 roadmap — then let Arc discover, Oracle-verify, and contribute winning kernels to the Kernel Factory.')),
         h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
+          ov.live_run?.run_id ? h('a', { class: 'btn blue', href: `/runs/${encodeURIComponent(ov.live_run.run_id)}` }, `Open Live Run (Round ${ov.live_run.round ?? 'Live'}) →`) : null,
           h('a', { class: 'btn primary', href: '/launch' }, '+ Launch Model'),
           h('a', { class: 'btn', href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Neon vs Opus ↗'),
           h('button', {
@@ -392,18 +393,18 @@ export function forgeV2(root: HTMLElement): () => void {
             hfInput,
             h('button', { class: 'btn sm blue', onclick: () => void registerHf() }, 'Analyze HF Model'))),
         hfMsgEl),
-      h('div', { class: 'kv' },
+      h('div', { class: 'kv kv-6' },
         h('div', null, h('b', null, fmtMs(solB1.total_sol_ms)), h('span', null, `${hw} b=1 SoL Floor`)),
         h('div', null, h('b', null, fmtMs(solB16.total_sol_ms)), h('span', null, `${hw} b=16 SoL Floor`)),
         h('div', null, h('b', null, String(par.recommended?.label || '—')), h('span', null, 'v0.5 Parallelism Winner')),
-        h('div', null, h('b', null, `${forge.total_recoverable_ms_b16 ?? 0} ms`), h('span', null, 'Auto-Discovered b=16 Gap')),
+        h('div', null, h('b', null, `${forge.total_recoverable_ms_b16 ?? 0} ms`), h('span', null, 'b=16 Gap to SoL')),
         h('div', null, h('b', null, `${factory.length} kernels`), h('span', null, 'Kernel Factory Catalog')),
-        h('div', null, h('b', null, `${oracleHistory.length} runs / ${rules.length} rules`), h('span', null, 'Oracle Verdicts / Rules'))));
+        h('div', null, h('b', null, `${oracleHistory.length} / ${rules.length}`), h('span', null, 'Oracle Runs / KB Rules'))));
 
     // Clean Tab Bar
     const tabDef: [ForgeTab, string][] = [
       ['overview', 'Overview & SoL'],
-      ['milestones', `M1 → M10 & CUPTI (${proposals.length})`],
+      ['milestones', `M1 → M10 & CUPTI (${proposals.length || (forge.anomalies || []).length})`],
       ['factory', `Oracle & Kernel Factory (${cycles.length} cycles)`],
       ['rules', `Rules & Playbooks (${rules.length})`],
     ];

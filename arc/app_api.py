@@ -742,9 +742,12 @@ def run_steer_act(rid: str, path: str, body: dict, x_arc_operator_token: str = H
 
 @app.get("/app/models")
 def models_list() -> dict:
-    """The models the Results page covers, by slug."""
-    from arc import model_results
-    return {"models": [{"slug": k, "model": m, "run": r} for k, (m, r) in model_results.MODELS.items()]}
+    """The models the Results page covers, by slug (only those with run data on disk)."""
+    from arc import model_results, stages_app
+    models = [{"slug": k, "model": m, "run": r} for k, (m, r) in model_results.MODELS.items() if stages_app.run_dir(r) is not None]
+    if not models:
+        models = [{"slug": k, "model": m, "run": r} for k, (m, r) in model_results.MODELS.items()]
+    return {"models": models}
 
 
 @app.get("/app/models/{slug}/deployments")

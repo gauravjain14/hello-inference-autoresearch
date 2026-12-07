@@ -72,13 +72,17 @@ def _end(control: list[dict], points: list[dict], stage: str | None = None) -> d
     """How a run the app started ended, from its own records: its stopping rule's word, and, for a stage measured with
     the benchmark (v0's TTFT and ITL, v4), whether its last point of ours measured anything (with the harness's own
     reason when it did not). A v0.5 run measures the hardware, not the benchmark."""
-    done = [r for r in control if r.get("kind") == "run_done"]
+    done = [(i, r) for i, r in enumerate(control) if r.get("kind") == "run_done"]
     if not done:
         return None
+    last_done_idx, last_done = done[-1]
+    # If the run was resumed / restarted after the last run_done, it is active again — not ended.
+    if any(r.get("kind") in ("resume_requested", "orchestrator_start") for r in control[last_done_idx + 1:]):
+        return None
     if stage not in ("v0", "v4"):
-        verdict = str(done[-1].get("summary") or "").replace("stopping rule: ", "").split(":")[0].strip() or None
+        verdict = str(last_done.get("summary") or "").replace("stopping rule: ", "").split(":")[0].strip() or None
         ok = not str(verdict or "").startswith("incomplete")   # "incomplete" is the stopping rule saying it did not finish
-        return {"verdict": verdict, "measured": ok, "text": f"Ended{f': {verdict}' if verdict else ''}", "why": None, "t": done[-1].get("t")}
+        return {"verdict": verdict, "measured": ok, "text": f"Ended{f': {verdict}' if verdict else ''}", "why": None, "t": last_done.get("t")}
     ours = [r for r in points if r.get("kind") == "agentx_point" and r.get("role", "ours") == "ours"]
     last = ours[-1] if ours else None
     measured = bool(last and last.get("valid") is not False and (last.get("requests") or 0) > 0)
@@ -93,8 +97,8 @@ def _end(control: list[dict], points: list[dict], stage: str | None = None) -> d
             why.append(str(last["invalid_reason"]))
         if last.get("warmup_errors"):
             why.append(f"{last['warmup_errors']} of {last.get('warmup_records')} warm-up requests failed")
-    return {"verdict": str(done[-1].get("summary") or "").replace("stopping rule: ", "") or None, "measured": measured,
-            "text": text, "why": "; ".join(why) or None, "t": done[-1].get("t")}
+    return {"verdict": str(last_done.get("summary") or "").replace("stopping rule: ", "") or None, "measured": measured,
+            "text": text, "why": "; ".join(why) or None, "t": last_done.get("t")}
 
 
 PEOPLE = ("decision", "correction")   # kinds in the `decisions` stream that are a person's step; observations are not

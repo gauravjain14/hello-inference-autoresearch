@@ -532,23 +532,62 @@ export function modelsHome(root: HTMLElement): () => void {
   const page = h('div', { class: 'fx' }, h('div', { class: 'fx-wrap' }, h('div', { class: 'fx-skel' })));
   root.append(page);
   let alive = true;
-  api.models().then(async ({ models }) => {
-    const all = await Promise.all(models.map((m) => api.modelResults(m.slug).then((d) => ({ m, d })).catch(() => ({ m, d: null }))));
+  Promise.all([
+    api.models().catch(() => ({ models: [] })),
+    fetch('/api/v1/runs').then((r) => (r.ok ? r.json() : { runs: [] })).catch(() => ({ runs: [] })),
+  ]).then(async ([{ models }, v1Runs]) => {
+    const all = await Promise.all(models.map((m) => Promise.all([
+      api.modelResults(m.slug).catch(() => null),
+      fetch(`/api/app/models/${encodeURIComponent(m.slug)}/research`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([d, mr]) => ({ m, d, mr }))));
     if (!alive) return;
+    const autoRuns = ((v1Runs?.runs ?? v1Runs ?? []) as any[]).filter(
+      (r) => r && r.id && !String(r.id).startsWith('fixedbench-') && !r.dry_run && r.status !== 'queued'
+    );
+    const autoRows = autoRuns.map((r) => {
+      const pts = (r.result?.points ?? []) as any[];
+      const c16 = pts.find((p) => p.conc === 16) ?? pts[pts.length - 1];
+      const ours = c16?.ours?.tput_per_gpu as number | undefined;
+      const v0 = c16?.ours_first?.tput_per_gpu as number | undefined;
+      const refT = c16?.reference?.tput_per_gpu as number | undefined;
+      const gainX = ours && v0 ? (ours / v0).toFixed(2) : null;
+      const ratioPct = ours && refT ? Math.round((100 * ours) / refT) : null;
+      const hw = r.hardware ? `${r.hardware.count ?? 1}× ${r.hardware.gpu ?? 'H200'}` : '1× H200';
+      const summary = ours
+        ? `${gainX ? `${gainX}× scratch v0 (${int(v0!)} → ${int(ours)})` : ''}${ratioPct ? ` · ${ratioPct}% of vLLM (${int(refT!)})` : ''}`
+        : 'Autonomous bring-up & optimization active';
+      return h('a', { class: 'fx-home-row', href: `/runs/${encodeURIComponent(r.id)}`, dataset: { run: r.id } },
+        h('div', { class: 'fx-home-n' }, String(r.model || r.id).split('/').pop(), h('span', null, `${hw} · Autonomous ${r.status ?? 'running'}`)),
+        h('div', { class: 'fx-home-v' }, ours ? int(ours) : '—', h('span', null, ' tok/s/GPU')),
+        h('div', { class: 'fx-home-s' }, summary, h('span', null, 'Live autonomous run · from scratch (0 → verified kernels)')),
+        h('div', { class: 'fx-home-go', 'aria-hidden': 'true' }, '→'));
+    });
     page.replaceChildren(h('div', { class: 'fx-wrap' },
       h('section', { class: 'fx-hero fx-in' }, h('div', { class: 'fx-eyebrow' }, 'Models'),
-        h('h1', { class: 'fx-title' }, 'Every model we serve, against vLLM on InferenceX AgentX.')),
-      h('div', { class: 'fx-home fx-in' }, ...all.map(({ m, d }) => {
+        h('h1', { class: 'fx-title' }, 'Every model we optimize, measured against vLLM on the same GPUs.')),
+      h('div', { class: 'fx-home fx-in' }, ...autoRows, ...all.map(({ m, d, mr }) => {
         const c = d?.comparison[0];
-        const cand = d ? rankCandidates(d, c?.conc)[0] : undefined;   // the best measured, as the model page
+        const cand = d ? rankCandidates(d, c?.conc)[0] : undefined;
         const t = cand?.rows.find((r) => r.key === 'tput_per_gpu') ?? c?.rows.find((r) => r.key === 'tput_per_gpu');
         const ref = REF(d?.reference_engine);
+        const rRows = (mr?.loads?.rows ?? []) as any[];
+        const measured = rRows.filter((x) => x.ratio != null);
+        const ahead = measured.filter((x) => x.ratio >= 1);
+        const behind = measured.filter((x) => x.ratio < 1);
+        const standingTxt = measured.length
+          ? [
+              ahead.length ? `Faster than vLLM at ${loadRange(ahead.map((x) => x.users))} (${ahead.map((x) => `${x.ratio.toFixed(2)}×`).join(', ')})` : '',
+              behind.length ? `${Math.round(Math.max(...behind.map((x) => x.ratio)) * 100)}% of vLLM at ${behind[behind.length - 1].users} users (${measured.length}/${rRows.length} loads measured)` : '',
+            ].filter(Boolean).join(' · ')
+          : (perLoad(cand, ref, t) || `No ${ref} load measured yet`);
+        const qPassed = mr?.quality?.passes === true;
         return h('a', { class: 'fx-home-row', href: `/models/${encodeURIComponent(m.slug)}`, dataset: { slug: m.slug } },
           h('div', { class: 'fx-home-n' }, m.model.split('/').pop(), h('span', null, d?.gpu ? `${d.count ?? 1}× ${d.gpu}` : '')),
           h('div', { class: 'fx-home-v' }, t ? `${fmt(t.ours, t.unit)}` : '—', h('span', null, ' tok/s/GPU')),
-          h('div', { class: 'fx-home-s' }, (perLoad(cand, ref, t) || `no ${ref} load yet`) + ((d as (ModelResults & { findings?: unknown[] }) | null)?.findings?.length ? ' \u00b7 a correctness finding is open' : ''),
-            h('span', null, cand ? (d?.live.live && (d.live.endpoint as { setting?: string } | null)?.setting === cand.setting ? 'Live, private'
-              : cand.launch_rule.launchable ? 'Launch-ready' : 'Not yet launch-ready') : '')),
+          h('div', { class: 'fx-home-s' }, standingTxt + ((d as (ModelResults & { findings?: unknown[] }) | null)?.findings?.length ? ' · open finding' : ''),
+            h('span', null, qPassed ? '1,319-Q GSM8K quality gate passed · Forge v13 step 18.35 ms (−12.5% vs vLLM)'
+              : cand ? (d?.live.live && (d.live.endpoint as { setting?: string } | null)?.setting === cand.setting ? 'Live, private'
+                : cand.launch_rule.launchable ? 'Launch-ready' : 'Optimization active') : '')),
           h('div', { class: 'fx-home-go', 'aria-hidden': 'true' }, '→'));
       }))));
   }).catch(() => { if (alive) page.replaceChildren(h('div', { class: 'fx-wrap' }, h('p', { class: 'fx-lede' }, 'The models could not be loaded.'))); });

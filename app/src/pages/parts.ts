@@ -16,12 +16,31 @@ export function resultHero(run: RunDetail, o: { compact?: boolean } = {}): HTMLE
   const hl = headline(run);
   if (hl.kind === 'result') {
     const good = (hl.ratio ?? 0) >= 1, sure = !hl.comparison || (hl.comparison.ours.valid && hl.comparison.ref.valid);
+    // When headline uses iso-interactivity (often lower-concurrency c=1), also show the peak same-load ratio & v0 speedup!
+    let extraNote: string | null = null;
+    if (!o.compact && hl.basis === 'intvty') {
+      const oursLatest = std(run.pareto?.ours?.latest);
+      const refPts = std(run.pareto?.reference?.points);
+      const same = compareSameLoad(oursLatest, refPts);
+      const peakSame = same.length ? same.reduce((a, b) => (b.ours.y > a.ours.y ? b : a)) : null;
+      const firstPts = std(run.pareto?.ours?.first);
+      const firstMatch = peakSame ? firstPts.find((p) => p.conc === peakSame.conc) : null;
+      const bits: string[] = [];
+      if (peakSame) {
+        bits.push(`Same load (${usersLabel(peakSame.conc)}): ${ratio(peakSame.tput)} ${hl.ref} (${int(peakSame.ours.y)} vs ${int(peakSame.ref.y)} tok/s/GPU)`);
+      }
+      if (peakSame && firstMatch && firstMatch.y > 0 && peakSame.ours.y > firstMatch.y * 1.05) {
+        bits.push(`${ratio(peakSame.ours.y / firstMatch.y)} vs first build (${int(firstMatch.y)} → ${int(peakSame.ours.y)})`);
+      }
+      if (bits.length) extraNote = bits.join(' · ');
+    }
     return h('div', { class: 'hero' },
       h('div', { class: 'row base gap-2 wrap' },
         h('div', { class: ['hero-figure', sure ? (good ? 'good' : 'behind') : ''] }, hl.ratioText),
         h('div', { class: 'hero-text' }, hl.text.replace(hl.ratioText, '').trim()),
         hl.sample ? simTag() : null),
       h('div', { class: 'hero-context' }, hl.context),
+      extraNote ? h('div', { class: 'hero-context', style: 'color:var(--text);font-weight:500;margin-top:4px' }, extraNote) : null,
       !o.compact && hl.range && hl.count > 1 ? h('div', { class: 'hero-context' },
         `Across ${hl.count} like-for-like comparisons: ${ratio(hl.range[0])} to ${ratio(hl.range[1])}.`) : null);
   }

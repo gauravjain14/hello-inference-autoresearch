@@ -85,7 +85,10 @@ def results(slug: str) -> dict:
         comparison.append({"conc": c, "rows": rows, "ours": _src(o), "reference": _src(r), "reference_engine": r.get("engine"),
                            "cost": {"ours": _cost(o), "reference": _cost(r)}})
     # quality per setting and serving config (the stage pages' join), the release's own first
-    st = stages_app.stages(run)
+    try:
+        st = stages_app.stages(run)
+    except FileNotFoundError:
+        st = {"stages": []}
     v4 = next((s for s in st["stages"] if s["id"] == "v4"), {})
     groups = [{k: f.get(k) for k in ("title", "value", "note", "setting", "config", "registry_gate", "sessions")}
               for f in v4.get("findings") or [] if f.get("sessions")]

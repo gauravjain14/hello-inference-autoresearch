@@ -690,9 +690,90 @@ def ops(m: dict, hw: dict) -> dict:
 
 
 def _ds_ops(m: dict, hw: dict, out: dict) -> dict:
-    """DeepSeek's decode steps from the per-site split (runs/profile-dsv41-h200x4-*/analysis/decode_sites_*.json: per
-    site [ms per step, launches per step] on rank 0), each operation's time the sum of the sites it names."""
+    """DeepSeek's decode & prefill steps: prefers latest verified TP4+EP4 CUPTI profile in runs/neon-dsv41/
+    (covering b=1, 2, 4, 8, 16 @100k + prefill 4096 @0k/32k/98k), falling back to legacy B-1 per-site split."""
     from arc.planner import roofline_ops as RO
+    neon_dir = _root() / "runs" / "neon-dsv41"
+    profs = sorted(neon_dir.glob("neon-tp4-v*-profile-*.json")) if neon_dir.is_dir() else []
+    if profs:
+        f_prof = max(profs, key=lambda p: (int(re.match(r"^neon-tp4-v(\d+)-", p.name).group(1)) if re.match(r"^neon-tp4-v(\d+)-", p.name) else 0, p.name))
+        try:
+            pd = json.loads(f_prof.read_text())
+            setting = pd.get("setting") or f_prof.stem
+            step_d = (pd.get("result") or {}).get("step") or {}
+            regs = step_d.get("regimes") or []
+            sizes = []
+            for r in regs:
+                u = int(r.get("batch") or 0)
+                wall = float(r.get("wall_ms") or 0)
+                ctx = int(r.get("context_tokens") or 100000)
+                if not u or wall <= 0:
+                    continue
+                sizes.append(u)
+                # Map CUPTI kernel durations to the roofline_ops buckets
+                by_b = {"experts": 0.0, "dense": 0.0, "attn": 0.0, "net": 0.0, "other": 0.0}
+                for k in r.get("kernels") or []:
+                    if not isinstance(k, dict):
+                        continue
+                    ms = float(k.get("us_per_step") or 0) / 1000.0
+                    kl = str(k.get("name") or "").lower()
+                    if "humming" in kl or "moe" in kl or "align_block" in kl or "epilogue" in kl:
+                        by_b["experts"] += ms
+                    elif "block32" in kl or "cublas" in kl or "nvjet" in kl or "gemm" in kl or "bmm" in kl or "fp8" in kl:
+                        by_b["dense"] += ms
+                    elif "_k1_" in kl or "sparse_attn" in kl or "flash" in kl or "paged" in kl or "attn" in kl or "kv" in kl:
+                        by_b["attn"] += ms
+                    elif "allreduce" in kl or "allgather" in kl or "nccl" in kl or "alltoall" in kl or "mnnvl" in kl:
+                        by_b["net"] += ms
+                    else:
+                        by_b["other"] += ms
+                got = []
+                for o in RO.ds_decode_ops(u, ctx):
+                    op_l = str(o.get("op") or "").lower()
+                    if "expert" in op_l:
+                        ms_val = round(by_b["experts"], 3) or None
+                    elif "dense" in op_l:
+                        ms_val = round(by_b["dense"], 3) or None
+                    elif "attention" in op_l:
+                        ms_val = round(by_b["attn"], 3) or None
+                    elif "collective" in op_l or "alltoall" in op_l or "allreduce" in op_l or o.get("net_bytes"):
+                        ms_val = round(by_b["net"], 3) or None
+                    else:
+                        ms_val = None
+                    op = RO.with_time(o, ms_val, f"{_rel(f_prof)} {setting} b={u} CUPTI", hw)
+                    if op.get("net_bytes") and ms_val:
+                        op["achieved_net_GBps"] = round(op["net_bytes"] / (ms_val / 1e3) / 1e9, 1)
+                    got.append(op)
+                out["steps"].append({
+                    "id": f"decode-u{u}-c{ctx}", "kind": "decode", "users": u, "context": ctx,
+                    "verify_rows": 6 * u, "draft_rows": 5 * u, "gpu": f"rank 0 of 4 (TP4 + EP4, {setting})",
+                    "step_ms": round(wall, 2), "step_ms_label": "measured",
+                    "flops": RO.total(got, "flops"), "bytes": RO.total(got, "bytes"), "ops": got,
+                    "source": _src(f_prof, label=f"{setting} CUPTI profile, {u} user{'s' if u != 1 else ''}"),
+                })
+            # Measured 4,096-token prompt chunks at 32k & 98k context depths
+            for pf in step_d.get("prefills") or []:
+                chunk = int(pf.get("tokens") or 4096)
+                depth = int(pf.get("depth") or 0)
+                w_ms = float(pf.get("wall_ms") or 0)
+                if not chunk or w_ms <= 0:
+                    continue
+                pgot = [RO.with_time(o, None, None, hw) for o in RO.ds_prefill_ops(chunk, depth)]
+                fl = RO.total(pgot, "flops")
+                out["steps"].append({
+                    "id": f"prefill-chunk{chunk}-at{depth}", "kind": "prefill", "users": 1, "chunk": chunk,
+                    "context": depth, "step_ms": round(w_ms, 2), "step_ms_label": "measured",
+                    "flops": fl, "bytes": RO.total(pgot, "bytes"),
+                    "achieved_tflops": round(fl / (w_ms / 1e3) / 1e12, 2) if fl and w_ms else None,
+                    "ops_note": f"measured 4,096-token chunk at {depth:,} cached prefix tokens ({pf.get('gpu_busy_ms', 0):.1f} ms GPU busy)",
+                    "ops": pgot, "source": _src(f_prof, label=f"{setting} prefill 4096 @{depth // 1024}k"),
+                })
+            if sizes:
+                out["note"] = f"Live CUPTI profile ({setting}, TP4+EP4) measured across {', '.join(str(u) for u in sorted(sizes))} users @100k context."
+                out["sources"] = [s["source"] for s in out["steps"]] + [{"label": "the formulas", "path": "arc/planner/roofline_ops.py"}]
+                return out
+        except (OSError, ValueError):
+            pass
     files = [f for prof in sorted((_root() / "runs").glob(m["profile"])) for f in sorted((prof / "analysis").glob("decode_sites_*.json"))]
     if not files:
         out["note"] = "no per-operation split of a step yet: the profiles split it by collective (headroom.comm)"

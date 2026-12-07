@@ -907,7 +907,7 @@ def summary(rid: str, refresh_billing: bool = False) -> dict:
     rounds = lp["rounds"]
     headline = _headline(rid, status, phases, lp)
     return {"id": rid, "model": spec["model"], "hardware": spec["hardware"], "budget_usd": spec["budget_usd"],
-            "timeline_h": spec["timeline_h"], "dry_run": spec.get("dry_run", False),
+            "timeline_h": timeline_h(rid, spec["timeline_h"]), "dry_run": spec.get("dry_run", False),
             "workload": {k: spec["workload"].get(k) for k in ("kind", "mode", "conc", "duration_s", "isl", "osl")},
             "reference": spec.get("reference"), "created": created(rid), "status": status, "phase": cur["name"],
             "phases": phases, "spend": _spend(rid, spec, refresh_billing),
