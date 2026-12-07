@@ -528,15 +528,13 @@ class Qwen4Attention(nn.Module):
         cache.keys[pages, offsets] = key
         cache.values[pages, offsets] = value
         cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
-        output = attention.run(
+        output = attention.run_gated(
             self.cache_layer,
             query,
+            gate,
             index_query,
             self.indexer.k_layernorm.weight,
             config.rms_norm_eps,
-        )
-        output = output.reshape(batch, tokens, -1) * torch.sigmoid(
-            gate.reshape(batch, tokens, -1)
         )
         return self.o_proj(output)
 

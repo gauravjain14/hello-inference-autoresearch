@@ -17,6 +17,7 @@ graphs; a prompt forward plans its QSA queries once from host positions.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -51,6 +52,7 @@ from resin_models_cuda.qwen4.attention import (
     QsaSparseRun,
     eager_decode_wrapper,
     graph_buffers,
+    sigmoid_gate,
 )
 from resin_models_cuda.qwen4.cache import (
     PAGE_TOKENS,
@@ -68,10 +70,13 @@ from resin_models_cuda.qwen4.checkpoint import (
 )
 from resin_models_cuda.qwen4.indexing import dense_head_length
 from resin_models_cuda.qwen4.packing import PackedRows
+from resin_models_cuda.qwen4.pdl import decode_pdl
+from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
 
 if TYPE_CHECKING:
     from resin import BatchPlan, ForwardOutput
 
+_LOG = logging.getLogger(__name__)
 _CACHE_WORKSPACE_BYTES = 512 * 1024**2
 _ACTIVATION_RESERVE_BYTES = 12 * 1024**3
 _QSA_WORKSPACE_BYTES = 128 * 1024**2
@@ -84,8 +89,27 @@ def _no_prefill_graph(shape: GraphShape):
 class _Attention:
     """What a Qwen4 attention layer calls for QSA: one sparse run and its block rotary."""
 
-    def __init__(self, *, sparse: QsaSparseRun, rotary):
+    def __init__(self, *, sparse: QsaSparseRun, rotary, split: bool, pdl: bool):
         self.sparse, self.rotary = sparse, rotary
+        self.split, self.pdl = split, pdl
+
+    def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
+        """``attention(query) * sigmoid(gate)`` as [B, T, H * D]: the split-KV kernels
+        (RESIN_QWEN4_QSA_DECODE=split) or FlashInfer then the PyTorch gate."""
+        if not self.split:
+            return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
+        batch, tokens, heads, dim = query.shape
+        output = self.sparse.decode_gated(
+            layer,
+            query.reshape(batch * tokens, heads, dim),
+            gate.reshape(batch * tokens, heads, dim),
+            index_query.reshape(batch * tokens, *index_query.shape[2:]),
+            norm_weight,
+            eps,
+            *self.rotary,
+            pdl=self.pdl,
+        )
+        return output.view(batch, tokens, heads * dim)
 
     def run(self, layer, query, index_query, norm_weight, eps):
         batch, tokens, heads, dim = query.shape
@@ -116,6 +140,9 @@ class _PackedAttention:
         if dense is None and dense_tokens is not None:
             raise ValueError("dense token indices without a dense plan")
         self.dense, self.dense_tokens, self.sparse = dense, dense_tokens, sparse
+
+    def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
+        return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
 
     def run(self, layer, query, index_query, norm_weight, eps):
         if self.dense is not None and self.dense_tokens is None and self.sparse is None:
@@ -265,6 +292,15 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             _QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device
         )
         self._qsa_eager = eager_decode_wrapper(self._qsa_workspace)
+        # Decode-step QSA attention (every query is one per cache row there): FlashInfer
+        # or the split-KV kernels of qsa_decode.py; prompt steps always take FlashInfer.
+        self._qsa_split = qsa_decode_mode() == "split"
+        self._qsa_pdl = decode_pdl()
+        _LOG.info(
+            "qwen4 QSA decode attention: %s (PDL %s)",
+            "split-KV" if self._qsa_split else "flashinfer",
+            "on" if self._qsa_pdl else "off",
+        )
         decode_graph_shapes = resolve_decode_graph_shapes(
             cuda_graph_decode_shapes,
             policy=self.cuda_graph_decode,
@@ -313,7 +349,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             graph=graph,
         )
         return _Attention(
-            sparse=run, rotary=self._block_rotary(num_blocks) if rotary is None else rotary
+            sparse=run,
+            rotary=self._block_rotary(num_blocks) if rotary is None else rotary,
+            split=self._qsa_split,
+            pdl=self._qsa_pdl,
         )
 
     def _initial_state(self, cache: Qwen4DeviceCache, contexts: torch.Tensor):
