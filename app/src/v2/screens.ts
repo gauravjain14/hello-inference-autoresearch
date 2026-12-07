@@ -1069,7 +1069,13 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
         if (allSettings.length < 2) return null;
         const W = 680, H = 160, X0 = 48, Y0 = H - 30, X1 = W - 20, Y1 = 18;
         const bestRatio = (rs_: Any[]) => { const xs = rs_.filter((x) => x.ratio != null); return xs.length ? Math.max(...xs.map((x) => x.ratio)) : null; };
-        const pts = allSettings.map((s_, i) => ({ i, label: s_.label, ratio: bestRatio(s_.rows) })).filter((p) => p.ratio != null) as { i: number; label: string; ratio: number }[];
+        const shortSetting = (s: string, lbl: string) => {
+          const vm = /v\d+/.exec(s);
+          if (vm) return vm[0];
+          const dm = /(Dec|Nov|Jan)\s+\d+/.exec(lbl);
+          return dm ? dm[0] : lbl.slice(0, 10);
+        };
+        const pts = allSettings.map((s_, i) => ({ i, label: shortSetting(String(s_.setting), String(s_.label)), ratio: bestRatio(s_.rows) })).filter((p) => p.ratio != null) as { i: number; label: string; ratio: number }[];
         if (pts.length < 2) return null;
         const yMax = Math.max(1.15, ...pts.map((p) => p.ratio + 0.1));
         const px = (i: number) => X0 + (i / Math.max(1, pts.length - 1)) * (X1 - X0);
@@ -1082,8 +1088,8 @@ function researchBody(slug: string, r: Any, m: Any, res: Any): Child[] {
             s('polyline', { points: pts.map((p, idx) => `${px(idx)},${py(p.ratio)}`).join(' '), fill: 'none', stroke: '#2f5bff', 'stroke-width': 2 }),
             ...pts.flatMap((p, idx) => [
               s('circle', { cx: px(idx), cy: py(p.ratio), r: 5, fill: p.ratio >= 1 ? '#1b7f3b' : '#2f5bff' }),
-              s('text', { x: px(idx), y: py(p.ratio) - 9, 'font-size': 11, fill: '#111114', 'text-anchor': 'middle', 'font-weight': 600 }, `${p.ratio.toFixed(2)}×`),
-              s('text', { x: px(idx), y: Y0 + 16, 'font-size': 10, fill: '#55565c', 'text-anchor': 'middle' }, p.label.slice(0, 22)),
+              s('text', { x: px(idx), y: py(p.ratio) - 9, 'font-size': 11, fill: 'var(--ink)', 'text-anchor': 'middle', 'font-weight': 600 }, `${p.ratio.toFixed(2)}×`),
+              s('text', { x: px(idx), y: Y0 + 16, 'font-size': 10, fill: 'var(--ink3)', 'text-anchor': 'middle' }, p.label),
             ])));
       })(),
       h('ul', { class: 'log' }, ...exps.slice(0, 8).map((x) => h('li', null, pill(x.verdict === 'kept' ? 'green' : x.verdict === 'rejected' ? 'red' : 'grey', ({ kept: 'Kept', rejected: 'Rejected', open: 'Open', measured: 'Measured' } as Any)[x.verdict] ?? x.verdict),
