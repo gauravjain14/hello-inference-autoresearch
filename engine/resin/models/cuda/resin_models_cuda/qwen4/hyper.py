@@ -25,6 +25,11 @@ reduction order and the exp/rsqrt implementations.
 
 On CPU tensors the same math runs as PyTorch ops (``*_reference``); the CUDA runner
 always takes the Triton kernels.
+
+Prompt-sized blocks (more than ``DOWN_MAX_ROWS`` rows: prefill with
+RESIN_QWEN4_HC_PREFILL=fused, the drafter's prompt chunk) keep step 1, run step 2 on
+cuBLAS over the projection zero-padded to 272 rows, and step 3 as the reference's
+silu + cuBLAS up GEMM followed by ``_gate_mean_kernel`` (sigmoid, product, stream mean).
 """
 
 # No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
@@ -186,59 +191,6 @@ def _mix_up_kernel(
 
 
 @triton.jit
-def _mix_up_prompt_kernel(
-    projected,
-    projected_stride,
-    up_weight,
-    normed,
-    mixed,
-    rows,
-    HIDDEN: tl.constexpr,
-    LOWRANK: tl.constexpr,
-    STREAMS: tl.constexpr,
-    BLOCK_ROWS: tl.constexpr,
-    BLOCK_COLUMNS: tl.constexpr,
-    BLOCK_K: tl.constexpr,
-    USE_PDL: tl.constexpr,
-):
-    """``_mix_up_kernel`` for prompt-sized blocks: 64-row tiles, the up GEMM looped over K so each up-weight tile
-    is reused by 64 rows (the decode tiles re-read the whole weight per 16 rows). Same rounding points."""
-    block_c = tl.program_id(0)
-    row_ids = tl.program_id(1) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
-    live = row_ids < rows
-    rows64 = row_ids.to(tl.int64)
-    lanes = tl.arange(0, STREAMS * BLOCK_COLUMNS)
-    features = (lanes // BLOCK_COLUMNS) * HIDDEN + block_c * BLOCK_COLUMNS + lanes % BLOCK_COLUMNS
-    if USE_PDL:
-        tl.extra.cuda.gdc_wait()
-    acc = tl.zeros([BLOCK_ROWS, STREAMS * BLOCK_COLUMNS], dtype=tl.float32)
-    for k0 in tl.range(0, LOWRANK, BLOCK_K):
-        inner = k0 + tl.arange(0, BLOCK_K)
-        raw = tl.load(
-            projected + rows64[:, None] * projected_stride + inner[None, :], mask=live[:, None], other=0.0
-        ).to(tl.float32)
-        scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
-        activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
-        weight = tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :])
-        acc = tl.dot(activated, tl.trans(weight), acc)
-    up = acc.to(tl.bfloat16).to(tl.float32)
-    gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
-    values = tl.load(
-        normed + rows64[:, None] * (STREAMS * HIDDEN) + features[None, :], mask=live[:, None], other=0.0
-    ).to(tl.float32)
-    if USE_PDL:
-        tl.extra.cuda.gdc_launch_dependents()
-    products = (gate * values).to(tl.bfloat16).to(tl.float32)
-    total = tl.sum(tl.reshape(products, [BLOCK_ROWS, STREAMS, BLOCK_COLUMNS]), axis=1)
-    columns = block_c * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
-    tl.store(
-        mixed + rows64[:, None] * HIDDEN + columns[None, :],
-        (total / STREAMS).to(tl.bfloat16),
-        mask=live[:, None],
-    )
-
-
-@triton.jit
 def _gate_mean_kernel(
     up,
     normed,
@@ -265,18 +217,12 @@ def _gate_mean_kernel(
     tl.store(mixed + row * HIDDEN + columns, (total / STREAMS).to(tl.bfloat16))
 
 
-# Prompt-sized mix_up (rows > DOWN_MAX_ROWS): "tiles" = _mix_up_prompt_kernel; "cublas" = silu as PyTorch ops, the
-# up GEMM on cuBLAS (BF16 out), then _gate_mean_kernel.
-_PROMPT_MIX = "tiles"
-_GATE_COLUMNS = 256
-_GATE_WARPS = 4
-# Prompt-sized mix_up tiles (rows > DOWN_MAX_ROWS): 128 rows x 64 columns (x 4 streams), K in steps of 64; the
-# best of 12 configs on H200 (j-kernels-r18-1-19: 0.297 ms at 8192 rows, 116 TFLOP/s; 64 x 32 took 0.426).
-_PROMPT_ROWS = 128
-_PROMPT_COLUMNS = 64
-_PROMPT_K = 64
-_PROMPT_WARPS = 8
-_PROMPT_STAGES = 2
+# Prompt-sized mix_up (rows > DOWN_MAX_ROWS): silu as PyTorch ops, the up GEMM on cuBLAS (BF16 out), then
+# _gate_mean_kernel, one program per row. On H200 at 8192 rows (j-kernels-r18-1-28): 0.010 + 0.065 + 0.072 ms,
+# against 0.257 ms for the best of 17 configs of a Triton kernel fusing the up GEMM (j-19, j-28; 58-134 TFLOP/s)
+# and 1.33 ms for the decode tiles; 256-column gate programs took 0.59 ms.
+_GATE_COLUMNS = 2048
+_GATE_WARPS = 8
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
 _MIX_WARPS = 4
@@ -292,7 +238,6 @@ PDL_KERNELS = {
     "_inject_norm_kernel": ("norm_weight",),
     "_down_kernel": ("projection",),
     "_mix_up_kernel": ("up_weight",),
-    "_mix_up_prompt_kernel": (),
     "_gate_mean_kernel": (),
 }
 
@@ -432,43 +377,19 @@ def mix_up(
     mixed = torch.empty((rows, hidden), dtype=normed.dtype, device=normed.device)
     if rows > DOWN_MAX_ROWS:
         # Prompt-sized blocks, chosen by shape only (as down_projection), so eager and captured calls agree.
-        if _PROMPT_MIX == "cublas":
-            if hidden % _GATE_COLUMNS:
-                raise ValueError(f"unsupported HC geometry hidden={hidden}")
-            activated = torch.nn.functional.silu(projected / streams)
-            up = torch.nn.functional.linear(activated, up_weight)
-            _gate_mean_kernel[(rows, hidden // _GATE_COLUMNS)](
-                up,
-                normed,
-                mixed,
-                HIDDEN=hidden,
-                STREAMS=streams,
-                BLOCK_COLUMNS=_GATE_COLUMNS,
-                USE_PDL=pdl,
-                num_warps=_GATE_WARPS,
-                **_launch(pdl),
-            )
-            return mixed
-        if _PROMPT_MIX != "tiles":
-            raise ValueError(f"unknown prompt mix_up path {_PROMPT_MIX!r}")
-        if hidden % _PROMPT_COLUMNS or lowrank % _PROMPT_K:
-            raise ValueError(f"unsupported HC geometry hidden={hidden} lowrank={lowrank}")
-        _mix_up_prompt_kernel[(hidden // _PROMPT_COLUMNS, triton.cdiv(rows, _PROMPT_ROWS))](
-            projected,
-            projected.stride(0),
-            up_weight,
+        if hidden % _GATE_COLUMNS:
+            raise ValueError(f"unsupported HC geometry hidden={hidden}")
+        # The reference's own ops and rounding points: BF16 silu(projected / hc), BF16 up projection.
+        up = torch.nn.functional.linear(torch.nn.functional.silu(projected / streams), up_weight)
+        _gate_mean_kernel[(rows, hidden // _GATE_COLUMNS)](
+            up,
             normed,
             mixed,
-            rows,
             HIDDEN=hidden,
-            LOWRANK=lowrank,
             STREAMS=streams,
-            BLOCK_ROWS=_PROMPT_ROWS,
-            BLOCK_COLUMNS=_PROMPT_COLUMNS,
-            BLOCK_K=_PROMPT_K,
+            BLOCK_COLUMNS=_GATE_COLUMNS,
             USE_PDL=pdl,
-            num_warps=_PROMPT_WARPS,
-            num_stages=_PROMPT_STAGES,
+            num_warps=_GATE_WARPS,
             **_launch(pdl),
         )
         return mixed

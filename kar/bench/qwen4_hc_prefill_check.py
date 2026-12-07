@@ -38,13 +38,14 @@ def weights(generator):
     down = normal(LOWRANK, WIDTH, scale=WIDTH**-0.5)
     up = normal(WIDTH, LOWRANK, scale=LOWRANK**-0.5)
     inject = normal(STREAMS, WIDTH, scale=WIDTH**-0.5)
-    return norm, down, up, inject, torch.cat((down, inject))
+    projection = torch.cat((down, inject))
+    return norm, down, up, inject, projection, hyper_ops.pad_projection(projection)
 
 
 def reference_step(hyper, output, gates, w):
     """The engine's prefill ops: inject (previous block) then Qwen4GatedResidual.forward."""
-    norm, down, up, inject, _ = w
-    hyper = hyper + (output.unsqueeze(-2) * gates.unsqueeze(-1)).flatten(-2)
+    norm, down, up, inject, _, _ = w
+    hyper = hyper +(output.unsqueeze(-2) * gates.unsqueeze(-1)).flatten(-2)
     grouped = hyper.float().unflatten(-1, (-1, HIDDEN))
     normalized = grouped * torch.rsqrt(grouped.square().mean(-1, keepdim=True) + EPS)
     normed = (normalized.flatten(-2) * (1.0 + norm.float())).to(hyper.dtype)
@@ -57,15 +58,11 @@ def reference_step(hyper, output, gates, w):
 
 
 def fused_step(hyper, pending, w):
-    norm, _, up, _, projection = w
-    padded = PADDED.setdefault(projection.data_ptr(), hyper_ops.pad_projection(projection))
+    norm, _, up, _, projection, padded = w
     return hyper_ops.hyper_decode(
         hyper, pending, norm_weight=norm, eps=EPS, streams=STREAMS, projection=projection, up_weight=up,
         padded_projection=padded,
     )
-
-
-PADDED = {}  # padded copy per projection (the engine keeps one storage; here built once per weight)
 
 
 def time_graph(body, repeats=20):
@@ -94,7 +91,7 @@ def time_graph(body, repeats=20):
 def run(rows, calls):
     generator = torch.Generator().manual_seed(rows)
     w = weights(generator)
-    norm, down, up, inject, projection = w
+    norm, down, up, inject, projection, padded = w
     hyper = torch.randn(rows, WIDTH, generator=generator).to("cuda", torch.bfloat16)
     output = torch.randn(rows, HIDDEN, generator=generator).to("cuda", torch.bfloat16)
     logits = (torch.randn(rows, STREAMS, generator=generator) * 2).to("cuda", torch.bfloat16)
@@ -158,7 +155,8 @@ def run(rows, calls):
     result["reference_ms_per_call"] = time_graph(reference_chain) / calls
     result["fused_ms_per_call"] = time_graph(fused_chain) / calls
     result["inject_norm_ms"] = time_graph(lambda: hyper_ops.inject_norm(hyper, pending, norm, EPS, STREAMS))
-    result["down_linear_ms"] = time_graph(lambda: F.linear(normed, projection))
+    result["down_linear_n260_ms"] = time_graph(lambda: F.linear(normed, projection))
+    result["down_linear_padded_ms"] = time_graph(lambda: F.linear(normed, padded))
     result["mix_up_prompt_ms"] = time_graph(lambda: hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS))
     saved = hyper_ops.DOWN_MAX_ROWS
     hyper_ops.DOWN_MAX_ROWS = 1 << 30  # route these rows to the decode tiles, for comparison only
@@ -175,90 +173,18 @@ def run(rows, calls):
     return result
 
 
-# (rows, columns, k step, warps, stages) of the prompt mix_up kernel
-# j-kernels-r18-1-19 swept 12 configs (best (128, 64, 64, 8, 2): 0.297 ms at 8192 rows); these are its neighbours.
-SWEEP = [
-    (128, 64, 64, 8, 2), (128, 64, 64, 8, 3), (128, 64, 32, 8, 3), (64, 64, 64, 4, 3), (256, 32, 64, 8, 2),
-    (128, 64, 128, 8, 1),
-]
-SWEEP_NAMES = ("_PROMPT_ROWS", "_PROMPT_COLUMNS", "_PROMPT_K", "_PROMPT_WARPS", "_PROMPT_STAGES")
-
-
-def sweep(rows):
-    """Prompt mix_up configs (vs the torch form) and down|inject GEMM layouts at ``rows``."""
-    generator = torch.Generator().manual_seed(rows + 1)
-    norm, down, up, inject, projection = weights(generator)
-    normed = torch.randn(rows, WIDTH, generator=generator).to("cuda", torch.bfloat16)
-    projected = F.linear(normed, projection)
-    want = hyper_ops.mix_up_reference(projected[:, :LOWRANK], up, normed, STREAMS)
-    saved = tuple(getattr(hyper_ops, name) for name in SWEEP_NAMES)
-    out = {"rows": rows, "mix": [], "down": {}}
-    try:
-        for config in SWEEP:
-            for name, value in zip(SWEEP_NAMES, config):
-                setattr(hyper_ops, name, value)
-            entry = {"config": config}
-            try:
-                got = hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS)
-                entry["mismatch_frac"] = float((got != want).float().mean())
-                entry["max_abs"] = float((got.float() - want.float()).abs().max())
-                entry["ms"] = time_graph(lambda: hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS))
-                entry["tflops"] = 2 * rows * WIDTH * LOWRANK / entry["ms"] / 1e9
-            except Exception as error:  # a config that does not compile (shared memory) is reported, not fatal
-                entry["error"] = f"{type(error).__name__}: {str(error)[:200]}"
-            out["mix"].append(entry)
-            print(json.dumps(entry), flush=True)
-    finally:
-        for name, value in zip(SWEEP_NAMES, saved):
-            setattr(hyper_ops, name, value)
-    hyper_ops._PROMPT_MIX = "cublas"
-    try:
-        got = hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS)
-        entry = {"config": "cublas+gate_mean", "mismatch_frac": float((got != want).float().mean()),
-                 "max_abs": float((got.float() - want.float()).abs().max()),
-                 "ms": time_graph(lambda: hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS))}
-        activated = F.silu(projected[:, :LOWRANK] / STREAMS)
-        entry["silu_ms"] = time_graph(lambda: F.silu(projected[:, :LOWRANK] / STREAMS))
-        entry["up_linear_ms"] = time_graph(lambda: F.linear(activated, up))
-        up_out = F.linear(activated, up)
-        mixed = torch.empty(rows, HIDDEN, dtype=torch.bfloat16, device="cuda")
-        gate = {}
-        for columns, warps in ((256, 4), (512, 4), (1024, 8), (2048, 8), (128, 1), (256, 2)):
-            def launch(columns=columns, warps=warps):
-                hyper_ops._gate_mean_kernel[(rows, HIDDEN // columns)](
-                    up_out, normed, mixed, HIDDEN=HIDDEN, STREAMS=STREAMS, BLOCK_COLUMNS=columns, USE_PDL=False,
-                    num_warps=warps,
-                )
-            gate[f"{columns}x{warps}"] = time_graph(launch)
-        entry["gate_mean_ms"] = gate
-        out["mix"].append(entry)
-        print(json.dumps(entry), flush=True)
-    finally:
-        hyper_ops._PROMPT_MIX = "tiles"
-    padded = {n: torch.cat((projection, projection.new_zeros(n - projection.shape[0], WIDTH))) for n in (272, 320, 384)}
-    out["down"]["n260"] = time_graph(lambda: F.linear(normed, projection))
-    out["down"]["n256"] = time_graph(lambda: F.linear(normed, down))
-    out["down"]["n4"] = time_graph(lambda: F.linear(normed, inject))
-    for n, weight in padded.items():
-        out["down"][f"n{n}_padded"] = time_graph(lambda weight=weight: F.linear(normed, weight))
-    print(json.dumps(out["down"]), flush=True)
-    return out
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--rows", default="65,300,2048,8192")
     parser.add_argument("--calls", type=int, default=8)
-    parser.add_argument("--sweep-rows", default="", help="comma-separated rows for the mix_up / down sweep")
     args = parser.parse_args()
     cases = []
     for rows in filter(None, args.rows.split(",")):
         cases.append(run(int(rows), args.calls))
         print(json.dumps(cases[-1]), flush=True)
-    sweeps = [sweep(int(rows)) for rows in filter(None, args.sweep_rows.split(","))]
     results = {"device": torch.cuda.get_device_name(), "torch": torch.__version__, "calls": args.calls,
-               "cases": cases, "sweeps": sweeps}
+               "cases": cases}
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=1))
