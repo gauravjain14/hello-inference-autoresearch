@@ -1445,6 +1445,13 @@ def formal_verify_run() -> dict:
     return cache_governor.governor_overview(refresh_formal=True)["formal_verification"]
 
 
+@app.get("/app/roadmap")
+def roadmap_view() -> dict:
+    """Published v1.0 launch checklist & prioritized P0/P1/P2 engineering roadmap."""
+    from arc import roadmap
+    return roadmap.roadmap_payload()
+
+
 @app.post("/app/forge/run-cycle")
 async def forge_run_cycle(req: Request) -> dict:
     """Launch an autonomous ForgeMegakernel coding-agent cycle in an isolated git worktree."""

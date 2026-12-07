@@ -172,7 +172,8 @@ export function homeV2(root: HTMLElement): () => void {
           q4Run?.status === 'running'
             ? h('span', { class: 'hero-badge' }, h('span', { class: 'pulse-dot' }), `Qwen4 Round ${q4Round ?? 'Live'} Active`)
             : h('span', { class: 'hero-badge' }, h('span', { class: 'pulse-dot' }), 'System Verified'),
-          h('a', { class: 'btn blue sm', href: '/forge' }, 'Open Forge · SoL →'))),
+          h('a', { class: 'btn blue sm', href: '/forge' }, 'Open Forge · SoL →'),
+          h('a', { class: 'btn sm', href: '/roadmap' }, 'v1.0 Roadmap'))),
       h('div', { class: 'kpi-grid' },
         h('div', { class: 'kpi-tile' },
           h('div', { class: 'kpi-label' }, 'Qwen4 · Autonomous From Scratch'),
@@ -802,6 +803,87 @@ export function settingsV2(root: HTMLElement): () => void {
       ...[['/operations', 'Operations', 'GPUs in use, the queue, anything costing GPUs'], ['/alerts', 'Alerts', 'What fires, the rules, where alerts go'], ['/insights', 'Traffic', 'Requests and latency on the endpoints']]
         .map(([href, t, sub]) => h('div', { class: 'card' }, h('h3', null, link(href, t)), h('p', { class: 'sub' }, sub)))));
   return () => {};
+}
+
+export function roadmapV2(root: HTMLElement): () => void {
+  let alive = true;
+  loading(root);
+  fetch('/api/app/roadmap').then((x) => x.json()).then((d: Any) => {
+    if (!alive) return;
+    document.title = `Roadmap · ${PRODUCT.name}`;
+    const shipped = (d.shipped_v1 || []) as Any[];
+    const todos = (d.todos || []) as Any[];
+    const counts = d.counts || {};
+
+    const hero = h('div', { class: 'hero-panel reveal' },
+      h('div', { class: 'hero-top' },
+        h('div', null,
+          h('div', { class: 'eyebrow' }, `Arc · Neon · Release ${d.release || 'v1.0'} Engineering Roadmap`),
+          h('h1', null, 'Shipped in v1.0 & Published Engineering TODOs.'),
+          h('p', { class: 'lede' },
+            'Every number measured strictly against vLLM and H200 Hardware Speed of Light. Every cache, collective, and megakernel optimization gated by machine-checked formal verification.')),
+        h('div', { class: 'ctl' },
+          pill('green', `${counts.shipped || shipped.length} Shipped in v1.0`),
+          pill('blue', `${counts.p0 || 0} P0 · ${counts.p1 || 0} P1 · ${counts.p2 || 0} P2`))),
+      h('div', { class: 'kpi-grid' },
+        h('div', { class: 'kpi-tile' },
+          h('div', { class: 'kpi-label' }, 'Shipped Tonight'),
+          h('div', { class: 'kpi-val' }, `${counts.shipped || shipped.length} Systems`),
+          h('div', { class: 'kpi-sub' }, 'Qwen4 · DeepSeek · Governor · Tier 0.5 Z3')),
+        h('div', { class: 'kpi-tile' },
+          h('div', { class: 'kpi-label' }, 'P0 · Revenue Multipliers'),
+          h('div', { class: 'kpi-val' }, `${counts.p0 || 3} Active`),
+          h('div', { class: 'kpi-sub' }, 'Qwen4 MTP-2/3 · GDN Cache · DeepSeek TP4 Host Tier')),
+        h('div', { class: 'kpi-tile' },
+          h('div', { class: 'kpi-label' }, 'P1 · Determinism & Autonomy'),
+          h('div', { class: 'kpi-val' }, `${counts.p1 || 2} Scoped`),
+          h('div', { class: 'kpi-sub' }, 'Collective SMT + TensorLean PTX · Prod Auto-Tiering')),
+        h('div', { class: 'kpi-tile' },
+          h('div', { class: 'kpi-label' }, 'Serving Proof Overhead'),
+          h('div', { class: 'kpi-val' }, '0%'),
+          h('div', { class: 'kpi-sub' }, 'Offline CPU proofs (~0.8s Z3 / ~40s TensorLean PTX)'))));
+
+    const shippedSec = h('section', null,
+      h('h2', null, h('span', { class: 'stage' }, 'v1.0'), 'Shipped & Verified Live'),
+      h('p', { class: 'sub' }, 'Live capabilities verified in this release with real H200 artifacts and automated test/formal proof certificates.'),
+      h('div', { class: 'grid2', style: 'margin-top:16px' },
+        ...shipped.map((s) => h('div', { class: 'card interactive reveal' },
+          h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px' },
+            h('span', { class: 'eyebrow', style: 'margin:0' }, s.area),
+            pill(s.status === 'live_running' ? 'blue' : 'green', s.status_label)),
+          h('h3', { style: 'margin:0 0 6px' }, s.title),
+          h('div', { style: 'font-family:var(--mono);font-size:13px;font-weight:600;margin-bottom:8px' }, s.metric),
+          h('p', { class: 'sub', style: 'margin:0 0 12px;font-size:12.5px' }, s.proof),
+          s.href ? h('div', { class: 'ctl' }, h('a', { class: 'btn sm', href: s.href }, 'Inspect live telemetry →')) : null))));
+
+    const prioTone = (p: string) => (p === 'P0' ? 'red' : p === 'P1' ? 'blue' : 'grey');
+    const todosSec = h('section', null,
+      h('h2', null, h('span', { class: 'stage' }, 'v1.1 → v2.0'), 'Published Engineering TODOs'),
+      h('p', { class: 'sub' }, 'Prioritized bottlenecks to beat vLLM across every concurrency, enforce deterministic collective/megakernel correctness, and self-heal production fleets.'),
+      h('div', { style: 'display:flex;flex-direction:column;gap:14px;margin-top:16px' },
+        ...todos.map((t) => h('div', { class: 'card reveal' },
+          h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px' },
+            h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+              pill(prioTone(t.priority), t.priority),
+              h('span', { class: 'eyebrow', style: 'margin:0' }, t.category)),
+            h('div', { style: 'display:flex;gap:8px;align-items:center' },
+              pill('grey', t.owner_lane),
+              pill(t.priority === 'P0' ? 'amber' : 'blue', t.status_label))),
+          h('h3', { style: 'margin:0 0 8px' }, t.title),
+          h('p', { class: 'sub', style: 'margin:0 0 10px;font-size:13px' }, t.why_it_matters),
+          h('div', { class: 'grid2', style: 'gap:12px' },
+            h('div', { class: 'callout', style: 'padding:12px 14px' },
+              h('div', { class: 'muted', style: 'font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px' }, 'Target Performance & Cost Impact'),
+              h('div', { style: 'font-size:12.5px;font-weight:500' }, t.target_impact)),
+            h('div', { class: 'callout', style: 'padding:12px 14px' },
+              h('div', { class: 'muted', style: 'font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px' }, 'Mandatory Formal Verification Gate'),
+              h('div', { style: 'font-size:12.5px;font-family:var(--mono)' }, t.formal_gate)))))));
+
+    page(root, hero, shippedSec, todosSec);
+  }).catch(() => {
+    if (alive) page(root, h('h1', null, 'Roadmap unavailable'), h('p', { class: 'sub' }, 'Could not load /api/app/roadmap.'));
+  });
+  return () => { alive = false; document.title = PRODUCT.name; };
 }
 
 // ---- Screen 4: a run, live, with its controls ------------------------------------------------------------------------

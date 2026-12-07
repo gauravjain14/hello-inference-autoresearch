@@ -47,6 +47,7 @@
   padding: 0 var(--s-1);
   border-radius: var(--radius-sm);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .nav a:hover { color: var(--text); background: var(--hover); text-decoration: none; }

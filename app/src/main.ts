@@ -30,7 +30,7 @@ import { comparePage } from './pages/compare-page';
 import { operationsPage } from './pages/operations-page';
 import { researchPage } from './pages/research-page';
 import { homePage } from './pages/home-page';
-import { deploymentV2, deploymentsV2, homeV2, researchV2, rooflineV2, settingsV2, runV2 } from './v2/screens';
+import { deploymentV2, deploymentsV2, homeV2, researchV2, roadmapV2, rooflineV2, settingsV2, runV2 } from './v2/screens';
 import { forgeV2 } from './v2/forge-page';
 import './v2/v2.css';
 import { flagsReady } from './flags';
@@ -41,6 +41,7 @@ const navRuns = link('/runs', 'Runs');
 const navModels = link('/models', 'Models');
 const navInsights = link('/insights', 'Insights');
 const navDeployments = link('/deployments', 'Deployments');
+const navRoadmap = link('/roadmap', 'Roadmap');
 const navSettings = link('/settings', 'Settings');
 const navAlerts = link('/alerts', 'Alerts');
 const navCompare = h('a', { href: '/deepseek-comparison.html', target: '_blank', rel: 'noopener' }, 'Comparison ↗');
@@ -53,7 +54,7 @@ const header = h('header', { class: 'shell-header' },
       b.setAttribute('aria-label', `${PRODUCT.name}, home`);
       return b;
     })(),
-    h('nav', { class: 'nav', 'aria-label': 'Main' }, navHome, navModels, navForge, navRuns, navDeployments, navSettings, navCompare),   // the owner's v2 (Dec 4) + Forge SoL
+    h('nav', { class: 'nav', 'aria-label': 'Main' }, navHome, navModels, navForge, navRuns, navDeployments, navRoadmap, navSettings, navCompare),   // the owner's v2 (Dec 4) + Forge SoL + Roadmap
     h('div', { class: 'spacer' }),
     themeToggle(),
     button({ label: 'Launch a model', icon: 'plus', variant: 'primary', href: '/launch', attrs: { 'data-act': 'new-run' } })));
@@ -89,6 +90,7 @@ route('/home', 'home', homeV2);   // Screen 1 (the approved v2); the earlier Hom
 route('/forge', 'forge', forgeV2); // Arc Neon Autonomous ForgeMegakernel, v0->v4 Roofline, Rules & Oracle
 route('/home/v1', 'home', homePage);
 route('/deployments', 'v2dep', deploymentsV2);
+route('/roadmap', 'v2road', roadmapV2);
 route('/settings', 'v2set', settingsV2);   // your workspace: needs you, your models, running now (the landing page)
 route('/models', 'models', modelsHome);
 route('/insights', 'insights', insightsPage);   // live traffic on the launch endpoint, and GPU capacity
@@ -126,6 +128,7 @@ start(main, (name) => {
   navModels.setAttribute('aria-current', name === 'models' ? 'page' : 'false');
   navInsights.setAttribute('aria-current', name === 'insights' ? 'page' : 'false');
   navDeployments.setAttribute('aria-current', name === 'v2dep' ? 'page' : 'false');
+  navRoadmap.setAttribute('aria-current', name === 'v2road' ? 'page' : 'false');
   navSettings.setAttribute('aria-current', ['v2set', 'insights', 'alerts', 'operations'].includes(name) ? 'page' : 'false');
   navAlerts.setAttribute('aria-current', name === 'alerts' ? 'page' : 'false');
   document.body.dataset.route = name;

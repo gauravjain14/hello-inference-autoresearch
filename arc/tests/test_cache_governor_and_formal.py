@@ -121,3 +121,10 @@ def test_api_governor_and_formal_endpoints():
     r2 = client.post("/app/formal/verify")
     assert r2.status_code == 200
     assert r2.json()["verdict"] == "PROVEN"
+
+    r3 = client.get("/app/roadmap")
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["release"] == "v1.0"
+    assert len(d3["shipped_v1"]) >= 4
+    assert len(d3["todos"]) >= 6
