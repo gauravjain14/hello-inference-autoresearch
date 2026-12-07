@@ -165,7 +165,12 @@ def test_down_projection_matches_linear_at_model_shapes(rows, pdl):
         normed = torch.randn(rows, width, generator=generator).to("cuda", torch.bfloat16)
         projection = (torch.randn(outputs, width, generator=generator) * width**-0.5).to("cuda", torch.bfloat16)
         got = hyper_ops.down_projection(normed, projection, counters, pdl)
+        if rows > hyper_ops.DOWN_MAX_ROWS:
+            # Prompt-sized blocks are F.linear itself (whose cuBLAS split-K may reduce in BF16 at these M:
+            # 0.019 off FP32 at 4096 rows on H200, j-step-r18-1-11), so compare with that call.
+            torch.testing.assert_close(got, F.linear(normed, projection), atol=0.0, rtol=0.0)
+            continue
         want = F.linear(normed.float(), projection.float())
-        # The BF16 rounding of an FP32 sum (cuBLAS's F.linear output carries the same rounding).
+        # The BF16 rounding of an FP32 sum.
         torch.testing.assert_close(got.float(), want, atol=1e-3, rtol=2.0**-7)
         assert int(counters.abs().sum()) == 0
