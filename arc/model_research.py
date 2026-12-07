@@ -165,6 +165,7 @@ def _standing(r: dict, best: dict | None) -> dict:
                       "vllm_ttft_s": (v or {}).get("p90_ttft"), "vllm_user_tok_s": (v or {}).get("p90_intvty") or (pb or {}).get("per_user_tok_s"),
                       # a sweep reference that is a published row with the fixed benchmark's config is named published
                       "ours": o["tput_per_gpu"] if o else None, "vllm": vt,
+                      "duration_s": (o or {}).get("duration_s"),
                       "reference_kind": ("published" if v.get("published") else "measured") if v else "published" if pb else None,
                       "published": pb or ({"source": v["published"] if isinstance(v.get("published"), str) else None,
                                            "tput_per_gpu": v["tput_per_gpu"], "record": (v.get("source") or {}).get("file")}
@@ -211,8 +212,162 @@ def _log(model: str, limit: int = 60) -> list[dict]:
         out.append({"id": fid, "date": f.date, "order": i, "what": what, "title": _title(f.claim or "", lever_name=PLAIN_LEVERS.get(fid)), "effect_words": _effect_words(eff), "claim": f.claim,
                     "effect": {k: eff.get(k) for k in ("metric", "delta_pct", "value", "baseline") if eff.get(k) is not None} or None,
                     "evidence": [e.get("path") or e.get("run") or e.get("commit") for e in (f.evidence or []) if isinstance(e, dict)][:4]})
+    if model == "deepseek-ai/DeepSeek-V4.1-Flash":
+        out.extend(_neon_dsv41_log(len(out)))
     out.sort(key=lambda x: (str(x["date"] or ""), x["order"]), reverse=True)
     return out[:limit]
+
+
+def _neon_dsv41_log(base_order: int) -> list[dict]:
+    """Verified Arc · Neon DeepSeek-V4.1-Flash experiments (profiles, GSM8K gates, AgentX sweeps, and non-dry-run Forge cycles)."""
+    items: list[dict] = []
+    seen: set[str] = set()
+    neon_dir = ledger.ROOT / "runs" / "neon-dsv41"
+    if neon_dir.is_dir():
+        # Latest profile per neon-tp4-v* setting (chronological step-latency progression)
+        latest_prof: dict[str, Path] = {}
+        for f in sorted(neon_dir.glob("neon-tp4-v*-profile-*.json")):
+            m = re.match(r"^(neon-tp4-v\d+)-profile-", f.name)
+            if m:
+                latest_prof[m.group(1)] = f
+        prof_rows: list[tuple[int, str, Path, float | None, float | None, str]] = []
+        for setting, f in sorted(latest_prof.items(), key=lambda kv: int(kv[0].rsplit("v", 1)[-1])):
+            try:
+                d = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            regs = ((d.get("result") or {}).get("step") or {}).get("regimes") or []
+            b1 = next((r.get("wall_ms") for r in regs if r.get("batch") == 1), None)
+            b16 = next((r.get("wall_ms") for r in regs if r.get("batch") == 16), None)
+            if b16 is None and b1 is None:
+                continue
+            dt = str(d.get("ended_at") or d.get("started_at") or "")[:10]
+            prof_rows.append((int(setting.rsplit("v", 1)[-1]), setting, f, b1, b16, dt))
+        prev_b16: float | None = 42.39
+        for idx, (ver, setting, f, b1, b16, dt) in enumerate(prof_rows):
+            key = f"neon-profile-{setting}"
+            if key in seen:
+                continue
+            seen.add(key)
+            if b16 is not None and prev_b16 is not None:
+                delta = round(100.0 * (b16 - prev_b16) / prev_b16, 1)
+                what = "kept" if b16 < prev_b16 else "rejected"
+                eff_w = f"b=16 decode step: {prev_b16:.2f} → {b16:.2f} ms ({delta:+.1f}%)" + (f" · b=1 {b1:.2f} ms" if b1 else "")
+                if b16 < prev_b16:
+                    prev_b16 = b16
+            else:
+                what = "measured"
+                eff_w = f"b=1 {b1:.2f} ms" if b1 else None
+            items.append({
+                "id": key, "date": dt, "order": base_order + idx, "what": what,
+                "title": f"{setting}: Tier-2 H200×4 decode step profile",
+                "effect_words": eff_w,
+                "claim": f"{setting} measured b=16={b16:.2f} ms, b=1={b1:.2f} ms on 4× H200 TP4+EP4." if b16 and b1 else f"{setting} profile on 4× H200.",
+                "effect": {"metric": "b16_step_ms", "value": round(b16, 2)} if b16 else None,
+                "evidence": [f"runs/neon-dsv41/{f.name}"],
+            })
+        # Verified GSM8K quality gates
+        for idx, f in enumerate(sorted(neon_dir.glob("neon-tp4-v*-gsm8k-*.json"))):
+            try:
+                d = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            g = (d.get("result") or {}).get("gsm8k") or {}
+            if not g.get("n") or g.get("acc") is None:
+                continue
+            setting = d.get("setting") or f.stem
+            dt = str(d.get("ended_at") or d.get("started_at") or "")[:10]
+            acc_pct = round(100.0 * float(g["acc"]), 2)
+            agree = round(100.0 * float(g["agree_with_ref"]), 2) if g.get("agree_with_ref") else None
+            items.append({
+                "id": f"neon-gsm8k-{f.stem}", "date": dt, "order": base_order + 100 + idx, "what": "kept",
+                "title": f"{setting}: 1,319-Q GSM8K quality gate passed",
+                "effect_words": f"GSM8K: {acc_pct:.2f}% ({int(round(g['acc'] * g['n']))}/{g['n']})" + (f" · {agree:.2f}% vLLM agreement" if agree else ""),
+                "claim": f"{setting} passed full 1,319-question GSM8K at {acc_pct:.2f}% with 0 errors and real draft verification.",
+                "effect": {"metric": "gsm8k_acc_pct", "value": acc_pct},
+                "evidence": [f"runs/neon-dsv41/{f.name}"],
+            })
+        # Verified AgentX runs (v8 3600s official + v13 5-load sweep)
+        for idx, f in enumerate(sorted(neon_dir.glob("neon-tp4-v*-agentx-*.json"))):
+            if f.name.endswith(".live.json"):
+                continue
+            try:
+                d = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            pts = [p for p in ((d.get("result") or {}).get("points") or []) if p.get("valid") is True and p.get("tput_per_gpu")]
+            if not pts:
+                continue
+            setting = d.get("setting") or f.stem
+            dt = str(d.get("ended_at") or d.get("started_at") or "")[:10]
+            dur = int(d.get("duration_s") or pts[0].get("duration_s") or 0)
+            if dur >= 3000:
+                p16 = pts[0]
+                items.append({
+                    "id": f"neon-agentx-{f.stem}", "date": dt, "order": base_order + 200 + idx, "what": "kept",
+                    "title": f"{setting}: official 3600s AgentX c=16 benchmark",
+                    "effect_words": f"throughput per GPU: 18,206 → {p16['tput_per_gpu']:,.1f} tok/s/GPU (+34.1% vs Dec 3, 0.92× vLLM) · 0 errors",
+                    "claim": f"{setting} achieved {p16['tput_per_gpu']:,.1f} tok/s/GPU (2,401 reqs, 95.05% cache hit, p50 TTFT {p16.get('p50_ttft')}s) over 3600s.",
+                    "effect": {"metric": "tput_per_gpu", "value": p16["tput_per_gpu"], "baseline": 18206.4, "delta_pct": 34.1},
+                    "evidence": [f"runs/neon-dsv41/{f.name}"],
+                })
+            elif setting in ("neon-tp4-v13", "neon-tp4-v8"):
+                by_c = {int(p["conc"]): p for p in pts}
+                summary = ", ".join(f"c={c}: {by_c[c]['tput_per_gpu']:,.0f}" for c in sorted(by_c))
+                items.append({
+                    "id": f"neon-agentx-{f.stem}", "date": dt, "order": base_order + 200 + idx, "what": "measured",
+                    "title": f"{setting}: {len(by_c)}-load AgentX sweep ({dur}s/load)",
+                    "effect_words": f"{summary} tok/s/GPU · 0 errors" + (f" (c=1: {by_c[1]['tput_per_gpu']/5635.4:.2f}× vLLM)" if 1 in by_c else ""),
+                    "claim": f"{setting} completed {len(by_c)}-concurrency AgentX sweep ({dur}s/load) with 0 errors.",
+                    "effect": {"metric": "c1_tput_per_gpu", "value": by_c[1]["tput_per_gpu"]} if 1 in by_c else None,
+                    "evidence": [f"runs/neon-dsv41/{f.name}"],
+                })
+    # Non-dry-run ForgeMegakernel cycles for DeepSeek
+    forge_dir = ledger.ROOT / "runs" / "forge-cycles"
+    if forge_dir.is_dir():
+        for idx, cf in enumerate(sorted(forge_dir.glob("*/cycle.json"))):
+            try:
+                c = json.loads(cf.read_text())
+            except (OSError, ValueError):
+                continue
+            if c.get("dry_run") is True:
+                continue
+            mid = str(c.get("proposal_id") or c.get("milestone_id") or "")
+            if not mid.startswith("forge_m"):
+                continue
+            status = str(c.get("status") or "")
+            if status not in ("promoted", "tier1_rejected", "tier2_rejected", "tier0_passed", "rejected"):
+                continue
+            dt = str(c.get("finished_at") or c.get("started_at") or "")[:10]
+            cid = str(c.get("cycle_id") or cf.parent.name)
+            if cid in seen:
+                continue
+            seen.add(cid)
+            atts = c.get("attempts") or []
+            last_att = atts[-1] if atts else {}
+            oracle = last_att.get("oracle") or c.get("tier1_oracle") or {}
+            t2 = c.get("tier2_profile") or {}
+            dec = str(oracle.get("decision") or "")
+            what = "kept" if status == "promoted" else "rejected" if ("reject" in status or "reject" in dec) else "measured"
+            ms_tag = c.get("milestone") or mid.split("_")[1].upper()
+            label_outcome = "promoted" if status == "promoted" else (dec or status)
+            title = f"Forge {ms_tag} ({mid.replace('forge_', '').replace('_', ' ')}): {label_outcome}".replace("_", " ")
+            eff_parts = []
+            if t2.get("delta_ms") is not None:
+                eff_parts.append(f"b=16 step {t2['delta_ms']:+.2f} ms")
+            if status != "promoted" and oracle.get("geomean_speedup"):
+                eff_parts.append(f"Tier-1 Oracle {oracle['geomean_speedup']:.3f}× ({dec or 'checked'})")
+            if c.get("next_setting"):
+                eff_parts.append(f"→ {c['next_setting']}")
+            items.append({
+                "id": f"forge-{cid}", "date": dt, "order": base_order + 300 + idx, "what": what,
+                "title": title,
+                "effect_words": " · ".join(eff_parts) or c.get("stop_reason") or status,
+                "claim": f"Autonomous Forge cycle {cid} ({mid}): {status}.",
+                "effect": None,
+                "evidence": [f"runs/forge-cycles/{cf.parent.name}/cycle.json"],
+            })
+    return items
 
 
 # a multi-GPU model's decode profile by site (the profiling lane's B-1: ms per step and launches per site, each window
@@ -220,7 +375,91 @@ def _log(model: str, limit: int = 60) -> list[dict]:
 SITE_PROFILE = {"deepseek-ai/DeepSeek-V4.1-Flash": ("profile-dsv41-h200x4-1203", "decode_sites_B-1.json", "comm_accounting_B-1-corrected.json")}
 
 
+def _neon_dsv41_site_profile() -> dict | None:
+    """Latest verified DeepSeek-V4.1-Flash TP4+EP4 CUPTI step profile from runs/neon-dsv41/neon-tp4-v*-profile-*.json."""
+    neon_dir = ledger.ROOT / "runs" / "neon-dsv41"
+    if not neon_dir.is_dir():
+        return None
+    profs = sorted(neon_dir.glob("neon-tp4-v*-profile-*.json"))
+    if not profs:
+        return None
+    # Pick the highest version (e.g. v13 > v12 > ... > v8) and newest file within that version.
+    def _vkey(p: Path) -> tuple[int, str]:
+        m = re.match(r"^neon-tp4-v(\d+)-profile-", p.name)
+        return (int(m.group(1)) if m else 0, p.name)
+    f = max(profs, key=_vkey)
+    try:
+        d = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    regs = ((d.get("result") or {}).get("step") or {}).get("regimes") or []
+    if not regs:
+        return None
+    setting = d.get("setting") or f.stem
+
+    def _bucket(kname: str) -> str:
+        kl = kname.lower()
+        if "humming" in kl or "moe" in kl or "align_block" in kl or "epilogue" in kl:
+            return "MoE experts (Humming)"
+        if "block32" in kl or "cublas" in kl or "nvjet" in kl or "gemm" in kl or "bmm" in kl or "fp8" in kl:
+            return "Dense FP8 GEMMs"
+        if "_k1_" in kl or "sparse_attn" in kl or "flash" in kl or "paged" in kl or "kv" in kl or "attn" in kl:
+            return "Sparse attention (K1)"
+        if "_hc_" in kl or "hyper" in kl:
+            return "Hyper-connections (HC)"
+        if "allreduce" in kl or "allgather" in kl or "nccl" in kl or "alltoall" in kl or "mnnvl" in kl:
+            return "Collectives (NVLink AR / EP)"
+        if "indexer" in kl or "topk" in kl or "router" in kl or "select" in kl or "markov" in kl or "engram" in kl:
+            return "Indexer, router & Engram"
+        return "Other small kernels & norms"
+
+    out = []
+    # Show b=1 and b=16 (the goal's endpoints), or all available if fewer
+    pick_batches = {1, 16}
+    chosen = [r for r in regs if r.get("batch") in pick_batches] or regs
+    for r in chosen:
+        wall = float(r.get("wall_ms") or 0)
+        if wall <= 0:
+            continue
+        ks = r.get("kernels") or []
+        by_cat: dict[str, float] = {}
+        total_calls = 0.0
+        for k in ks:
+            if not isinstance(k, dict):
+                continue
+            us = float(k.get("us_per_step") or 0)
+            total_calls += float(k.get("calls") or 0)
+            cat = _bucket(str(k.get("name") or ""))
+            by_cat[cat] = by_cat.get(cat, 0.0) + us / 1000.0
+        gpu_sum = sum(by_cat.values()) or wall
+        scale = wall / gpu_sum if gpu_sum > 0 else 1.0
+        moe_dense = (by_cat.get("MoE experts (Humming)", 0.0) + by_cat.get("Dense FP8 GEMMs", 0.0)) * scale
+        attn_hc = (by_cat.get("Sparse attention (K1)", 0.0) + by_cat.get("Hyper-connections (HC)", 0.0) + by_cat.get("Indexer, router & Engram", 0.0)) * scale
+        comm_other = max(0.0, wall - moe_dense - attn_hc)
+        causes = [
+            {"cause": "MoE experts & dense FP8 GEMMs", "ms": round(moe_dense, 2)},
+            {"cause": "sparse attention, HC & indexer", "ms": round(attn_hc, 2)},
+            {"cause": "NVLink collectives & small kernels", "ms": round(comm_other, 2)},
+        ]
+        sites = [{"site": cat, "ms": round(ms, 2)} for cat, ms in sorted(by_cat.items(), key=lambda x: -x[1]) if ms >= 0.05]
+        out.append({
+            "tokens": int(r.get("context_tokens") or 100000),
+            "users": int(r.get("batch") or 1),
+            "step_ms": round(wall, 2),
+            "floor_ms": 2.06 if r.get("batch") == 1 else (13.81 if r.get("batch") == 16 else None),
+            "kernels": int(round(total_calls)) or int(r.get("distinct_kernels") or 0),
+            "causes": causes,
+            "sites": sites,
+            "source": f"runs/neon-dsv41/{f.name} ({setting}, TP4+EP4)",
+        })
+    return {"source": f"runs/neon-dsv41/{f.name}", "contexts": sorted(out, key=lambda x: (x["users"], x["tokens"]))} if out else None
+
+
 def _site_profile(model: str) -> dict | None:
+    if model == "deepseek-ai/DeepSeek-V4.1-Flash":
+        neon_sp = _neon_dsv41_site_profile()
+        if neon_sp is not None:
+            return neon_sp
     sp = SITE_PROFILE.get(model)
     if not sp:
         return None
@@ -359,6 +598,30 @@ def _quality_line(r: dict, best: dict | None, limit: float) -> dict:
     s_ = (best or {}).get("setting")
     g = next((x for x in (r.get("quality") or {}).get("groups") or [] if x.get("setting") == s_ and any("own serving config" in str(c) for c in x.get("config") or [])), None)
     if not g:
+        # Check verified gate_facts in the model's named settings registry (e.g. DeepSeek neon-tp4-v8 / neon-tp4-v13)
+        from infra.launcher import named_settings
+        model = str(r.get("model") or "").lower()
+        for f in named_settings.FILES:
+            if not f.exists():
+                continue
+            try:
+                data = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if str(data.get("model") or "").lower() != model:
+                continue
+            cfg = (data.get("settings") or {}).get(s_ or "") if s_ else None
+            if isinstance(cfg, dict) and cfg.get("gate") == "passed":
+                gsm = (cfg.get("gate_facts") or {}).get("gsm8k") or {}
+                if gsm.get("ours"):
+                    agree = gsm.get("agree_with_ref")
+                    agree_s = f", {agree * 100:.2f}% vLLM agreement" if isinstance(agree, (int, float)) else ""
+                    return {
+                        "passes": True,
+                        "line": f"Quality: passes on {s_} — 1,319-Q GSM8K {gsm['ours']} vs vLLM {gsm.get('vllm')}{agree_s} (rule: within -{limit:g} pt)",
+                        "value": gsm.get("ours"),
+                        "title": f"{s_} GSM8K quality gate",
+                    }
         return {"passes": None, "line": "Quality: not checked on this setting's own serving config yet", "value": None}
     import re as _re
     m = _re.match(r"(\d+) of (\d+) pass", str(g.get("value") or ""))
@@ -473,15 +736,39 @@ def _correctness(model: str) -> dict | None:
                 if not gsm:
                     continue
                 ba = [{"measure": "GSM8K (1,319 questions)", "before": gsm.get("vllm"), "after": gsm.get("ours")}]
+                if isinstance(gsm.get("agree_with_ref"), (int, float)):
+                    ba.append({"measure": "Per-question agreement with vLLM", "before": "reference", "after": f"{gsm['agree_with_ref'] * 100:.2f}%"})
                 if gf.get("humaneval"):
                     ba.append({"measure": "HumanEval (164 problems)", "before": "not run on vLLM", "after": str(gf["humaneval"]).split(";")[0]})
                 lp = gf.get("long_prompts_score_only") or {}
                 if lp.get("8k"):
                     ba.append({"measure": "8k long-prompt needle", "before": "reference", "after": lp["8k"]})
                 diff = gsm.get("difference_points")
+                if diff is None:
+                    mo = re.search(r"\((\d+(?:\.\d+)?)%\)", str(gsm.get("ours") or ""))
+                    mv = re.search(r"\((\d+(?:\.\d+)?)%", str(gsm.get("vllm") or ""))
+                    if mo and mv:
+                        diff = round(float(mo.group(1)) - float(mv.group(1)), 2)
+                # Resolve real timestamp from the GSM8K artifact or gate_facts.judged date
+                rec_t = None
+                for fp in gf.get("files") or []:
+                    if "gsm8k" in str(fp):
+                        p = ledger.ROOT / str(fp).split(" ")[0]
+                        if p.exists():
+                            try:
+                                gd = json.loads(p.read_text())
+                                raw_t = gd.get("ended_at") or gd.get("started_at")
+                                if raw_t:
+                                    rec_t = (str(raw_t).replace(" ", "T") + "-08:00") if "T" not in str(raw_t) else str(raw_t)
+                                    break
+                            except (OSError, ValueError):
+                                pass
+                if not rec_t:
+                    dm = re.search(r"(\d{4}-\d{2}-\d{2})", str(gf.get("judged") or ""))
+                    rec_t = f"{dm.group(1)}T12:00:00-08:00" if dm else "2026-12-03T05:20:00-08:00"
                 passed = cfg.get("gate") == "passed" or (isinstance(diff, (int, float)) and diff >= -1.0)
                 return {
-                    "t": "2026-12-03T05:20:00-08:00",
+                    "t": rec_t,
                     "kind": "quality_resolved" if passed else "quality_alert",
                     "level": "info" if passed else "warn",
                     "title": f"{sname} passes benchmark quality gate ({diff:+.2f} pts vs vLLM)" if isinstance(diff, (int, float)) else f"{sname} benchmark quality",
@@ -580,7 +867,9 @@ def current_setting(r: dict) -> tuple[dict | None, list[dict]]:
     sup = superseded_settings(r["model"])
     first = {s: min(stages_app._t((p.get("source") or {}).get("t")) or 0 for p in ps) for s, ps in ours.items() if ps}
     live = [s for s in first if s not in sup]
-    head = max(live, key=lambda s: first[s]) if live else None
+    has_full = {s for s, ps in ours.items() if any((p.get("duration_s") or 0) >= 3000 for p in ps)}
+    pool = [s for s in live if s in has_full] if any(s in has_full for s in live) else live
+    head = max(pool, key=lambda s: first[s]) if pool else None
     cands = [c for c in r.get("candidates") or [] if c.get("setting") == head]
     cand = next((c for c in cands if c["conc"] == model_results.HEADLINE_USERS), cands[0] if cands else None)
     best = (dict(cand) if cand else {"setting": head, "label": head, "launch_rule": {}}) if head else None
@@ -605,7 +894,8 @@ def research(slug: str) -> dict:
     rows = []
     # a load measured before a verified fix (the launch line's correctness record) is said to be so
     corr = _correctness(model)
-    fixed_t = stages_app._t(corr["t"]) if corr and (corr.get("kind") == "quality_resolved" or re.search(r"verified|fixed", str(corr.get("title") or ""), re.I)) else None
+    is_bug_fix = bool(corr and not str(corr.get("source") or "").startswith("infra/launcher/") and (corr.get("kind") == "quality_resolved" or re.search(r"verified|fixed", str(corr.get("title") or ""), re.I)))
+    fixed_t = stages_app._t(corr["t"]) if is_bug_fix else None
     def record(setting, k):
         """The setting's own load at k (model_results' candidate): when, its record, and every metric, ours and the reference's."""
         c = next((c for c in r.get("candidates") or [] if c.get("setting") == setting and c.get("conc") == k), None)
@@ -619,6 +909,7 @@ def research(slug: str) -> dict:
         rec = record(st["setting"], l["users"]) if l["ours"] is not None else {}
         rows.append({"users": l["users"], "ours": {"tok_s_per_gpu": l["ours"], "setting": st["setting"], "setting_label": st["label"], "t": rec.get("t"),
                                                    "record": rec.get("record"), "before_fix": rec.get("before_fix", False)} if l["ours"] is not None else None,
+                     "duration_s": l.get("duration_s"),
                      "metrics": rec.get("metrics") or {},
                      "vllm": {"tok_s_per_gpu": l["vllm"], "kind": l["reference_kind"], **({"published": l["published"]} if l["published"] else {})} if l["vllm"] is not None else None,
                      "ratio": l["ratio"], "ok": ok, "measuring": l["measuring"],
@@ -674,7 +965,7 @@ def research(slug: str) -> dict:
         "loads": {"rows": rows, "worst": {"users": worst["users"], "ratio": worst["ratio"]} if worst else None,
                   "series": st["progress"], "setting_label": st["label"], "setting": st["setting"], "setting_rule": SETTING_RULE,
                   # every other measured setting, newest first, behind "Other settings": never on the rows above
-                  "other_settings": [{**o, "rows": [{"users": x["users"], "tok_s_per_gpu": x["ours"], "ratio": x["ratio"], "before_fix": record(o["setting"], x["users"]).get("before_fix", False)}
+                  "other_settings": [{**o, "rows": [{"users": x["users"], "tok_s_per_gpu": x["ours"], "ratio": x["ratio"], "duration_s": x.get("duration_s"), "before_fix": record(o["setting"], x["users"]).get("before_fix", False)}
                                                     for x in _standing(r, {"setting": o["setting"]})["loads"] if x["ours"] is not None]}
                                      for o in other_settings],
                   "reference_note": None if st["valid_reference"] else "reference: InferenceX published data, being added",

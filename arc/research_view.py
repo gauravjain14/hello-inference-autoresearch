@@ -583,12 +583,39 @@ def roofline(m: dict) -> dict:
                      "runs_today": (r.get("runs_today") or {}).get("can"),
                      "inputs": (b.get("memory") or {}).get("inputs")})
     hw = (d.get("hardware") or {}).get("quantities") or {}
+    extra_sources = []
+    if m.get("model") == "deepseek-ai/DeepSeek-V4.1-Flash":
+        neon_dir = _root() / "runs" / "neon-dsv41"
+        profs = sorted(neon_dir.glob("neon-tp4-v*-profile-*.json")) if neon_dir.is_dir() else []
+        if profs:
+            f_prof = max(profs, key=lambda p: (int(re.match(r"^neon-tp4-v(\d+)-", p.name).group(1)) if re.match(r"^neon-tp4-v(\d+)-", p.name) else 0, p.name))
+            try:
+                pd = json.loads(f_prof.read_text())
+                setting = pd.get("setting") or f_prof.stem
+                regs = {int(r["batch"]): float(r["wall_ms"]) for r in (((pd.get("result") or {}).get("step") or {}).get("regimes") or []) if r.get("batch") and r.get("wall_ms")}
+                if regs:
+                    for row in rows:
+                        lay = str(row.get("layout") or "")
+                        if "(ours)" in lay and "CP4" in lay:
+                            row["layout"] = lay.replace(" (ours)", " (Dec 3 baseline)")
+                        elif lay.startswith("TP4 + EP4"):
+                            row["layout"] = f"TP4 + EP4, {setting} (ours)"
+                            if row.get("phase") == "decode" and row.get("size") in regs:
+                                val = round(regs[row["size"]], 2)
+                                bnd = row.get("bound_ms")
+                                row["measured_ms"] = val
+                                row["measured_mode"] = f"step wall median ({setting}, 100k ctx)"
+                                row["measured_source"] = f"runs/neon-dsv41/{f_prof.name}"
+                                row["gap_x"] = round(val / bnd, 2) if bnd else None
+                    extra_sources.append(_src(f_prof, label=f"latest TP4+EP4 step profile ({setting})"))
+            except (OSError, ValueError):
+                pass
     return {"generated": d.get("generated"), "commit": d.get("commit"),
             "hardware": {"gpu": (d.get("hardware") or {}).get("gpu"), "count": (d.get("hardware") or {}).get("count"),
                          "quantities": {k: {"value": v.get("value"), "unit": v.get("unit"), "label": v.get("label"),
                                             "source": v.get("source")} for k, v in hw.items()}},
             "assumptions": d.get("assumptions") or [], "rows": rows, "ops": ops(m, hw),
-            "sources": [_src(f, label="the roofline table"), {"label": "its page", "path": m["roofline_doc"]},
+            "sources": [_src(f, label="the roofline table"), *extra_sources, {"label": "its page", "path": m["roofline_doc"]},
                         {"label": "the bounds' code", "path": "arc/planner/roofline.py, arc/planner/roofline_inkling.py"},
                         {"label": "the measured steps", "path": "arc/planner/fixtures (each row names its file)"}]}
 

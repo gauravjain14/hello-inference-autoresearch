@@ -48,7 +48,8 @@ def _points(run: str) -> list[dict]:
 def _src(p: dict) -> dict:
     return {"run": p.get("run_id"), "file": str(p.get("source") or "").split(" (")[0] or None, "line": p.get("line"), "t": p.get("t"),
             "setting": p.get("setting"), "commit": p.get("commit"), "tag": p.get("tag"), "note": p.get("measured_note") or p.get("note"),
-            "forced_acceptance": p.get("forced_acceptance")}
+            "forced_acceptance": p.get("forced_acceptance"),
+            **({"duration_s": p.get("duration_s")} if p.get("duration_s") else {})}
 
 
 def results(slug: str) -> dict:
@@ -142,6 +143,7 @@ def _sweep(run: str, pts: list[dict]) -> dict:
                 continue
             best[p.get("conc")] = {"conc": p.get("conc"), "tput_per_gpu": m.get("tput_per_gpu"), "p90_intvty": m.get("p90_intvty"),
                                    "p90_ttft": m.get("p90_ttft"), "source": _src(p),
+                                   **({"duration_s": p.get("duration_s")} if p.get("duration_s") else {}),
                                    # a published row with the fixed benchmark's config (stages_app.fixed_points): said so
                                    **({"published": p.get("published_source") or True} if p.get("published") else {})}
         return [best[c] for c in sorted(best, key=lambda c: c or 0)]

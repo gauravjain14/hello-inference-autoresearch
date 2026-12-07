@@ -973,11 +973,78 @@ def fixed_points(run: str) -> list[dict]:
                             "settings": f"fixed benchmark{f', setting {setting}' if setting else ''}",
                             "requests": p.get("requests_finished", p.get("requests")), "errors": p.get("requests_failed", p.get("errors")),
                             "note": r.get("measured") or None, "source": f"runs/{rid}/ledger/benchmark.jsonl (load_done)"})
+    if model == "deepseek-ai/DeepSeek-V4.1-Flash":
+        out.extend(_neon_dsv41_points())
     # one measurement recorded in two runs (a stage run that copied a fixed-benchmark load) counts once: the fixed-benchmark run's
     seen: dict = {}
     for x in sorted(out, key=lambda x: (not str(x["run_id"]).startswith("fixedbench"), x["t"] or 0)):
         seen.setdefault((x["role"], x["conc"], x["tput_per_gpu"], x.get("p90_ttft")), x)
     return sorted(seen.values(), key=lambda x: x["t"] or 0)
+
+
+def _neon_dsv41_points() -> list[dict]:
+    """Verified Arc · Neon AgentX points recorded in runs/neon-dsv41/*-agentx-*.json (Dec 4–6 TP4+EP4 runs).
+    Official 3600s loads carry mode='official'; shorter 600s sweep loads carry mode='official_600s' with duration_s=600
+    so callers and the UI always distinguish window length honestly."""
+    neon_dir = ledger.ROOT / "runs" / "neon-dsv41"
+    if not neon_dir.is_dir():
+        return []
+    out: list[dict] = []
+    keys = ("tput_per_gpu", "output_tput_per_gpu", "p50_intvty", "p90_intvty", "p50_ttft", "p90_ttft",
+            "p50_itl", "p90_itl", "cache_hit_rate", "acceptance_length")
+    for f in sorted(neon_dir.glob("*-agentx-*.json")):
+        if f.name.endswith(".live.json"):
+            continue
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        setting = d.get("setting")
+        pts = ((d.get("result") or {}).get("points")) or []
+        if not setting or not pts:
+            continue
+        ts_raw = d.get("ended_at") or d.get("started_at")
+        ts_iso = (str(ts_raw).replace(" ", "T") + "-08:00") if ts_raw and "T" not in str(ts_raw) and "+" not in str(ts_raw) else ts_raw
+        ts = _t(ts_iso) or f.stat().st_mtime
+        for idx, p in enumerate(pts):
+            if p.get("valid") is not True or not _num(p.get("tput_per_gpu")):
+                continue
+            dur = int(p.get("duration_s") or d.get("duration_s") or 0)
+            is_full = dur >= 3000
+            conc = p.get("conc")
+            note = "measured (3600s official)" if is_full else f"measured ({dur}s AgentX sweep)"
+            metrics = {k: p.get(k) for k in keys if _num(p.get(k)) is not None}
+            out.append({
+                "line": None,
+                "metrics": metrics,
+                "measured_note": note,
+                "scored": is_full,
+                "server_metrics": p.get("server_metrics"),
+                "engine": "resin",
+                "role": "ours",
+                "conc": conc,
+                "tput_per_gpu": p.get("tput_per_gpu"),
+                "output_tput_per_gpu": p.get("output_tput_per_gpu"),
+                "p90_intvty": p.get("p90_intvty"),
+                "p90_ttft": p.get("p90_ttft"),
+                "valid": True,
+                "mode": "official" if is_full else "official_600s",
+                "duration_s": dur or 600,
+                "t": ts + idx * 0.001,
+                "tag": f"neon-dsv41/{f.stem}, resin {conc} users, setting {setting} ({dur}s)",
+                "run_id": f"neon-dsv41/{f.stem}",
+                "app_id": d.get("app_id"),
+                "commit": None,
+                "setting": setting,
+                "engine_src": None,
+                "forced_acceptance": (d.get("overrides") or {}).get("synthetic_al"),
+                "settings": f"fixed benchmark ({dur}s), setting {setting}",
+                "requests": p.get("requests_finished", p.get("requests")),
+                "errors": p.get("requests_failed", p.get("errors")),
+                "note": note,
+                "source": f"runs/neon-dsv41/{f.name}",
+            })
+    return out
 
 
 def _scored(r: dict) -> bool:
