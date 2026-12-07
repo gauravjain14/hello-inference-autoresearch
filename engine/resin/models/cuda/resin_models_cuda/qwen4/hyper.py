@@ -212,7 +212,7 @@ def _mix_up_prompt_kernel(
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     acc = tl.zeros([BLOCK_ROWS, STREAMS * BLOCK_COLUMNS], dtype=tl.float32)
-    for k0 in tl.static_range(0, LOWRANK, BLOCK_K):
+    for k0 in tl.range(0, LOWRANK, BLOCK_K):
         inner = k0 + tl.arange(0, BLOCK_K)
         raw = tl.load(
             projected + rows64[:, None] * projected_stride + inner[None, :], mask=live[:, None], other=0.0
@@ -243,6 +243,7 @@ _PROMPT_ROWS = 64
 _PROMPT_COLUMNS = 32
 _PROMPT_K = 64
 _PROMPT_WARPS = 8
+_PROMPT_STAGES = 2
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
 _MIX_WARPS = 4
@@ -414,6 +415,7 @@ def mix_up(
             BLOCK_K=_PROMPT_K,
             USE_PDL=pdl,
             num_warps=_PROMPT_WARPS,
+            num_stages=_PROMPT_STAGES,
             **_launch(pdl),
         )
         return mixed

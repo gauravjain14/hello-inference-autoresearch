@@ -170,18 +170,66 @@ def run(rows, calls):
     return result
 
 
+# (rows, columns, k step, warps, stages) of the prompt mix_up kernel
+SWEEP = [
+    (64, 32, 64, 8, 2), (64, 32, 64, 4, 3), (128, 32, 64, 8, 3), (128, 32, 128, 8, 2), (128, 16, 64, 4, 3),
+    (64, 64, 64, 8, 3), (128, 64, 64, 8, 2), (64, 16, 256, 4, 1), (256, 16, 64, 8, 3), (128, 32, 32, 8, 4),
+    (64, 32, 128, 4, 2), (128, 16, 128, 8, 2),
+]
+SWEEP_NAMES = ("_PROMPT_ROWS", "_PROMPT_COLUMNS", "_PROMPT_K", "_PROMPT_WARPS", "_PROMPT_STAGES")
+
+
+def sweep(rows):
+    """Prompt mix_up configs (vs the torch form) and down|inject GEMM layouts at ``rows``."""
+    generator = torch.Generator().manual_seed(rows + 1)
+    norm, down, up, inject, projection = weights(generator)
+    normed = torch.randn(rows, WIDTH, generator=generator).to("cuda", torch.bfloat16)
+    projected = F.linear(normed, projection)
+    want = hyper_ops.mix_up_reference(projected[:, :LOWRANK], up, normed, STREAMS)
+    saved = tuple(getattr(hyper_ops, name) for name in SWEEP_NAMES)
+    out = {"rows": rows, "mix": [], "down": {}}
+    try:
+        for config in SWEEP:
+            for name, value in zip(SWEEP_NAMES, config):
+                setattr(hyper_ops, name, value)
+            entry = {"config": config}
+            try:
+                got = hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS)
+                entry["mismatch_frac"] = float((got != want).float().mean())
+                entry["max_abs"] = float((got.float() - want.float()).abs().max())
+                entry["ms"] = time_graph(lambda: hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS))
+                entry["tflops"] = 2 * rows * WIDTH * LOWRANK / entry["ms"] / 1e9
+            except Exception as error:  # a config that does not compile (shared memory) is reported, not fatal
+                entry["error"] = f"{type(error).__name__}: {str(error)[:200]}"
+            out["mix"].append(entry)
+            print(json.dumps(entry), flush=True)
+    finally:
+        for name, value in zip(SWEEP_NAMES, saved):
+            setattr(hyper_ops, name, value)
+    padded = {n: torch.cat((projection, projection.new_zeros(n - projection.shape[0], WIDTH))) for n in (272, 320, 384)}
+    out["down"]["n260"] = time_graph(lambda: F.linear(normed, projection))
+    out["down"]["n256"] = time_graph(lambda: F.linear(normed, down))
+    out["down"]["n4"] = time_graph(lambda: F.linear(normed, inject))
+    for n, weight in padded.items():
+        out["down"][f"n{n}_padded"] = time_graph(lambda weight=weight: F.linear(normed, weight))
+    print(json.dumps(out["down"]), flush=True)
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--rows", default="65,300,2048,8192")
     parser.add_argument("--calls", type=int, default=8)
+    parser.add_argument("--sweep-rows", default="", help="comma-separated rows for the mix_up / down sweep")
     args = parser.parse_args()
     cases = []
-    for rows in args.rows.split(","):
+    for rows in filter(None, args.rows.split(",")):
         cases.append(run(int(rows), args.calls))
         print(json.dumps(cases[-1]), flush=True)
+    sweeps = [sweep(int(rows)) for rows in filter(None, args.sweep_rows.split(","))]
     results = {"device": torch.cuda.get_device_name(), "torch": torch.__version__, "calls": args.calls,
-               "cases": cases}
+               "cases": cases, "sweeps": sweeps}
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=1))
