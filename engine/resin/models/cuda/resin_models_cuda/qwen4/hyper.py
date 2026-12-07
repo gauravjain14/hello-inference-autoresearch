@@ -359,8 +359,13 @@ def down_projection(
         return torch.nn.functional.linear(normed, projection)
     rows, width = normed.shape
     outputs = projection.shape[0]
-    _check(normed, "normed", (rows, width))
-    _check(projection, "projection", (outputs, width))
+    if interpreted and normed.dtype == projection.dtype == torch.float32:
+        pass  # Triton's interpreter does not read BF16 correctly; its tests run FP32 (results still rounded to BF16)
+    else:
+        _check(normed, "normed", (rows, width))
+        _check(projection, "projection", (outputs, width))
+    if tuple(projection.shape) != (outputs, width):
+        raise ValueError(f"projection has shape {tuple(projection.shape)}, expected ({outputs}, {width})")
     if not normed.is_contiguous() or not projection.is_contiguous():
         raise ValueError("down_projection needs contiguous normed rows and projection")
     if width % _DOWN_SPLIT or (width // _DOWN_SPLIT) & (width // _DOWN_SPLIT - 1):

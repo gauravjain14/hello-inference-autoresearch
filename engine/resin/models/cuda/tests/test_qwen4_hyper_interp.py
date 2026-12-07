@@ -34,6 +34,16 @@ def _load_hyper():
     return module
 
 
+def test_down_projection_runs_and_is_finite():
+    hyper = _load_hyper()
+    width, outputs = 32 * hyper._DOWN_SPLIT, hyper._DOWN_N + 4
+    normed = torch.ones(2, width)
+    projection = torch.full((outputs, width), 1.0 / width)
+    got = hyper.down_projection(normed, projection, hyper.counters_for("cpu"), interpreted=True)
+    assert got.shape == (2, outputs)
+    assert bool(torch.isfinite(got).all())
+
+
 @pytest.mark.parametrize("rows", [1, 3, 17])
 def test_down_projection_matches_linear_twice_on_one_counter_set(rows):
     hyper = _load_hyper()
@@ -41,11 +51,12 @@ def test_down_projection_matches_linear_twice_on_one_counter_set(rows):
     generator = torch.Generator().manual_seed(rows)
     counters = hyper.counters_for("cpu")
     for call in range(2):
-        normed = torch.randn(rows, width, generator=generator).bfloat16()
-        projection = (torch.randn(outputs, width, generator=generator) * width**-0.5).bfloat16()
+        # FP32 holding BF16 values: the interpreter does not read BF16 tensors correctly (test_qwen4_qsa_decode.py).
+        normed = torch.randn(rows, width, generator=generator).bfloat16().float()
+        projection = (torch.randn(outputs, width, generator=generator) * width**-0.5).bfloat16().float()
         got = hyper.down_projection(normed, projection, counters, interpreted=True)
-        want = torch.nn.functional.linear(normed.float(), projection.float())
-        assert got.shape == (rows, outputs) and got.dtype == torch.bfloat16
+        want = torch.nn.functional.linear(normed, projection)
+        assert got.shape == (rows, outputs) and got.dtype == torch.float32
         assert bool(torch.isfinite(got.float()).all()), f"call {call}: non-finite output"
         # BF16 rounding of the FP32 sum: half an ulp (2^-8 relative) plus FP32 reduction-order noise.
         tolerance = want.abs() * 2.0**-7 + 1e-3
