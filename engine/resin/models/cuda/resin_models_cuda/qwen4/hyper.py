@@ -26,10 +26,12 @@ reduction order and the exp/rsqrt implementations.
 On CPU tensors the same math runs as PyTorch ops (``*_reference``); the CUDA runner
 always takes the Triton kernels.
 
-Prompt-sized blocks (more than ``DOWN_MAX_ROWS`` rows: prefill with
-RESIN_QWEN4_HC_PREFILL=fused, the drafter's prompt chunk) keep step 1, run step 2 on
+Prompt-sized blocks (more than ``DOWN_MAX_ROWS`` rows) keep step 1, run step 2 on
 cuBLAS over the projection zero-padded to 272 rows, and step 3 as the reference's
 silu + cuBLAS up GEMM followed by ``_gate_mean_kernel`` (sigmoid, product, stream mean).
+This is chosen by row count alone, so it serves every caller with that many rows: prefill
+with RESIN_QWEN4_HC_PREFILL=fused, and the MTP drafter's prompt chunk whatever that
+switch says (tests/test_qwen4_hyper.py compares both paths with the PyTorch forms).
 """
 
 # No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
@@ -218,9 +220,9 @@ def _gate_mean_kernel(
 
 
 # Prompt-sized mix_up (rows > DOWN_MAX_ROWS): silu as PyTorch ops, the up GEMM on cuBLAS (BF16 out), then
-# _gate_mean_kernel, one program per row. On H200 at 8192 rows (j-kernels-r18-1-28): 0.010 + 0.065 + 0.072 ms,
-# against 0.257 ms for the best of 17 configs of a Triton kernel fusing the up GEMM (j-19, j-28; 58-134 TFLOP/s)
-# and 1.33 ms for the decode tiles; 256-column gate programs took 0.59 ms.
+# _gate_mean_kernel, one program per row. cuBLAS runs the K = 256 up GEMM near the tensor-core peak, which a Triton
+# kernel fusing it with the gate did not reach on H200 (measurements in the commit history); narrow gate programs
+# (256 columns) were several times slower than whole rows.
 _GATE_COLUMNS = 2048
 _GATE_WARPS = 8
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
@@ -413,8 +415,8 @@ def mix_up(
     return mixed
 
 
-# cuBLAS runs the prompt-sized down|inject GEMM with N = 260 at 0.207 ms for 8192 rows and with N = 272 (zero rows
-# appended) at 0.054 ms on H200 (j-kernels-r18-1-19); N = 256 (the final mixer) is already a multiple.
+# cuBLAS runs the prompt-sized down|inject GEMM (N = 256 + 4) about 4x faster on H200 with N padded by zero rows
+# to a multiple of 16 (commit history); N = 256 (the final mixer) is already one.
 PROJECTION_ROW_MULTIPLE = 16
 
 

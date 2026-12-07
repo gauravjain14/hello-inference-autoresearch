@@ -148,7 +148,7 @@ def test_prefill_mode_switch(monkeypatch):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
-@pytest.mark.parametrize("rows", [1, 5, 16, 64, 65, 300, 8192])  # > DOWN_MAX_ROWS: _mix_up_prompt_kernel
+@pytest.mark.parametrize("rows", [1, 5, 16, 64, 65, 300, 8192])  # > DOWN_MAX_ROWS: cuBLAS up + _gate_mean_kernel
 def test_triton_matches_torch_at_model_shapes(rows):
     hidden, streams, lowrank = 2048, 4, 256
     generator = torch.Generator().manual_seed(rows)
@@ -172,6 +172,48 @@ def test_triton_matches_torch_at_model_shapes(rows):
     got = hyper_ops.mix_up(projected[:, :lowrank], fused["up_weight"], normed, streams)
     want = hyper_ops.mix_up_reference(projected[:, :lowrank], fused["up_weight"], normed, streams)
     torch.testing.assert_close(got, want, atol=2e-2, rtol=1.6e-2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
+@pytest.mark.parametrize("rows", [65, 300, 2048])  # > DOWN_MAX_ROWS: padded cuBLAS down, cuBLAS up + gate_mean
+@pytest.mark.parametrize("pdl", [False, True])
+def test_prompt_hyper_decode_graph_replay_equals_eager(rows, pdl):
+    hidden, streams, lowrank = 2048, 4, 256
+    generator = torch.Generator().manual_seed(rows)
+    weights = _weights(generator, hidden, streams, lowrank, combine=True, device="cuda", dtype=torch.bfloat16)
+    fused = _fused(weights)
+    fused["padded_projection"] = hyper_ops.pad_projection(fused["projection"])
+    hyper = torch.randn(rows, hidden * streams, generator=generator).to("cuda", torch.bfloat16)
+    output = torch.randn(rows, hidden, generator=generator).to("cuda", torch.bfloat16)
+    logits = torch.randn(rows, streams, generator=generator).to("cuda", torch.bfloat16)
+
+    def call():
+        return hyper_ops.hyper_decode(hyper, (output, logits), streams=streams, pdl=pdl, **fused)
+
+    eager = call()
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        call()  # warm-up off the capture
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        captured = call()
+    for tensor in captured:
+        tensor.fill_(float("nan"))
+    graph.replay()
+    torch.cuda.synchronize()
+    for got, want in zip(captured, eager):
+        assert torch.equal(got, want)
+    # And the eager result is the reference chain's (up to the BF16 rounding of the norm's FP32 math).
+    state, normed = hyper_ops.inject_norm_reference(
+        hyper, (output, logits), fused["norm_weight"], EPS, streams
+    )
+    projected = F.linear(normed, fused["projection"])
+    mixed = hyper_ops.mix_up_reference(projected[:, :lowrank], fused["up_weight"], normed, streams)
+    assert torch.equal(eager[0], state)
+    torch.testing.assert_close(eager[1], mixed, atol=2e-2, rtol=1.6e-2)
+    torch.testing.assert_close(eager[2], projected[:, lowrank:], atol=2e-2, rtol=1.6e-2)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
