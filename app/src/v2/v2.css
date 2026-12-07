@@ -23,6 +23,7 @@
   --red: #DC2626;
   --red-soft: rgba(220, 38, 38, 0.08);
   --red-border: rgba(220, 38, 38, 0.24);
+  --chart-ref: #D97706;
   --sans: 'Onest', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--ink);
@@ -51,6 +52,7 @@
   --red: #EF4444;
   --red-soft: rgba(239, 68, 68, 0.12);
   --red-border: rgba(239, 68, 68, 0.30);
+  --chart-ref: #F59E0B;
 }
 
 .v2 * { box-sizing: border-box; }
@@ -722,3 +724,104 @@
 }
 :root[data-theme="dark"] .cmdk-foot { border-color: #252522; }
 @media (max-width: 780px) { .cmdk-trigger { display: none; } }
+
+/* God-Tier Architectural Refinements: Measured Scorecard, Sub-Segs & Live Sweep Meter */
+.v2 .sub-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.v2 .sub-seg button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink2);
+  font: 500 11px/1 var(--mono);
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+.v2 .sub-seg button:hover { border-color: var(--ink3); color: var(--ink); }
+.v2 .sub-seg button.active {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+  color: var(--blue);
+}
+
+.v2 .scorecard {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.v2 .scorecard th {
+  padding: 6px 6px 8px 0;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+.v2 .scorecard td {
+  padding: 7px 6px 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.v2 .scorecard td:first-child { font-family: var(--sans); font-weight: 500; color: var(--ink); font-size: 12px; }
+.v2 .scorecard tbody tr:last-child td { border-bottom: none; }
+
+.v2 .win-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 600 10px/1.2 var(--mono);
+  letter-spacing: 0.03em;
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid var(--green-border);
+}
+.v2 .win-badge.close {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue-border);
+}
+
+.v2 .sweep-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.v2 .sweep-track {
+  width: 56px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--soft);
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: middle;
+}
+.v2 .sweep-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+  transition: width 300ms ease;
+}
+
+.v2 .chart-hit rect[rx] {
+  transition: opacity 140ms ease, filter 140ms ease;
+}
+.v2 .chart-hit:hover rect[rx] {
+  filter: brightness(1.08);
+}
+
+.v2 .frame.interactive:hover {
+  border-color: var(--line2);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.035);
+}
+:root[data-theme="dark"] .v2 .frame.interactive:hover {
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.32);
+}

@@ -527,7 +527,7 @@ export function newRunPage(root: HTMLElement, _p: unknown, query: URLSearchParam
       h('div', { class: 'grid cols-3' },
         field({ label: 'Working at once', id: 'mc', control: numInput('mc', d.maxConcurrent, (v) => { d.maxConcurrent = Math.max(1, Math.round(v)); refreshAuto(); }) }),
         field({ label: 'Per agent, API $', id: 'mau', control: numInput('mau', d.maxAgentUsd, (v) => { d.maxAgentUsd = v; refreshAuto(); }, 0.5),
-          hint: 'A hard cap: each request first reserves its worst case. Claude Code asks for up to 128k output tokens, about $2.81 a request on Opus 5.5, so an agent stops once less than that is left.' }),
+          hint: 'A hard cap: each request reserves its worst-case token budget before running, stopping an agent cleanly once headroom is exhausted.' }),
         field({ label: 'All agents, API $', id: 'mapi', control: (() => {
           autoEl = numInput('mapi', d.maxApiUsd, (v) => { d.maxApiUsd = Number.isFinite(v) && v > 0 ? v : null; }, 1);
           refreshAuto();

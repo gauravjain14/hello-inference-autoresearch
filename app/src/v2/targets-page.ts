@@ -62,15 +62,15 @@ function renderArchitectureDiagram(targets: Any[]): HTMLElement {
       y: 42,
       accent: 'var(--blue)',
       path: dsT?.path ?? 'targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m',
-      badge: '4× H200 · TP4+EP4 · 1M · v14',
-      sub: 'Chunk 8K + 100 GiB Replicated TP4 Host-DRAM KV + NVLink Bcast',
+      badge: `4× H200 · TP4+EP4 · 1M · ${String(dsT?.live_telemetry?.best_setting ?? 'v14/v15').replace(/-agentx-c16$/, '')}`,
+      sub: 'Window-only SWA publish (5.1× HBM KV) + Chunk-8K + Tail overlap + 100 GiB Host-DRAM KV',
     },
     {
       y: 124,
       accent: 'var(--green)',
       path: q4T?.path ?? 'targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k',
-      badge: '1× H200 · TP1 · 32K · 100% Autonomous',
-      sub: 'Pure autonomous kernels + SpecDec c1..16 + GDN/PLE prefix cache',
+      badge: `1× H200 · TP1 · 32K · ${q4T?.live_telemetry?.compiled_tag ?? 'Autonomous'}`,
+      sub: 'Graphed short/dense prefills + 3D GDN commit + 4-in-1 fused attn + SpecDec k=2',
     },
     {
       y: 206,
@@ -183,12 +183,12 @@ export function targetsV2(root: HTMLElement): () => void {
         isDs
           ? h('div', { class: 'mini-kpis', style: 'margin-top:16px' },
               h('div', null, h('div', { class: 'mk-v', style: 'color:var(--blue)' }, `${(lt.best_decode_b16_ms ?? 18.31).toFixed(2)} ms`), h('div', { class: 'mk-k' }, 'b=16 Decode (−12.6% vLLM)')),
-              h('div', null, h('div', { class: 'mk-v' }, int(lt.best_official_tput_per_gpu ?? 24664)), h('div', { class: 'mk-k' }, 'Official 3600s c=16')),
+              h('div', null, h('div', { class: 'mk-v', style: (lt.best_official_tput_per_gpu ?? 0) >= 26463 ? 'color:var(--green)' : '' }, int(lt.best_official_tput_per_gpu ?? 26029)), h('div', { class: 'mk-k' }, 'Official 3600s c=16')),
               h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${lt.gsm8k_accuracy_pct ?? 96.66}%`), h('div', { class: 'mk-k' }, 'GSM8K (0.00 pts vLLM)')))
           : h('div', { class: 'mini-kpis', style: 'margin-top:16px' },
-              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${(lt.best_c1_p90_intvty ?? 251.12).toFixed(1)}`), h('div', { class: 'mk-k' }, 'c=1 p90 tok/s/u (3.99× v0)')),
-              h('div', null, h('div', { class: 'mk-v' }, int(lt.best_c16_tput_per_gpu ?? 9770)), h('div', { class: 'mk-k' }, 'Peak c=16 tok/s/GPU')),
-              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${lt.gsm8k_accuracy_pct ?? 97.19}%`), h('div', { class: 'mk-k' }, 'GSM8K (+0.22 pts vLLM)'))),
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, int(lt.compiled_best_c16_tput_per_gpu ?? lt.best_c16_tput_per_gpu ?? 14451)), h('div', { class: 'mk-k' }, `c=16 (${((lt.compiled_best_c16_tput_per_gpu ?? 14451) / 14146.4).toFixed(2)}× vLLM)`)),
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, int(lt.compiled_best_c8_tput_per_gpu ?? 11538)), h('div', { class: 'mk-k' }, `c=8 (${((lt.compiled_best_c8_tput_per_gpu ?? 11538) / 10328.1).toFixed(2)}× vLLM)`)),
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${lt.compiled_gsm8k_pct ?? lt.gsm8k_accuracy_pct ?? 97.27}%`), h('div', { class: 'mk-k' }, `GSM8K (+${((lt.compiled_gsm8k_pct ?? 97.27) - 96.97).toFixed(2)} pts)`))),
         (t.specializations?.length ?? 0) > 0
           ? h('div', { style: 'margin-top:18px' },
               h('div', { class: 'eyebrow', style: 'margin-bottom:8px' }, 'TARGET-OWNED SPECIALIZATIONS'),

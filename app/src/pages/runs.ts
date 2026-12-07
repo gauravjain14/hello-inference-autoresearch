@@ -207,7 +207,7 @@ function rowFor(r: RunSummary): HTMLElement {
   const hl = headline(r);
   const sp = spendInfo(r);
   const sr = (r as any).stageRun as StageRun | undefined;
-  const isFullLauncherRun = r.source === 'launcher' || r.status === 'running' || !!(r as any).result?.points?.length;
+  const isFullLauncherRun = (r.source as string) === 'launcher' || r.status === 'running' || !!(r as any).result?.points?.length;
   const href = isFullLauncherRun ? `/runs/${encodeURIComponent(r.id)}` : `/next/runs/${encodeURIComponent(r.id)}`;
   if (sr?.stage && !isFullLauncherRun) return stageRow(r, sr, href);
   const tr = h('tr', { class: 'clickable', tabindex: 0, dataset: { run: r.id }, 'aria-label': `${modelName(r.model)}, ${st.label}` },

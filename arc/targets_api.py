@@ -70,9 +70,21 @@ def _deepseek_live_telemetry() -> dict[str, Any]:
         "official_c16": [],
         "active_sweep": None,
         "best_official_tput_per_gpu": 24664.2,
+        "best_official_p50_intvty": 162.09,
+        "best_official_p90_intvty": 71.51,
+        "best_official_p50_ttft_ms": 402.0,
+        "best_official_p90_ttft_ms": 1429.0,
+        "best_official_cache_hit_rate": 0.9505,
+        "best_official_requests": 2414,
+        "best_official_errors": 0,
+        "best_official_acceptance_length": 3.513,
         "best_setting": "neon-tp4-v13",
         "best_decode_b16_ms": 18.3136,
-        "vllm_c16_tput_per_gpu": 26463.0,
+        "vllm_c16_tput_per_gpu": 26463.2,
+        "vllm_c16_p90_intvty": 114.29,
+        "vllm_c16_p50_intvty": 188.68,
+        "vllm_c16_p50_ttft_ms": 275.0,
+        "vllm_c16_p90_ttft_ms": 726.0,
         "vllm_decode_b16_ms": 20.96,
         "gsm8k_accuracy_pct": 96.66,
     }
@@ -90,6 +102,8 @@ def _deepseek_live_telemetry() -> dict[str, Any]:
         for pt in pts:
             if int(pt.get("conc") or 0) == 16 and int(pt.get("duration_s") or 0) >= 3000 and pt.get("tput_per_gpu"):
                 tput = float(pt["tput_per_gpu"])
+                p50_ttft_ms = round(float(pt["p50_ttft"]) * 1000.0, 1) if pt.get("p50_ttft") is not None else None
+                p90_ttft_ms = round(float(pt["p90_ttft"]) * 1000.0, 1) if pt.get("p90_ttft") is not None else None
                 entry = {
                     "tag": data.get("tag") or fp.stem,
                     "setting": data.get("setting"),
@@ -99,17 +113,38 @@ def _deepseek_live_telemetry() -> dict[str, Any]:
                     "output_tput_per_gpu": pt.get("output_tput_per_gpu"),
                     "p50_intvty": pt.get("p50_intvty"),
                     "p90_intvty": pt.get("p90_intvty"),
+                    "p50_ttft_ms": p50_ttft_ms,
+                    "p90_ttft_ms": p90_ttft_ms,
                     "p50_itl_ms": pt.get("p50_itl_ms"),
                     "cache_hit_rate": pt.get("cache_hit_rate"),
+                    "acceptance_length": pt.get("acceptance_length"),
                     "requests": pt.get("requests"),
                     "errors": pt.get("errors", 0),
-                    "ratio_vs_vllm": round(tput / 26463.0, 4),
+                    "ratio_vs_vllm": round(tput / 26463.2, 4),
                     "ended_at": data.get("ended_at"),
                 }
                 out["official_c16"].append(entry)
-                if tput >= out["best_official_tput_per_gpu"]:
+                if tput >= out["best_official_tput_per_gpu"] and int(entry["errors"] or 0) == 0:
                     out["best_official_tput_per_gpu"] = round(tput, 1)
                     out["best_setting"] = entry["tag"]
+                    if entry["p50_intvty"] is not None:
+                        out["best_official_p50_intvty"] = round(float(entry["p50_intvty"]), 2)
+                    if entry["p90_intvty"] is not None:
+                        out["best_official_p90_intvty"] = round(float(entry["p90_intvty"]), 2)
+                    if p50_ttft_ms is not None:
+                        out["best_official_p50_ttft_ms"] = p50_ttft_ms
+                    if p90_ttft_ms is not None:
+                        out["best_official_p90_ttft_ms"] = p90_ttft_ms
+                    if entry["cache_hit_rate"] is not None:
+                        out["best_official_cache_hit_rate"] = round(float(entry["cache_hit_rate"]), 4)
+                    if entry["requests"] is not None:
+                        out["best_official_requests"] = int(entry["requests"])
+                    out["best_official_errors"] = int(entry["errors"] or 0)
+                    if entry["acceptance_length"] is not None:
+                        out["best_official_acceptance_length"] = round(float(entry["acceptance_length"]), 3)
+
+    # Sort official progression chronologically (by ended_at or tag)
+    out["official_c16"].sort(key=lambda e: str(e.get("ended_at") or e.get("tag") or ""))
 
     # Check most recent active live sweep (fresh within 10 min, not final, and finalized result JSON not yet written)
     live_files = sorted(ds_dir.glob("*.live.json"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -146,8 +181,98 @@ def _deepseek_live_telemetry() -> dict[str, Any]:
     return out
 
 
+def _qwen4_turbo_runs() -> list[dict[str, Any]]:
+    """Scan strictly measured H200 Qwen4 Turbo compiled target runs."""
+    tdir = ROOT / "runs" / "neon-qwen4-turbo"
+    runs: list[dict[str, Any]] = []
+    if not tdir.exists():
+        return runs
+    for fp in sorted(tdir.glob("turbo-v*/result.json")):
+        data = _read_json(fp)
+        if not data or not isinstance(data.get("points"), list) or not data["points"]:
+            continue
+        tag = fp.parent.name
+        acc = data.get("accuracy") or {}
+        step = data.get("step") or {}
+        pts_map: dict[str, dict[str, Any]] = {}
+        for pt in data["points"]:
+            c = str(int(pt.get("conc") or 0))
+            if c == "0":
+                continue
+            pts_map[c] = {
+                "conc": int(c),
+                "tput_per_gpu": round(float(pt.get("tput_per_gpu") or 0), 1),
+                "output_tput_per_gpu": round(float(pt.get("output_tput_per_gpu") or 0), 1),
+                "p50_intvty": round(float(pt.get("p50_intvty") or 0), 2),
+                "p90_intvty": round(float(pt.get("p90_intvty") or 0), 2),
+                "p50_ttft_ms": round(float(pt["p50_ttft"]) * 1000.0, 1) if pt.get("p50_ttft") is not None else None,
+                "p90_ttft_ms": round(float(pt["p90_ttft"]) * 1000.0, 1) if pt.get("p90_ttft") is not None else None,
+                "p50_itl_ms": round(float(pt.get("p50_itl_ms") or 0), 2),
+                "cache_hit_rate": round(float(pt.get("cache_hit_rate") or 0), 4),
+                "acceptance_length": round(float(pt.get("acceptance_length") or 0), 3),
+                "requests": int(pt.get("requests") or 0),
+                "errors": int(pt.get("errors") or 0),
+            }
+        # Extract measured b=1 and b=16 step latencies & tokens/step from step.regimes
+        b1_ms = None
+        b16_ms = None
+        b1_tps = None
+        b16_tps = None
+        top_kernels_b1: list[dict[str, Any]] = []
+        if isinstance(step, dict) and isinstance(step.get("regimes"), list):
+            for reg in step["regimes"]:
+                if not isinstance(reg, dict):
+                    continue
+                b = int(reg.get("batch") or 0)
+                ms = reg.get("wall_ms")
+                tps = reg.get("tokens_per_step")
+                if b == 1 and isinstance(ms, (int, float)):
+                    b1_ms = round(float(ms), 3)
+                    b1_tps = round(float(tps), 2) if isinstance(tps, (int, float)) else None
+                    top_kernels_b1 = [
+                        {"name": str(k.get("name", "")), "us": round(float(k.get("us_per_step") or 0), 1), "calls": int(k.get("calls") or 0)}
+                        for k in (reg.get("kernels") or [])[:6]
+                    ]
+                elif b == 16 and isinstance(ms, (int, float)):
+                    b16_ms = round(float(ms), 3)
+                    b16_tps = round(float(tps), 2) if isinstance(tps, (int, float)) else None
+        runs.append({
+            "tag": tag,
+            "gsm8k_pct": round(float(acc["acc"]) * 100.0, 2) if isinstance(acc.get("acc"), (int, float)) else None,
+            "gsm8k_n": acc.get("n"),
+            "gsm8k_agree_pct": round(float(acc["agree_with_ref"]) * 100.0, 2) if isinstance(acc.get("agree_with_ref"), (int, float)) else None,
+            "gsm8k_empty": acc.get("empty", 0),
+            "b1_step_ms": b1_ms,
+            "b1_tokens_per_step": b1_tps,
+            "b16_step_ms": b16_ms,
+            "b16_tokens_per_step": b16_tps,
+            "top_kernels_b1": top_kernels_b1,
+            "points": pts_map,
+            "collected": data.get("collected"),
+            "app_id": data.get("app_id"),
+        })
+    return runs
+
+
 def _qwen4_live_telemetry(run_id: str) -> dict[str, Any]:
     qdir = ROOT / "runs" / run_id / "ledger"
+    vllm_ref: dict[str, Any] = {
+        "1": {"tput_per_gpu": 2813.2, "p90_intvty": 331.62, "p50_intvty": 354.06, "p50_ttft_ms": 94.0, "p50_itl_ms": 2.82, "cache_hit_rate": 0.172, "requests": 147},
+        "8": {"tput_per_gpu": 10328.1, "p90_intvty": 140.03, "p50_intvty": 154.61, "p50_ttft_ms": 113.0, "p50_itl_ms": 6.47, "cache_hit_rate": 0.436, "requests": 542},
+        "16": {"tput_per_gpu": 14146.4, "p90_intvty": 94.42, "p50_intvty": 103.93, "p50_ttft_ms": 116.0, "p50_itl_ms": 9.62, "cache_hit_rate": 0.466, "requests": 744},
+        "gsm8k_pct": 96.97,
+    }
+    turbo_runs = _qwen4_turbo_runs()
+    best_turbo = None
+    if turbo_runs:
+        valid_turbo = [
+            r for r in turbo_runs
+            if (r.get("points") or {}).get("16", {}).get("errors", 0) == 0
+            and (r.get("points") or {}).get("16", {}).get("tput_per_gpu", 0) > 0
+        ]
+        if valid_turbo:
+            best_turbo = max(valid_turbo, key=lambda r: float((r["points"].get("16") or {}).get("tput_per_gpu") or 0))
+
     out: dict[str, Any] = {
         "run_id": run_id,
         "round": 18,
@@ -156,12 +281,22 @@ def _qwen4_live_telemetry(run_id: str) -> dict[str, Any]:
         "latest_specdec_c16_tput_per_gpu": 9519.2,
         "best_c1_p90_intvty": 251.12,
         "best_c1_p50_intvty": 274.28,
-        "vllm_c16_tput_per_gpu": 14146.0,
+        "vllm_c16_tput_per_gpu": 14146.4,
+        "vllm_ref": vllm_ref,
         "gsm8k_accuracy_pct": 97.19,
         "gates_confirmed": 0,
         "gates_total": 0,
         "active_gate": None,
         "milestones": [],
+        "turbo_runs": turbo_runs,
+        "best_turbo": best_turbo,
+        "compiled_tag": best_turbo["tag"] if best_turbo else None,
+        "compiled_best_c16_tput_per_gpu": (best_turbo["points"].get("16") or {}).get("tput_per_gpu") if best_turbo else None,
+        "compiled_best_c8_tput_per_gpu": (best_turbo["points"].get("8") or {}).get("tput_per_gpu") if best_turbo else None,
+        "compiled_best_c1_tput_per_gpu": (best_turbo["points"].get("1") or {}).get("tput_per_gpu") if best_turbo else None,
+        "compiled_best_c1_p90_intvty": (best_turbo["points"].get("1") or {}).get("p90_intvty") if best_turbo else None,
+        "compiled_best_c1_p50_intvty": (best_turbo["points"].get("1") or {}).get("p50_intvty") if best_turbo else None,
+        "compiled_gsm8k_pct": best_turbo.get("gsm8k_pct") if best_turbo else None,
     }
     if not qdir.exists():
         return out
