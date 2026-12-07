@@ -278,6 +278,7 @@ def _conv_verify_kernel(
     C: tl.constexpr,
     W: tl.constexpr,
     BC: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
     """Fused multi-token causal depthwise conv1d + SiLU + window materialization for SpecDec verify.
 
@@ -295,6 +296,8 @@ def _conv_verify_kernel(
     w1 = tl.load(weight + o_c64 * W + 1, valid, other=0.0).to(tl.float32)
     w2 = tl.load(weight + o_c64 * W + 2, valid, other=0.0).to(tl.float32)
     w3 = tl.load(weight + o_c64 * W + 3, valid, other=0.0).to(tl.float32)
+    if USE_PDL:
+        gdc_wait()
 
     st_base = conv_state + i_b * (C * (W - 1)) + o_c64 * (W - 1)
     s0 = tl.load(st_base, valid, other=0.0)
@@ -325,92 +328,55 @@ def _conv_verify_kernel(
         s0 = s1
         s1 = s2
         s2 = xt
+    if USE_PDL:
+        gdc_launch_dependents()
 
 
 @triton.jit
-def _recurrence_verify_norm_kernel(
-    mixed,
-    proj,
+def _round_bf16_verify(x):
+    bits = x.to(tl.uint32, bitcast=True)
+    bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
+    return tl.where(x != x, x, bits.to(tl.float32, bitcast=True))
+
+
+@triton.jit
+def _gated_rms_norm_proj_kernel(
+    x_ptr,
+    proj_ptr,
+    weight_ptr,
+    out_ptr,
+    total_rows,
     proj_stride,
-    A_log,
-    dt_bias,
-    norm_weight,
-    states,
-    source,
-    destination,
-    layer_offset,
-    pending,
-    out,
-    scale,
     eps,
-    T: tl.constexpr,
     Z_OFF: tl.constexpr,
-    A_OFF: tl.constexpr,
-    B_OFF: tl.constexpr,
-    H: tl.constexpr,
     HV: tl.constexpr,
-    K: tl.constexpr,
-    V: tl.constexpr,
+    DIM: tl.constexpr,
+    ROWS: tl.constexpr,
+    ROUND_PRODUCT: tl.constexpr,
 ):
-    """Fused multi-token GDN verification recurrence + pending update save + gated RMSNorm."""
-    i_nh = tl.program_id(0)
-    i_n = i_nh // HV
-    i_hv = i_nh % HV
-    i_h = i_hv // (HV // H)
-    o_k = tl.arange(0, K)
-    o_v = tl.arange(0, V)
-    head = i_hv * K * V
-    tile = o_k[:, None] * V + o_v[None, :]
-    src = tl.load(source + i_n) + layer_offset + head
-    dst = tl.load(destination + i_n) + layer_offset + head
-    b_h = tl.load(states + src + tile)
-
-    A = -tl.exp(tl.load(A_log + i_hv).to(tl.float32))
-    bias = tl.load(dt_bias + i_hv).to(tl.float32)
-    nw = tl.load(norm_weight + o_v).to(tl.float32)
-
-    for t in tl.static_range(T):
-        tok_idx = (i_n * T + t).to(tl.int64)
-        row = mixed + tok_idx * (2 * H * K + HV * V)
-        b_q = tl.load(row + i_h * K + o_k).to(tl.float32)
-        b_k = tl.load(row + H * K + i_h * K + o_k).to(tl.float32)
-        b_v = tl.load(row + 2 * H * K + i_hv * V + o_v).to(tl.float32)
-        b_q = b_q / tl.sqrt(tl.sum(b_q * b_q) + 1e-6) * scale
-        b_k = b_k / tl.sqrt(tl.sum(b_k * b_k) + 1e-6)
-
-        prow = proj + tok_idx * proj_stride
-        b_beta = (
-            tl.sigmoid(tl.load(prow + B_OFF + i_hv).to(tl.float32))
-            .to(tl.bfloat16)
-            .to(tl.float32)
-        )
-        x = tl.load(prow + A_OFF + i_hv).to(tl.float32) + bias
-        b_g = A * tl.where(x > 20.0, x, tl.log(1.0 + tl.exp(x)))
-
-        if t > 0:
-            slot = pending + ((i_n * (T - 1) + (t - 1)) * HV + i_hv).to(tl.int64) * (
-                K + V + 2
-            )
-            tl.store(slot + o_k, b_k)
-            tl.store(slot + K + o_v, b_v)
-            tl.store(slot + K + V, b_g)
-            tl.store(slot + K + V + 1, b_beta)
-
-        b_h *= tl.exp(b_g)
-        b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
-        b_h += b_k[:, None] * b_v[None, :]
-        if t == 0:
-            tl.store(states + dst + tile, b_h)
-        b_o = tl.sum(b_h * b_q[:, None], 0).to(tl.bfloat16).to(tl.float32)
-
-        rstd = 1.0 / tl.sqrt(tl.sum(b_o * b_o) / V + eps)
-        normed = (b_o * rstd).to(tl.bfloat16).to(tl.float32)
-        normed = (nw * normed).to(tl.bfloat16).to(tl.float32)
-        gate = tl.load(prow + Z_OFF + i_hv * V + o_v).to(tl.float32)
-        tl.store(
-            out + (tok_idx * HV + i_hv) * V + o_v,
-            (normed * tl.sigmoid(gate)).to(out.dtype.element_ty),
-        )
+    """Fused gated RMSNorm reading gate directly from merged ``proj`` [B*T, P] at Z_OFF."""
+    row_ids = (tl.program_id(0) * ROWS + tl.arange(0, ROWS)).to(tl.int64)
+    columns = tl.arange(0, DIM)
+    live = (row_ids < total_rows)[:, None]
+    x = tl.load(x_ptr + row_ids[:, None] * DIM + columns[None, :], mask=live, other=0.0).to(tl.float32)
+    inverse = tl.rsqrt(tl.sum(x * x, axis=1) / DIM + eps)
+    normed = _round_bf16_verify(x * inverse[:, None])
+    scaled = tl.load(weight_ptr + columns).to(tl.float32)[None, :] * normed
+    if ROUND_PRODUCT:
+        scaled = _round_bf16_verify(scaled)
+    tok_ids = row_ids // HV
+    hv_ids = row_ids % HV
+    logits = tl.load(
+        proj_ptr + tok_ids[:, None] * proj_stride + Z_OFF + hv_ids[:, None] * DIM + columns[None, :],
+        mask=live,
+        other=0.0,
+    ).to(tl.float32)
+    gate = 1.0 / (1.0 + tl.exp(-logits))
+    tl.store(
+        out_ptr + row_ids[:, None] * DIM + columns[None, :],
+        (scaled * gate).to(tl.bfloat16),
+        mask=live,
+    )
 
 
 def gdn_fused_verify(
@@ -429,11 +395,13 @@ def gdn_fused_verify(
     key_dim: int,
     value_dim: int,
 ) -> tuple[Tensor, Tensor]:
-    """Fused SpecDec verification for Qwen4 GDN: conv+SiLU+window, recurrence+pending, gated RMSNorm.
+    """Fused SpecDec verification for Qwen4 GDN: conv+SiLU+window, BV=32 recurrence+pending, strided gated RMSNorm.
 
     ``proj``: [B, T, conv_dim + HV*V + 2*HV] BF16; ``convolution``: [B, conv_dim, 3] BF16.
     Returns ``(normed_core [B, T, HV*V] BF16, window [B, conv_dim, 3 + T] BF16)``.
     """
+    from resin_models_cuda.qwen3_5.gdn_decode import gdn_decode
+
     batch, tokens, proj_dim = proj.shape
     conv_dim = 2 * num_key_heads * key_dim + num_value_heads * value_dim
     value_total = num_value_heads * value_dim
@@ -445,9 +413,12 @@ def gdn_fused_verify(
     proj_2d = proj.reshape(batch * tokens, proj_dim)
     if proj_2d.stride(1) != 1:
         proj_2d = proj_2d.contiguous()
+    proj_3d = proj_2d.view(batch, tokens, proj_dim)
     conv_contig = convolution.contiguous()
     w_contig = conv_weight[:, 0, :].contiguous()
 
+    use_pdl = pdl_enabled()
+    pdl = {"launch_pdl": True} if use_pdl else {}
     mixed = torch.empty((batch, tokens, conv_dim), dtype=proj.dtype, device=proj.device)
     window = torch.empty(
         (batch, conv_dim, width - 1 + tokens), dtype=proj.dtype, device=proj.device
@@ -464,35 +435,47 @@ def gdn_fused_verify(
         C=conv_dim,
         W=width,
         BC=block,
+        USE_PDL=use_pdl,
         num_warps=4,
+        **pdl,
     )
 
-    out = torch.empty((batch, tokens, value_total), dtype=proj.dtype, device=proj.device)
-    source, destination, layer_offset = pool.for_layer(linear_layer)
-    cast(Any, _recurrence_verify_norm_kernel)[(batch * num_value_heads,)](
+    a_off = conv_dim + value_total
+    b_off = a_off + num_value_heads
+    a_view = proj_3d[..., a_off:b_off]
+    b_view = proj_3d[..., b_off : b_off + num_value_heads]
+    core = gdn_decode(
         mixed,
-        proj_2d,
-        proj_2d.stride(0),
+        a_view,
+        b_view,
         A_log,
         dt_bias,
+        pool,
+        linear_layer,
+        num_key_heads=num_key_heads,
+        num_value_heads=num_value_heads,
+        key_dim=key_dim,
+        value_dim=value_dim,
+        block_v=32,
+    )
+
+    total_rows = batch * tokens * num_value_heads
+    out = torch.empty((batch, tokens, value_total), dtype=proj.dtype, device=proj.device)
+    rows_per_cta = 4
+    cast(Any, _gated_rms_norm_proj_kernel)[(triton.cdiv(total_rows, rows_per_cta),)](
+        core,
+        proj_2d,
         norm_weight,
-        pool.states,
-        source,
-        destination,
-        layer_offset,
-        pool.pending[linear_layer],
         out,
-        key_dim**-0.5,
+        total_rows,
+        proj_2d.stride(0),
         eps,
-        T=tokens,
         Z_OFF=conv_dim,
-        A_OFF=conv_dim + value_total,
-        B_OFF=conv_dim + value_total + num_value_heads,
-        H=num_key_heads,
         HV=num_value_heads,
-        K=key_dim,
-        V=value_dim,
-        num_warps=8,
+        DIM=value_dim,
+        ROWS=rows_per_cta,
+        ROUND_PRODUCT=norm_weight.dtype == torch.bfloat16,
+        num_warps=4,
     )
     return out, window
 

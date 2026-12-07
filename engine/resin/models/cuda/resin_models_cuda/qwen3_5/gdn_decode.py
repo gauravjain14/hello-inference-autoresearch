@@ -110,8 +110,10 @@ def _gdn_commit_kernel(
     stored,
     committed,
     accepted,
-    layer_offset,
+    layer_stride,
     pending,
+    pending_layer_stride,
+    pending_batch_stride,
     T: tl.constexpr,
     HV: tl.constexpr,
     K: tl.constexpr,
@@ -120,20 +122,21 @@ def _gdn_commit_kernel(
 ):
     i_v = tl.program_id(0)
     i_nh = tl.program_id(1)
+    i_l = tl.program_id(2).to(tl.int64)
     i_n = i_nh // HV
     i_hv = i_nh % HV
     count = tl.load(accepted + i_n)
     if count > 0:
         o_k = tl.arange(0, K)
         o_v = i_v * BV + tl.arange(0, BV)
+        layer_offset = i_l * layer_stride
         head = i_hv * K * V
         tile = o_k[:, None] * V + o_v[None, :]
         b_h = tl.load(states + tl.load(stored + i_n) + layer_offset + head + tile)
+        p_base = pending + i_l * pending_layer_stride + i_n.to(tl.int64) * pending_batch_stride
         for t in tl.static_range(T - 1):
             if t < count:
-                slot = pending + ((i_n * (T - 1) + t) * HV + i_hv).to(tl.int64) * (
-                    K + V + 2
-                )
+                slot = p_base + (t * HV + i_hv).to(tl.int64) * (K + V + 2)
                 b_k = tl.load(slot + o_k)
                 b_v = tl.load(slot + K + o_v)
                 b_g = tl.load(slot + K + V)
@@ -300,22 +303,23 @@ def gdn_commit(
         raise ValueError("gdn_commit requires a pending buffer")
     batch = accepted.shape[0]
     tokens = pool.pending.shape[2] + 1
-    grid = (value_dim // block_v, batch * num_value_heads)
-    for layer in range(linear_layers):
-        cast(Any, _gdn_commit_kernel)[grid](
-            pool.states,
-            stored,
-            committed,
-            accepted,
-            layer * pool.layer_stride,
-            pool.pending[layer],
-            T=tokens,
-            HV=num_value_heads,
-            K=key_dim,
-            V=value_dim,
-            BV=block_v,
-            num_warps=4,
-        )
+    grid = (value_dim // block_v, batch * num_value_heads, linear_layers)
+    cast(Any, _gdn_commit_kernel)[grid](
+        pool.states,
+        stored,
+        committed,
+        accepted,
+        pool.layer_stride,
+        pool.pending,
+        pool.pending.stride(0),
+        pool.pending.stride(1),
+        T=tokens,
+        HV=num_value_heads,
+        K=key_dim,
+        V=value_dim,
+        BV=block_v,
+        num_warps=4,
+    )
 
 
 __all__ = ["RecurrentStatePool", "conv_decode", "gdn_commit", "gdn_decode"]

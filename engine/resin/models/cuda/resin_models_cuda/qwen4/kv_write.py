@@ -39,7 +39,10 @@ def _write_kv_index_kernel(
     PAGE_TOK: tl.constexpr,
 ):
     tok = tl.program_id(0).to(tl.int64)
-    page = tl.load(base_pages_ptr + tok).to(tl.int64) + layer
+    base_page = tl.load(base_pages_ptr + tok).to(tl.int64)
+    if base_page < 0:
+        return
+    page = base_page + layer
     off = tl.load(offsets_ptr + tok).to(tl.int64)
     idx_row = tl.load(base_index_rows_ptr + tok).to(tl.int64) + layer * PAGE_TOK
 
@@ -85,10 +88,20 @@ def write_kv_and_index(
         or cache.index_rows.stride(0) != idx_dim
         or cache.index_rows.stride(1) != 1
     ):
-        pages = base_pages + layer
-        cache.keys[pages, offsets] = key.reshape(tokens, key.shape[-2], key.shape[-1])
-        cache.values[pages, offsets] = value.reshape(tokens, value.shape[-2], value.shape[-1])
-        cache.index_rows[base_index_rows + layer * PAGE_TOKENS] = index_key.reshape(tokens, idx_dim)
+        valid = base_pages >= 0
+        if bool(valid.all()):
+            pages = base_pages + layer
+            cache.keys[pages, offsets] = key.reshape(tokens, key.shape[-2], key.shape[-1])
+            cache.values[pages, offsets] = value.reshape(tokens, value.shape[-2], value.shape[-1])
+            cache.index_rows[base_index_rows + layer * PAGE_TOKENS] = index_key.reshape(tokens, idx_dim)
+        elif bool(valid.any()):
+            pages = base_pages[valid] + layer
+            offs = offsets[valid]
+            cache.keys[pages, offs] = key.reshape(tokens, key.shape[-2], key.shape[-1])[valid]
+            cache.values[pages, offs] = value.reshape(tokens, value.shape[-2], value.shape[-1])[valid]
+            cache.index_rows[base_index_rows[valid] + layer * PAGE_TOKENS] = index_key.reshape(
+                tokens, idx_dim
+            )[valid]
         return
 
     k_flat = key.reshape(tokens, kv_elems)

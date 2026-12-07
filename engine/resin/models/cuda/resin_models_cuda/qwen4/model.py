@@ -546,7 +546,7 @@ class Qwen4GatedDeltaNet(nn.Module):
             initial_state=recurrent,
             output_final_state=True,
             use_qk_l2norm_in_kernel=True,
-            cu_seqlens=packing.cu_seqlens,
+            cu_seqlens=None if packing.count == 1 else packing.cu_seqlens,
         )
         return self._output(core, hidden, gate), recurrent.float(), tail
 
@@ -808,6 +808,16 @@ class Qwen4TextModel(nn.Module):
         if fused_hc:
             hyper_flat = hyper[0].contiguous()
             pending: tuple[Tensor, Tensor] | None = None
+            time_parts = getattr(self, "_time_next_prefill", False)
+            if time_parts:
+                import time as _time
+                self._time_next_prefill = False
+                tp = {"ple": 0.0, "hc": 0.0, "gdn": 0.0, "attn": 0.0, "moe": 0.0}
+                dev = hyper.device
+                def _tick():
+                    torch.cuda.synchronize(dev)
+                    return _time.perf_counter()
+                t_prev = _tick()
             for layer in self.layers:
                 if layer.ple is not None:
                     if pending is not None:
@@ -819,7 +829,11 @@ class Qwen4TextModel(nn.Module):
                     )
                     hyper_flat = hyper_flat + added[0]
                     ple_out = (context, conv_state)
+                    if time_parts:
+                        t_now = _tick(); tp["ple"] += (t_now - t_prev) * 1000; t_prev = t_now
                 hyper_flat, mixed, logits = layer.attn_hyper_connection.decode(hyper_flat, pending)
+                if time_parts:
+                    t_now = _tick(); tp["hc"] += (t_now - t_prev) * 1000; t_prev = t_now
                 if layer.layer_type == "linear_attention":
                     output, recurrent, convolution = layer.linear_attn(
                         mixed[None],
@@ -830,14 +844,28 @@ class Qwen4TextModel(nn.Module):
                     recurrent_out.append(recurrent)
                     convolution_out.append(convolution)
                     linear_index += 1
+                    if time_parts:
+                        t_now = _tick(); tp["gdn"] += (t_now - t_prev) * 1000; t_prev = t_now
                 else:
                     output = layer.self_attn(mixed[None], positions, cos, sin, cache, attention)
+                    if time_parts:
+                        t_now = _tick(); tp["attn"] += (t_now - t_prev) * 1000; t_prev = t_now
                 assert logits is not None
                 pending = (output[0].contiguous(), logits)
                 hyper_flat, mixed, logits = layer.mlp_hyper_connection.decode(hyper_flat, pending)
+                if time_parts:
+                    t_now = _tick(); tp["hc"] += (t_now - t_prev) * 1000; t_prev = t_now
                 assert logits is not None
                 pending = (layer.mlp(mixed[None])[0].contiguous(), logits)
+                if time_parts:
+                    t_now = _tick(); tp["moe"] += (t_now - t_prev) * 1000; t_prev = t_now
             multi_flat, hidden_flat, _ = self.hyper_connection_mixer.decode(hyper_flat, pending)
+            if time_parts:
+                t_now = _tick(); tp["hc"] += (t_now - t_prev) * 1000
+                _LOG.warning(
+                    "PREFILL_PARTS T=%d rows=%d | ple=%.1f hc=%.1f gdn=%.1f attn=%.1f moe=%.1f ms",
+                    packing.tokens, packing.count, tp["ple"], tp["hc"], tp["gdn"], tp["attn"], tp["moe"],
+                )
             return (
                 hidden_flat[None],
                 torch.stack(recurrent_out, dim=1),

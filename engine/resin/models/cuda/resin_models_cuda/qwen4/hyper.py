@@ -184,48 +184,29 @@ def _mix_up_kernel(
 
 
 @triton.jit
-def _mix_up_prefill_kernel(
-    projected,
-    projected_stride,
-    up_weight,
-    normed,
-    mixed,
+def _sigmoid_mul_mean_kernel(
+    up_ptr,
+    normed_ptr,
+    mixed_ptr,
     rows,
     HIDDEN: tl.constexpr,
-    LOWRANK: tl.constexpr,
     STREAMS: tl.constexpr,
-    BLOCK_ROWS: tl.constexpr,
-    BLOCK_COLUMNS: tl.constexpr,
+    BLOCK_COLS: tl.constexpr,
 ):
-    """Prompt-sized mix_up: wider (64 x 64) tile reusing ``activated`` across all streams."""
-    row_ids = tl.program_id(1).to(tl.int64) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS).to(tl.int64)
-    columns = tl.program_id(0).to(tl.int64) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS).to(tl.int64)
-    inner = tl.arange(0, LOWRANK).to(tl.int64)
-    live = row_ids < rows
-    raw = tl.load(
-        projected + row_ids[:, None] * projected_stride + inner[None, :],
-        mask=live[:, None],
-        other=0.0,
-    ).to(tl.float32)
-    scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
-    activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
-    total = tl.zeros([BLOCK_ROWS, BLOCK_COLUMNS], dtype=tl.float32)
+    """Fused ``mean_s(sigmoid(up_s) * normed_s)`` for prefill after cuBLAS ``F.linear`` up-proj."""
+    row = tl.program_id(1).to(tl.int64)
+    if row >= rows:
+        return
+    cols = tl.program_id(0).to(tl.int64) * BLOCK_COLS + tl.arange(0, BLOCK_COLS).to(tl.int64)
+    row_base = row * (STREAMS * HIDDEN)
+    total = tl.zeros([BLOCK_COLS], dtype=tl.float32)
     for stream in tl.static_range(STREAMS):
-        features = stream * HIDDEN + columns
-        weight = tl.load(up_weight + features[None, :] * LOWRANK + inner[:, None])
-        up = tl.dot(activated, weight).to(tl.bfloat16).to(tl.float32)
-        gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
-        values = tl.load(
-            normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
-            mask=live[:, None],
-            other=0.0,
-        ).to(tl.float32)
-        total += (gate * values).to(tl.bfloat16).to(tl.float32)
-    tl.store(
-        mixed + row_ids[:, None] * HIDDEN + columns[None, :],
-        (total / STREAMS).to(tl.bfloat16),
-        mask=live[:, None],
-    )
+        off = row_base + stream * HIDDEN + cols
+        u = tl.load(up_ptr + off).to(tl.float32)
+        gate = (1.0 / (1.0 + tl.exp(-u))).to(tl.bfloat16).to(tl.float32)
+        val = tl.load(normed_ptr + off).to(tl.float32)
+        total += (gate * val).to(tl.bfloat16).to(tl.float32)
+    tl.store(mixed_ptr + row * HIDDEN + cols, (total / STREAMS).to(tl.bfloat16))
 
 
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
@@ -367,21 +348,19 @@ def mix_up(
     if hidden % _MIX_COLUMNS or lowrank & (lowrank - 1):
         raise ValueError(f"unsupported HC geometry hidden={hidden} lowrank={lowrank}")
     mixed = torch.empty((rows, hidden), dtype=normed.dtype, device=normed.device)
-    if rows > DOWN_MAX_ROWS and not pdl and hidden % _MIX_PREFILL_COLUMNS == 0:
-        grid = (hidden // _MIX_PREFILL_COLUMNS, triton.cdiv(rows, _MIX_PREFILL_ROWS))
-        _mix_up_prefill_kernel[grid](
-            projected,
-            projected.stride(0),
-            up_weight,
+    if rows > DOWN_MAX_ROWS and not pdl and hidden % 256 == 0:
+        activated = torch.nn.functional.silu(projected / streams)
+        up = torch.nn.functional.linear(activated, up_weight)
+        block_cols = 256
+        _sigmoid_mul_mean_kernel[(hidden // block_cols, rows)](
+            up,
             normed,
             mixed,
             rows,
             HIDDEN=hidden,
-            LOWRANK=lowrank,
             STREAMS=streams,
-            BLOCK_ROWS=_MIX_PREFILL_ROWS,
-            BLOCK_COLUMNS=_MIX_PREFILL_COLUMNS,
-            num_warps=_MIX_WARPS,
+            BLOCK_COLS=block_cols,
+            num_warps=4,
         )
         return mixed
     grid = (hidden // _MIX_COLUMNS, triton.cdiv(rows, _MIX_ROWS))
