@@ -63,14 +63,14 @@ function renderArchitectureDiagram(targets: Any[]): HTMLElement {
       accent: 'var(--blue)',
       path: dsT?.path ?? 'targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m',
       badge: `4× H200 · TP4+EP4 · 1M · ${String(dsT?.live_telemetry?.best_setting ?? 'v14/v15').replace(/-agentx-c16$/, '')}`,
-      sub: 'Window-only SWA publish (5.1× HBM KV) + Chunk-8K + Tail overlap + 100 GiB Host-DRAM KV',
+      sub: 'Window SWA publish (5.1× KV) · Chunk-8K · Tail overlap',
     },
     {
       y: 124,
       accent: 'var(--green)',
       path: q4T?.path ?? 'targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k',
       badge: `1× H200 · TP1 · 32K · ${q4T?.live_telemetry?.compiled_tag ?? 'Autonomous'}`,
-      sub: 'Graphed short/dense prefills + 3D GDN commit + 4-in-1 fused attn + SpecDec k=2',
+      sub: 'Graphed short/chunk prefill · 3D GDN commit · 4-in-1 attn',
     },
     {
       y: 206,

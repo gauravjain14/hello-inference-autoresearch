@@ -177,7 +177,7 @@ export function homeV2(root: HTMLElement): () => void {
             ? h('span', { class: 'sweep-meter' },
                 `${String(dsActive.tag).replace(/-agentx-c16$/, '')} ${dsActive.elapsed_s}/${dsActive.target_s}s`,
                 h('span', { class: 'sweep-track' }, h('span', { class: 'sweep-fill', style: `width:${dsSweepPct}%` })),
-                `~${int(dsActive.recent_tput_per_gpu)} tok/s/G`)
+                dsActive.recent_tput_per_gpu > 0 ? `~${int(dsActive.recent_tput_per_gpu)} tok/s/G` : 'warming cache…')
             : `${dsBestSetting} · ${int(dsC16Official)} tok/s/G (${(dsC16Official / 26463.2).toFixed(3)}× vLLM)`)),
       h('div', { style: 'display:flex;align-items:center;gap:8px' },
         pill('green', `${fv?.combined_summary?.smt_theorems_proven ?? 12}/${fv?.combined_summary?.smt_theorems_total ?? 12} Z3 UNSAT`),
@@ -246,11 +246,15 @@ export function homeV2(root: HTMLElement): () => void {
           { lbl: 'r15', detail: 'Autonomous GDN V-Split (measured)', tput: 9357, c1p90: 173, kind: 'auto' },
           { lbl: 'r17', detail: 'Autonomous non-spec peak (measured)', tput: q4AutoPeak, c1p90: 251, kind: 'auto' },
         ];
+        let frontier = q4AutoPeak;
         for (const tr of q4TurboRuns) {
           const p16 = tr.points?.['16'];
           const p1 = tr.points?.['1'];
           if (!p16 || !p16.tput_per_gpu) continue;
           const tput = Math.round(Number(p16.tput_per_gpu));
+          // Plot strictly monotonic frontier breakthroughs (skip early SpecDec bring-up checkpoints below r17)
+          if (tput <= frontier) continue;
+          frontier = tput;
           const shortLbl = String(tr.tag).replace(/^turbo-/, 'T-');
           pts.push({
             lbl: shortLbl,
@@ -526,7 +530,7 @@ export function homeV2(root: HTMLElement): () => void {
         }
         const ry = yOf(26463.2);
         svg.append(svgEl('line', { x1: PL, x2: W - PR, y1: ry, y2: ry, stroke: 'var(--chart-ref)', 'stroke-width': 1.5, 'stroke-dasharray': '4 4' }));
-        svg.append(svgEl('text', { x: PL + 4, y: ry - 5, 'text-anchor': 'start', fill: 'var(--chart-ref)', 'font-size': 10, 'font-family': 'var(--mono)', 'font-weight': 500 }, 'vLLM 26,463 (3,600s ref)'));
+        svg.append(svgEl('text', { x: W - PR, y: ry - 7, 'text-anchor': 'end', fill: 'var(--chart-ref)', 'font-size': 10, 'font-family': 'var(--mono)', 'font-weight': 500 }, 'vLLM 26,463 (3,600s ref)'));
         const slot = cw / runs.length;
         const bw = Math.min(44, slot * 0.52);
         runs.forEach((r, i) => {
@@ -869,8 +873,8 @@ export function homeV2(root: HTMLElement): () => void {
               const pv = t.policy_validation ?? { valid: true };
               return h('div', { class: 'frame interactive reveal', style: 'display:flex;flex-direction:column;justify-content:space-between' },
                 h('div', null,
-                  h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px' },
-                    h('span', { class: 'eyebrow', style: 'margin:0' }, h('span', { class: 'idx' }, isDs ? 'TP4+EP4' : 'AUTO'), t.path),
+                  h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:nowrap;margin-bottom:8px' },
+                    h('span', { class: 'eyebrow', style: 'margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, h('span', { class: 'idx' }, isDs ? 'TP4+EP4' : 'AUTO'), t.path),
                     pill(pv.valid ? 'green' : 'red', pv.valid ? 'Policy Valid' : 'Policy Err')),
                   h('h3', { style: 'margin:0 0 6px;font-size:18px;font-weight:400' }, t.model),
                   h('p', { class: 'sub', style: 'margin:0 0 12px' },
@@ -1702,7 +1706,7 @@ export function roadmapV2(root: HTMLElement): () => void {
 
     const strip = h('div', { class: 'stat-strip reveal' },
       h('div', { class: 'stat-cell' }, h('div', { class: 'stat-k' }, 'Shipped Tonight'), h('div', { class: 'stat-v' }, `${counts.shipped || shipped.length}`), h('div', { class: 'stat-d' }, 'Qwen4 · DeepSeek · Governor · Z3')),
-      h('div', { class: 'stat-cell' }, h('div', { class: 'stat-k' }, 'P0 · Revenue Multipliers'), h('div', { class: 'stat-v' }, `${counts.p0 || 3}`), h('div', { class: 'stat-d' }, 'MTP-2/3 · GDN Cache · TP4 Tiering')),
+      h('div', { class: 'stat-cell' }, h('div', { class: 'stat-k' }, 'P0 · Frontier Scale'), h('div', { class: 'stat-v' }, `${counts.p0 || 3}`), h('div', { class: 'stat-d' }, 'Autoresearcher · Prefill · v15')),
       h('div', { class: 'stat-cell' }, h('div', { class: 'stat-k' }, 'P1 · Determinism'), h('div', { class: 'stat-v' }, `${counts.p1 || 2}`), h('div', { class: 'stat-d' }, 'Collective SMT + TensorLean PTX')),
       h('div', { class: 'stat-cell' }, h('div', { class: 'stat-k' }, 'Serving Proof Cost'), h('div', { class: 'stat-v' }, '0%'), h('div', { class: 'stat-d' }, 'Offline CPU (~0.8s Z3 / ~40s PTX)')));
 
