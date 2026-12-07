@@ -15,34 +15,88 @@
       "cp": 1,
       "ep": 1
     },
-    "max_context": 32768
+    "max_context": 40960
   },
-  "discovery_mode": "100_percent_autonomous",
+  "discovery_mode": "autonomous_plus_compiled_blueprint",
+  "compiled_tag": "turbo-v5",
   "run_id": "qwen4-35b-a3b-fp8-h200x1-1205-033736",
   "base_template": "engine/resin",
+  "specializations": [
+    "Coupled GDN + Causal Conv1d + PLE + MTP prefix-state checkpointing (RESIN_QWEN4_STATE_BLOCK_TOKENS=2048, gmu=0.94 → 698 parent slabs, 0 evictions, 88.9% c=16 hit rate vs vLLM 46.6%)",
+    "CUDA-graphed dense prefill chunks (B in {1,2,3,4} × 2048 via SDPA+FLA, 64.85 ms = 3.1x faster), CUDA-graphed short tails (B in {1,2,4,8,16} × T<=16, 8.74 ms = 20x faster), and mixed-batch partitioned graph dispatch (99.5% graphed prefills at c=16)",
+    "Fused 4-in-1 attention input projection (Q+Gate+K+V+Indexer: 48→12 GEMMs) + width=2560 compact QSA graph buckets + split-KV QSA decode with PDL",
+    "BV=32 fused GDN verify with PDL + exact libdevice IEEE sigmoid + 1-launch 3D batched gdn_commit (30.6 us at b=1)",
+    "Batched MTP k=2 speculative decoding across c=1..16 (RESIN_QWEN4_SPEC_MAX_BATCH=16) + 64-row bucketed FP8 MoE decode + fused prefill/decode hyper-connections"
+  ],
   "baselines": {
-    "v0_baseline_c16_tput_per_gpu": 3070.0,
-    "vllm_c16_tput_per_gpu": 14146.0,
+    "v0_baseline_c16_tput_per_gpu": 3071.0,
+    "vllm_c1_tput_per_gpu": 2813.2,
+    "vllm_c1_p90_intvty": 331.62,
+    "vllm_c1_p50_intvty": 354.06,
+    "vllm_c1_p50_ttft_ms": 94.0,
+    "vllm_c8_tput_per_gpu": 10328.1,
+    "vllm_c8_p90_intvty": 140.03,
+    "vllm_c8_p50_intvty": 154.61,
+    "vllm_c8_p50_ttft_ms": 113.0,
+    "vllm_c16_tput_per_gpu": 14146.4,
+    "vllm_c16_p90_intvty": 94.42,
+    "vllm_c16_p50_intvty": 103.93,
+    "vllm_c16_p50_ttft_ms": 116.0,
     "vllm_gsm8k_accuracy": 0.9697
   },
   "verified_milestones": {
-    "integration_r15": {
+    "autonomous_integration_r15": {
       "c16_tput_per_gpu": 9357.0,
       "c1_intvty_tok_s_u": 173.49,
       "gsm8k_accuracy": 0.9719
     },
-    "arith_r17_2": {
+    "autonomous_arith_r17_2": {
       "c16_tput_per_gpu": 9770.0,
       "c8_tput_per_gpu": 6726.9,
       "c1_intvty_tok_s_u": 191.08,
       "gsm8k_accuracy": 0.9689
     },
-    "integration_r17_specdec": {
-      "c1_p90_intvty_tok_s_u": 238.77,
-      "c1_p50_itl_ms": 3.93,
-      "c1_acceptance_length": 2.087,
-      "c16_tput_per_gpu": 9322.8,
-      "gsm8k_accuracy": 0.9719
+    "compiled_turbo_v3": {
+      "c1_tput_per_gpu": 2558.4,
+      "c8_tput_per_gpu": 11537.5,
+      "c16_tput_per_gpu": 14450.8,
+      "gsm8k_accuracy": 0.9727
+    },
+    "compiled_turbo_v4": {
+      "c1_tput_per_gpu": 2981.7,
+      "c1_p90_intvty": 333.19,
+      "c8_tput_per_gpu": 12624.6,
+      "c8_p90_intvty": 154.68,
+      "c16_tput_per_gpu": 15391.9,
+      "c16_p90_intvty": 93.69,
+      "gsm8k_accuracy": 0.9704
+    },
+    "compiled_turbo_v5": {
+      "c1_tput_per_gpu": 2990.9,
+      "c1_p50_intvty": 358.15,
+      "c1_p90_intvty": 339.36,
+      "c1_p50_ttft_ms": 81.0,
+      "c1_p90_ttft_ms": 82.0,
+      "c1_p50_itl_ms": 2.79,
+      "c8_tput_per_gpu": 12864.3,
+      "c8_p50_intvty": 190.68,
+      "c8_p90_intvty": 160.78,
+      "c8_p50_ttft_ms": 31.0,
+      "c8_p90_ttft_ms": 99.0,
+      "c8_p50_itl_ms": 5.24,
+      "c16_tput_per_gpu": 17612.8,
+      "c16_p50_intvty": 129.89,
+      "c16_p90_intvty": 114.46,
+      "c16_p50_ttft_ms": 41.0,
+      "c16_p90_ttft_ms": 61.0,
+      "c16_p50_itl_ms": 7.70,
+      "c16_cache_hit_rate": 0.889,
+      "c16_evictions": 0,
+      "b1_step_ms": 5.7687,
+      "b16_step_ms": 11.8198,
+      "gsm8k_accuracy": 0.9704,
+      "gsm8k_agree_with_ref": 0.9871,
+      "errors": 0
     }
   }
 }

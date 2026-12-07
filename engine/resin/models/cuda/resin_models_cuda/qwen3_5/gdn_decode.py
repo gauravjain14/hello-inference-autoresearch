@@ -26,6 +26,18 @@ from torch import Tensor
 
 from resin_models_cuda.qwen3_5.cache import RecurrentStatePool
 
+try:
+    from triton.language.extra.cuda import gdc_launch_dependents, gdc_wait
+except ImportError:
+
+    @triton.jit
+    def gdc_wait():
+        pass
+
+    @triton.jit
+    def gdc_launch_dependents():
+        pass
+
 
 @triton.jit
 def _gdn_decode_kernel(
@@ -51,6 +63,7 @@ def _gdn_decode_kernel(
     K: tl.constexpr,
     V: tl.constexpr,
     BV: tl.constexpr,
+    USE_PDL: tl.constexpr = False,
 ):
     i_v = tl.program_id(0)
     i_nh = tl.program_id(1)
@@ -61,11 +74,13 @@ def _gdn_decode_kernel(
     o_v = i_v * BV + tl.arange(0, BV)
     head = i_hv * K * V
     tile = o_k[:, None] * V + o_v[None, :]
+    A = -tl.exp(tl.load(A_log + i_hv).to(tl.float32))
+    bias = tl.load(dt_bias + i_hv).to(tl.float32)
+    if USE_PDL:
+        gdc_wait()
     src = tl.load(source + i_n) + layer_offset + head
     dst = tl.load(destination + i_n) + layer_offset + head
     b_h = tl.load(states + src + tile)
-    A = -tl.exp(tl.load(A_log + i_hv).to(tl.float32))
-    bias = tl.load(dt_bias + i_hv).to(tl.float32)
 
     for t in tl.static_range(T):
         row = mixed + i_n.to(tl.int64) * mixed_stride_b + t * mixed_stride_t
@@ -102,6 +117,8 @@ def _gdn_decode_kernel(
         )
         if t == 0:
             tl.store(states + dst + tile, b_h)
+    if USE_PDL:
+        gdc_launch_dependents()
 
 
 @triton.jit
@@ -110,8 +127,10 @@ def _gdn_commit_kernel(
     stored,
     committed,
     accepted,
-    layer_offset,
+    layer_stride,
     pending,
+    pending_layer_stride,
+    pending_batch_stride,
     T: tl.constexpr,
     HV: tl.constexpr,
     K: tl.constexpr,
@@ -120,20 +139,21 @@ def _gdn_commit_kernel(
 ):
     i_v = tl.program_id(0)
     i_nh = tl.program_id(1)
+    i_l = tl.program_id(2).to(tl.int64)
     i_n = i_nh // HV
     i_hv = i_nh % HV
     count = tl.load(accepted + i_n)
     if count > 0:
         o_k = tl.arange(0, K)
         o_v = i_v * BV + tl.arange(0, BV)
+        layer_offset = i_l * layer_stride
         head = i_hv * K * V
         tile = o_k[:, None] * V + o_v[None, :]
         b_h = tl.load(states + tl.load(stored + i_n) + layer_offset + head + tile)
+        p_base = pending + i_l * pending_layer_stride + i_n.to(tl.int64) * pending_batch_stride
         for t in tl.static_range(T - 1):
             if t < count:
-                slot = pending + ((i_n * (T - 1) + t) * HV + i_hv).to(tl.int64) * (
-                    K + V + 2
-                )
+                slot = p_base + (t * HV + i_hv).to(tl.int64) * (K + V + 2)
                 b_k = tl.load(slot + o_k)
                 b_v = tl.load(slot + K + o_v)
                 b_g = tl.load(slot + K + V)
@@ -230,6 +250,7 @@ def gdn_decode(
     key_dim: int,
     value_dim: int,
     block_v: int = 32,
+    use_pdl: bool = False,
 ) -> Tensor:
     """mixed: [B, T, 2*H*K + HV*V] post-conv activations; a, b: [B, T, HV] raw projections.
 
@@ -249,6 +270,7 @@ def gdn_decode(
             raise ValueError("multi-token GDN decode requires a pending buffer")
         pending = pool.pending[linear_layer]
     grid = (value_dim // block_v, batch * num_value_heads)
+    pdl = {"launch_pdl": True} if use_pdl else {}
     cast(Any, _gdn_decode_kernel)[grid](
         mixed,
         mixed.stride(0),
@@ -272,7 +294,9 @@ def gdn_decode(
         K=key_dim,
         V=value_dim,
         BV=block_v,
+        USE_PDL=use_pdl,
         num_warps=4,
+        **pdl,
     )
     return out
 
@@ -300,22 +324,23 @@ def gdn_commit(
         raise ValueError("gdn_commit requires a pending buffer")
     batch = accepted.shape[0]
     tokens = pool.pending.shape[2] + 1
-    grid = (value_dim // block_v, batch * num_value_heads)
-    for layer in range(linear_layers):
-        cast(Any, _gdn_commit_kernel)[grid](
-            pool.states,
-            stored,
-            committed,
-            accepted,
-            layer * pool.layer_stride,
-            pool.pending[layer],
-            T=tokens,
-            HV=num_value_heads,
-            K=key_dim,
-            V=value_dim,
-            BV=block_v,
-            num_warps=4,
-        )
+    grid = (value_dim // block_v, batch * num_value_heads, linear_layers)
+    cast(Any, _gdn_commit_kernel)[grid](
+        pool.states,
+        stored,
+        committed,
+        accepted,
+        pool.layer_stride,
+        pool.pending,
+        pool.pending.stride(0),
+        pool.pending.stride(1),
+        T=tokens,
+        HV=num_value_heads,
+        K=key_dim,
+        V=value_dim,
+        BV=block_v,
+        num_warps=4,
+    )
 
 
 __all__ = ["RecurrentStatePool", "conv_decode", "gdn_commit", "gdn_decode"]

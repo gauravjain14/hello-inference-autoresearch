@@ -414,7 +414,18 @@ def targets_payload() -> dict[str, Any]:
                 "host_tier_flags": {
                     k: v
                     for k, v in (setting.get("env") or {}).items()
-                    if "HOST_TIER" in k or "RESTORE" in k or "BOUNDARY" in k
+                    if any(
+                        tok in k
+                        for tok in (
+                            "HOST_TIER",
+                            "RESTORE",
+                            "BOUNDARY",
+                            "WINDOW_PUBLISH",
+                            "CONTINUATION_TAIL",
+                            "FAST_TP_CONTROL",
+                            "METRICS_INTERVAL",
+                        )
+                    )
                 },
             }
         elif "qwen4" in str(item.get("target_id", "")).lower():

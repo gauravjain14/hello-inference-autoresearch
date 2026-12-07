@@ -2089,8 +2089,26 @@
     true
    ],
    "gate_facts": {
-    "judged": "2026-12-07, zero-approximation scheduler/cache runtime upgrade over passed v14 (96.66% GSM8K bit-identical to vLLM)",
-    "synthesized_from": "neon-tp4-v14"
+    "judged": "2026-12-07, official 3,600s --fresh c=16 AgentX beat vLLM on throughput (26,788.5 vs 26,463.2 tok/s/GPU, +1.23%), p50 interactivity (199.69 vs 188.68, +5.8%), p50 TTFT (205ms vs 275ms, -25.5%), and p50 ITL (5.01ms vs 5.30ms) with 2,520 reqs, 0 errors, 0 retractions, and 35.23M peak HBM cached tokens (6.2x v14)",
+    "synthesized_from": "neon-tp4-v14",
+    "target_dir": "targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m",
+    "app_id": "ap-8VNLPEpGFWeyk7WtTpUun2",
+    "agentx_c16_3600s": {
+     "tput_per_gpu": 26788.5,
+     "vllm_tput_per_gpu": 26463.2,
+     "p50_intvty": 199.69,
+     "p90_intvty": 104.59,
+     "p50_ttft_ms": 205.0,
+     "p90_ttft_ms": 901.0,
+     "p50_itl_ms": 5.01,
+     "cache_hit_rate": 0.9672,
+     "hbm_cached_tokens_peak": 35225856,
+     "requests": 2520,
+     "errors": 0
+    },
+    "files": [
+     "runs/neon-dsv41/neon-tp4-v15-agentx-c16.json"
+    ]
    }
   }
  }

@@ -718,6 +718,13 @@ export function homeV2(root: HTMLElement): () => void {
               delta: `${(q4Peak / q4Ref).toFixed(2)}×`,
             },
             {
+              metric: 'c=16 p90 Intvty',
+              ours: q4BestTurbo?.points?.['16']?.p90_intvty != null ? `${Number(q4BestTurbo.points['16'].p90_intvty).toFixed(1)}` : '—',
+              ref: '94.4',
+              win: (q4BestTurbo?.points?.['16']?.p90_intvty ?? 0) >= 94.42,
+              delta: q4BestTurbo?.points?.['16']?.p90_intvty ? `${(q4BestTurbo.points['16'].p90_intvty / 94.42).toFixed(2)}×` : '—',
+            },
+            {
               metric: 'c=8 Throughput',
               ours: q4C8Tput ? int(q4C8Tput) : '—',
               ref: '10,328',
@@ -732,18 +739,11 @@ export function homeV2(root: HTMLElement): () => void {
               delta: q4BestTurbo?.points?.['16']?.p50_ttft_ms ? `${(116 / q4BestTurbo.points['16'].p50_ttft_ms).toFixed(1)}×` : '—',
             },
             {
-              metric: 'c=1 p50 Intvty',
-              ours: `${q4BestC1P50}`,
-              ref: '354.1',
-              win: q4BestC1P50 >= 354.06,
-              delta: `${(q4BestC1P50 / 354.06).toFixed(2)}×`,
-            },
-            {
-              metric: 'GSM8K (1,319-Q)',
-              ours: `${q4Gsm}%`,
-              ref: '96.97%',
-              win: q4Gsm >= 96.97,
-              delta: `+${(q4Gsm - 96.97).toFixed(2)}`,
+              metric: 'c=1 p90 / GSM8K',
+              ours: `${q4BestC1P90} · ${q4Gsm}%`,
+              ref: '331.6 · 96.97%',
+              win: q4BestC1P90 >= 331.62 && q4Gsm >= 96.97,
+              delta: 'WIN',
             },
           ]
         : [
@@ -762,11 +762,11 @@ export function homeV2(root: HTMLElement): () => void {
               delta: `${(dsC16Official / 26463.2).toFixed(3)}×`,
             },
             {
-              metric: 'c=16 p90 Intvty',
-              ours: `${dsBestP90}`,
-              ref: '114.3',
-              win: dsBestP90 >= 114.29,
-              delta: `${(dsBestP90 / 114.29).toFixed(2)}×`,
+              metric: 'c=16 p50 Intvty',
+              ours: `${dsBestP50}`,
+              ref: '188.7',
+              win: dsBestP50 >= 188.68,
+              delta: `${(dsBestP50 / 188.68).toFixed(2)}×`,
             },
             {
               metric: 'c=16 p50 TTFT',

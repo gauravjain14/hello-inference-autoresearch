@@ -19,14 +19,14 @@
     },
     "max_context": 1048576
   },
-  "launcher_setting": "neon-tp4-v14",
+  "launcher_setting": "neon-tp4-v15",
   "base_template": "engine/resin",
   "specializations": [
-    "True 8,192-token prefill chunks with scheduler prefill_budget_while_decoding=8192 (-22.9% to -29.2% prefill latency vs 2x4096)",
-    "Replicated TP4 Host-DRAM KV Tier (100 GiB pinned on Rank 0) with 64 MiB chunked coalesced NVLink broadcast (RESIN_TP_HOST_TIER=1) and fused torch._foreach_copy_ follower unpack",
-    "Overlap-safe cache_broadcast wire command in CommandTransport (preserves in-flight async decode completions without draining GPU pipeline)",
-    "HBM KV sized to gmu=0.92 (~3 GB/GPU activation/broadcast safety margin for chunk=8192 + 64 MiB NVLink broadcast) backed by 100 GiB Host-DRAM KV tier",
-    "Auto MoE placement (M6), strided BMM output (M9), fast HC host staging (M10), ordered stream-K Humming MoE, sharded TP4 prefill/decode indexer"
+    "Window-only SWA KV publish (RESIN_M_WINDOW_PUBLISH=1): freezes 3-slab SWA read windows instead of 131 full rings, expanding HBM COMPRESSED KV capacity 6.2x (5.68M → 35.23M tokens, 1.76x vLLM's 20M) with 0 retractions",
+    "Aligned prompt-end snapshot retention without tail-split (RESIN_M_WINDOW_PUBLISH=1 + RESIN_STACK_NO_TAIL_SPLIT=1), cutting uncached prefill compute and lifting cache hit rate to 96.72%",
+    "Continuation tail overlap release + 4-page lease (RESIN_M_CONTINUATION_TAIL=1) + fast TP CUDA-graph control (RESIN_M_FAST_TP_CONTROL=1) + 5s Gloo metric cadence + decode_turns=(8, true)",
+    "True 8,192-token prefill chunks (prefill_budget_while_decoding=8192, max_batch_tokens=16384, 173.4 ms 8K prefill) + optional 100 GiB Replicated TP4 Host-DRAM KV Tier with 64 MiB NVLink broadcast",
+    "16-head K1 pipelined decode, auto MoE placement (M6), strided BMM output (M9), fast HC host staging (M10), ordered stream-K Humming MoE, sharded TP4 prefill/decode indexer (b=16 18.31 ms = -12.6% vs vLLM)"
   ],
   "formal_gate": {
     "z3_obligations": 12,
@@ -35,25 +35,56 @@
     "bit_exact_2rank_gloo_verified": true
   },
   "baselines": {
-    "vllm_v033_agentx_c16_3600s_tput_per_gpu": 26463.0,
+    "vllm_v033_agentx_c16_3600s_tput_per_gpu": 26463.2,
+    "vllm_v033_agentx_c16_3600s_p50_intvty": 188.68,
+    "vllm_v033_agentx_c16_3600s_p90_intvty": 114.29,
+    "vllm_v033_agentx_c16_3600s_p50_ttft_ms": 275.0,
+    "vllm_v033_agentx_c16_3600s_p90_ttft_ms": 726.0,
     "vllm_v033_decode_b16_100k_ms": 20.96,
     "vllm_v033_gsm8k_accuracy": 0.9666
   },
   "verified_milestones": {
     "neon_tp4_v13_chunk4096_3600s_c16": {
       "tput_per_gpu": 24664.2,
-      "p50_intvty_tok_s_u": 162.1,
+      "p50_intvty_tok_s_u": 162.09,
+      "p90_intvty_tok_s_u": 71.51,
+      "p50_ttft_ms": 402.0,
       "p50_itl_ms": 6.17,
       "cache_hit_rate": 0.9505,
-      "kv_evictions": 1631,
       "gsm8k_accuracy": 0.9666,
-      "decode_b16_100k_ms": 18.3543
-    },
-    "neon_tp4_v13_chunk8192_profile": {
       "decode_b16_100k_ms": 18.3136,
-      "prefill_8192_32k_ms": 199.1,
-      "prefill_8192_98k_ms": 201.2,
-      "kv_parent_slabs": 16035
+      "errors": 0
+    },
+    "neon_tp4_v14_host_tier_3600s_c16": {
+      "tput_per_gpu": 26028.9,
+      "p50_intvty_tok_s_u": 172.85,
+      "p90_intvty_tok_s_u": 92.39,
+      "p50_ttft_ms": 343.0,
+      "p90_ttft_ms": 899.0,
+      "p50_itl_ms": 5.79,
+      "cache_hit_rate": 0.9495,
+      "requests": 2484,
+      "gsm8k_accuracy": 0.9666,
+      "errors": 0
+    },
+    "neon_tp4_v15_window_publish_3600s_c16": {
+      "tput_per_gpu": 26788.5,
+      "output_tput_per_gpu": 170.6,
+      "p50_intvty_tok_s_u": 199.69,
+      "p90_intvty_tok_s_u": 104.59,
+      "p50_ttft_ms": 205.0,
+      "p90_ttft_ms": 901.0,
+      "p50_itl_ms": 5.01,
+      "p90_itl_ms": 9.56,
+      "cache_hit_rate": 0.9672,
+      "hbm_cached_tokens_peak": 35225856,
+      "acceptance_length": 3.513,
+      "requests": 2520,
+      "retractions": 0,
+      "errors": 0,
+      "decode_b1_ms": 9.0245,
+      "prefill_8192_ms": 173.405,
+      "app_id": "ap-8VNLPEpGFWeyk7WtTpUun2"
     }
   }
 }
