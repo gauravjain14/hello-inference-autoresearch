@@ -2,16 +2,16 @@
    scale, neutrals with one accent (ours), light and dark, restrained motion. Scoped to the pages built on it
    (body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"]) for now) so the older pages are untouched while they move over. */
 :root {
-  --fx-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --fx-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --fx-font: 'Onest', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --fx-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --fx-s1: 8px; --fx-s2: 16px; --fx-s3: 24px; --fx-s4: 32px; --fx-s6: 48px; --fx-s8: 64px; --fx-s12: 96px; --fx-s16: 128px;
-  --fx-bg: #ffffff; --fx-surface: #f5f5f7; --fx-ink: #1d1d1f; --fx-ink-2: #6e6e73; --fx-ink-3: #6e6e73;   /* 5.1:1 on white, 4.7:1 on the surface (WCAG AA) */
-  --fx-line: rgba(0, 0, 0, 0.08); --fx-accent: #2f5bff; --fx-accent-soft: rgba(47, 91, 255, 0.14); --fx-ref: #c7c7cc;
+  --fx-bg: #F4F4F2; --fx-surface: #FFFFFF; --fx-ink: #0A0A0A; --fx-ink-2: #4A4A46; --fx-ink-3: #787872;
+  --fx-line: #E2E2DC; --fx-accent: #0055FF; --fx-accent-soft: rgba(0, 85, 255, 0.10); --fx-ref: #CECEC6;
   --fx-ease: cubic-bezier(.2, .7, .2, 1);
 }
 :root[data-theme="dark"] {
-  --fx-bg: #000000; --fx-surface: #1c1c1e; --fx-ink: #f5f5f7; --fx-ink-2: #a1a1a6; --fx-ink-3: #86868b;
-  --fx-line: rgba(255, 255, 255, 0.12); --fx-accent: #6e8bff; --fx-accent-soft: rgba(110, 139, 255, 0.2); --fx-ref: #48484a;
+  --fx-bg: #0C0C0B; --fx-surface: #141413; --fx-ink: #F4F4F2; --fx-ink-2: #B8B8B0; --fx-ink-3: #85857D;
+  --fx-line: #252522; --fx-accent: #3B82F6; --fx-accent-soft: rgba(59, 130, 246, 0.16); --fx-ref: #383833;
 }
 
 body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"], [data-route="v2tgt"]) { min-width: 0; background: var(--fx-bg); color: var(--fx-ink); font-family: var(--fx-font); -webkit-font-smoothing: antialiased; }
@@ -372,7 +372,7 @@ div.fx-t-reflabel { position: absolute; left: 0; transform: translateY(-140%); f
 .fx-sheet-foot { display: flex; justify-content: flex-end; gap: var(--fx-s1); }
 
 /* deployments */
-.fx-dep-h { margin: var(--fx-s3) 0 0; font-size: 64px; line-height: 1.05; font-weight: 600; letter-spacing: -0.04em; }
+.fx-dep-h { margin: var(--fx-s2) 0 0; font-size: clamp(34px, 4.4vw, 52px); line-height: 1.06; font-weight: 400; letter-spacing: -0.035em; }
 .fx-dep-acts { display: flex; flex-wrap: wrap; gap: var(--fx-s2); align-items: flex-start; margin-top: var(--fx-s6); }
 .fx-dep-acts .fx-act { margin-top: 0; }
 .fx-dep-pending { margin-top: var(--fx-s3); padding: var(--fx-s2) var(--fx-s3); border-radius: 14px; background: var(--fx-accent-soft); font-size: 15px; line-height: 1.5; }
@@ -477,7 +477,7 @@ div.fx-t-reflabel { position: absolute; left: 0; transform: translateY(-140%); f
   color: var(--fx-ink); font: 15px var(--fx-font); cursor: pointer; }
 .fx-stage-pick button span { font-size: 13px; color: var(--fx-ink-2); }
 .fx-stage-pick button.is-on { border-color: var(--fx-accent); box-shadow: 0 0 0 1px var(--fx-accent) inset; }
-.fx-launch-side { position: sticky; top: 88px; padding: var(--fx-s4); border-radius: 20px; background: var(--fx-surface); transition: opacity .2s; }
+.fx-launch-side { position: sticky; top: 88px; padding: 24px; border-radius: 14px; background: var(--fx-surface); border: 1px solid var(--fx-line); transition: opacity .2s; }
 .fx-launch-side.is-busy { opacity: .55; }
 .fx-launch-fit b { display: block; font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; }
 .fx-launch-fit span { display: block; margin-top: var(--fx-s1); font-size: 15px; line-height: 1.45; color: var(--fx-ink-2); }

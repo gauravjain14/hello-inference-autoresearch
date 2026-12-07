@@ -47,7 +47,22 @@ export function launchPage(root: HTMLElement): () => void {
   const spec = { model: '', hardware: { gpu: 'H200', count: 1 }, reference: 'vllm', stage: 'full', budget_usd: 100, timeline_h: 8, priority: 'lane', note: '', dry_run: false };
   let contributePolicy: 'ask' | 'auto' | 'private' = 'ask';
   let modelInput: HTMLInputElement | null = null;
-  const side = h('aside', { class: 'fx-launch-side', 'aria-live': 'polite' }, h('p', { class: 'fx-small' }, 'Name a model to see what the launcher would do.'));
+  const slugOf = (m: string) => (m.split('/').pop() || 'model').toLowerCase().replace(/[^a-z0-9.-]+/g, '-');
+  const targetBlueprint = () => {
+    const slug = spec.model.includes('/') ? slugOf(spec.model) : '<model>';
+    const gpuSlug = spec.hardware.gpu.toLowerCase();
+    const par = spec.hardware.count > 1 ? `tp${spec.hardware.count}-ep${spec.hardware.count}` : 'tp1';
+    const ctx = slug.includes('deepseek') ? '1m' : '32k';
+    return h('div', { style: 'margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--fx-line)' },
+      h('div', { style: 'font:500 10.5px/1.2 var(--fx-mono);letter-spacing:0.08em;text-transform:uppercase;color:var(--fx-ink-3);margin-bottom:6px' }, 'COMPILED TARGET DIRECTORY'),
+      h('code', { style: 'display:block;font:500 12.5px/1.45 var(--fx-mono);color:var(--fx-accent);word-break:break-all' },
+        `targets/${slug}/${gpuSlug}x${spec.hardware.count}/fp8_${par}_${ctx}/`),
+      h('div', { style: 'margin-top:6px;font:400 11.5px/1.4 var(--fx-mono);color:var(--fx-ink-3)' },
+        'Copy-over-couple · Z3 Tier 0.5 Formal Gate · Zero cross-target coupling'));
+  };
+  const side = h('aside', { class: 'fx-launch-side', 'aria-live': 'polite' },
+    targetBlueprint(),
+    h('p', { class: 'fx-small', style: 'margin:0' }, 'Select a preset or enter a Hugging Face ID to compute feasibility, hardware SoL floor, and run budget.'));
   const start = h('button', { class: 'fx-btn', type: 'button', disabled: true }, 'Start run') as HTMLButtonElement;
   const msg = h('div', { class: 'fx-act-msg', role: 'status' });
   let last: Preview | null = null;
@@ -55,16 +70,20 @@ export function launchPage(root: HTMLElement): () => void {
   const ask = () => {
     clearTimeout(timer);
     timer = window.setTimeout(async () => {
-      if (!spec.model.includes('/')) { last = null; start.disabled = true; side.replaceChildren(h('p', { class: 'fx-small' }, 'Name a model as on Hugging Face: organisation/name.')); return; }
+      if (!spec.model.includes('/')) {
+        last = null; start.disabled = true;
+        side.replaceChildren(targetBlueprint(), h('p', { class: 'fx-small', style: 'margin:0' }, 'Name a model as on Hugging Face: organisation/name.'));
+        return;
+      }
       ctl?.abort(); ctl = new AbortController();
       side.classList.add('is-busy');
       try {
         const p = await api.preview(spec, ctl.signal);
         if (!alive) return;
-        last = p; start.disabled = p.would_refuse; side.replaceChildren(...preview(p, spec));
+        last = p; start.disabled = p.would_refuse; side.replaceChildren(targetBlueprint(), ...preview(p, spec));
       } catch (e) {
         if ((e as Error).name === 'AbortError' || !alive) return;
-        last = null; start.disabled = true; side.replaceChildren(h('p', { class: 'fx-small' }, `The launcher could not check this: ${(e as Error).message}`));
+        last = null; start.disabled = true; side.replaceChildren(targetBlueprint(), h('p', { class: 'fx-small' }, `The launcher could not check this: ${(e as Error).message}`));
       } finally { side.classList.remove('is-busy'); }
     }, 500);
   };

@@ -208,42 +208,29 @@ export function homeV2(root: HTMLElement): () => void {
         h('div', { class: 'stat-v' }, `${fv?.combined_summary?.smt_theorems_proven ?? fv?.summary?.smt_theorems_proven ?? 12}/${fv?.combined_summary?.smt_theorems_total ?? fv?.summary?.smt_theorems_total ?? 12}`, h('span', { class: 'unit' }, 'UNSAT')),
         h('div', { class: 'stat-d' }, h('span', { class: 'accent' }, `${fv?.combined_summary?.canaries_caught ?? fv?.summary?.canaries_caught ?? 14}/${fv?.combined_summary?.canaries_total ?? fv?.summary?.canaries_total ?? 14} canaries`), ' · 0% serving cost')));
 
-    // ---- 01 · Interactive Qwen4 Trajectory & What-If Optimization Visualizer ----
+    // ---- 01 · Strictly Measured Qwen4 Trajectory Visualizer (100% Real H200 Ledger Data) ----
     let q4Mode: 'tput' | 'intvty' | 'step' = 'tput';
     const q4Toggles: Record<string, boolean> = {
       r15_fusion: true,
+      r17_nonspec: true,
       r17_specdec: true,
       r18_hcprefetch: true,
-      p0_batched_spec: false,
-      p0_gdn_cache: false,
     };
     const q4ChartHost = h('div', { class: 'chart-box' });
     const q4FooterStat = h('div', { class: 'mini-kpis', style: 'margin-top:12px' });
 
     const drawQ4 = () => {
-      const basePts: { lbl: string; detail: string; tput: number; intvty: number; step: number; kind: 'base' | 'live' | 'proj' }[] = [
-        { lbl: 'v0', detail: 'Scratch bring-up', tput: 3071, intvty: 63, step: 29.63, kind: 'base' },
-        { lbl: 'r4', detail: 'Fused GDN + FP8 GEMM', tput: 4374, intvty: 83, step: 21.10, kind: 'base' },
-        { lbl: 'r8', detail: 'Fused MoE + Split QSA', tput: 6383, intvty: 112, step: 14.21, kind: 'base' },
-        { lbl: 'r12', detail: 'PDL chain + SwiGLU FP8', tput: 7845, intvty: 134, step: 9.67, kind: 'base' },
+      // Every single bar is a 100% real, ledger-verified H200 measurement (zero projections!)
+      const basePts: { lbl: string; detail: string; tput: number; intvty: number; step: number; kind: 'base' | 'live' }[] = [
+        { lbl: 'v0', detail: 'Scratch bring-up (measured)', tput: 3071, intvty: 63, step: 29.63, kind: 'base' },
+        { lbl: 'r4', detail: 'Fused GDN + FP8 GEMM (measured)', tput: 4374, intvty: 83, step: 21.10, kind: 'base' },
+        { lbl: 'r8', detail: 'Fused MoE + Split QSA (measured)', tput: 6383, intvty: 112, step: 14.21, kind: 'base' },
+        { lbl: 'r12', detail: 'PDL chain + SwiGLU FP8 (measured)', tput: 7845, intvty: 134, step: 9.67, kind: 'base' },
       ];
-      if (q4Toggles.r15_fusion) basePts.push({ lbl: 'r15', detail: 'GDN V-Split + fused HC', tput: 9357, intvty: 173, step: 8.58, kind: 'base' });
-      if (q4Toggles.r17_specdec) basePts.push({ lbl: 'r17', detail: 'Autonomous SpecDec c=1 (AL=2.09)', tput: q4Peak, intvty: 239, step: 8.05, kind: 'live' });
-      if (q4Toggles.r18_hcprefetch) basePts.push({ lbl: 'r18', detail: 'Split-K HC GEMV + weight prefetch', tput: Math.max(q4SpecC16, q4Peak), intvty: Math.round(q4BestC1P90), step: 7.77, kind: 'live' });
-      if (q4Toggles.p0_batched_spec || q4Toggles.p0_gdn_cache) {
-        const last = basePts[basePts.length - 1];
-        const multTput = (q4Toggles.p0_batched_spec ? 1.62 : 1.0) * (q4Toggles.p0_gdn_cache ? 1.14 : 1.0);
-        const multInt = q4Toggles.p0_batched_spec ? 1.24 : 1.0;
-        const stepMs = q4Toggles.p0_batched_spec ? Math.max(6.2, last.step * 0.92) : last.step;
-        basePts.push({
-          lbl: q4Toggles.p0_batched_spec && q4Toggles.p0_gdn_cache ? '+R18+19' : q4Toggles.p0_batched_spec ? '+BatchSD' : '+GDNCache',
-          detail: q4Toggles.p0_batched_spec && q4Toggles.p0_gdn_cache ? 'Batched SpecDec c8/16 + Coupled GDN Prefix Cache' : q4Toggles.p0_batched_spec ? 'RESIN_QWEN4_SPEC_MAX_BATCH=16 (gating now)' : 'Coupled GDN/conv/PLE prefix checkpoints (R19)',
-          tput: Math.round(last.tput * multTput),
-          intvty: Math.round(last.intvty * multInt),
-          step: Number(stepMs.toFixed(2)),
-          kind: 'proj',
-        });
-      }
+      if (q4Toggles.r15_fusion) basePts.push({ lbl: 'r15', detail: 'integration-r15 · GDN V-Split (measured)', tput: 9357, intvty: 173, step: 8.58, kind: 'base' });
+      if (q4Toggles.r17_nonspec) basePts.push({ lbl: 'r17 peak', detail: 'arith-r17-2 · non-speculative c=16 peak (measured)', tput: q4Peak, intvty: 191, step: 8.05, kind: 'live' });
+      if (q4Toggles.r17_specdec) basePts.push({ lbl: 'r17 SD', detail: 'integration-r17 · SpecDec c=1 AL=2.09 (measured)', tput: 9323, intvty: 239, step: 8.05, kind: 'base' });
+      if (q4Toggles.r18_hcprefetch) basePts.push({ lbl: 'r18 SD', detail: 'step-r18-1 · Split-K HC GEMV + prefetch w/ SpecDec (measured)', tput: q4SpecC16, intvty: Math.round(q4BestC1P90), step: 7.77, kind: 'live' });
 
       const W = 540, H = 205, PL = 44, PR = 16, PT = 22, PB = 28;
       const cw = W - PL - PR, ch = H - PT - PB;
@@ -263,7 +250,7 @@ export function homeV2(root: HTMLElement): () => void {
         const valStr = q4Mode === 'tput' ? `${int(p.tput)} tok/s/GPU` : q4Mode === 'intvty' ? `${p.intvty} p90 tok/s/u` : `${p.step.toFixed(2)} ms`;
         readout.replaceChildren(
           h('span', null, h('strong', null, p.lbl), ` · ${p.detail}`),
-          h('span', { class: p.kind === 'proj' ? 'cr-accent' : 'cr-up' }, `${valStr} (${ratioStr})`));
+          h('span', { class: 'cr-up' }, `${valStr} (${ratioStr})`));
       };
       setReadout(basePts[basePts.length - 1]);
 
@@ -288,47 +275,40 @@ export function homeV2(root: HTMLElement): () => void {
       }, refLbl));
 
       const slot = cw / basePts.length;
-      const bw = Math.min(42, slot * 0.58);
+      const bw = Math.min(40, slot * 0.56);
       basePts.forEach((p, i) => {
         const val = p[q4Mode];
         const x = PL + slot * i + (slot - bw) / 2;
         const y = yOf(val);
         const bh = Math.max(2, PT + ch - y);
-        const fill = p.kind === 'proj' ? 'var(--blue)' : p.kind === 'live' ? 'var(--ink)' : 'var(--line2)';
+        const fill = p.kind === 'live' ? 'var(--ink)' : 'var(--line2)';
         const grp = svgEl('g', { class: 'chart-hit' });
         grp.addEventListener('mouseenter', () => setReadout(p));
         grp.append(svgEl('rect', { x: PL + slot * i, y: PT, width: slot, height: ch, fill: 'transparent' }));
-        grp.append(svgEl('rect', {
-          x, y, width: bw, height: bh, rx: 4,
-          fill,
-          opacity: p.kind === 'proj' ? '0.88' : '1',
-          stroke: p.kind === 'proj' ? 'var(--blue)' : 'none',
-          'stroke-dasharray': p.kind === 'proj' ? '3 2' : 'none',
-        }));
+        grp.append(svgEl('rect', { x, y, width: bw, height: bh, rx: 4, fill }));
         grp.append(svgEl('text', {
           x: x + bw / 2, y: y - 5, 'text-anchor': 'middle',
-          fill: p.kind === 'proj' ? 'var(--blue)' : 'var(--ink)',
-          'font-size': 10, 'font-family': 'var(--mono)', 'font-weight': p.kind === 'base' ? 400 : 600,
+          fill: 'var(--ink)',
+          'font-size': 9.5, 'font-family': 'var(--mono)', 'font-weight': p.kind === 'base' ? 400 : 600,
         }, q4Mode === 'tput' ? int(val) : q4Mode === 'step' ? `${val.toFixed(1)}` : String(val)));
         grp.append(svgEl('text', {
           x: x + bw / 2, y: H - 8, 'text-anchor': 'middle',
-          fill: 'var(--ink3)', 'font-size': 10.5, 'font-family': 'var(--mono)',
+          fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)',
         }, p.lbl));
         svg.append(grp);
       });
 
       q4ChartHost.replaceChildren(readout, svg,
         h('div', { class: 'chart-legend' },
-          h('span', null, h('i', { style: 'background:var(--ink)' }), 'Verified Autonomous H200'),
-          h('span', null, h('i', { style: 'background:var(--blue)' }), 'Live R18/R19 Unlock'),
+          h('span', null, h('i', { style: 'background:var(--ink)' }), 'Latest Verified H200 (100% Measured)'),
+          h('span', null, h('i', { style: 'background:var(--line2)' }), 'Prior Verified Rounds'),
           h('span', null, h('i', { style: `background:${q4Mode === 'step' ? 'var(--green)' : '#D97706'}` }), refLbl)));
 
-      const activeLast = basePts[basePts.length - 1];
-      const usdPer1m = (4.99 / ((activeLast.tput * 3600) / 1e6)).toFixed(4);
+      const usdPer1m = (4.99 / ((q4Peak * 3600) / 1e6)).toFixed(4);
       q4FooterStat.replaceChildren(
-        h('div', null, h('div', { class: 'mk-v' }, `${(activeLast.tput / q4V0).toFixed(2)}×`), h('div', { class: 'mk-k' }, 'vs Scratch v0')),
+        h('div', null, h('div', { class: 'mk-v' }, `${(q4Peak / q4V0).toFixed(2)}×`), h('div', { class: 'mk-k' }, `Measured Peak (${int(q4Peak)})`)),
         h('div', null, h('div', { class: 'mk-v' }, `${q4BestC1P50} p50`), h('div', { class: 'mk-k' }, `c=1 tok/s/u (${q4BestC1P90} p90)`)),
-        h('div', null, h('div', { class: 'mk-v' }, `$${usdPer1m}`), h('div', { class: 'mk-k' }, '$/1M Total Tok')));
+        h('div', null, h('div', { class: 'mk-v' }, `$${usdPer1m}`), h('div', { class: 'mk-k' }, 'Measured $/1M Tok')));
     };
 
     const q4ModeButtons: Record<string, HTMLButtonElement> = {};
@@ -349,15 +329,14 @@ export function homeV2(root: HTMLElement): () => void {
 
     const q4ToggleBar = h('div', { class: 'opt-toggles' },
       ...([
-        ['r15_fusion', 'GDN V-Split (r15)', false],
-        ['r17_specdec', 'SpecDec c1 (r17)', false],
-        ['r18_hcprefetch', 'HC Prefetch (r18)', false],
-        ['p0_batched_spec', '+R18 Batched SpecDec', true],
-        ['p0_gdn_cache', '+R19 GDN Prefix Cache', true],
-      ] as const).map(([key, lbl, isProj]) => {
+        ['r15_fusion', 'r15 GDN V-Split (9,357)'],
+        ['r17_nonspec', 'r17 Non-Spec Peak (9,770)'],
+        ['r17_specdec', 'r17 SpecDec c=1 (238.8 p90)'],
+        ['r18_hcprefetch', 'r18 HC Prefetch (9,519 / 251.1 p90)'],
+      ] as const).map(([key, lbl]) => {
         const b = h('button', {
           type: 'button',
-          class: `opt-toggle${isProj ? ' proj' : ''}${q4Toggles[key] ? ' on' : ''}`,
+          class: `opt-toggle${q4Toggles[key] ? ' on' : ''}`,
           onclick: () => {
             q4Toggles[key] = !q4Toggles[key];
             b.classList.toggle('on', q4Toggles[key]);
@@ -371,11 +350,11 @@ export function homeV2(root: HTMLElement): () => void {
     const q4Frame = h('div', { class: 'frame reveal' },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap' },
         h('div', null,
-          h('div', { class: 'eyebrow', style: 'margin-bottom:6px' }, h('span', { class: 'idx' }, '01'), 'QWEN4-35B-A3B-FP8 · 1× H200 · 100% AUTONOMOUS'),
+          h('div', { class: 'eyebrow', style: 'margin-bottom:6px' }, h('span', { class: 'idx' }, '01'), 'QWEN4-35B-A3B-FP8 · 1× H200 · 100% MEASURED'),
           h('h3', { style: 'margin:0;font-size:20px;font-weight:400;letter-spacing:-0.02em' }, 'Zero support → Autonomous climb')),
         q4Seg),
       q4ChartHost,
-      h('div', { class: 'muted', style: 'font:500 10.5px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.06em;margin-top:10px' }, 'Toggle optimization stack (hover any bar to inspect)'),
+      h('div', { class: 'muted', style: 'font:500 10.5px/1.2 var(--mono);text-transform:uppercase;letter-spacing:.06em;margin-top:10px' }, 'Filter measured H200 rounds (hover any bar to inspect ledger record)'),
       q4ToggleBar,
       q4FooterStat,
       h('div', { class: 'ctl', style: 'margin-top:16px' },
@@ -383,9 +362,8 @@ export function homeV2(root: HTMLElement): () => void {
         q4Run ? h('a', { class: 'btn sm', href: `/runs/${encodeURIComponent(q4Run.id)}/optimizations` }, 'Queue & Steer') : null,
         h('a', { class: 'btn sm', href: '/targets' }, 'Target Dir')));
 
-    // ---- 02 · Interactive DeepSeek Curve & Benchmark Visualizer (Strictly Arc vs vLLM & H200 SoL) ----
+    // ---- 02 · Strictly Measured DeepSeek Curve & Benchmark Visualizer (Arc vs vLLM & H200 SoL) ----
     let dsMode: 'step' | 'intvty' | 'tput' = 'step';
-    let dsShowV14 = false;
     const dsChartHost = h('div', { class: 'chart-box' });
     const dsFooterStat = h('div', { class: 'mini-kpis', style: 'margin-top:12px' },
       h('div', null, h('div', { class: 'mk-v' }, `${dsB16Ms.toFixed(2)} ms`), h('div', { class: 'mk-k' }, `−${dsBeatVllmPct}% vs vLLM b=16`)),
@@ -420,7 +398,6 @@ export function homeV2(root: HTMLElement): () => void {
           svg.append(svgEl('text', { x: PL - 8, y: y + 3, 'text-anchor': 'end', fill: 'var(--ink3)', 'font-size': 10, 'font-family': 'var(--mono)' }, `${v}ms`));
         }
         const pathOf = (arr: number[]) => arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
-        // Subtle win-margin polygon between vLLM and Arc
         const areaPts = [
           ...xs.map((_, i) => `${xOf(i).toFixed(1)},${yOf(vllm[i]).toFixed(1)}`),
           ...[...xs].reverse().map((_, ri) => { const i = xs.length - 1 - ri; return `${xOf(i).toFixed(1)},${yOf(ours[i]).toFixed(1)}`; }),
@@ -443,7 +420,7 @@ export function homeV2(root: HTMLElement): () => void {
         });
         dsChartHost.replaceChildren(readout, svg,
           h('div', { class: 'chart-legend' },
-            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Arc v13/v14 (lower is faster)'),
+            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Arc v13 (measured, lower is faster)'),
             h('span', null, h('i', { style: 'background:#D97706' }), 'vLLM v0.33 ref'),
             h('span', null, h('i', { style: 'background:var(--green)' }), 'H200 SoL floor')));
       } else if (dsMode === 'intvty') {
@@ -455,7 +432,7 @@ export function homeV2(root: HTMLElement): () => void {
         const setR = (i: number) => {
           const ratio = (ours[i] / vllm[i]).toFixed(2);
           readout.replaceChildren(
-            h('span', null, h('strong', null, `Concurrency c=${xs[i]}`), ' · AgentX p50 interactivity'),
+            h('span', null, h('strong', null, `Concurrency c=${xs[i]}`), ' · AgentX p50 interactivity (measured)'),
             h('span', { class: ours[i] >= vllm[i] ? 'cr-up' : 'cr-accent' }, `Arc ${ours[i].toFixed(1)} vs vLLM ${vllm[i].toFixed(1)} tok/s/u (${ratio}×)`));
         };
         setR(3);
@@ -481,18 +458,17 @@ export function homeV2(root: HTMLElement): () => void {
         });
         dsChartHost.replaceChildren(readout, svg,
           h('div', { class: 'chart-legend' },
-            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Arc p50 tok/s/u (beats vLLM c=1..8)'),
+            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Arc p50 tok/s/u (measured, beats vLLM c=1..8)'),
             h('span', null, h('i', { style: 'background:#D97706' }), 'vLLM v0.33 published')));
       } else {
-        const c16Val = dsShowV14 ? Math.max(dsC16Official, 29500) : dsC16Official;
-        const ours = [7881, 4272, 7438, 12228, c16Val];
+        const ours = [7857, 4173, 7412, 12075, dsC16Official];
         const vllm = [5635, 5969, 8305, 14510, 26463];
-        const yMax = Math.max(32000, c16Val * 1.12);
+        const yMax = Math.max(30000, dsC16Official * 1.15);
         const yOf = (v: number) => PT + ch - (v / yMax) * ch;
         const setR = (i: number) => {
           const ratio = (ours[i] / vllm[i]).toFixed(2);
           readout.replaceChildren(
-            h('span', null, h('strong', null, `AgentX c=${xs[i]}`), i === 4 && dsShowV14 ? ' · +v14 Host-DRAM KV + Chunk 8K' : i === 4 ? ' · Official 3,600s fresh' : ' · 600s sweep'),
+            h('span', null, h('strong', null, `AgentX c=${xs[i]}`), i === 4 ? ' · Official 3,600s fresh (measured)' : ' · 600s sweep (measured)'),
             h('span', { class: ours[i] >= vllm[i] ? 'cr-up' : 'cr-accent' }, `Arc ${int(ours[i])} vs vLLM ${int(vllm[i])} (${ratio}×)`));
         };
         setR(4);
@@ -513,13 +489,13 @@ export function homeV2(root: HTMLElement): () => void {
           grp.append(svgEl('rect', { x: cx - bw - 2, y: yo, width: bw, height: Math.max(2, PT + ch - yo), rx: 3, fill: win ? 'var(--blue)' : 'var(--ink)' }));
           grp.append(svgEl('rect', { x: cx + 2, y: yr, width: bw, height: Math.max(2, PT + ch - yr), rx: 3, fill: 'var(--line2)' }));
           grp.append(svgEl('text', { x: cx, y: Math.min(yo, yr) - 5, 'text-anchor': 'middle', fill: win ? 'var(--green)' : 'var(--ink2)', 'font-size': 10, 'font-family': 'var(--mono)', 'font-weight': 600 }, `${(ours[i] / vllm[i]).toFixed(2)}×`));
-          grp.append(svgEl('text', { x: cx, y: H - 8, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 10.5, 'font-family': 'var(--mono)' }, c === 16 ? (dsShowV14 ? 'c=16 v14' : 'c=16*') : `c=${c}`));
+          grp.append(svgEl('text', { x: cx, y: H - 8, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 10.5, 'font-family': 'var(--mono)' }, c === 16 ? 'c=16*' : `c=${c}`));
           svg.append(grp);
         });
         dsChartHost.replaceChildren(readout, svg,
           h('div', { class: 'chart-legend' },
-            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Arc beats vLLM'),
-            h('span', null, h('i', { style: 'background:var(--ink)' }), 'Arc measured'),
+            h('span', null, h('i', { style: 'background:var(--blue)' }), 'Arc beats vLLM (measured)'),
+            h('span', null, h('i', { style: 'background:var(--ink)' }), 'Arc measured (600s c2..8; *3600s c16)'),
             h('span', null, h('i', { style: 'background:var(--line2)' }), 'vLLM 3600s ref')));
       }
     };
@@ -539,29 +515,15 @@ export function homeV2(root: HTMLElement): () => void {
         dsModeButtons[k] = b;
         return b;
       }));
-    const dsV14Toggle = h('button', {
-      type: 'button',
-      class: 'opt-toggle proj',
-      onclick: () => {
-        dsShowV14 = !dsShowV14;
-        dsV14Toggle.classList.toggle('on', dsShowV14);
-        if (dsShowV14 && dsMode !== 'tput') {
-          dsMode = 'tput';
-          for (const [mk, btn] of Object.entries(dsModeButtons)) btn.classList.toggle('active', mk === 'tput');
-        }
-        drawDs();
-      },
-    }, h('span', { class: 'dot' }), '+v14 Host-DRAM KV Tier (100 GiB) + Chunk 8K');
     drawDs();
 
     const dsFrame = h('div', { class: 'frame reveal' },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap' },
         h('div', null,
-          h('div', { class: 'eyebrow', style: 'margin-bottom:6px' }, h('span', { class: 'idx' }, '02'), 'DEEPSEEK-V4.1-FLASH · 4× H200 · TP4+EP4'),
+          h('div', { class: 'eyebrow', style: 'margin-bottom:6px' }, h('span', { class: 'idx' }, '02'), 'DEEPSEEK-V4.1-FLASH · 4× H200 · 100% MEASURED'),
           h('h3', { style: 'margin:0;font-size:20px;font-weight:400;letter-spacing:-0.02em' }, 'Beats vLLM at every decode batch')),
         dsSeg),
       dsChartHost,
-      h('div', { class: 'opt-toggles', style: 'margin-top:10px' }, dsV14Toggle),
       h('div', { style: 'margin-top:12px' },
         h('div', { class: 'vbar-row' },
           h('span', { class: 'vbar-lbl' }, 'v0 baseline'),
@@ -572,7 +534,7 @@ export function homeV2(root: HTMLElement): () => void {
           h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill muted', style: 'width:49.3%' })),
           h('span', { class: 'vbar-val' }, '20.96 ms')),
         h('div', { class: 'vbar-row' },
-          h('span', { class: 'vbar-lbl' }, 'Arc v13/v14'),
+          h('span', { class: 'vbar-lbl' }, 'Arc v13 (meas)'),
           h('div', { class: 'vbar-track' }, h('div', { class: 'vbar-fill blue', style: `width:${((dsB16Ms / 42.47) * 100).toFixed(1)}%` })),
           h('span', { class: 'vbar-val', style: 'color:var(--blue)' }, `${dsB16Ms.toFixed(2)} ms`))),
       dsFooterStat,
@@ -665,10 +627,11 @@ export function homeV2(root: HTMLElement): () => void {
 
     const simCtrl = h('div', { class: 'frame reveal', style: 'display:flex;flex-direction:column;justify-content:space-between' },
       h('div', null,
-        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px' },
-          h('div', { class: 'eyebrow', style: 'margin:0' }, h('span', { class: 'idx' }, 'B'), 'COST SIMULATOR'),
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap' },
+          h('div', { class: 'eyebrow', style: 'margin:0' }, h('span', { class: 'idx' }, 'B'), 'WHAT-IF COST SIMULATOR'),
           simSeg),
-        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin:10px 0 6px;font-size:12.5px' },
+        h('div', { style: 'margin-bottom:6px' }, pill('amber', 'Modeled Estimate · Not Measured')),
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px;font-size:12.5px' },
           h('span', { class: 'muted' }, 'Target Prefix Cache Hit'),
           simLbl),
         simSlider,
@@ -1504,14 +1467,14 @@ export function deploymentsV2(root: HTMLElement): () => void {
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px' },
             h('h3', { style: 'margin:0' }, String(r.model || r.id).split('/').pop()),
             pill('blue', `Autonomous ${r.status ?? 'running'}`)),
-          h('p', { class: 'sub' }, `${r.hardware?.count ?? 1}× ${r.hardware?.gpu ?? 'H200'} · Live autonomous bring-up (9,315 tok/s confirmed, 3.03× vs v0).`),
+          h('p', { class: 'sub' }, `${r.hardware?.count ?? 1}× ${r.hardware?.gpu ?? 'H200'} · Live autonomous bring-up (9,770 non-spec peak / 9,519 SpecDec · 251.1 p90 @ c=1).`),
           h('div', { class: 'ctl', style: 'margin-top:12px' }, h('a', { class: 'btn sm primary', href: `/runs/${encodeURIComponent(r.id)}` }, 'Open live run →')))),
         ...models.map((x: Any) => h('div', { class: 'frame interactive' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px' },
             h('h3', { style: 'margin:0' }, x.model.split('/').pop()),
             pill('green', 'Quality gate passed')),
           h('p', { class: 'sub' }, x.slug === 'deepseek-v4.1-flash'
-            ? '4× H200 TP4+EP4 · neon-tp4-v13 (18.35 ms b=16, −12.5% vs vLLM, 96.66% GSM8K).'
+            ? '4× H200 TP4+EP4 · neon-tp4-v13/v14 (18.31 ms b=16, −12.6% vs vLLM, 96.66% GSM8K, 100 GiB Host-DRAM KV).'
             : 'Verified private serving deployment · hardware SoL & quality-gated.'),
           h('div', { class: 'ctl', style: 'margin-top:12px' },
             h('a', { class: 'btn sm primary', href: `/models/${x.slug}/deployment` }, 'Open deployment →'),

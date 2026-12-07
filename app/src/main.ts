@@ -33,6 +33,7 @@ import { homePage } from './pages/home-page';
 import { deploymentV2, deploymentsV2, homeV2, researchV2, roadmapV2, rooflineV2, settingsV2, runV2 } from './v2/screens';
 import { forgeV2 } from './v2/forge-page';
 import { targetsV2 } from './v2/targets-page';
+import { modelsV2 } from './v2/models-page';
 import { installCommandPalette, openCommandPalette } from './v2/command-palette';
 import './v2/v2.css';
 import { flagsReady } from './flags';
@@ -102,7 +103,8 @@ route('/home/v1', 'home', homePage);
 route('/deployments', 'v2dep', deploymentsV2);
 route('/roadmap', 'v2road', roadmapV2);
 route('/settings', 'v2set', settingsV2);   // your workspace: needs you, your models, running now (the landing page)
-route('/models', 'models', modelsHome);
+route('/models', 'models', modelsV2);
+route('/models/v1', 'models', modelsHome);
 route('/insights', 'insights', insightsPage);   // live traffic on the launch endpoint, and GPU capacity
 route('/launch', 'launch', launchPage);   // Launch a model: the guided form (the older form at /runs/new stays)
 route('/alerts', 'alerts', alertsPage);   // what fires, the rules, where alerts go

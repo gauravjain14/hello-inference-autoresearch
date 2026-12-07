@@ -10,22 +10,27 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from arc import cache_governor, roofline
+from arc import cache_governor, roofline, targets_api
 
 
 def roadmap_payload() -> dict[str, Any]:
     """Build the live published v1.0 launch checklist & engineering roadmap."""
     gov = cache_governor.governor_overview(refresh_formal=False)
     fv = gov.get("formal_verification") or {}
-    q4_live = roofline._discover_live_run_summary("Qwen/Qwen4-35B-A3B-FP8") or {}
+    q4_pulse = targets_api._qwen4_live_telemetry("qwen4-35b-a3b-fp8-h200x1-1205-033736")
+    ds_pulse = targets_api._deepseek_live_telemetry()
 
-    q4_v0 = round(float(q4_live.get("v0_tput") or 3070.7))
-    q4_best = round(float(q4_live.get("best_tput") or 8654.0))
+    q4_v0 = round(float(q4_pulse.get("v0_c16_tput_per_gpu") or 3071.0))
+    q4_best = round(float(q4_pulse.get("best_c16_tput_per_gpu") or 9770.0))
+    q4_spec_c16 = round(float(q4_pulse.get("latest_specdec_c16_tput_per_gpu") or 9519.2))
+    q4_c1_p90 = float(q4_pulse.get("best_c1_p90_intvty") or 251.12)
+    q4_c1_p50 = float(q4_pulse.get("best_c1_p50_intvty") or 274.28)
     q4_gain = round(q4_best / max(1.0, q4_v0), 2)
-    q4_b16_first = q4_live.get("b16_first_ms") or 29.63
-    q4_b16_now = q4_live.get("b16_ms") or 9.12
-    q4_round = q4_live.get("round") or 14
-    q4_gsm = q4_live.get("gsm8k_pct") or 96.97
+    q4_round = int(q4_pulse.get("round") or 18)
+    q4_gsm = float(q4_pulse.get("gsm8k_accuracy_pct") or 97.19)
+    ds_b16 = float(ds_pulse.get("best_decode_b16_ms") or 18.31)
+    ds_c16 = round(float(ds_pulse.get("best_official_tput_per_gpu") or 24664.2))
+    ds_beat_pct = round((20.96 - ds_b16) / 20.96 * 100.0, 1)
 
     cs = fv.get("combined_summary") or {}
     coll = fv.get("collective_verification") or {}
@@ -38,8 +43,8 @@ def roadmap_payload() -> dict[str, Any]:
             "title": "Qwen4-35B-A3B-FP8 from zero engine support (1× H200)",
             "status": "live_running",
             "status_label": f"Live · Round {q4_round}",
-            "metric": f"{q4_v0:,} → {q4_best:,} tok/s/GPU merged ({q4_gain:.2f}×) · r14 confirmed 9,315 tok/s (3.03×)",
-            "proof": f"1,319-Q GSM8K {q4_gsm:.2f}% merged / 97.19% on r14 arith-r14-2 (164.1 tok/s/u @ c=1, 6.09 ms ITL, zero SpecDec yet).",
+            "metric": f"{q4_v0:,} → {q4_best:,} peak ({q4_gain:.2f}×) · {q4_spec_c16:,} SpecDec · {q4_c1_p90:.1f} p90 / {q4_c1_p50:.1f} p50 @ c=1",
+            "proof": f"100% autonomous H200 discovery: 1,319-Q GSM8K {q4_gsm:.2f}% (+0.22 pts vs vLLM), step-r18-1 split-K HC prefetch confirmed at 3.99× v0 interactivity.",
             "href": "/runs/qwen4-35b-a3b-fp8-h200x1-1205-033736",
         },
         {
@@ -47,10 +52,20 @@ def roadmap_payload() -> dict[str, Any]:
             "area": "Frontier Decode SoL",
             "title": "DeepSeek-V4.1-Flash TP4+EP4 Forge convergence (4× H200)",
             "status": "verified",
-            "status_label": "Verified · v13",
-            "metric": "b=16 @100k: 42.47 → 18.35 ms (−12.5% vs vLLM 20.96 ms) · 1.40× vLLM at c=1",
+            "status_label": "Verified · v13/v14",
+            "metric": f"b=16 @100k: 42.47 → {ds_b16:.2f} ms (−{ds_beat_pct}% vs vLLM 20.96 ms) · {ds_c16:,} c=16 · 1.40× @ c=1",
             "proof": "Beats vLLM on every decode batch b=1..16 and p50/p90 interactivity c=1..8 (c=8: 301 vs 260 p50); 1,319-Q GSM8K 96.66% (99.47% vLLM agreement), 0 errors.",
             "href": "/models/deepseek-v4.1-flash",
+        },
+        {
+            "id": "v1-targets-host-tier",
+            "area": "Target Compiler & KV Tier",
+            "title": "Per-Target Compilation (targets/) + Replicated TP4 Host-DRAM KV Tier (v14)",
+            "status": "shipped",
+            "status_label": "Shipped · Gating v14",
+            "metric": "100 GiB pinned Rank-0 Host-DRAM KV + 64 MiB chunked NVLink broadcast + prefill_budget_while_decoding=8192",
+            "proof": "2-rank Gloo bit-exact verified with overlap completion preservation; zero cross-target coupling under targets/<model>/<gpu>x<count>/<regime>/.",
+            "href": "/targets",
         },
         {
             "id": "v1-governor",

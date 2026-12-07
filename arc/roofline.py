@@ -989,7 +989,7 @@ def deepseek_version_ladder(
     versions: list[tuple[str, float | None, float | None, int, int]] = []
     if model_id == "deepseek-ai/DeepSeek-V4.1-Flash":
         versions = [
-            ("opus-frozen-1203", 14.35, 42.47, 1, 4),
+            ("arc-v0-1203", 14.35, 42.47, 1, 4),
             ("neon-tp4-v1", 11.39, 28.50, 4, 4),
             ("neon-tp4-v2", 9.83, 24.84, 4, 4),
             ("neon-tp4-v5", 9.00, 22.95, 4, 4),

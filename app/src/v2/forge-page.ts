@@ -430,7 +430,7 @@ export function forgeV2(root: HTMLElement): () => void {
         })));
 
     const secRoof = h('section', null,
-      h('h2', null, h('span', { class: 'stage' }, 'v0.5'), `Hardware-Agnostic Speed-of-Light & Multi-Axis Parallelism (${par.hardware} · ${par.interconnect})`),
+      h('h2', null, h('span', { class: 'stage' }, 'v0.5'), `Hardware-Agnostic Speed-of-Light & Multi-Axis Parallelism — ${par.hardware} · ${par.interconnect}`),
       h('div', { class: 'card', style: 'margin-top:14px' },
         h('h3', null, `${hw} Decode b=16 Speed-of-Light Breakdown (${fmtMs(solB16.total_sol_ms)} Physical Floor)`),
         solStack,

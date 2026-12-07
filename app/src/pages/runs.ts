@@ -52,7 +52,23 @@ export function runsPage(root: HTMLElement): () => void {
     localStorage.setItem(SHOW_TEST, v ? '1' : '0');
     if (last) render(body, last.runs, last.failed, showTest);
   }, h('span', null, 'Show test runs and earlier runs ', h('span', { class: 'subtle' }, `(${n})`)), 'show-test-runs')] : []));
-  page.append(h('div', { class: 'page-head' }, h('div', null, h('h1', { class: 'page-title' }, 'Runs'), sub), h('div', { class: 'stack', style: 'align-items:flex-end;gap:8px' }, capNote, testToggle)), jobsEl, body);
+  page.append(
+    h('div', { class: 'page-head', style: 'padding-bottom:24px;border-bottom:1px solid var(--border);margin-bottom:20px' },
+      h('div', null,
+        h('div', { style: 'font:500 11px/1.2 var(--font-mono);letter-spacing:0.08em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px' },
+          h('span', { style: 'color:var(--accent);font-weight:600;margin-right:8px' }, '00'),
+          'AUTONOMOUS DISCOVERY LOOPS · LIVE GATES'),
+        h('h1', { class: 'page-title', style: 'font-weight:400;font-size:clamp(30px,3.8vw,44px);letter-spacing:-0.035em;margin-bottom:8px' }, 'Runs'),
+        sub),
+      h('div', { class: 'stack', style: 'align-items:flex-end;gap:8px' },
+        h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+          link('/targets', 'Compiled Targets'),
+          h('span', { class: 'subtle' }, '·'),
+          link('/operations', 'Cluster Operations')),
+        capNote,
+        testToggle)),
+    jobsEl,
+    body);
   root.append(page);
   body.append(skeletonTable());
 
