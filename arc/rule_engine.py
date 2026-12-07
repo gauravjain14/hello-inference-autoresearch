@@ -122,6 +122,39 @@ DEFAULT_RULES: list[dict[str, Any]] = [
         "evidence_ids": [],
         "previous_value": 2048,
     },
+    {
+        "rule_id": "enable_valley_crossing_campaigns",
+        "category": "invention",
+        "description": "Stage candidates that achieve a major structural counter unlock (cache hit >= +20pp or high-batch SpecDec AL >= +0.35) with clean accuracy for paired Step B follow-up instead of greedy rejection.",
+        "value": True,
+        "version": 1,
+        "status": "active",
+        "rationale": "Prevents greedy single-lever rejection from poisoning KB priors on non-monotonic optimizations (e.g., enabling prefix caching before prefill CUDA graphs).",
+        "evidence_ids": [],
+        "previous_value": False,
+    },
+    {
+        "rule_id": "throttle_micro_kernels_under_macro_blockers",
+        "category": "scheduling",
+        "description": "Down-weight single-op decode micro-kernel tasks whenever macro structural blockers (cache regime mismatch, prefill graph collapse, SpecDec batch collapse) dominate end-to-end wall time.",
+        "value": True,
+        "version": 1,
+        "status": "active",
+        "rationale": "Focuses GPU budget on the highest-leverage end-to-end bottleneck rather than local micro-optimizations during macro plateaus.",
+        "evidence_ids": [],
+        "previous_value": False,
+    },
+    {
+        "rule_id": "architect_plateau_rounds",
+        "category": "invention",
+        "description": "Number of consecutive rounds without a confirmed merge before automatically invoking Chief Architect + ResearchAgent.",
+        "value": 2,
+        "version": 1,
+        "status": "active",
+        "rationale": "Ensures Arc proactively re-evaluates macro architecture and searches external literature when local lanes plateau.",
+        "evidence_ids": [],
+        "previous_value": None,
+    },
 ]
 
 
@@ -139,7 +172,15 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(payload, indent=2) + "\n")
         return payload
-    return json.loads(p.read_text())
+    data = json.loads(p.read_text())
+    existing_ids = {r.get("rule_id") for r in (data.get("rules") or [])}
+    missing = [r for r in DEFAULT_RULES if r["rule_id"] not in existing_ids]
+    if missing:
+        now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        data["rules"] = list(data.get("rules") or []) + [{**r, "updated_at": r.get("updated_at") or now} for r in missing]
+        data["updated_at"] = now
+        p.write_text(json.dumps(data, indent=2) + "\n")
+    return data
 
 
 def get_rule(rule_id: str, default: Any = None, *, path: Path | None = None) -> Any:

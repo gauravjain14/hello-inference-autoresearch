@@ -3327,11 +3327,17 @@ class Orchestrator:
                 score = (10 if est is None else est) / 100 * 0.3
                 gap_ms, regime = None, st.get("regime")
             score *= boost.get(lane, 1.0) * (moe_boost if "moe" in lever.lower() or "expert" in lever.lower() else 1.0)
+            arch_weights = getattr(self, "_architect_lane_weights", None) or {}
+            score *= float(arch_weights.get(lane, 1.0))
             prior, why = kb.lever_prior(lever, have, **scope)
             if not why and str(st.get("source") or "").startswith("invention:"):
                 from arc import invent  # an invented lever the KB never measured: the inventions' track record
                 prior, why = invent.track_prior()
             score *= prior
+            if st.get("valley_followup") and st.get("base_commit"):
+                score = max(score * 4.0, 0.12)
+            elif str(st.get("source") or "").startswith("architect"):
+                score = max(score * 1.6, 0.04)
             if st.get("review_fix") and st.get("base_commit"):
                 score = max(score * 3.0, 0.05)
             item = {"lever": lever, "lane": lane, "phase": st.get("phase"), "regime": regime, "gap_ms": gap_ms,
@@ -3339,14 +3345,10 @@ class Orchestrator:
                     "expected_gain_pct": round(100 * score, 2), "source": st.get("source"), "status": "proposed",
                     "kb_prior": prior, "kb": [{k: w.get(k) for k in ("id", "verdict", "condition", "date",
                                                                       "older", "skipped")} for w in why]}
-            if st.get("base_commit"):
-                item["base_commit"] = st["base_commit"]
-            if st.get("brief_note"):
-                item["brief_note"] = st["brief_note"]
-            if st.get("resume_agent"):
-                item["resume_agent"] = st["resume_agent"]
-            if st.get("review_fix"):
-                item["review_fix"] = True
+            for opt_k in ("base_commit", "brief_note", "resume_agent", "review_fix", "playbook_id",
+                          "allow_valley_dip", "valley_counter", "followup_lever", "followup_lane", "valley_followup"):
+                if st.get(opt_k):
+                    item[opt_k] = st[opt_k]
             out.append(item)
         return sorted(out, key=lambda x: -x["score"])
 
@@ -4061,6 +4063,46 @@ class Orchestrator:
                     self.record_points(res, role="candidate", round_no=getattr(self, "round_no", 0),
                                        tag=req["request"])
                     v = self.kloop.judge(req, res, v)  # a kernel-loop task: held to its own measured gain as well
+                    # Non-monotonic valley-crossing: stage major structural unlocks instead of greedy rejection
+                    if v.get("verdict") == "rejected" and req.get("lane") != "port":
+                        from arc import architect
+                        vu = architect.evaluate_valley_unlock(
+                            baseline_result=self.baseline(),
+                            candidate_result=res,
+                            judge_verdict=v,
+                            lever_meta=st,
+                        )
+                        if vu and vu.get("valley_unlock"):
+                            raw_why = v.get("reason") or ""
+                            v["verdict"] = "valley_staged"
+                            v["valley"] = vu
+                            v["reason"] = f"VALLEY_STAGED ({vu['unlock_kind']}): {vu['unlock_summary']} [raw: {raw_why}]"[:600]
+                            fu = vu["followup"]
+                            known_lvs = {r.get("lever") for r in self.read("levers")}
+                            fu_name = fu["lever"]
+                            if fu_name in known_lvs:
+                                fu_name = f"{fu_name} (off {req['commit'][:8]})"
+                            self.rec(
+                                "levers",
+                                "lever_proposed",
+                                lever=fu_name,
+                                lane=fu["lane"],
+                                phase=fu["phase"],
+                                regime=None,
+                                est_gain_pct=fu["est_gain_pct"],
+                                base_commit=req["commit"],
+                                valley_followup=True,
+                                brief_note=fu["brief_note"],
+                                evidence=vu["unlock_summary"],
+                                status="proposed",
+                                source=f"architect:valley:{vu['unlock_kind']}",
+                            )
+                            self.rec(
+                                "decisions",
+                                "decision",
+                                summary=f"Valley-crossing staged {req['commit'][:10]} ({vu['unlock_kind']}) and queued paired Step B '{fu_name[:80]}' on top of it.",
+                            )
+                            self.log(f"valley_staged: {req['request']} ({vu['unlock_kind']}) -> queued {fu['lane']} follow-up off {req['commit'][:10]}")
             except Halt:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -4821,6 +4863,151 @@ class Orchestrator:
         except Exception as exc:  # noqa: BLE001 - never stall orchestrator loop on optional Forge telemetry
             self.log(f"forge_turn skipped: {type(exc).__name__}: {exc}")
 
+    def _latest_live_metrics(self) -> dict | None:
+        """Load the freshest live Prometheus metrics snapshot from the run's artifacts, if any."""
+        best_p, best_m = None, 0.0
+        for pat in ("*live*.json", "artifacts/**/live/latest.json"):
+            for p in self.dir.glob(pat):
+                if p.is_file():
+                    mt = p.stat().st_mtime
+                    if mt > best_m:
+                        best_m, best_p = mt, p
+        if best_p is None:
+            return None
+        try:
+            return json.loads(best_p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def architect_turn(self) -> dict | None:
+        """Run Arc's holistic Chief Architect + ResearchAgent over full-stack SoL & structural telemetry."""
+        try:
+            from arc import architect
+
+            rows = self.latest_rows()
+            gate_vs = [r for r in self.read("gate") if r.get("kind") == "gate_verdict"]
+            loop_done = [r for r in self.read("loop") if r.get("kind") == "round_done"]
+            diag = architect.diagnose_full_stack(
+                model_id=self.spec.model,
+                hw_name=self.spec.hardware.gpu,
+                gpus=int(self.spec.hardware.count),
+                model_features=self.kb_features() or [],
+                baseline_result=self.baseline(),
+                reference_result=self.result("reference") or {},
+                live_metrics=self._latest_live_metrics(),
+                accounting_rows=rows,
+                workload_regime=self.workload_regime(),
+                recent_rounds=loop_done,
+                gate_verdicts=gate_vs,
+            )
+            self._last_diagnosis = diag
+            self._architect_lane_weights = dict(diag.get("lane_weights") or {})
+            if not diag.get("needs_architect_intervention"):
+                return diag
+
+            # Run Chief Architect + Web Research when structural blockers fire or loop plateaus
+            integ, _ = self.integration()
+            states = self.lever_states()
+            open_arch = [
+                k for k, st in states.items()
+                if st.get("status") in ("proposed", "staffed", "testing")
+                and str(st.get("source") or "").startswith("architect")
+            ]
+            # Avoid spamming duplicate architect LLM calls every round while architect levers are already queued
+            if len(open_arch) >= 2 and diag.get("plateau_rounds", 0) < 2:
+                return diag
+
+            rejected = [
+                f"{v.get('lever')} ({v.get('lane')}): {v.get('reason')}"
+                for v in gate_vs[-8:]
+                if v.get("verdict") in ("rejected", "failed")
+            ]
+            plan = architect.plan_round(
+                rid=self.rid,
+                checkout=integ,
+                diagnosis=diag,
+                existing_levers=sorted(states.keys()),
+                rejected_summary=rejected,
+                use_web_research=not self.dry,
+                use_llm_architect=not self.dry,
+                mock=bool(self.mock_agents or self.dry),
+            )
+            added = 0
+            known = set(states.keys())
+            for prop in plan.get("proposals") or []:
+                lv = str(prop.get("lever") or "").strip()
+                if not lv or lv in known:
+                    continue
+                known.add(lv)
+                self.rec(
+                    "levers",
+                    "lever_proposed",
+                    lever=lv,
+                    lane=prop.get("lane") or "step",
+                    phase=prop.get("phase") or "prefill",
+                    regime=None,
+                    est_gain_pct=float(prop.get("est_gain_pct") or 25.0),
+                    playbook_id=prop.get("playbook_id"),
+                    allow_valley_dip=bool(prop.get("allow_valley_dip")),
+                    valley_counter=prop.get("valley_counter"),
+                    followup_lever=prop.get("followup_lever"),
+                    followup_lane=prop.get("followup_lane"),
+                    brief_note=prop.get("brief_note"),
+                    evidence=plan.get("macro_diagnosis") or "; ".join(diag.get("macro_blockers") or []),
+                    status="proposed",
+                    source=f"architect:{plan.get('mode')}",
+                )
+                added += 1
+            self.rec(
+                "decisions",
+                "decision",
+                architect_mode=plan.get("mode"),
+                triggers=diag.get("trigger_codes"),
+                research_ids=plan.get("research_ids"),
+                lane_weights=self._architect_lane_weights,
+                proposals_added=added,
+                summary=(
+                    f"Chief Architect ({plan.get('mode')}) diagnosed triggers {diag.get('trigger_codes')}; "
+                    f"research={len(plan.get('research_ids') or [])}, added {added} strategic lever(s). "
+                    f"{str(plan.get('macro_diagnosis') or '')[:260]}"
+                ),
+            )
+            self.log(f"round {getattr(self, 'round_no', 0)}: Chief Architect ({plan.get('mode')}) triggers={diag.get('trigger_codes')} added={added}")
+            return diag
+        except Exception as exc:  # noqa: BLE001 - never crash orchestrator on optional architect turn
+            self.log(f"architect_turn skipped: {type(exc).__name__}: {exc}")
+            return None
+
+    def meta_turn(self, verdicts: list[dict]) -> dict | None:
+        """Post-round recursive Meta-Learner: audit own decisions, promote discoveries, update rules."""
+        try:
+            from arc import meta_learner
+
+            diag = getattr(self, "_last_diagnosis", None) or {}
+            all_vs = [r for r in self.read("gate") if r.get("kind") == "gate_verdict"]
+            rep = meta_learner.retrospect_round(
+                rid=self.rid,
+                round_no=getattr(self, "round_no", 0),
+                diagnosis=diag,
+                verdicts=verdicts,
+                all_gate_verdicts=all_vs,
+            )
+            if rep.get("actions"):
+                self.rec(
+                    "decisions",
+                    "decision",
+                    meta_retrospective=rep,
+                    summary=(
+                        f"Meta-Learner (r{rep['round']}): "
+                        + "; ".join(a.get("summary", "") for a in rep["actions"][:3])
+                    )[:500],
+                )
+                self.log(f"meta_learner r{rep['round']}: {len(rep['actions'])} strategy update(s)")
+            return rep
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"meta_turn skipped: {type(exc).__name__}: {exc}")
+            return None
+
     def p_loop(self) -> tuple[dict, str]:
         if self.spec.stage == "v2":
             return self.p_loop_v2()
@@ -4851,6 +5038,7 @@ class Orchestrator:
                 self.kloop.turn()  # one round of kernel tasks from the profile; nobody asks for them
                 self.oloop.turn()  # overhead sites from the profile phase's records, proposed as levers
                 self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
+                self.architect_turn()  # holistic SoL + structural diagnosis, web research, & strategic campaign planning
                 self.serve_requests()  # finish any gate/negctl already queued before a timeline/stop halt
                 cleared = self.cleared()
                 if cleared:
@@ -4917,6 +5105,7 @@ class Orchestrator:
                     self.latest_rows()), [], halt=h))
             if integ.get("merged"):
                 fresh_passes = 0
+            self.meta_turn(verdicts)
             self.rec("loop", "round_done", round=self.round_no,
                      verdicts=[{k: v.get(k) for k in ("lever", "lane", "agent", "verdict", "reason", "fidelity",
                                                      "accuracy", "perf")} for v in verdicts],

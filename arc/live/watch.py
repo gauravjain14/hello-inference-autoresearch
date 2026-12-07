@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from arc.ledger import ROOT
-from arc.live import drift, profile, proposal, records
+from arc.live import drift, profile, proposal, records, sol_watch
 from arc.spec import RunSpec
 
 MIN_REPLAY_S = 900  # new traffic to collect before a re-run is proposed, unless the owner's live.min_replay_s says less
@@ -61,13 +61,17 @@ class Watch:
         self.proposals = st.get("proposals", 0)
         self.proposed_for: str | None = st.get("proposed_for")  # the drift alert a proposal answers
         self.proposed_profile: dict | None = st.get("proposed_profile")
+        self.sol_state = sol_watch.SoLWatchState.from_dict(st.get("sol_state"))
 
     def snapshot(self) -> dict:
         """What a restart needs (JSON)."""
         return {"detector": self.detector.state, "n": self.n, "proposals": self.proposals,
-                "proposed_for": self.proposed_for, "proposed_profile": self.proposed_profile}
+                "proposed_for": self.proposed_for, "proposed_profile": self.proposed_profile,
+                "sol_state": self.sol_state.to_dict()}
 
-    def ingest(self, lines: list | None, window: dict) -> list[dict]:
+    def ingest(self, lines: list | None, window: dict, *, engine_metrics: dict | None = None,
+               step_profile: dict | None = None, ref_points: list[dict] | None = None,
+               captured_graph_widths: list[int] | None = None) -> list[dict]:
         """One window of telemetry lines (None: the source could not be read). Returns the records to write."""
         if lines is None:
             self.windows = []  # a gap in the evidence: the stretch must be contiguous
@@ -92,6 +96,30 @@ class Watch:
         alert = st["open"].get("drift")
         if alert and alert != self.proposed_for:
             out += self.propose(next((e for e in out if e.get("alert_id") == alert), {"alert_id": alert}))
+        # Absolute hardware Speed-of-Light & structural monitoring (fires even on flat traffic!)
+        if engine_metrics is not None or step_profile is not None:
+            sig = sol_watch.extract_engine_signals(
+                live_metrics=engine_metrics,
+                step_profile=step_profile,
+                ref_points=ref_points,
+                workload_profile=prof,
+                captured_graph_widths=captured_graph_widths,
+            )
+            ev = sol_watch.evaluate_sol_window(
+                sig,
+                model_id=self.parent.model,
+                hw_name=self.parent.hardware.gpu,
+                gpus=int(self.parent.hardware.count),
+            )
+            self.sol_state, sol_events = sol_watch.step_sol_watch(
+                self.sol_state,
+                ev,
+                parent_run=self.parent_run,
+                window_id=prof["id"],
+                hysteresis_windows=max(1, int(self.s.hysteresis)),
+                budget_usd=self.rerun_budget_usd,
+            )
+            out += sol_events
         return out
 
     def need(self, ws: list[dict]) -> tuple[float, int]:

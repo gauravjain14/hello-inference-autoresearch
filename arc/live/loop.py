@@ -85,8 +85,9 @@ class Live:
                 self.on_proposal(r["item"])
                 continue
             body = {k: v for k, v in r.items() if k != "kind"}
-            self.o.rec(drift.STREAM[r["kind"]], r["kind"], **body)
-            if r["kind"] in drift.TITLES or r["kind"] == "alert_closed":
+            stream = drift.STREAM.get(r["kind"], "alerts" if r["kind"] == "sol_alert" else "live")
+            self.o.rec(stream, r["kind"], **body)
+            if r["kind"] in drift.TITLES or r["kind"] in ("alert_closed", "sol_alert"):
                 self.o.log(f"{r['kind']}: {r.get('summary') or r.get('why')}")
 
     def say(self, key: str, text: str) -> None:
@@ -235,13 +236,30 @@ class Live:
         from arc.agents import worktree
         st = release.state(self.o.read)
         rel = st["built"][st["current"]]
-        spec = proposal.launch_spec(item["content"])
-        spec.release.deploy = False  # the live loop deploys, as a canary; the child only optimizes
-        spec.workload.duration_s = self.spec.workload.duration
-        if self.live.rerun_kind == "engine":  # the whole loop, from the deployed engine's commit (spec.origin)
+        is_code_evolution = item.get("kind") == "code_evolution" or item.get("action") == "launch_code_evolution"
+        if is_code_evolution or self.live.rerun_kind == "engine":  # full code-evolution loop off deployed commit
+            if is_code_evolution and "launch_spec" not in item.get("content", {}):
+                from arc.spec import Origin
+                spec = self.spec.model_copy(deep=True)
+                spec.origin = Origin(
+                    parent=self.rid,
+                    parent_commit=rel["engine_commit"],
+                    live_run=self.rid,
+                    proposal=item.get("id"),
+                    alert=(item.get("content") or {}).get("alert_id"),
+                )
+                if (item.get("content") or {}).get("budget_usd"):
+                    spec.budget_usd = float(item["content"]["budget_usd"])
+            else:
+                spec = proposal.launch_spec(item["content"])
+            spec.release.deploy = False  # the live loop deploys, as a canary; the child only optimizes
+            spec.workload.duration_s = self.spec.workload.duration
             child = runs.create(spec)
             self.child_pid = runs.start(child)
             return child
+        spec = proposal.launch_spec(item["content"])
+        spec.release.deploy = False
+        spec.workload.duration_s = self.spec.workload.duration
         src, _ = worktree(self.rid, f"release-{rel['version']}", rel["engine_commit"])
         moved = sorted({m["name"] for m in (next((r for r in reversed(self.o.read("alerts")) if r.get("kind") == "drift"),
                                                  {}).get("measures") or [])})
@@ -280,6 +298,26 @@ class Live:
         if not rel and not child["proposal"]:
             return self.say("re-run", f"{child['run']} gave no release: {res.get('why')}")
         if not rel:
+            # Tier 1 -> Tier 2 auto-escalation: if config retuning failed while an open SoL structural trigger exists,
+            # escalate automatically to a full code-evolution campaign instead of accepting a low-SoL plateau!
+            if (
+                self.watch.sol_state.last_escalation == "tier2_code_evolution"
+                and not str(child.get("proposal") or "").startswith("evolve-")
+                and self.live.auto_rerun
+            ):
+                esc_item = {
+                    "id": f"evolve-from-{child['proposal']}",
+                    "kind": "code_evolution",
+                    "action": "launch_code_evolution",
+                    "rationale": f"Tier-1 config retune ({child['run']}) failed to close structural SoL triggers {self.watch.sol_state.last_trigger_codes}; escalating to full code evolution.",
+                    "content": {
+                        "parent_run": self.rid,
+                        "trigger_codes": list(self.watch.sol_state.last_trigger_codes),
+                        "budget_usd": self.live.rerun_budget_usd,
+                    },
+                }
+                self.o.rec("proposals", "proposal", status="proposed", **esc_item, summary=esc_item["rationale"])
+                return self.on_proposal(esc_item)
             return self.keep_current(f"the re-run did not beat the current engine; keeping it ({res.get('why')})")
         if rel["version"] not in release.state(self.o.read)["built"]:
             d = self.o.dir / "releases" / rel["version"]

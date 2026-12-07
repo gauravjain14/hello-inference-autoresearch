@@ -67,6 +67,14 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     },
 }
 
+def _live_playbooks() -> list[dict[str, Any]]:
+    try:
+        from arc import meta_learner
+        return list(meta_learner.load_playbooks().get("playbooks") or OPTIMIZATION_PLAYBOOKS)
+    except Exception:  # noqa: BLE001
+        return list(OPTIMIZATION_PLAYBOOKS)
+
+
 # Reusable Optimization Playbooks: exact methodology used to obtain our proven optimized kernels,
 # stored as generalizable patterns so Arc can apply them to any new model / GPU without starting from scratch.
 OPTIMIZATION_PLAYBOOKS: list[dict[str, Any]] = [
@@ -1007,7 +1015,7 @@ def forge_overview(
     return {
         **vs,
         "backends": detect_backends(),
-        "playbooks": OPTIMIZATION_PLAYBOOKS,
+        "playbooks": _live_playbooks(),
         "kernel_factory": list_kernel_factory(),
         "loops": list_forge_loops(limit=10),
         "rules": rules.get("rules") or [],
