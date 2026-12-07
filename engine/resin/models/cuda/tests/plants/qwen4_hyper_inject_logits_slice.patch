@@ -1,8 +1,8 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py
-@@ -289,5 +289,5 @@ def hyper_decode(
+@@ -431,5 +431,5 @@ def hyper_decode(
      hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
-     projected = torch.nn.functional.linear(normed, projection)
+     projected = down_projection(normed, projection, counters, pdl)
      mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
 -    logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
 +    logits = projected[:, lowrank - streams : lowrank] if projection.shape[0] > lowrank else None

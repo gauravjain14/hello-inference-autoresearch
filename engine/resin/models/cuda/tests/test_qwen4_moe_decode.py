@@ -239,20 +239,20 @@ def hyper_weights(layers: int, device: str, seed: int = 7):
     ]
 
 
-def decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl):
-    """The engine's decode order for each layer's MLP half: HC (inject + norm, GEMM, mix) -> MoE, with the block's
-    output carried as ``pending`` into the next layer's HC; a last HC folds in the final pending output."""
+def decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl, hc_counters=None):
+    """The engine's decode order for each layer's MLP half: HC (inject + norm, down GEMV, mix) -> MoE, with the
+    block's output carried as ``pending`` into the next layer's HC; a last HC folds in the final pending output."""
     pending = None
     for norm_weight, projection, up_weight in hc:
         hyper_state, mixed, logits = hyper_ops.hyper_decode(
             hyper_state, pending, norm_weight=norm_weight, eps=1e-6, streams=4, projection=projection,
-            up_weight=up_weight, pdl=pdl,
+            up_weight=up_weight, pdl=pdl, counters=hc_counters,
         )
         pending = (moe_ops.moe_decode(mixed, *experts, counters=counters, pdl=pdl), logits)
     final_norm, final_projection, final_up = hc[0]
     return hyper_ops.hyper_decode(
         hyper_state, pending, norm_weight=final_norm, eps=1e-6, streams=4, projection=final_projection,
-        up_weight=final_up, pdl=pdl,
+        up_weight=final_up, pdl=pdl, counters=hc_counters,
     )
 
 
@@ -263,19 +263,22 @@ def chain_mismatches(moe_ops, rows: int, layers: int = 3, replays: int = 3) -> l
     hc = hyper_weights(layers, "cuda")
     hyper_state = (torch.randn(rows, 4 * 2048, device="cuda") * 0.5).bfloat16()
     counters = moe_ops.counters_for("cuda")
+    hc_counters = hyper_ops.counters_for("cuda")
     problems = []
-    eager = decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=False)
+    eager = decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=False, hc_counters=hc_counters)
     for pdl in (False, True):
-        again = decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=pdl)
+        again = decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=pdl, hc_counters=hc_counters)
         if not all(torch.equal(a, b) for a, b in zip(eager[:2], again[:2])):
             problems.append(f"eager pdl={pdl} differs from the first eager run")
         stream = torch.cuda.Stream()
         stream.wait_stream(torch.cuda.current_stream())
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.stream(stream):
-            decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=pdl)
+            decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=pdl, hc_counters=hc_counters)
             with torch.cuda.graph(graph, stream=stream):
-                captured = decode_chain(moe_ops, hyper_state, hc, experts, counters, pdl=pdl)
+                captured = decode_chain(
+                    moe_ops, hyper_state, hc, experts, counters, pdl=pdl, hc_counters=hc_counters
+                )
         torch.cuda.current_stream().wait_stream(stream)
         for replay in range(replays):
             for tensor in captured[:2]:
@@ -284,7 +287,7 @@ def chain_mismatches(moe_ops, rows: int, layers: int = 3, replays: int = 3) -> l
             torch.cuda.synchronize()
             if not all(torch.equal(a, b) for a, b in zip(eager[:2], captured[:2])):
                 problems.append(f"graph pdl={pdl} replay {replay} differs from eager")
-        if int(counters.abs().sum()):
+        if int(counters.abs().sum()) or int(hc_counters.abs().sum()):
             problems.append(f"counters not zero after graph pdl={pdl}")
         del graph
     return problems
