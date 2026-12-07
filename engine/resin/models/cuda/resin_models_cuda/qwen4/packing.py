@@ -21,6 +21,7 @@ Kept free of ``resin`` imports so ``tests/test_qwen4_packing.py`` runs on CPU.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import torch
@@ -162,4 +163,65 @@ class PackedRows:
         return current[None], previous[None], second[None], layout.tails(history)
 
 
-__all__ = ["PackedRows", "StateLayout", "packed_slab_locations"]
+@dataclass(frozen=True, slots=True)
+class DraftPrefillPlan:
+    """The MTP drafter's passes after one packed prompt forward (host lists).
+
+    The drafter at position p reads the target's multi stream at p and the token at
+    p + 1. Row r (packed tokens ``starts[r]:ends[r]`` at positions ``contexts[r]``
+    on) gets one pass per position from ``firsts[r]`` (its chunk's first position
+    minus one, or 0 for a fresh prompt) through its last token's position; the last
+    pass reads the token sampled after the chunk (its anchor) and its output seeds
+    the row's next draft. Passes are laid end to end by row (``spans``).
+
+    ``ids`` index ``cat(token_ids [T], anchors [N])``; ``streams`` index
+    ``cat(previous [N], multi [T])`` (row r's stream before its chunk is ``r``,
+    packed token i's is ``N + i``); ``positions`` are the passes' positions and
+    ``seeds`` each row's anchor pass.
+    """
+
+    ids: tuple[int, ...]
+    streams: tuple[int, ...]
+    positions: tuple[int, ...]
+    spans: tuple[tuple[int, int], ...]
+    firsts: tuple[int, ...]
+    seeds: tuple[int, ...]
+
+
+def draft_prefill_plan(
+    starts: Sequence[int], ends: Sequence[int], contexts: Sequence[int]
+) -> DraftPrefillPlan:
+    """:class:`DraftPrefillPlan` of packed rows ``starts[r]:ends[r]`` whose first
+    tokens sit at positions ``contexts[r]``."""
+    count = len(starts)
+    if not (len(ends) == len(contexts) == count) or not count:
+        raise ValueError("draft prefill plan needs one start, end and context per row")
+    tokens = ends[-1]
+    ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
+    for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
+        # Pass at the position before token i reads token i and the stream before it.
+        first = start if context > 0 else start + 1
+        span_start = len(ids)
+        for token in range(first, end):
+            ids.append(token)
+            streams.append(row if token == start else count + token - 1)
+        # The anchor pass: the sampled token after the chunk, the last token's stream.
+        seeds.append(len(ids))
+        ids.append(tokens + row)
+        streams.append(count + end - 1)
+        first_position = context + first - start - 1
+        positions.extend(range(first_position, first_position + len(ids) - span_start))
+        spans.append((span_start, len(ids)))
+        firsts.append(first_position)
+    return DraftPrefillPlan(
+        tuple(ids), tuple(streams), tuple(positions), tuple(spans), tuple(firsts), tuple(seeds)
+    )
+
+
+__all__ = [
+    "DraftPrefillPlan",
+    "PackedRows",
+    "StateLayout",
+    "draft_prefill_plan",
+    "packed_slab_locations",
+]

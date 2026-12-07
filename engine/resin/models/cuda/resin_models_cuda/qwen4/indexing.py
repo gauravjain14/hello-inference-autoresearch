@@ -209,6 +209,27 @@ def place_part_pages(pages: Tensor, base: Tensor, span: tuple[int, int], layer_p
     torch.add(base[: end - start], layer_pages, out=pages[start:end])
 
 
+def verify_rows(table: Tensor, queries_per_row: int) -> Tensor:
+    """[rows, ...] per-cache-row table -> [rows * T, ...], one row per verify query.
+
+    A verify block lists each cache row's T queries consecutively (query r * T + t is
+    row r's token t), so every query must read its own row's pages."""
+    return table.repeat_interleave(queries_per_row, dim=0)
+
+
+def state_after(window: Tensor, accepted: Tensor, length: int) -> Tensor:
+    """Each row's sliding state after its last accepted verified token.
+
+    ``window`` [B, ..., S + T] is the stored state (S = ``length`` columns) followed by
+    one column per verified token; row b keeps ``accepted[b]`` drafts, so its last
+    accepted token is verify column ``accepted[b]`` and the state after it is
+    ``window[b, ..., accepted[b] + 1 : accepted[b] + 1 + length]``."""
+    shape = (-1,) + (1,) * (window.ndim - 1)
+    offsets = torch.arange(length, device=window.device)
+    index = (accepted.long() + 1).view(shape) + offsets
+    return window.gather(-1, index.expand(*window.shape[:-1], length))
+
+
 def ngram_token_shifts(
     token_ids: Tensor, context: Tensor, eos: int
 ) -> tuple[Tensor, Tensor, Tensor]:
@@ -236,4 +257,6 @@ __all__ = [
     "stack_page_lists",
     "select_blocks",
     "sparse_pages",
+    "state_after",
+    "verify_rows",
 ]

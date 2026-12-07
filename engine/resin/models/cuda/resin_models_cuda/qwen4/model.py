@@ -273,7 +273,6 @@ class Qwen4PLELayer(nn.Module):
         With ``packing``, B == 1 holds the packed rows and ``context``/``conv_state``
         hold one entry per row (as do the returned history and state).
         """
-        streams = (self.config.hc_count, self.hidden_size)
         if packing is None:
             embeddings = self.ple_embedding(token_ids, context)
             history = torch.cat((context, token_ids.long()), dim=1)[:, -context.shape[1] :]
@@ -282,13 +281,7 @@ class Qwen4PLELayer(nn.Module):
                 token_ids.long(), context, self.ple_embedding.eos
             )
             embeddings = self.ple_embedding.lookup(current, previous, second)
-        key = self.norm_key(self.key_proj(embeddings)).unflatten(-1, streams)
-        value = self.value_proj(embeddings)
-        query = self.norm_query(hyper).unflatten(-1, streams)
-        gate = (key * query).sum(-1, keepdim=True) / math.sqrt(self.hidden_size)
-        gate = gate.abs().clamp_min(1e-6).sqrt() * gate.sign()
-        gated = torch.sigmoid(gate) * value.unsqueeze(-2)
-        gated_normed = self.norm_conv(gated.flatten(-2))
+        gated, gated_normed = self._gated(hyper, embeddings)
         if packing is None:
             window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
             convolved = F.silu(self.conv1d(window)).transpose(1, 2)
@@ -299,6 +292,31 @@ class Qwen4PLELayer(nn.Module):
             )
             convolved = F.silu(raw)
         return gated.flatten(-2) + convolved, history, state
+
+    def _gated(self, hyper: Tensor, embeddings: Tensor) -> tuple[Tensor, Tensor]:
+        """The n-gram value gated by key . query per stream, and its conv input."""
+        streams = (self.config.hc_count, self.hidden_size)
+        key = self.norm_key(self.key_proj(embeddings)).unflatten(-1, streams)
+        value = self.value_proj(embeddings)
+        query = self.norm_query(hyper).unflatten(-1, streams)
+        gate = (key * query).sum(-1, keepdim=True) / math.sqrt(self.hidden_size)
+        gate = gate.abs().clamp_min(1e-6).sqrt() * gate.sign()
+        gated = torch.sigmoid(gate) * value.unsqueeze(-2)
+        return gated, self.norm_conv(gated.flatten(-2))
+
+    def verify(
+        self, hyper: Tensor, token_ids: Tensor, context: Tensor, conv_state: Tensor
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Unpacked ``forward`` over T verified tokens per row, keeping every
+        intermediate state: the token history [B, 2 + T] and the convolution window
+        [B, hc*H, 9 + T]. The state after token j is ``history[:, j + 1 : j + 3]``
+        and ``window[..., j + 1 : j + 10]`` (``indexing.state_after``)."""
+        embeddings = self.ple_embedding(token_ids, context)
+        gated, gated_normed = self._gated(hyper, embeddings)
+        window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
+        convolved = F.silu(self.conv1d(window)).transpose(1, 2)
+        history = torch.cat((context, token_ids.long()), dim=1)
+        return gated.flatten(-2) + convolved, history, window
 
 
 class Qwen4GatedRMSNorm(nn.Module):
@@ -380,12 +398,51 @@ class Qwen4GatedDeltaNet(nn.Module):
         )
         return self.out_proj(core).view(batch, 1, -1)
 
-    def _output(self, core: Tensor, hidden: Tensor) -> Tensor:
+    def _output(self, core: Tensor, hidden: Tensor, gate: Tensor | None = None) -> Tensor:
         batch, tokens = hidden.shape[:2]
         core = core.reshape(-1, self.config.linear_value_head_dim)
-        gate = self.in_proj_z(hidden).reshape_as(core)
+        gate = (self.in_proj_z(hidden) if gate is None else gate).reshape_as(core)
         core = self.norm(core, gate).view(batch, tokens, self.config.linear_value_dim)
         return self.out_proj(core)
+
+    def verify(
+        self, hidden: Tensor, convolution: Tensor, state_pool: tuple[Any, int]
+    ) -> tuple[Tensor, Tensor]:
+        """Speculative verification: T tokens per row ([B, T, H]) from the stored state.
+
+        One GEMM over the fused input projection (``fuse_projections``), then the
+        recurrence on the arena (``gdn_decode`` with the pool's pending buffer: the
+        state after token one is written, later tokens keep their updates for
+        ``gdn_commit``). ``convolution`` [B, C, 3] is the stored window; the returned
+        window [B, C, 3 + T] holds the state after every token (after token j:
+        ``window[..., j + 1 : j + 4]``)."""
+        from resin_models_cuda.qwen3_5.gdn_decode import gdn_decode
+
+        if self.in_proj_weight is None:
+            raise ValueError("Qwen4 GDN verification needs fuse_projections() after loading")
+        config = self.config
+        batch, tokens = hidden.shape[:2]
+        pool, linear_layer = state_pool
+        heads = config.linear_num_value_heads
+        qkv, gate, a, b = F.linear(hidden, self.in_proj_weight).split(
+            (self.conv_dim, config.linear_value_dim, heads, heads), dim=-1
+        )
+        window = torch.cat((convolution, qkv.transpose(1, 2)), dim=-1)
+        mixed = F.silu(self.conv1d(window)).transpose(1, 2).contiguous()
+        core = gdn_decode(
+            mixed,
+            a.contiguous(),
+            b.contiguous(),
+            self.A_log,
+            self.dt_bias,
+            pool,
+            linear_layer,
+            num_key_heads=config.linear_num_key_heads,
+            num_value_heads=heads,
+            key_dim=config.linear_key_head_dim,
+            value_dim=config.linear_value_head_dim,
+        )
+        return self._output(core, hidden, gate.contiguous()), window
 
     def forward(
         self,
@@ -604,9 +661,16 @@ class Qwen4SparseMoeBlock(nn.Module):
 
 
 class Qwen4DecoderLayer(nn.Module):
-    def __init__(self, config: Qwen4Config, layer: int, full_index: int | None, ple_index: int | None) -> None:
+    def __init__(
+        self,
+        config: Qwen4Config,
+        layer: int,
+        full_index: int | None,
+        ple_index: int | None,
+        layer_type: str | None = None,
+    ) -> None:
         super().__init__()
-        self.layer_type = config.layer_types[layer]
+        self.layer_type = config.layer_types[layer] if layer_type is None else layer_type
         if self.layer_type == "linear_attention":
             self.linear_attn = Qwen4GatedDeltaNet(config)
         else:
@@ -674,14 +738,17 @@ class Qwen4TextModel(nn.Module):
         ple_states: tuple[Tensor, Tensor] | None = None,
         recurrent_pool=None,
         packing: PackedRows | None = None,
-    ) -> tuple[Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None]:
+    ) -> tuple[
+        Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None, Tensor | None
+    ]:
         """Prefill reads every prompt row in one packed forward (token_ids and
         positions [1, T], ``packing`` the row boundaries), takes one initial state
-        per row and returns each row's final states; decode (``recurrent_pool``)
+        per row and returns each row's final states, plus the pre-final-mixer multi
+        stream [1, T, hc*H] (the MTP drafter's input); decode (``recurrent_pool``)
         reads and writes every state in the arena."""
         if recurrent_pool is not None:
             hidden = self._decode(token_ids, positions, cache, attention, recurrent_pool)
-            return hidden, None, None, None
+            return hidden, None, None, None, None
         config = self.config
         if recurrent_states is None or convolution_states is None or ple_states is None:
             raise ValueError("Qwen4 prefill needs explicit recurrent, convolution and PLE states")
@@ -722,6 +789,76 @@ class Qwen4TextModel(nn.Module):
             torch.stack(recurrent_out, dim=1),
             torch.stack(convolution_out, dim=1),
             ple_out,
+            hyper,
+        )
+
+    def verify(
+        self,
+        token_ids: Tensor,
+        positions: Tensor,
+        cache,
+        attention,
+        recurrent_pool,
+    ) -> tuple[Tensor, Tensor, Tensor, tuple[Tensor, Tensor]]:
+        """Speculative verification: T tokens per row ([B, T] ids and positions).
+
+        ``_decode``'s kernels on B * T rows (fused hyper-connections, MoE, QSA with
+        one query per verified token), the GDN recurrence through the pool's pending
+        buffer, and no per-row state written besides the GDN state after token one:
+        the caller commits the accepted prefix. Returns the final hidden [B, T, H],
+        the multi stream [B, T, hc*H], the GDN convolution windows [B, L, C, 3 + T]
+        and the PLE (token history [B, 2 + T], convolution window [B, hc*H, 9 + T]).
+        """
+        config = self.config
+        rows, tokens = token_ids.shape
+        flat = rows * tokens
+        hyper = self.embed_tokens(token_ids.reshape(flat)).repeat(1, config.hc_count)
+        cos, sin = self.rotary(positions, hyper.dtype)
+        read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
+        convolution = cache.convolution_states[read]
+        pending: tuple[Tensor, Tensor] | None = None
+        ple_state: tuple[Tensor, Tensor] | None = None
+        windows = []
+        linear_index = 0
+        for layer in self.layers:
+            if layer.ple is not None:
+                if pending is not None:
+                    hyper = apply_pending(hyper, pending, config.hc_count)
+                    pending = None
+                added, history, window = layer.ple.verify(
+                    hyper.view(rows, tokens, -1),
+                    token_ids,
+                    cache.ngram_context[read],
+                    cache.ple_conv_states[read][:, 0],
+                )
+                hyper = hyper + added.reshape(flat, -1)
+                ple_state = (history, window)
+            hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, pending)
+            if layer.layer_type == "linear_attention":
+                output, window = layer.linear_attn.verify(
+                    mixed.view(rows, tokens, -1),
+                    convolution[:, linear_index],
+                    (recurrent_pool, linear_index),
+                )
+                windows.append(window)
+                linear_index += 1
+            else:
+                output = layer.self_attn(
+                    mixed.view(rows, tokens, -1), positions, cos, sin, cache, attention
+                )
+            assert logits is not None
+            pending = (output.reshape(flat, -1), logits)
+            hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
+            assert logits is not None
+            pending = (layer.mlp(mixed[:, None]).reshape(flat, -1), logits)
+        multi, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        if ple_state is None:
+            raise RuntimeError("Qwen4 verification needs the PLE layer's state")
+        return (
+            hidden.view(rows, tokens, -1),
+            multi.view(rows, tokens, -1),
+            torch.stack(windows, dim=1),
+            ple_state,
         )
 
     def _decode(self, token_ids: Tensor, positions: Tensor, cache, attention, recurrent_pool) -> Tensor:
@@ -772,6 +909,76 @@ class Qwen4TextModel(nn.Module):
         return hidden[:, None]
 
 
+class Qwen4MTP(nn.Module):
+    """The checkpoint's multi-token predictor (``mtp.*``), as the speculative drafter.
+
+    Reference: vLLM ``Qwen4ExpMultiTokenPredictor`` (residual_linear_shared fusion).
+    ``fc_embedding(norm(embedding))`` is added to every stream of
+    ``fc_hidden(norm(multi))`` (the norm over the whole hc*H width, ``fc_hidden``
+    shared by the streams), then one QSA full-attention decoder layer with MoE and
+    hyper-connections (no PLE), then the final mixer. Returns the mixed hidden
+    [B, T, H] for the shared LM head and the pre-mixer multi stream [B, T, hc*H]
+    that seeds the next draft step. Its KV lives in cache full layer ``cache_layer``.
+    """
+
+    def __init__(self, config: Qwen4Config, cache_layer: int) -> None:
+        super().__init__()
+        hidden, width, eps = config.hidden_size, config.hc_hidden_size, config.rms_norm_eps
+        self.config = config
+        self.fc_embedding = nn.Linear(hidden, hidden, bias=False)
+        self.fc_hidden = nn.Linear(hidden, hidden, bias=False)
+        self.pre_fc_norm_embedding = Qwen4RMSNorm(hidden, eps)
+        self.pre_fc_norm_hidden = Qwen4RMSNorm(width, eps)
+        self.layers = nn.ModuleList(
+            [Qwen4DecoderLayer(config, 0, cache_layer, None, layer_type="full_attention")]
+        )
+        self.hyper_connection_mixer = Qwen4GatedResidual(config, use_combine=False)
+
+    def fuse_hyper_projections(self) -> None:
+        for module in self.modules():
+            if isinstance(module, Qwen4GatedResidual):
+                module.fuse_projections()
+
+    def share_decode_counters(self, target: Qwen4TextModel) -> None:
+        """Use the target's fused-MoE-decode counters (after its ``materialize_buffers``):
+        the drafter's MoE runs on the same stream between target blocks, and every
+        call leaves the counters zero."""
+        counters = target.layers[0].mlp.decode_counters
+        for layer in self.layers:
+            layer.mlp.decode_counters = counters
+
+    def forward(
+        self,
+        embeddings: Tensor,
+        multi: Tensor,
+        positions: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        cache,
+        attention,
+    ) -> tuple[Tensor, Tensor]:
+        """embeddings [B, T, H] of the next tokens; multi [B, T, hc*H] at ``positions`` [B, T]."""
+        config = self.config
+        rows, tokens = positions.shape
+        flat = rows * tokens
+        streams = (config.hc_count, config.hidden_size)
+        embedded = self.fc_embedding(self.pre_fc_norm_embedding(embeddings))
+        branches = self.fc_hidden(self.pre_fc_norm_hidden(multi).unflatten(-1, streams))
+        hyper = (embedded.unsqueeze(-2) + branches).reshape(flat, -1)
+        layer = self.layers[0]
+        hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, None)
+        output = layer.self_attn(
+            mixed.view(rows, tokens, -1), positions, cos, sin, cache, attention
+        )
+        assert logits is not None
+        pending = (output.reshape(flat, -1), logits)
+        hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
+        assert logits is not None
+        pending = (layer.mlp(mixed[:, None]).reshape(flat, -1), logits)
+        multi_out, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        return hidden.view(rows, tokens, -1), multi_out.view(rows, tokens, -1)
+
+
 class _Backbone(nn.Module):
     def __init__(self, config: Qwen4Config) -> None:
         super().__init__()
@@ -779,11 +986,13 @@ class _Backbone(nn.Module):
 
 
 class Qwen4ForCausalLM(nn.Module):
-    def __init__(self, config: Qwen4Config) -> None:
+    def __init__(self, config: Qwen4Config, *, include_mtp: bool = False) -> None:
         super().__init__()
         self.config = config
         self.model = _Backbone(config)
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+        # Checkpoint keys ``mtp.*`` land here; its KV is the cache's last full layer.
+        self.mtp = Qwen4MTP(config, config.full_layer_count) if include_mtp else None
 
     @property
     def language_model(self) -> Qwen4TextModel:
@@ -795,6 +1004,7 @@ class Qwen4ForCausalLM(nn.Module):
 
 __all__ = [
     "Qwen4ForCausalLM",
+    "Qwen4MTP",
     "Qwen4TextModel",
     "layer_multipliers",
     "ngram_head_sizes",

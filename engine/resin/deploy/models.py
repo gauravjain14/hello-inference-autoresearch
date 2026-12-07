@@ -1131,17 +1131,19 @@ def create_runner(
             **common,
         )
     if spec.family == "qwen4":
-        if draft_tokens:
-            raise ValueError("the Qwen4 runner has no lossless drafter; use draft_tokens=0")
         if groups is not None:
             raise ValueError("the Qwen4 runner executes on one GPU")
-        from resin_models_cuda.qwen4.cuda import Qwen4CudaRunner
+        from resin_models_cuda.qwen4.cuda import Qwen4CudaRunner, speculative_max_batch_from_env
 
+        # draft_tokens > 0 drafts with the checkpoint's bundled MTP head, in decode
+        # batches of at most RESIN_QWEN4_SPEC_MAX_BATCH rows.
         return Qwen4CudaRunner(
             checkpoint,
             max_seq_len=context_length,
             max_batch_size=max_batch_size,
             prefill_chunk_size=prefill_chunk_size,
+            speculative_draft_tokens=draft_tokens,
+            speculative_max_batch=speculative_max_batch_from_env(draft_tokens),
             gpu_memory_utilization=memory,
             device=device,
             cuda_graph_prefill="disabled",

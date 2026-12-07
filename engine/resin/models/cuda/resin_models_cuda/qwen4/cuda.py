@@ -1,12 +1,32 @@
 """Qwen4 (qwen4_moe) CUDA runner: hyper-connections, PLE, GDN, QSA, FP8 MoE.
 
 Reuses Qwen3.5's runner plumbing (plan validation, sampling, graph replay and
-device continuations) with Qwen4's own model, cache atom and attention. No MTP,
-no vision. KV cache is BF16; weights keep the checkpoint's numerics.
+device continuations) with Qwen4's own model, cache atom and attention. No vision.
+KV cache is BF16; weights keep the checkpoint's numerics.
 
 A prompt step reads every row in one forward over the packed tokens (``packing``:
 varlen GDN scan, per-row conv/n-gram state, per-token page tables) instead of one
 forward per row.
+
+Speculative decoding (``speculative_draft_tokens`` = k > 0) drafts with the
+checkpoint's own MTP head as a chain. Draft j (j = 0..k-1) is sampled at the same
+sampling offset as the target's column j (the offset of its absolute position), so
+exact-match verification couples the two draws: every emitted token is the target's
+own sample at its position (lossless; the same tokens as ``draft_tokens=0`` given
+the same logits). One CUDA graph runs the whole step: k draft samples (k - 1 chained
+MTP passes), one T = k + 1 token target verify (GDN through the deferred-commit
+kernels, QSA one query per verified token), the acceptance, the commit of the
+accepted prefix's state, and one MTP pass over the verified block that rewrites the
+drafter's KV with the target's streams and seeds the next step. The host reads the
+committed count through the device continuation, one step behind.
+
+Draft length per load: a decode batch drafts only while it has at most
+``speculative_max_batch`` rows and every row has drafted since its prompt began at
+position 0 (its drafter KV, stored streams and seed are complete). Any other decode
+batch takes the ordinary one-token graphs, and its rows never draft again; a prompt
+whose first step starts past position 0 (a prefix-cache hit) never drafts. So the
+drafter never reads a KV entry it did not write. Larger batches verify k + 1 rows
+per sequence through MoE and attention that are not faster per row.
 
 Attention: every prompt query that keeps every block (position <=
 ``(budget/4 + 1) * 4 - 2``) joins one ragged FlashInfer dense causal paged prefill
@@ -18,7 +38,8 @@ graphs; a prompt forward plans its QSA queries once from host positions.
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+import os
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,11 +61,12 @@ from resin.backend.cuda.runner import (
     graph_sample,
     pad_sampling_inputs,
 )
-from resin.backend.cuda.scoring import format_output, prompt_scores
+from resin.backend.cuda.scoring import format_output, prompt_scores, score_completion
 from resin.backend.cuda.slab import graph_scratch_parent_count
+from resin.backend.cuda.staging import TensorStager
 from resin.backend.speculative import SpeculativeStats
 from resin_models_cuda.qwen3_5.attention import PagedAttentionRuntime
-from resin_models_cuda.qwen3_5.cuda import Qwen3_5CudaRunner
+from resin_models_cuda.qwen3_5.cuda import Qwen3_5CudaRunner, _Completion, _Feedback
 from resin_models_cuda.qwen4.attention import (
     QsaGeometry,
     QsaPromptPart,
@@ -68,8 +90,8 @@ from resin_models_cuda.qwen4.checkpoint import (
     load_model,
     resolve_model_path,
 )
-from resin_models_cuda.qwen4.indexing import dense_head_length
-from resin_models_cuda.qwen4.packing import PackedRows
+from resin_models_cuda.qwen4.indexing import dense_head_length, state_after
+from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan
 from resin_models_cuda.qwen4.pdl import decode_pdl
 from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
 from resin_models_cuda.qwen4.qsa_decode import split_max_rows as qsa_split_max_rows
@@ -81,6 +103,37 @@ _LOG = logging.getLogger(__name__)
 _CACHE_WORKSPACE_BYTES = 512 * 1024**2
 _ACTIVATION_RESERVE_BYTES = 12 * 1024**3
 _QSA_WORKSPACE_BYTES = 128 * 1024**2
+SPEC_MAX_BATCH_ENV = "RESIN_QWEN4_SPEC_MAX_BATCH"
+
+
+def speculative_max_batch_from_env(draft_tokens: int) -> int | None:
+    """The largest decode batch that drafts (``RESIN_QWEN4_SPEC_MAX_BATCH``).
+
+    Required (a positive integer) when ``draft_tokens`` > 0 and refused otherwise:
+    there is no silent default for which loads speculate."""
+    text = os.environ.get(SPEC_MAX_BATCH_ENV)
+    if not draft_tokens:
+        if text is not None:
+            raise ValueError(f"{SPEC_MAX_BATCH_ENV} is set but draft_tokens is 0")
+        return None
+    if text is None:
+        raise ValueError(f"draft_tokens={draft_tokens} needs {SPEC_MAX_BATCH_ENV}")
+    try:
+        value = int(text)
+    except ValueError:
+        raise ValueError(f"{SPEC_MAX_BATCH_ENV}={text!r} is not an integer") from None
+    if value <= 0:
+        raise ValueError(f"{SPEC_MAX_BATCH_ENV}={text!r} must be positive")
+    return value
+
+
+@dataclass(slots=True)
+class _DraftStep:
+    drafts: torch.Tensor  # [B, k]
+    targets: torch.Tensor  # [B, k + 1]
+    logits: torch.Tensor  # [B, k + 1, V]
+    acceptance: DeviceAcceptance
+    next_seed: torch.Tensor  # [B, H + hc * H]: MTP mixed hidden, then multi stream
 
 
 def _no_prefill_graph(shape: GraphShape):
@@ -179,6 +232,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         max_seq_len: int | None = None,
         max_batch_size: int = 16,
         prefill_chunk_size: int = 8192,
+        speculative_draft_tokens: int = 0,
+        speculative_max_batch: int | None = None,
         device: str | torch.device,
         gpu_memory_utilization: float = 0.85,
         cache_slab_capacity: int | None = None,
@@ -194,6 +249,16 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             raise ValueError("gpu_memory_utilization must be between zero and one")
         if cuda_graph_prefill != "disabled":
             raise ValueError("Qwen4 runs prompt chunks eagerly (cuda_graph_prefill='disabled')")
+        if type(speculative_draft_tokens) is not int or speculative_draft_tokens < 0:
+            raise ValueError("speculative_draft_tokens must be a non-negative integer")
+        drafting = speculative_draft_tokens > 0
+        if drafting != (speculative_max_batch is not None):
+            raise ValueError("speculative_max_batch is required exactly when drafting")
+        if drafting and (
+            type(speculative_max_batch) is not int
+            or not 0 < speculative_max_batch <= max_batch_size
+        ):
+            raise ValueError("speculative_max_batch must be in [1, max_batch_size]")
         CudaRunner.__init__(
             self,
             device=device,
@@ -209,12 +274,22 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self.prefill_chunk_size = prefill_chunk_size
         self.model_path = resolve_model_path(model, revision)
         self._model, self.config, self.raw_config = load_model(
-            self.model_path, device=self.device
+            self.model_path, device=self.device, include_mtp=drafting
         )
         self._configure_parallel_graphs(self._model, None)
         config = self.config
         self.attention_config = config
-        self.speculative_draft_tokens = 0
+        self.speculative_draft_tokens = speculative_draft_tokens
+        self.speculative_max_batch = speculative_max_batch
+        # Per-sequence drafter seed: MTP mixed hidden [H] then multi stream [hc * H].
+        self._seed_width = config.hidden_size + config.hc_hidden_size
+        # Sequences whose drafter KV and stored target streams cover every position
+        # so far: their first prompt step started at position 0 and every step since
+        # drafted. A sequence that takes a step without the drafter (an ordinary
+        # decode step, a prompt step without the drafter pass) or whose first prompt
+        # step starts past position 0 (a prefix-cache hit on pages the drafter may
+        # never have written) is not in it, and never drafts.
+        self._drafting: set[int] = set()
         self.fp8_weights = None
         self.weight_quantization = "checkpoint-fp8-routed-experts"
         self.nvfp4_backend = None
@@ -227,20 +302,42 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self.max_batch_size = max_batch_size
         self.vocab_size = config.vocab_size
         self.eos_token_id = config.eos_token_id
-        self._speculation = SpeculativeStats(0)
+        self._speculation = SpeculativeStats(speculative_draft_tokens)
         self._media_features = {}
         self._drafts, self._draft_hidden = {}, {}
-        self._pending = None
+        # GDN deferred-commit buffer of the verify block (drafting batches only).
+        self._pending = (
+            torch.empty(
+                (
+                    config.linear_layer_count,
+                    speculative_max_batch,
+                    speculative_draft_tokens,
+                    config.linear_num_value_heads,
+                    config.linear_key_head_dim + config.linear_value_head_dim + 2,
+                ),
+                dtype=torch.float32,
+                device=self.device,
+            )
+            if drafting
+            else None
+        )
+        self._verify_offsets = torch.arange(speculative_draft_tokens + 1, device=self.device)
         self._graph_device_caches: dict[GraphShape, Qwen4DeviceCache] = {}
         self._graph_attention = {}
+        # Per-shape graph outputs, ordinary decode ("decode") and drafting steps
+        # ("speculative") apart: both modes can hold the same shape.
         self._graph_acceptance: dict[GraphShape, DeviceAcceptance] = {}
         self._graph_logits: dict[GraphShape, torch.Tensor] = {}
         self._graph_next_hidden = {}
         self._feedback_graph_inputs = {}
+        self._spec_acceptance: dict[GraphShape, DeviceAcceptance] = {}
+        self._spec_logits: dict[GraphShape, torch.Tensor] = {}
+        self._spec_next_seed: dict[GraphShape, torch.Tensor] = {}
+        self._spec_feedback_inputs: dict[GraphShape, dict[str, object]] = {}
         self._graph_rotary = {}
         self._continuation = CudaContinuation()
 
-        self.cache_geometry = Qwen4CacheGeometry.from_config(config)
+        self.cache_geometry = Qwen4CacheGeometry.from_config(config, include_mtp=drafting)
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
         reserved = 1 + graph_scratch_parent_count(self.cache_geometry.packings, max_batch_size)
@@ -316,12 +413,30 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             raise ValueError("Qwen4 CUDA graph batch capacity exceeds max_batch_size")
         if any(shape[1] > self.max_seq_len for shape in decode_graph_shapes):
             raise ValueError("Qwen4 CUDA graph sequence capacity exceeds max_seq_len")
+        speculative_shapes = (
+            resolve_decode_graph_shapes(
+                None,
+                policy=self.cuda_graph_decode,
+                width=self.max_seq_len,
+                speculative=True,
+                max_batch_size=speculative_max_batch,
+            )
+            if drafting and self.cuda_graph_decode != "disabled"
+            else ()
+        )
+        if any(shape[1] <= speculative_draft_tokens + 1 for shape in speculative_shapes):
+            raise ValueError("Qwen4 CUDA graph sequence capacity is too small to verify")
         self._configure_cuda_graphs(
             {
                 "decode": CudaGraphMode(
                     decode_graph_shapes,
                     self._new_decode_graph_step,
                     self._decode_graph_capture_inputs,
+                ),
+                "speculative": CudaGraphMode(
+                    speculative_shapes,
+                    self._new_speculative_graph_step,
+                    self._speculative_graph_capture_inputs,
                 ),
                 # Prompt chunks run eagerly, but CudaRunner._check_cuda_graphs looks
                 # up the "prefill" mode before every prompt step; it has no shapes,
@@ -334,8 +449,17 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             max_batch_tokens=self.prefill_chunk_size,
             prefill_chunk_size=self.prefill_chunk_size,
             continuation_prefill=True,
-            max_accepted_per_step=1,
+            max_accepted_per_step=speculative_draft_tokens + 1,
             cache_layout=self.cache_layout,
+        )
+        # Read-back of what this runner serves (the engine log keeps it).
+        _LOG.warning(
+            "Qwen4 runner: draft_tokens=%d (drafter: %s), drafting decode batches <= %s, "
+            "speculative graph shapes %s",
+            speculative_draft_tokens,
+            "checkpoint MTP head" if drafting else "none",
+            speculative_max_batch,
+            speculative_shapes,
         )
 
     # ------------------------------------------------------------------ helpers
@@ -343,7 +467,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         starts = torch.arange(num_blocks, device=self.device) * self.qsa.block
         return self._model.language_model.rotary(starts, torch.bfloat16)
 
-    def _sparse(self, cache, positions, num_blocks, *, graph=None, rotary=None):
+    def _sparse(
+        self, cache, positions, num_blocks, *, graph=None, rotary=None, queries_per_row=None
+    ):
         run = QsaSparseRun(
             cache,
             self.qsa,
@@ -351,6 +477,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             num_blocks,
             eager_wrapper=None if graph is not None else self._qsa_eager,
             graph=graph,
+            queries_per_row=queries_per_row,
         )
         return _Attention(
             sparse=run,
@@ -359,6 +486,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             split_rows=self._qsa_split_rows,
             pdl=self._qsa_pdl,
         )
+
+    def _draft_forward(self, cache, token_ids, multi, positions, attention):
+        """The MTP head on [B, T] next tokens and multi streams at ``positions``."""
+        language = self._model.language_model
+        embeddings = language.embed_tokens(token_ids)
+        cos, sin = language.rotary(positions, embeddings.dtype)
+        return self._model.mtp(embeddings, multi, positions, cos, sin, cache, attention)
 
     def _initial_state(self, cache: Qwen4DeviceCache, contexts: torch.Tensor):
         """Each row's saved states before its chunk ([N] contexts); fresh rows
@@ -476,8 +610,16 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
         contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
         recurrent, convolution, ple = self._initial_state(cache, contexts)
+        drafting = self._may_draft(plan)
+        # Each row's target stream before its chunk (the drafter's first pair);
+        # read before this forward stores the rows' new states.
+        previous_multi = (
+            cache.target_hidden_states[cache.state_slots((contexts - 1).clamp_min(0))]
+            if drafting
+            else None
+        )
         attention = self._packed_attention(cache, packing, context_list, positions)
-        hidden, recurrent, convolution, ple = self._model.language_model(
+        hidden, recurrent, convolution, ple, multi = self._model.language_model(
             token_ids[None],
             positions[None],
             cache=packed_cache(cache, packing.token_rows),
@@ -493,15 +635,100 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if plan.needs_prompt_logprobs
             else None
         )
-        self._store_state(
-            cache, positions.index_select(0, packing.last_tokens), recurrent, convolution, ple
-        )
+        last_positions = positions.index_select(0, packing.last_tokens)
+        if previous_multi is not None:
+            assert multi is not None
+            cache.target_hidden_states[cache.state_slots(last_positions)] = multi[0].index_select(
+                0, packing.last_tokens
+            )
+        self._store_state(cache, last_positions, recurrent, convolution, ple)
         sampled = self._sample(logits, plan)
-        return format_output(logits, sampled, plan, prompt_logprobs=scores)
+        # The first token reaches the host before the drafter's prompt pass is
+        # enqueued, so that pass stays off the time to first token.
+        output = format_output(logits, sampled, plan, prompt_logprobs=scores)
+        if previous_multi is not None:
+            assert multi is not None
+            self._prefill_draft(
+                plan, cache, packing, context_list, token_ids, positions, attention,
+                sampled, multi[0], previous_multi,
+            )
+        return output
+
+    def _may_draft(self, plan) -> bool:
+        """Whether this step's rows draft: at most ``speculative_max_batch`` rows, each
+        covered by the drafter from position 0 (a decode row, or a prompt row with
+        context > 0, must be in ``_drafting``; a prompt row at context 0 starts
+        fresh). A decode step that does not draft takes the ordinary graphs, and a
+        prompt step that does not skips the drafter's prompt pass (a prompt step of
+        more rows leaves at least that many rows decoding); either way its rows leave
+        ``_drafting`` for good, so no drafter KV entry is read before it is written."""
+        if not self.speculative_draft_tokens:
+            return False
+        sequences = [int(sequence) for sequence in plan.sequence_ids]
+        assert self.speculative_max_batch is not None
+        if plan.phase == BatchPhase.PREFILL:
+            covered = all(
+                int(context) == 0 or sequence in self._drafting
+                for sequence, context in zip(sequences, plan.context_lengths, strict=True)
+            )
+        else:
+            covered = self._drafting.issuperset(sequences)
+        if covered and len(sequences) <= self.speculative_max_batch:
+            self._drafting.update(sequences)
+            return True
+        for sequence in sequences:
+            self._drafting.discard(sequence)
+            self._draft_hidden.pop(sequence, None)
+        return False
+
+    def _prefill_draft(
+        self, plan, cache, packing, contexts, token_ids, positions, attention, anchors, multi,
+        previous_multi,
+    ) -> None:
+        """Write the MTP drafter's KV over every packed prompt row and seed each
+        row's first draft: the pass at position p pairs the target's multi stream at
+        p with token p + 1, the last one with the token sampled after the chunk
+        (``packing.draft_prefill_plan``; a continuing row's first pass takes the
+        stream stored before its chunk). A fresh row's passes sit at its tokens'
+        positions, so they reuse the target forward's attention plan. A non-final
+        chunk's anchor is not the next prompt token; the next chunk's first pass
+        rewrites that KV entry and its seed is replaced there."""
+        draft = draft_prefill_plan(packing.starts, packing.ends, contexts)
+        device = self.device
+
+        def long_tensor(values):
+            return torch.tensor(values, dtype=torch.long, device=device)
+
+        ids = torch.cat((token_ids, anchors.to(token_ids.dtype))).index_select(
+            0, long_tensor(draft.ids)
+        )
+        streams = torch.cat((previous_multi, multi)).index_select(0, long_tensor(draft.streams))
+        if all(context == 0 for context in contexts):
+            # Same rows, spans and positions as the target forward.
+            draft_positions, draft_packing = positions, packing
+        else:
+            draft_positions = long_tensor(draft.positions)
+            draft_packing = PackedRows(draft.spans, device)
+            attention = self._packed_attention(
+                cache, draft_packing, list(draft.firsts), draft_positions
+            )
+        hidden, draft_multi = self._draft_forward(
+            packed_cache(cache, draft_packing.token_rows),
+            ids[None],
+            streams[None],
+            draft_positions[None],
+            attention,
+        )
+        seeds = long_tensor(draft.seeds)
+        seed = torch.cat(
+            (hidden[0].index_select(0, seeds), draft_multi[0].index_select(0, seeds)), dim=-1
+        )
+        for row, sequence in enumerate(plan.sequence_ids):
+            self._draft_hidden[int(sequence)] = seed[row]
 
     def _decode_hidden(self, cache, token_ids, positions, attention):
         previous = (positions - 1).clamp_min(0)
-        hidden, _, _, _ = self._model.language_model(
+        hidden, _, _, _, _ = self._model.language_model(
             token_ids[:, None],
             positions[:, None],
             cache=cache,
@@ -519,7 +746,166 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
     def _eager_forward(self, plan, rows, cache, token_ids, positions):
         if plan.phase == BatchPhase.PREFILL:
             return self._prefill(plan, rows, cache, token_ids, positions)
+        if self._may_draft(plan):
+            return self._speculative_decode(plan, cache, token_ids, positions)
         return self._ordinary_decode(plan, cache, token_ids, positions)
+
+    # ------------------------------------------------------------ speculation
+    @torch.inference_mode()
+    def _initialize_drafts(self, plan, cache, anchors, positions):
+        """Seed drafting sequences that have none: the MTP head on (anchor, target
+        multi stream at P - 1) at P - 1. A prompt step's drafter pass seeds its rows;
+        this covers a row whose seed was never harvested (its last prompt chunk)."""
+        sequence_ids = tuple(map(int, plan.sequence_ids))
+        missing = [row for row, sequence in enumerate(sequence_ids) if sequence not in self._draft_hidden]
+        if not missing:
+            return
+        previous = (positions - 1).clamp_min(0)
+        multi = cache.target_hidden_states[cache.state_slots(previous)]
+        attention = self._sparse(
+            cache, previous, max(1, (int(previous.max()) + 1) // self.qsa.block)
+        )
+        hidden, multi = self._draft_forward(
+            cache, anchors[:, None], multi[:, None], previous[:, None], attention
+        )
+        seed = torch.cat((hidden[:, 0], multi[:, 0]), dim=-1)
+        for row in missing:
+            self._draft_hidden[sequence_ids[row]] = seed[row].clone()
+
+    def _persistent_draft_hidden(self, sequence_ids, capacity):
+        seed = torch.zeros(
+            (capacity, self._seed_width), dtype=torch.bfloat16, device=self.device
+        )
+        for row, sequence in enumerate(sequence_ids):
+            stored = self._draft_hidden.get(sequence)
+            if stored is None:
+                raise RuntimeError(f"sequence {sequence} has no drafter seed")
+            seed[row].copy_(stored)
+        return seed
+
+    def _commit_draft_state(self, cache, pool, positions, multi, windows, ple, accepted):
+        """Store the state after each row's last accepted token at its position."""
+        from resin_models_cuda.qwen3_5.gdn_decode import gdn_commit
+
+        config, geometry = self.config, self.cache_geometry
+        committed = positions + accepted
+        gdn_commit(
+            pool,
+            config.linear_layer_count,
+            pool.destination,
+            cache.state_offsets(committed),
+            accepted,
+            num_value_heads=config.linear_num_value_heads,
+            key_dim=config.linear_key_head_dim,
+            value_dim=config.linear_value_head_dim,
+        )
+        slots = cache.state_slots(committed)
+        cache.convolution_states[slots] = state_after(
+            windows, accepted, geometry.conv_state_length
+        )
+        history, ple_window = ple
+        cache.ngram_context[slots] = state_after(history, accepted, geometry.ngram_context)
+        cache.ple_conv_states[slots] = state_after(
+            ple_window, accepted, geometry.ple_state_length
+        )[:, None]
+        cache.target_hidden_states[slots] = multi.gather(
+            1, accepted[:, None, None].expand(-1, 1, multi.shape[-1])
+        ).squeeze(1)
+
+    def _draft_step(self, cache, anchors, positions, seed, sample, attention) -> _DraftStep:
+        """Draft k tokens, verify them with the target, commit, reseed.
+
+        ``attention(kind, query_positions)`` gives the QSA run for one query per row
+        (kind "draft") or the verify block's k + 1 queries per row ("verify").
+        Draft j and the target's column j sample at the same offset (step j)."""
+        k = self.speculative_draft_tokens
+        hidden, multi = seed[:, : self.config.hidden_size], seed[:, self.config.hidden_size :]
+        columns = []
+        for step in range(k):
+            if step:
+                draft_positions = positions + step - 1
+                hidden, multi = self._draft_forward(
+                    cache,
+                    columns[-1][:, None],
+                    multi[:, None],
+                    draft_positions[:, None],
+                    attention("draft", draft_positions),
+                )
+                hidden, multi = hidden[:, 0], multi[:, 0]
+            columns.append(sample(self._model.logits(hidden), step))
+        drafts = torch.stack(columns, dim=1)
+        verify_ids = torch.cat((anchors[:, None], drafts), dim=1)
+        verify_positions = positions[:, None] + self._verify_offsets
+        previous = (positions - 1).clamp_min(0)
+        assert self._pending is not None
+        pool = replace(
+            cache.recurrent_pool(previous, positions), pending=self._pending[:, : len(positions)]
+        )
+        verify_attention = attention("verify", verify_positions.reshape(-1))
+        target_hidden, target_multi, windows, ple = self._model.language_model.verify(
+            verify_ids, verify_positions, cache, verify_attention, pool
+        )
+        logits = self._model.logits(target_hidden)
+        targets = sample(logits, 0)
+        acceptance = DeviceAcceptance.from_samples(drafts, targets, positions)
+        accepted = acceptance.accepted_drafts
+        self._commit_draft_state(cache, pool, positions, target_multi, windows, ple, accepted)
+        # Rewrite the drafter's KV over the block from the target's streams; the
+        # output at the last accepted token seeds the next step. Columns past it
+        # are rewritten by a later step before anything reads them.
+        repaired, repaired_multi = self._draft_forward(
+            cache, acceptance.tokens, target_multi, verify_positions, verify_attention
+        )
+        index = accepted[:, None, None]
+        next_seed = torch.cat(
+            (
+                repaired.gather(1, index.expand(-1, 1, repaired.shape[-1])).squeeze(1),
+                repaired_multi.gather(1, index.expand(-1, 1, repaired_multi.shape[-1])).squeeze(1),
+            ),
+            dim=-1,
+        )
+        return _DraftStep(drafts, targets, logits, acceptance, next_seed)
+
+    def _speculative_decode(self, plan, cache, anchors, positions) -> ForwardOutput:
+        k = self.speculative_draft_tokens
+        sequence_ids = tuple(map(int, plan.sequence_ids))
+        self._initialize_drafts(plan, cache, anchors, positions)
+        seed = self._persistent_draft_hidden(sequence_ids, len(sequence_ids))
+        num_blocks = max(1, (int(positions.max()) + k + 1) // self.qsa.block)
+        rotary = self._block_rotary(num_blocks)
+
+        def attention(kind, query_positions):
+            return self._sparse(
+                cache,
+                query_positions,
+                num_blocks,
+                rotary=rotary,
+                queries_per_row=k + 1 if kind == "verify" else None,
+            )
+
+        result = self._draft_step(
+            cache,
+            anchors,
+            positions,
+            seed,
+            lambda logits, step: self._sample(logits, plan, step),
+            attention,
+        )
+        acceptance = result.acceptance
+        return _Completion(
+            self,
+            sequence_ids,
+            None,
+            acceptance.tokens,
+            acceptance.counts,
+            acceptance.feedback(),
+            rows=plan.num_sequences,
+            stats=self._speculation,
+            device=self.device,
+            plan=plan,
+            scores=score_completion(result.logits, acceptance, plan),
+            next_hidden=result.next_seed,
+        ).result()
 
     # ------------------------------------------------------------------ graphs
     def _decode_graph_capture_inputs(self, shape: GraphShape) -> dict[str, object]:
@@ -532,8 +918,20 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         inputs.update(self._cache.graph_shape_capture_inputs(*shape))
         return inputs
 
-    def _graph_attention_for(self, shape: GraphShape):
-        buffers = self._graph_attention.get(shape)
+    def _speculative_graph_capture_inputs(self, shape: GraphShape) -> dict[str, object]:
+        inputs = self._decode_graph_capture_inputs(shape)
+        inputs["draft_hidden"] = torch.zeros(
+            (shape[0], self._seed_width), dtype=torch.bfloat16, device=self.device
+        )
+        return inputs
+
+    def _graph_attention_for(self, shape: GraphShape, queries: int | None = None):
+        """QSA graph buffers of ``shape`` for ``queries`` queries (default one per row);
+        each query count has its own planned wrapper and workspace. Ordinary decode
+        and a drafting step's drafter passes of one shape share one set: their graphs
+        never run at once and every replay rewrites them."""
+        queries = shape[0] if queries is None else queries
+        buffers = self._graph_attention.get((shape, queries))
         if buffers is None:
             cache = self._graph_device_caches.get(shape)
             if cache is None:
@@ -541,10 +939,63 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 self._graph_device_caches[shape] = cache
             num_blocks = shape[1] // self.qsa.block
             workspace = torch.empty(_QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device)
-            buffers = graph_buffers(shape[0], num_blocks, self.qsa, workspace)
-            self._graph_attention[shape] = buffers
-            self._graph_rotary[shape] = self._block_rotary(num_blocks)
+            buffers = graph_buffers(queries, num_blocks, self.qsa, workspace)
+            self._graph_attention[(shape, queries)] = buffers
+            if shape not in self._graph_rotary:
+                self._graph_rotary[shape] = self._block_rotary(num_blocks)
         return buffers
+
+    def _new_speculative_graph_step(self, shape: GraphShape) -> CudaGraphStep:
+        """One CUDA graph for a whole drafting step (see ``_draft_step``)."""
+        batch_size, width = shape
+        k = self.speculative_draft_tokens
+        verify_buffers = self._graph_attention_for(shape, batch_size * (k + 1))
+        draft_buffers = self._graph_attention_for(shape)
+        cache = self._graph_device_caches[shape]
+        rotary = self._graph_rotary[shape]
+        num_blocks = width // self.qsa.block
+        token_ids = torch.empty(batch_size, dtype=torch.long, device=self.device)
+        positions = torch.empty(batch_size, dtype=torch.long, device=self.device)
+        seed = torch.empty(
+            (batch_size, self._seed_width), dtype=torch.bfloat16, device=self.device
+        )
+        sampling = self._sampler.empty(batch_size, self.device)
+        output_ids = torch.empty((batch_size, 2 * k + 1), dtype=torch.long, device=self.device)
+
+        def attention(kind, query_positions):
+            if kind == "verify":
+                return self._sparse(
+                    cache, query_positions, num_blocks,
+                    graph=verify_buffers, rotary=rotary, queries_per_row=k + 1,
+                )
+            return self._sparse(
+                cache, query_positions, num_blocks, graph=draft_buffers, rotary=rotary
+            )
+
+        def sample(logits, step):
+            if logits.ndim == 3:
+                return self._sampler.sample_block(logits, sampling, start_step=step)
+            return graph_sample(self._sampler, logits, sampling, step)
+
+        def launch() -> None:
+            result = self._draft_step(cache, token_ids, positions, seed, sample, attention)
+            self._spec_logits[shape] = result.logits
+            self._spec_acceptance[shape] = result.acceptance
+            self._spec_next_seed[shape] = result.next_seed
+            output_ids[:, :k].copy_(result.drafts)
+            output_ids[:, k:].copy_(result.targets)
+
+        inputs = {"token_ids": token_ids, "positions": positions, "draft_hidden": seed}
+        inputs.update(self._cache.graph_device_inputs(cache))
+        inputs.update(self._sampler.graph_inputs(sampling))
+        self._spec_feedback_inputs[shape] = inputs
+        return CudaGraphStep(
+            inputs=inputs,
+            output=output_ids,
+            launch=launch,
+            phase_timing=None,
+            prepare=self._cache.reset_null,
+        )
 
     def _new_decode_graph_step(self, shape: GraphShape) -> CudaGraphStep:
         batch_size, width = shape
@@ -584,10 +1035,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def _graph_forward(self, plan, cache_plan, *, enqueue=False, feedback=None):
         batch_size = plan.num_sequences
+        speculative = self._may_draft(plan)
         history_pages = int(np.diff(cache_plan.groups[TARGET_GROUP].block_indptr).max())
         required_length = int(np.max(plan.positions)) + 1
+        if speculative:
+            required_length += self.speculative_draft_tokens
         shape = self._select_cuda_graph(
-            "decode",
+            "speculative" if speculative else "decode",
             match=lambda candidate: (
                 candidate[0] >= batch_size
                 and candidate[1] >= required_length
@@ -605,10 +1059,92 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             self._cache.graph_plan_inputs(self._graph_device_caches[shape], cache_plan)
         )
         inputs.update(pad_sampling_inputs(self._sampler, plan, self.vocab_size, padding))
+        if speculative:
+            sequence_ids = [int(sequence) for sequence in plan.sequence_ids]
+            if any(sequence not in self._draft_hidden for sequence in sequence_ids):
+                staging = TensorStager(self.device)
+                self._initialize_drafts(
+                    plan,
+                    self._cache.tensorize(cache_plan, staging),
+                    staging.device("initial_anchors", plan.token_ids, torch.long),
+                    staging.device("initial_positions", plan.positions, torch.long),
+                )
+            inputs["draft_hidden"] = self._persistent_draft_hidden(sequence_ids, shape[0])
         completion = self._enqueue_graph_output(
-            plan, shape, inputs, feedback=feedback, asynchronous=enqueue
+            plan, shape, inputs, feedback=feedback, asynchronous=enqueue, speculative=speculative
         )
         return completion if enqueue else completion.result()
+
+    def _enqueue_graph_output(
+        self, plan, shape, inputs, *, feedback=None, asynchronous=True, speculative=None
+    ):
+        """Replay one decode graph and wrap its device outputs in a completion.
+
+        ``speculative`` picks the drafting graph; a device continuation (``feedback``)
+        stays in the mode it began in: drafting feedback carries the drafter seed."""
+        if feedback is not None:
+            mode_of_feedback = feedback.draft_hidden is not None
+            if speculative is not None and speculative != mode_of_feedback:
+                raise RuntimeError("a device continuation cannot change decode mode")
+            speculative = mode_of_feedback
+        if speculative is None:
+            raise RuntimeError("Qwen4 graph output needs its decode mode")
+        sequence_ids = tuple(map(int, plan.sequence_ids))
+        if feedback is not None:
+            inputs.update(feedback.inputs())
+        if speculative:
+            self._run_cuda_graph("speculative", shape, inputs)
+            acceptance = self._spec_acceptance[shape]
+            logits = self._spec_logits[shape]
+            next_seed = self._spec_next_seed[shape].clone()
+            graph_inputs = self._spec_feedback_inputs[shape]
+        else:
+            self._run_cuda_graph("decode", shape, inputs)
+            acceptance = self._graph_acceptance[shape]
+            logits = self._graph_logits[shape]
+            next_seed = None
+            graph_inputs = self._feedback_graph_inputs[shape]
+        base = acceptance.feedback()
+        state = (
+            feedback.continuation
+            if feedback is not None
+            else self._continuation.begin(sequence_ids, shape, graph_inputs)
+        )
+        completion = _Completion(
+            self,
+            sequence_ids,
+            None,
+            acceptance.tokens,
+            acceptance.counts,
+            _Feedback(base.token_ids, base.positions, state, None, next_seed),
+            rows=plan.num_sequences,
+            device=self.device,
+            stats=self._speculation if speculative else None,
+            next_hidden=next_seed,
+            plan=plan,
+            scores=score_completion(logits, acceptance, plan),
+        )
+        # A later conservative plan can advance by the Engine's maximum output
+        # width: drain before it could exceed this graph's token capacity.
+        maximum = self.runner_config.max_accepted_per_step
+        if np.any(
+            np.asarray(plan.positions, dtype=np.int64)
+            + 2 * maximum
+            + self.cache_layout.decode_write_extra_tokens
+            > shape[1]
+        ):
+            completion.feedback = None
+            self._continuation.drain(state)
+        if asynchronous:
+            self._async_enqueues = getattr(self, "_async_enqueues", 0) + 1
+            self._async_continuations = getattr(self, "_async_continuations", 0) + int(
+                feedback is not None
+            )
+        return completion
+
+    def release(self, sequence_ids: list[int]) -> None:
+        super().release(sequence_ids)
+        self._drafting.difference_update(sequence_ids)
 
 
 __all__ = ["Qwen4CudaRunner"]
