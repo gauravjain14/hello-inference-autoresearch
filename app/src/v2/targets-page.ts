@@ -20,60 +20,60 @@ function svgEl(tag: string, attrs: Record<string, string | number> = {}, ...chil
 const pill = (tone: string, text: Child) => h('span', { class: `pill ${tone}` }, text);
 
 function renderArchitectureDiagram(targets: Any[]): HTMLElement {
-  const W = 980, H = 264;
+  const W = 980, H = 292;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'arch-svg' });
 
   // Subtle architectural divider between Monolithic (left) and Per-Target (right)
-  svg.append(svgEl('line', { x1: 356, y1: 14, x2: 356, y2: H - 14, stroke: 'var(--line2)', 'stroke-width': 1, 'stroke-dasharray': '3 4' }));
+  svg.append(svgEl('line', { x1: 344, y1: 14, x2: 344, y2: H - 14, stroke: 'var(--line2)', 'stroke-width': 1, 'stroke-dasharray': '3 4' }));
 
   // LEFT: Monolithic Engine (vLLM / SGLang)
   svg.append(svgEl('text', { x: 16, y: 24, fill: 'var(--ink3)', 'font-size': 10.5, 'font-family': 'var(--mono)', 'letter-spacing': '0.08em' }, 'MONOLITHIC SERVING (vLLM / SGLang)'));
   const monoModels = [
-    { y: 52, lbl: 'DeepSeek · 4×H200 · 1M' },
-    { y: 106, lbl: 'Qwen4 · 1×H200 · 32K' },
-    { y: 160, lbl: 'New MoE · 8×B200 · FP4' },
+    { y: 58, lbl: 'DeepSeek · 4×H200 · 1M' },
+    { y: 120, lbl: 'Qwen4 · 1×H200 · 32K' },
+    { y: 182, lbl: 'New MoE · 8×B200 · FP4' },
   ];
   monoModels.forEach((m) => {
     svg.append(svgEl('rect', { x: 16, y: m.y, width: 158, height: 34, rx: 7, fill: 'var(--bg)', stroke: 'var(--line2)', 'stroke-width': 1 }));
     svg.append(svgEl('text', { x: 26, y: m.y + 21, fill: 'var(--ink2)', 'font-size': 10.5, 'font-family': 'var(--mono)' }, m.lbl));
-    svg.append(svgEl('path', { d: `M 174 ${m.y + 17} C 194 ${m.y + 17}, 194 123, 214 123`, fill: 'none', stroke: 'var(--line2)', 'stroke-width': 1.25 }));
+    svg.append(svgEl('path', { d: `M 174 ${m.y + 17} C 192 ${m.y + 17}, 192 137, 210 137`, fill: 'none', stroke: 'var(--line2)', 'stroke-width': 1.25 }));
   });
-  svg.append(svgEl('rect', { x: 214, y: 72, width: 122, height: 102, rx: 10, fill: 'var(--soft)', stroke: 'var(--line2)', 'stroke-width': 1.25, 'stroke-dasharray': '4 3' }));
-  svg.append(svgEl('text', { x: 275, y: 108, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12, 'font-family': 'var(--sans)', 'font-weight': 500 }, '1 Shared'));
-  svg.append(svgEl('text', { x: 275, y: 125, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12, 'font-family': 'var(--sans)', 'font-weight': 500 }, 'Engine'));
-  svg.append(svgEl('text', { x: 275, y: 148, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)' }, 'lowest-common'));
-  svg.append(svgEl('text', { x: 275, y: 161, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)' }, 'denominator'));
-  svg.append(svgEl('text', { x: 16, y: 236, fill: 'var(--ink3)', 'font-size': 11, 'font-family': 'var(--sans)' }, 'Coupled scheduler & KV allocator resist deep specialization.'));
+  svg.append(svgEl('rect', { x: 210, y: 84, width: 118, height: 106, rx: 10, fill: 'var(--soft)', stroke: 'var(--line2)', 'stroke-width': 1.25, 'stroke-dasharray': '4 3' }));
+  svg.append(svgEl('text', { x: 269, y: 122, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12, 'font-family': 'var(--sans)', 'font-weight': 500 }, '1 Shared'));
+  svg.append(svgEl('text', { x: 269, y: 139, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12, 'font-family': 'var(--sans)', 'font-weight': 500 }, 'Engine'));
+  svg.append(svgEl('text', { x: 269, y: 162, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)' }, 'lowest-common'));
+  svg.append(svgEl('text', { x: 269, y: 175, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)' }, 'denominator'));
+  svg.append(svgEl('text', { x: 16, y: 266, fill: 'var(--ink3)', 'font-size': 11, 'font-family': 'var(--sans)' }, 'Coupled scheduler & KV allocator resist deep specialization.'));
 
   // RIGHT: Arc · Neon Per-Target Compilation
-  svg.append(svgEl('text', { x: 382, y: 24, fill: 'var(--blue)', 'font-size': 10.5, 'font-family': 'var(--mono)', 'font-weight': 600, 'letter-spacing': '0.08em' }, 'ARC · NEON PER-TARGET COMPILATION (COPY-OVER-COUPLE)'));
+  svg.append(svgEl('text', { x: 368, y: 24, fill: 'var(--blue)', 'font-size': 10.5, 'font-family': 'var(--mono)', 'font-weight': 600, 'letter-spacing': '0.08em' }, 'ARC · NEON PER-TARGET COMPILATION (COPY-OVER-COUPLE)'));
 
   // Base Template Node
-  svg.append(svgEl('rect', { x: 382, y: 84, width: 142, height: 82, rx: 10, fill: 'var(--card)', stroke: 'var(--ink)', 'stroke-width': 1.5 }));
-  svg.append(svgEl('text', { x: 453, y: 112, 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': 12, 'font-family': 'var(--mono)', 'font-weight': 600 }, 'engine/resin/'));
-  svg.append(svgEl('text', { x: 453, y: 130, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 10.5, 'font-family': 'var(--sans)' }, 'Clean Base Template'));
-  svg.append(svgEl('text', { x: 453, y: 147, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)' }, 'Rust core · Z3 gate'));
+  svg.append(svgEl('rect', { x: 368, y: 102, width: 136, height: 84, rx: 10, fill: 'var(--card)', stroke: 'var(--ink)', 'stroke-width': 1.5 }));
+  svg.append(svgEl('text', { x: 436, y: 130, 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': 12, 'font-family': 'var(--mono)', 'font-weight': 600 }, 'engine/resin/'));
+  svg.append(svgEl('text', { x: 436, y: 148, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 10.5, 'font-family': 'var(--sans)' }, 'Clean Base Template'));
+  svg.append(svgEl('text', { x: 436, y: 166, 'text-anchor': 'middle', fill: 'var(--ink3)', 'font-size': 9.5, 'font-family': 'var(--mono)' }, 'Rust core · Z3 gate'));
 
-  // Fan out to live leaf targets
+  // Fan out to live leaf targets (3-tier vertical layout: ZERO horizontal overlap!)
   const dsT = targets.find((t) => /deepseek/i.test(String(t.target_id)));
   const q4T = targets.find((t) => /qwen4/i.test(String(t.target_id)));
   const leaves = [
     {
-      y: 44,
+      y: 42,
       accent: 'var(--blue)',
       path: dsT?.path ?? 'targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m',
       badge: '4× H200 · TP4+EP4 · 1M · v14',
       sub: 'Chunk 8K + 100 GiB Replicated TP4 Host-DRAM KV + NVLink Bcast',
     },
     {
-      y: 122,
+      y: 124,
       accent: 'var(--green)',
       path: q4T?.path ?? 'targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k',
-      badge: '1× H200 · TP1 · 32K · Autonomous',
+      badge: '1× H200 · TP1 · 32K · 100% Autonomous',
       sub: 'Pure autonomous kernels + SpecDec c1..16 + GDN/PLE prefix cache',
     },
     {
-      y: 196,
+      y: 206,
       accent: 'var(--ink3)',
       path: 'targets/<model>/<gpu>x<N>/<prec>_<par>_<ctx>',
       badge: 'Zero Coupling · Deletion-Safe',
@@ -82,23 +82,23 @@ function renderArchitectureDiagram(targets: Any[]): HTMLElement {
   ];
 
   leaves.forEach((lf, idx) => {
-    const cy = lf.y + 28;
+    const cy = lf.y + 34;
     const dashed = idx === 2 ? '4 4' : 'none';
     svg.append(svgEl('path', {
-      d: `M 524 125 C 556 125, 554 ${cy}, 584 ${cy}`,
+      d: `M 504 144 C 530 144, 530 ${cy}, 554 ${cy}`,
       fill: 'none', stroke: lf.accent, 'stroke-width': idx === 2 ? 1.2 : 2, 'stroke-dasharray': dashed,
     }));
-    svg.append(svgEl('circle', { cx: 584, cy, r: 3.5, fill: lf.accent }));
+    svg.append(svgEl('circle', { cx: 554, cy, r: 3.5, fill: lf.accent }));
     svg.append(svgEl('rect', {
-      x: 590, y: lf.y, width: 374, height: 56, rx: 10,
+      x: 560, y: lf.y, width: 404, height: 68, rx: 10,
       fill: idx === 2 ? 'var(--bg)' : 'var(--card)',
       stroke: idx === 2 ? 'var(--line2)' : lf.accent,
       'stroke-width': idx === 2 ? 1 : 1.35,
       'stroke-dasharray': dashed,
     }));
-    svg.append(svgEl('text', { x: 604, y: lf.y + 19, fill: 'var(--ink)', 'font-size': 10.5, 'font-family': 'var(--mono)', 'font-weight': 600 }, lf.path));
-    svg.append(svgEl('text', { x: 952, y: lf.y + 19, 'text-anchor': 'end', fill: lf.accent, 'font-size': 9.5, 'font-family': 'var(--mono)', 'font-weight': 600 }, lf.badge));
-    svg.append(svgEl('text', { x: 604, y: lf.y + 39, fill: 'var(--ink2)', 'font-size': 11, 'font-family': 'var(--sans)' }, lf.sub));
+    svg.append(svgEl('text', { x: 574, y: lf.y + 19, fill: lf.accent, 'font-size': 9.5, 'font-family': 'var(--mono)', 'font-weight': 600, 'letter-spacing': '0.04em' }, lf.badge.toUpperCase()));
+    svg.append(svgEl('text', { x: 574, y: lf.y + 37, fill: 'var(--ink)', 'font-size': 10.5, 'font-family': 'var(--mono)', 'font-weight': 600 }, lf.path));
+    svg.append(svgEl('text', { x: 574, y: lf.y + 55, fill: 'var(--ink2)', 'font-size': 11, 'font-family': 'var(--sans)' }, lf.sub));
   });
 
   return h('div', { class: 'chart-box', style: 'padding:18px 16px' }, svg);
@@ -284,8 +284,8 @@ export function targetsV2(root: HTMLElement): () => void {
       cfgPreview.replaceChildren(
         h('div', { class: 'callout', style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' },
           h('div', null,
-            h('div', { class: 'eyebrow', style: 'margin-bottom:4px' }, 'COMPILED LEAF DIRECTORY'),
-            h('code', { style: 'font-size:14px;font-weight:600;color:var(--blue)' }, targetPath)),
+            h('div', { class: 'eyebrow', style: 'display:block;margin-bottom:6px' }, 'COMPILED LEAF DIRECTORY'),
+            h('code', { style: 'display:block;font-size:14px;font-weight:600;color:var(--blue)' }, targetPath)),
           exists ? pill('green', 'Compiled & Live') : pill('grey', 'Ready to Scaffold')),
         h('ul', { class: 'spec-list', style: 'margin-top:12px' }, ...bottlenecks.map((b) => h('li', null, b))));
     };

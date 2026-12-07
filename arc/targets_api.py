@@ -111,10 +111,14 @@ def _deepseek_live_telemetry() -> dict[str, Any]:
                     out["best_official_tput_per_gpu"] = round(tput, 1)
                     out["best_setting"] = entry["tag"]
 
-    # Check most recent active live sweep (fresh within 10 min and not final)
+    # Check most recent active live sweep (fresh within 10 min, not final, and finalized result JSON not yet written)
     live_files = sorted(ds_dir.glob("*.live.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     for lf in live_files:
         age_s = time.time() - lf.stat().st_mtime
+        tag_stem = lf.stem.removesuffix(".live")
+        fin_data = _read_json(ds_dir / f"{tag_stem}.json")
+        if fin_data and isinstance(fin_data.get("result"), dict):
+            continue
         ld = _read_json(lf)
         if not ld or ld.get("final") or age_s > 600:
             continue
