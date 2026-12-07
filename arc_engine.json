@@ -1,5 +1,5 @@
 {
-  "draft_tokens": 3,
+  "draft_tokens": 2,
   "env": {
     "RESIN_QWEN4_DECODE_PDL": "1",
     "RESIN_QWEN4_GDN_FUSED": "1",
