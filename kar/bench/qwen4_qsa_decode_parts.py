@@ -67,12 +67,12 @@ def split_launch(args, entries, warps, stages, top=512):
     query, gate, keys, values, units, selected, positions = args
     rows, heads, dim = query.shape
     qsa.ENTRIES = entries
-    split_entries, splits = qsa.split_plan(rows, top)
+    split_entries, splits = qsa.split_plan(rows, 2, top)
     part_out = torch.empty((rows, heads, splits, dim), dtype=torch.float32, device="cuda")
     part_lse = torch.empty((rows, heads, splits), dtype=torch.float32, device="cuda")
 
     def launch():
-        return qsa._qsa_split_kernel[(rows, splits)](
+        return qsa._qsa_split_kernel[(rows, 2, splits)](
             query, keys, values, units, units.stride(0), selected, selected.stride(0), positions, part_out,
             part_lse, 0, dim**-0.5, keys.stride(0), keys.stride(1), HEADS=heads, KV_HEADS=2, DIM=dim, BLOCK=4,
             PAGE=128, TOP=top, SPLITS=splits, SPLIT_ENTRIES=split_entries, ENTRIES=entries,

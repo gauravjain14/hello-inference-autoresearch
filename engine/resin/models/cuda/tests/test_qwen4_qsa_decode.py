@@ -108,11 +108,11 @@ def test_split_plan_covers_every_entry():
     module = _load()
     for rows in (1, 2, 5, 8, 16, 64):
         for top in (1, 8, 512):
-            split_entries, splits = module.split_plan(rows, top)
+            split_entries, splits = module.split_plan(rows, 2, top)
             assert split_entries % module.ENTRIES == 0
             assert (splits - 1) * split_entries < top + 1 <= splits * split_entries
     # Batch 1 at the model's selection width spreads over the SMs instead of 2 programs.
-    assert module.split_plan(1, 512)[1] >= 64
+    assert module.split_plan(1, 2, 512)[1] * 2 >= 128
 
 
 def test_mode_switch(monkeypatch):

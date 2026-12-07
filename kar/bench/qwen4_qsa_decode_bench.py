@@ -75,7 +75,7 @@ def main():
             row = {
                 "shape": name,
                 "target_programs": target,
-                "split_plan": qsa.split_plan(shape["rows"], 512),
+                "split_plan": qsa.split_plan(shape["rows"], 2, 512),
                 "us_per_layer_p50": round(times[REPLAYS // 2], 2),
                 "us_per_layer_min": round(times[0], 2),
                 "mean_err": error,
