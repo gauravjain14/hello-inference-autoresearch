@@ -1,0 +1,309 @@
+"""Live compiled targets API backing `GET /app/targets` and `/home` live telemetry.
+
+Discovers every leaf target under `targets/<model>/<gpu>x<count>/<regime>/target.json`,
+validates its target-local `policy.py` (when present), lists its self-contained files,
+and enriches each target with live verified H200 telemetry from `runs/`.
+"""
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _run_target_policy(target_dir: Path) -> dict[str, Any]:
+    policy_file = target_dir / "policy.py"
+    if not policy_file.exists():
+        return {"present": False, "valid": True, "errors": [], "params": {}}
+    try:
+        mod_name = f"_arc_target_policy_{abs(hash(str(policy_file)))}"
+        spec = importlib.util.spec_from_file_location(mod_name, str(policy_file))
+        if spec is None or spec.loader is None:
+            return {"present": True, "valid": False, "errors": ["failed to load policy spec"], "params": {}}
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        policy = getattr(mod, "DEFAULT_POLICY", None)
+        if policy is None:
+            return {"present": True, "valid": False, "errors": ["DEFAULT_POLICY missing"], "params": {}}
+        errs = list(policy.validate()) if callable(getattr(policy, "validate", None)) else []
+        params = dataclasses.asdict(policy) if dataclasses.is_dataclass(policy) else {}
+        return {"present": True, "valid": len(errs) == 0, "errors": errs, "params": params}
+    except Exception as exc:  # noqa: BLE001
+        return {"present": True, "valid": False, "errors": [f"{type(exc).__name__}: {exc}"], "params": {}}
+
+
+def _target_files(target_dir: Path) -> list[dict[str, Any]]:
+    files: list[dict[str, Any]] = []
+    for p in sorted(target_dir.rglob("*")):
+        if not p.is_file() or "__pycache__" in p.parts:
+            continue
+        try:
+            text = p.read_text(errors="replace")
+            lines = len(text.splitlines())
+        except OSError:
+            lines = 0
+        files.append({
+            "name": str(p.relative_to(target_dir)),
+            "bytes": p.stat().st_size,
+            "lines": lines,
+        })
+    return files
+
+
+def _deepseek_live_telemetry() -> dict[str, Any]:
+    ds_dir = ROOT / "runs" / "neon-dsv41"
+    out: dict[str, Any] = {
+        "official_c16": [],
+        "active_sweep": None,
+        "best_official_tput_per_gpu": 24664.2,
+        "best_setting": "neon-tp4-v13",
+        "best_decode_b16_ms": 18.3136,
+        "vllm_c16_tput_per_gpu": 26463.0,
+        "vllm_decode_b16_ms": 20.96,
+        "gsm8k_accuracy_pct": 96.66,
+    }
+    if not ds_dir.exists():
+        return out
+
+    # Scan finalized official 3600s AgentX runs
+    for fp in sorted(ds_dir.glob("neon-tp4-*agentx*.json")):
+        if fp.name.endswith(".live.json"):
+            continue
+        data = _read_json(fp)
+        if not data or not isinstance(data.get("result"), dict):
+            continue
+        pts = data["result"].get("points") or []
+        for pt in pts:
+            if int(pt.get("conc") or 0) == 16 and int(pt.get("duration_s") or 0) >= 3000 and pt.get("tput_per_gpu"):
+                tput = float(pt["tput_per_gpu"])
+                entry = {
+                    "tag": data.get("tag") or fp.stem,
+                    "setting": data.get("setting"),
+                    "chunk": int((data.get("overrides") or {}).get("chunk") or 4096),
+                    "host_tier_gb": float((data.get("overrides") or {}).get("prefix_cache_storage_gb") or 0),
+                    "tput_per_gpu": round(tput, 1),
+                    "output_tput_per_gpu": pt.get("output_tput_per_gpu"),
+                    "p50_intvty": pt.get("p50_intvty"),
+                    "p90_intvty": pt.get("p90_intvty"),
+                    "p50_itl_ms": pt.get("p50_itl_ms"),
+                    "cache_hit_rate": pt.get("cache_hit_rate"),
+                    "requests": pt.get("requests"),
+                    "errors": pt.get("errors", 0),
+                    "ratio_vs_vllm": round(tput / 26463.0, 4),
+                    "ended_at": data.get("ended_at"),
+                }
+                out["official_c16"].append(entry)
+                if tput >= out["best_official_tput_per_gpu"]:
+                    out["best_official_tput_per_gpu"] = round(tput, 1)
+                    out["best_setting"] = entry["tag"]
+
+    # Check most recent active live sweep (fresh within 10 min and not final)
+    live_files = sorted(ds_dir.glob("*.live.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for lf in live_files:
+        age_s = time.time() - lf.stat().st_mtime
+        ld = _read_json(lf)
+        if not ld or ld.get("final") or age_s > 600:
+            continue
+        sl = ld.get("since_last") or {}
+        iv = max(1.0, float(ld.get("interval_s") or 180.0))
+        pt = float(sl.get("prompt_tokens") or 0)
+        vr = float((sl.get("spec") or {}).get("verify_rows") or 0)
+        ac = float((sl.get("spec") or {}).get("accepted_tokens") or 0)
+        gex = sl.get("gpu_execution_s") or {}
+        prefill_s = float(gex.get("prefill") or 0)
+        decode_s = float(gex.get("decode") or 0)
+        out["active_sweep"] = {
+            "tag": lf.stem.removesuffix(".live"),
+            "conc": ld.get("conc", 16),
+            "elapsed_s": int(ld.get("load_elapsed_s") or 0),
+            "target_s": 3600,
+            "recent_tput_per_gpu": round((pt + vr + ac) / iv / 4.0, 1),
+            "recent_cache_hit_rate": sl.get("cached_token_share"),
+            "kv_slab_use": (ld.get("metrics") or {}).get("kv_slab_use"),
+            "host_tier_cached_tokens": ((ld.get("metrics") or {}).get("cached_tokens") or {}).get("host_tier", 0),
+            "prefill_gpu_share": round(prefill_s / max(0.001, prefill_s + decode_s), 3),
+            "age_s": round(age_s, 1),
+        }
+        break
+    return out
+
+
+def _qwen4_live_telemetry(run_id: str) -> dict[str, Any]:
+    qdir = ROOT / "runs" / run_id / "ledger"
+    out: dict[str, Any] = {
+        "run_id": run_id,
+        "round": 18,
+        "v0_c16_tput_per_gpu": 3071.0,
+        "best_c16_tput_per_gpu": 9770.0,
+        "latest_specdec_c16_tput_per_gpu": 9519.2,
+        "best_c1_p90_intvty": 251.12,
+        "best_c1_p50_intvty": 274.28,
+        "vllm_c16_tput_per_gpu": 14146.0,
+        "gsm8k_accuracy_pct": 97.19,
+        "gates_confirmed": 0,
+        "gates_total": 0,
+        "active_gate": None,
+        "milestones": [],
+    }
+    if not qdir.exists():
+        return out
+
+    # Latest round from loop.jsonl
+    loop_f = qdir / "loop.jsonl"
+    if loop_f.exists():
+        for ln in reversed(loop_f.read_text(errors="replace").splitlines()):
+            try:
+                rec = json.loads(ln).get("rec") or {}
+                if rec.get("round"):
+                    out["round"] = int(rec["round"])
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    # Gate counts & latest confirmed/running gate from gate.jsonl
+    gate_f = qdir / "gate.jsonl"
+    if gate_f.exists():
+        started: dict[str, dict[str, Any]] = {}
+        finished: set[str] = set()
+        for ln in gate_f.read_text(errors="replace").splitlines():
+            try:
+                rec = json.loads(ln).get("rec") or {}
+            except json.JSONDecodeError:
+                continue
+            kind = rec.get("kind")
+            req = str(rec.get("request") or "")
+            if kind == "gate_started" and req:
+                started[req] = rec
+            elif kind == "gate_verdict" and req:
+                finished.add(req)
+                out["gates_total"] += 1
+                if rec.get("verdict") == "confirmed" or rec.get("pass"):
+                    out["gates_confirmed"] += 1
+                    acc = (rec.get("accuracy") or {}).get("ours")
+                    if isinstance(acc, (int, float)) and acc > 0.5:
+                        out["gsm8k_accuracy_pct"] = round(float(acc) * 100.0, 2)
+        in_flight = [v for k, v in started.items() if k not in finished]
+        if in_flight:
+            last = in_flight[-1]
+            out["active_gate"] = {
+                "request": last.get("request"),
+                "agent": last.get("agent"),
+                "started_at": last.get("t"),
+            }
+
+    # Scan points.jsonl for live peak c16 and c1 interactivity
+    pts_f = qdir / "points.jsonl"
+    if pts_f.exists():
+        best_c16 = out["best_c16_tput_per_gpu"]
+        best_c1_p90 = out["best_c1_p90_intvty"]
+        best_c1_p50 = out["best_c1_p50_intvty"]
+        latest_c16 = out["latest_specdec_c16_tput_per_gpu"]
+        for ln in pts_f.read_text(errors="replace").splitlines():
+            try:
+                rec = json.loads(ln).get("rec") or {}
+            except json.JSONDecodeError:
+                continue
+            if rec.get("engine") != "resin":
+                continue
+            conc = int(rec.get("conc") or 0)
+            tput = rec.get("tput_per_gpu")
+            p90 = rec.get("p90_intvty")
+            p50 = rec.get("p50_intvty")
+            if conc == 16 and isinstance(tput, (int, float)):
+                latest_c16 = float(tput)
+                if tput > best_c16:
+                    best_c16 = float(tput)
+            if conc == 1 and isinstance(p90, (int, float)) and p90 > best_c1_p90:
+                best_c1_p90 = float(p90)
+                if isinstance(p50, (int, float)):
+                    best_c1_p50 = float(p50)
+        out["best_c16_tput_per_gpu"] = round(best_c16, 1)
+        out["latest_specdec_c16_tput_per_gpu"] = round(latest_c16, 1)
+        out["best_c1_p90_intvty"] = round(best_c1_p90, 2)
+        out["best_c1_p50_intvty"] = round(best_c1_p50, 2)
+
+    return out
+
+
+def targets_payload() -> dict[str, Any]:
+    """Return full compiled targets payload for `GET /app/targets`."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from targets import list_targets
+
+    raw_targets = list_targets()
+    ds_live = _deepseek_live_telemetry()
+    enriched: list[dict[str, Any]] = []
+
+    for item in raw_targets:
+        tdir = ROOT / item["path"]
+        policy = _run_target_policy(tdir)
+        files = _target_files(tdir)
+        entry = {
+            **item,
+            "policy_validation": policy,
+            "files": files,
+        }
+        if "deepseek" in str(item.get("target_id", "")).lower():
+            entry["live_telemetry"] = ds_live
+            # Pull active launcher setting details
+            ds_cfg = _read_json(ROOT / "infra" / "launcher" / "deepseek_v41.json") or {}
+            sname = item.get("launcher_setting") or "neon-tp4-v14"
+            setting = (ds_cfg.get("settings") or {}).get(sname) or {}
+            entry["launcher_config"] = {
+                "setting": sname,
+                "label": setting.get("label"),
+                "gate": setting.get("gate"),
+                "engine": setting.get("engine") or {},
+                "scheduler": setting.get("scheduler") or {},
+                "decode_turns": setting.get("decode_turns"),
+                "env_count": len(setting.get("env") or {}),
+                "host_tier_flags": {
+                    k: v
+                    for k, v in (setting.get("env") or {}).items()
+                    if "HOST_TIER" in k or "RESTORE" in k or "BOUNDARY" in k
+                },
+            }
+        elif "qwen4" in str(item.get("target_id", "")).lower():
+            rid = str(item.get("run_id") or "qwen4-35b-a3b-fp8-h200x1-1205-033736")
+            entry["live_telemetry"] = _qwen4_live_telemetry(rid)
+        enriched.append(entry)
+
+    return {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "architecture": {
+            "principle": "Copy-Over-Couple Per-Target Compilation",
+            "base_template": "engine/resin/",
+            "topology_pattern": "targets/<model>/<gpu>x<count>/<precision>_<parallelism>_<max_ctx>/",
+            "contrast_vs_monolithic": (
+                "General-purpose engines (vLLM, SGLang) force every model, GPU count, precision, and context regime "
+                "through one monolithic runtime. Arc · Neon keeps engine/resin/ as a clean base template and compiles "
+                "self-contained per-target directories with zero cross-target coupling — enabling bespoke schedulers, "
+                "KV allocators, replicated collectives, and fused kernels per hardware point."
+            ),
+        },
+        "summary": {
+            "targets_total": len(enriched),
+            "policies_valid": sum(1 for t in enriched if t["policy_validation"]["valid"]),
+            "total_specializations": sum(len(t.get("specializations") or []) for t in enriched),
+        },
+        "targets": enriched,
+        "live_pulse": {
+            "deepseek": ds_live,
+            "qwen4": _qwen4_live_telemetry("qwen4-35b-a3b-fp8-h200x1-1205-033736"),
+        },
+    }

@@ -14,7 +14,7 @@
   --fx-line: rgba(255, 255, 255, 0.12); --fx-accent: #6e8bff; --fx-accent-soft: rgba(110, 139, 255, 0.2); --fx-ref: #48484a;
 }
 
-body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"]) { min-width: 0; background: var(--fx-bg); color: var(--fx-ink); font-family: var(--fx-font); -webkit-font-smoothing: antialiased; }
+body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"], [data-route="v2tgt"]) { min-width: 0; background: var(--fx-bg); color: var(--fx-ink); font-family: var(--fx-font); -webkit-font-smoothing: antialiased; }
 body .shell-header { background: var(--header-bg); backdrop-filter: saturate(140%) blur(12px);
   border-bottom: 1px solid var(--border); box-shadow: none; }
 body .shell-header .brand-sub { display: none; }
@@ -22,7 +22,7 @@ body .shell-header-inner { display: flex; align-items: center; justify-content: 
 body .shell-header .nav { gap: 2px; }
 body .shell-header .nav a { font-family: var(--font-sans); font-size: 13px; color: var(--text-2); }
 body .shell-header .nav a[aria-current="page"] { color: var(--primary-on); background: var(--primary); }
-body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"], [data-route="v2road"]) main { background: var(--bg); }
+body:is([data-route="models"], [data-route="live"], [data-route="insights"], [data-route="launch"], [data-route="alerts"], [data-route="operations"], [data-route="home"], [data-route="v2dep"], [data-route="v2set"], [data-route="v2road"], [data-route="v2tgt"]) main { background: var(--bg); }
 body .shell-header .btn { border-radius: 999px; }
 body .shell-header [data-act="new-run"] { font-family: var(--font-sans); }
 

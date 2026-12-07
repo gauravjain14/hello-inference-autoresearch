@@ -1504,6 +1504,13 @@ def roadmap_view() -> dict:
     return roadmap.roadmap_payload()
 
 
+@app.get("/app/targets")
+def targets_view() -> dict:
+    """Compiled per-(model, hardware, count, regime) targets under targets/ with live H200 telemetry and policy validation."""
+    from arc import targets_api
+    return targets_api.targets_payload()
+
+
 @app.post("/app/forge/run-cycle")
 async def forge_run_cycle(req: Request) -> dict:
     """Launch an autonomous ForgeMegakernel coding-agent cycle in an isolated git worktree."""

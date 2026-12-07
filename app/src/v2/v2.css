@@ -527,3 +527,198 @@
   .v2 .grid2, .v2 .grid3 { grid-template-columns: 1fr; }
   .v2 .wrap { padding: 28px 16px 72px; }
 }
+
+/* Whisper-quiet Swiss technical drafting grid behind Editorial Hero */
+.v2 .editorial-hero.drafting {
+  position: relative;
+  padding-top: 12px;
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--ink) 11%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: -1px -1px;
+  border-radius: 14px;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+:root[data-theme="dark"] .v2 .editorial-hero.drafting {
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--ink) 14%, transparent) 1px, transparent 1px);
+}
+
+/* Live Interactive Chart Readout Strip & Hover States */
+.v2 .chart-box { position: relative; }
+.v2 .chart-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 24px;
+  padding: 5px 10px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font: 500 11.5px/1.2 var(--mono);
+  color: var(--ink2);
+}
+.v2 .chart-readout strong { color: var(--ink); font-weight: 600; }
+.v2 .chart-readout .cr-accent { color: var(--blue); font-weight: 600; }
+.v2 .chart-readout .cr-up { color: var(--green); font-weight: 600; }
+.v2 .chart-hit { cursor: crosshair; transition: opacity 120ms ease; }
+.v2 .chart-hit:hover { opacity: 0.85; }
+
+/* Target Specializations & Architecture SVG */
+.v2 .arch-svg { width: 100%; height: auto; display: block; }
+.v2 .spec-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.v2 .spec-list li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--ink2);
+}
+.v2 .spec-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+/* Live Telemetry Banner Strip (Active H200 Jobs) */
+.v2 .live-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  margin-bottom: 24px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font: 400 12.5px/1.35 var(--mono);
+  color: var(--ink2);
+}
+.v2 .live-banner-items { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.v2 .live-banner-item { display: inline-flex; align-items: center; gap: 8px; }
+.v2 .live-banner-item strong { color: var(--ink); font-weight: 600; }
+
+/* Header ⌘K Trigger Pill & Architectural Command Palette */
+.cmdk-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.cmdk-trigger:hover { border-color: var(--text); color: var(--text); }
+.cmdk-trigger kbd {
+  font: 500 10.5px/1 'JetBrains Mono', ui-monospace, monospace;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+}
+.cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(10, 10, 10, 0.42);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 24px;
+}
+.cmdk-dialog {
+  width: 100%;
+  max-width: 580px;
+  border-radius: 16px;
+  background: #FFFFFF;
+  color: #0A0A0A;
+  border: 1px solid #E2E2DC;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+  font-family: 'Onest', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+:root[data-theme="dark"] .cmdk-dialog {
+  background: #141413;
+  color: #F4F4F2;
+  border-color: #2A2A27;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+.cmdk-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #E2E2DC;
+}
+:root[data-theme="dark"] .cmdk-head { border-color: #252522; }
+.cmdk-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: 400 15px/1.3 'Onest', sans-serif;
+}
+.cmdk-kbd {
+  font: 500 10.5px/1 'JetBrains Mono', monospace;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid #CECEC6;
+  color: #787872;
+}
+:root[data-theme="dark"] .cmdk-kbd { border-color: #383833; color: #85857D; }
+.cmdk-list { max-height: 360px; overflow-y: auto; padding: 6px; }
+.cmdk-row {
+  appearance: none;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 74px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: 400 13.5px/1.3 'Onest', sans-serif;
+}
+.cmdk-row.active { background: #F4F4F2; }
+:root[data-theme="dark"] .cmdk-row.active { background: #1E1E1C; }
+.cmdk-group {
+  font: 500 10px/1 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #0055FF;
+}
+:root[data-theme="dark"] .cmdk-group { color: #3B82F6; }
+.cmdk-hint { font: 400 11.5px/1 'JetBrains Mono', monospace; color: #787872; }
+.cmdk-empty { padding: 24px 16px; text-align: center; color: #787872; font-size: 13.5px; }
+.cmdk-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 9px 16px;
+  border-top: 1px solid #E2E2DC;
+  font: 400 11px/1 'JetBrains Mono', monospace;
+  color: #787872;
+}
+:root[data-theme="dark"] .cmdk-foot { border-color: #252522; }
+@media (max-width: 780px) { .cmdk-trigger { display: none; } }
