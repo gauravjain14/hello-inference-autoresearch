@@ -112,10 +112,42 @@ _QSA_SPLIT_GRAPH_WORKSPACE_BYTES = 8 * 1024**2
 _COMPACT_GRAPH_WIDTH = 2560
 _SHORT_GRAPH_WIDTH = 4096
 _SHORT_PREFILL_TOKENS = 16
-_SHORT_PREFILL_BATCHES = (1, 2, 4)
+_SHORT_PREFILL_BATCHES = (1, 2, 4, 8, 16)
 _CHUNK_PREFILL_TOKENS = 2048
-_CHUNK_PREFILL_BATCHES = (1, 2)
+_CHUNK_PREFILL_BATCHES = (1, 2, 3, 4)
 SPEC_MAX_BATCH_ENV = "RESIN_QWEN4_SPEC_MAX_BATCH"
+
+
+class _SubGroupPlan:
+    def __init__(self, group, indices: list[int]) -> None:
+        self._group = group
+        self._indices = indices
+        self.block_table_start_indices = np.asarray(
+            [group.block_table_start_indices[i] for i in indices], dtype=np.uint32
+        )
+
+    def block_slabs(self, row: int):
+        return self._group.block_slabs(self._indices[row])
+
+    def block_slots(self, row: int):
+        return self._group.block_slots(self._indices[row])
+
+
+class _SubCachePlan:
+    def __init__(self, cache_plan, indices: list[int]) -> None:
+        self.rows = len(indices)
+        self.groups = tuple(_SubGroupPlan(g, indices) for g in cache_plan.groups)
+
+
+def _subset_sampling_inputs(
+    sampler, plan: BatchPlan, vocab_size: int, indices: list[int], padding: int
+) -> dict[str, tuple]:
+    all_inputs = sampler.host_inputs(plan, vocab_size)
+    defaults = (1.0, 1.0, vocab_size, 0, 0, False)
+    return {
+        name: tuple(values[i] for i in indices) + ((default,) * padding)
+        for (name, values), default in zip(all_inputs.items(), defaults, strict=True)
+    }
 
 
 def speculative_max_batch_from_env(draft_tokens: int) -> int | None:
@@ -1980,6 +2012,174 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             )
         return output
 
+    def _partitioned_prefill_graph_forward(
+        self, plan: BatchPlan, rows: tuple[tuple[int, int], ...], cache_plan
+    ) -> ForwardOutput | None:
+        """Replay mixed (2048-chunk + short-tail) prefill batches via two CUDA graphs."""
+        batch_size = len(rows)
+        if (
+            batch_size <= 1
+            or plan.needs_prompt_logprobs
+            or not self._cuda_graph_mode_enabled("prefill_short")
+            or not self._cuda_graph_mode_enabled("prefill_chunk")
+            or self._require_cuda_graph_executor().mode("prefill_short")._pending_captures > 0
+            or self._require_cuda_graph_executor().mode("prefill_chunk")._pending_captures > 0
+        ):
+            return None
+        context_list = [int(c) for c in plan.context_lengths]
+        row_lens = [end - start for start, end in rows]
+        state_plan = (
+            plan.cache_groups[STATE_GROUP].state
+            if hasattr(plan, "cache_groups") and len(plan.cache_groups) > STATE_GROUP
+            else None
+        )
+        if state_plan is not None and state_plan.checkpoint_slots:
+            for _, row_idx, prefix, _, _ in state_plan.checkpoint_slots:
+                r = int(row_idx)
+                ctx = context_list[r]
+                if ctx < int(prefix) < ctx + row_lens[r]:
+                    return None
+        want_draft = self.speculative_draft_tokens > 0
+        sequences = [int(seq) for seq in plan.sequence_ids]
+        if want_draft:
+            assert self.speculative_max_batch is not None
+            covered = (
+                self.speculative_max_batch == self.max_batch_size
+                or all(seq in self._drafting for seq in sequences)
+            )
+            if not (covered and batch_size <= self.speculative_max_batch):
+                return None
+        use_prev_list = [want_draft and (seq in self._drafting) for seq in sequences]
+
+        chunk_idxs: list[int] = []
+        short_idxs: list[int] = []
+        for r, (ctx, L) in enumerate(zip(context_list, row_lens, strict=True)):
+            if ctx == 0 and L == _CHUNK_PREFILL_TOKENS:
+                chunk_idxs.append(r)
+            elif ctx > 0:
+                limit = _SHORT_PREFILL_TOKENS - 1 if use_prev_list[r] else _SHORT_PREFILL_TOKENS
+                if 0 < L <= limit:
+                    short_idxs.append(r)
+                else:
+                    return None
+            else:
+                return None
+        if not chunk_idxs or not short_idxs:
+            return None
+        if len(chunk_idxs) not in _CHUNK_PREFILL_BATCHES:
+            return None
+        target_group = cache_plan.groups[TARGET_GROUP]
+        chunk_history = max(len(target_group.block_slabs(r)) for r in chunk_idxs)
+        if chunk_history > _CHUNK_PREFILL_TOKENS // PAGE_TOKENS:
+            return None
+        short_history = max(len(target_group.block_slabs(r)) for r in short_idxs)
+        short_req_len = max(context_list[r] + row_lens[r] for r in short_idxs)
+        chunk_shape = self._select_cuda_graph(
+            "prefill_chunk",
+            match=lambda candidate: (
+                candidate[0] == len(chunk_idxs) and candidate[1] == _CHUNK_PREFILL_TOKENS
+            ),
+        )
+        short_shape = self._select_cuda_graph(
+            "prefill_short",
+            match=lambda candidate: (
+                candidate[0] >= len(short_idxs)
+                and candidate[1] >= short_req_len
+                and (candidate[1] + PAGE_TOKENS - 1) // PAGE_TOKENS >= short_history
+            ),
+        )
+        if chunk_shape is None or short_shape is None:
+            return None
+
+        self._materialized_state_slots = None
+        drafting = self._may_draft(plan)
+        plan_toks = np.asarray(plan.token_ids, dtype=np.int64)
+
+        # 1. Replay dense 2048-chunk graph on chunk_idxs
+        chunk_tok_mat = np.stack(
+            [plan_toks[rows[r][0] : rows[r][1]] for r in chunk_idxs], axis=0
+        )
+        chunk_inputs: dict[str, object] = {"token_ids": chunk_tok_mat}
+        chunk_inputs.update(
+            self._cache.graph_plan_inputs(
+                self._graph_device_caches[chunk_shape], _SubCachePlan(cache_plan, chunk_idxs)
+            )
+        )
+        chunk_inputs.update(
+            _subset_sampling_inputs(self._sampler, plan, self.vocab_size, chunk_idxs, 0)
+        )
+        chunk_sampled = self._run_cuda_graph("prefill_chunk", chunk_shape, chunk_inputs).clone()
+        chunk_logits = self._chunk_prefill_logits[chunk_shape].clone()
+        if drafting:
+            c_seed = self._chunk_prefill_next_seed[chunk_shape]
+            for j, r in enumerate(chunk_idxs):
+                self._draft_hidden[sequences[r]] = c_seed[j].clone()
+
+        # 2. Replay short-tail graph on short_idxs
+        cap = short_shape[0]
+        short_pad = cap - len(short_idxs)
+        tok_mat = np.zeros((cap, _SHORT_PREFILL_TOKENS), dtype=np.int64)
+        pos_mat = np.full((cap, _SHORT_PREFILL_TOKENS), -1, dtype=np.int64)
+        start_pos = np.ones(cap, dtype=np.int64)
+        acc_arr = np.zeros(cap, dtype=np.int64)
+        use_prev_arr = np.zeros(cap, dtype=np.bool_)
+        draft_pos_mat = np.full((cap, _SHORT_PREFILL_TOKENS), -1, dtype=np.int64)
+        for j, r in enumerate(short_idxs):
+            start, end = rows[r]
+            L = end - start
+            ctx = context_list[r]
+            tok_mat[j, :L] = plan_toks[start:end]
+            pos_mat[j, :L] = np.arange(ctx, ctx + L, dtype=np.int64)
+            start_pos[j] = ctx
+            acc_arr[j] = L - 1
+            if drafting:
+                up = use_prev_list[r]
+                use_prev_arr[j] = up
+                if up:
+                    draft_pos_mat[j, : L + 1] = np.arange(ctx - 1, ctx + L, dtype=np.int64)
+                else:
+                    draft_pos_mat[j, :L] = np.arange(ctx, ctx + L, dtype=np.int64)
+        short_inputs: dict[str, object] = {
+            "token_ids": tok_mat,
+            "positions": pos_mat,
+            "start_positions": start_pos,
+            "accepted": acc_arr,
+        }
+        if drafting:
+            short_inputs["use_prev"] = use_prev_arr
+            short_inputs["draft_positions"] = draft_pos_mat
+        short_inputs.update(
+            self._cache.graph_plan_inputs(
+                self._graph_device_caches[short_shape], _SubCachePlan(cache_plan, short_idxs)
+            )
+        )
+        short_inputs.update(
+            _subset_sampling_inputs(self._sampler, plan, self.vocab_size, short_idxs, short_pad)
+        )
+        short_sampled = self._run_cuda_graph("prefill_short", short_shape, short_inputs)[: len(short_idxs)].clone()
+        short_logits = self._short_prefill_logits[short_shape][: len(short_idxs)].clone()
+        if drafting:
+            s_seed = self._short_prefill_next_seed[short_shape][: len(short_idxs)]
+            for j, r in enumerate(short_idxs):
+                self._draft_hidden[sequences[r]] = s_seed[j].clone()
+
+        # 3. Reassemble combined logits & sampled tokens in original row order
+        logits = torch.empty(
+            (batch_size, chunk_logits.shape[-1]),
+            dtype=chunk_logits.dtype,
+            device=chunk_logits.device,
+        )
+        sampled = torch.empty(
+            (batch_size,), dtype=chunk_sampled.dtype, device=chunk_sampled.device
+        )
+        for j, r in enumerate(chunk_idxs):
+            logits[r] = chunk_logits[j]
+            sampled[r] = chunk_sampled[j]
+        for j, r in enumerate(short_idxs):
+            logits[r] = short_logits[j]
+            sampled[r] = short_sampled[j]
+        return format_output(logits, sampled, plan, prompt_logprobs=None)
+
     @observe_execution
     @execute_state
     def forward(self, plan: BatchPlan) -> ForwardOutput:
@@ -1994,6 +2194,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 chunk_out = self._chunk_prefill_graph_forward(plan, rows, cache_plan)
                 if chunk_out is not None:
                     return chunk_out
+                part_out = self._partitioned_prefill_graph_forward(plan, rows, cache_plan)
+                if part_out is not None:
+                    return part_out
         return forward_paged(self, plan, rows, cache_plan)
 
     def release(self, sequence_ids: list[int]) -> None:

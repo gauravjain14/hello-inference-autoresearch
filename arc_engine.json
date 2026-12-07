@@ -1,5 +1,6 @@
 {
   "draft_tokens": 2,
+  "gmu": 0.94,
   "env": {
     "RESIN_QWEN4_DECODE_PDL": "1",
     "RESIN_QWEN4_GDN_FUSED": "1",
