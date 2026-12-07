@@ -153,8 +153,9 @@ def _mix_up_kernel(
     inner = tl.arange(0, LOWRANK)
     live = row_ids < rows
     # Weights only: loaded before the grid-dependency wait, so they stream while the
-    # down projection runs (qwen4/pdl.py).
-    weight = tl.load(up_weight + features[None, :] * LOWRANK + inner[:, None])
+    # down projection runs (qwen4/pdl.py). Row-major [features, LOWRANK] tile (rows
+    # contiguous), transposed for the dot.
+    weight = tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :])
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     raw = tl.load(
@@ -164,7 +165,7 @@ def _mix_up_kernel(
     ).to(tl.float32)
     scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
     activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
-    up = tl.dot(activated, weight).to(tl.bfloat16).to(tl.float32)
+    up = tl.dot(activated, tl.trans(weight)).to(tl.bfloat16).to(tl.float32)
     gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
     values = tl.load(
         normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
@@ -184,6 +185,7 @@ def _mix_up_kernel(
 
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
+_MIX_WARPS = 4
 _DOWN_ROWS = 16  # rows per down-projection program (tl.dot minimum; masked)
 _DOWN_N = 16  # projection rows per program: 260 -> 17 blocks
 _DOWN_SPLIT = 16  # K slices: 8192 / 16 = 512 columns, 16 KB of weight per program; 17 x 16 = 272 programs
@@ -330,7 +332,7 @@ def mix_up(
         BLOCK_ROWS=_MIX_ROWS,
         BLOCK_COLUMNS=_MIX_COLUMNS,
         USE_PDL=pdl,
-        num_warps=8,
+        num_warps=_MIX_WARPS,
         **_launch(pdl),
     )
     return mixed

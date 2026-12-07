@@ -87,18 +87,68 @@ def _old_mix_up_kernel(projected, projected_stride, up_weight, normed, mixed, ro
              mask=live[:, None])
 
 
-def old_hyper_decode(hyper, pending, *, norm_weight, eps, streams, projection, up_weight, pdl=False, counters=None):
-    hyper, normed = hyper_ops.inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
-    projected = torch.nn.functional.linear(normed, projection)
+# The new single-dot mix_up with its weight load after the wait (isolates what the prefetch buys).
+@triton.jit
+def _mix_after_wait_kernel(projected, projected_stride, up_weight, normed, mixed, rows, HIDDEN: tl.constexpr,
+                           LOWRANK: tl.constexpr, STREAMS: tl.constexpr, BLOCK_ROWS: tl.constexpr,
+                           BLOCK_COLUMNS: tl.constexpr, USE_PDL: tl.constexpr):
+    row_ids = tl.program_id(1) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+    columns = tl.program_id(0) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+    lanes = tl.arange(0, STREAMS * BLOCK_COLUMNS)
+    features = (lanes // BLOCK_COLUMNS) * HIDDEN + tl.program_id(0) * BLOCK_COLUMNS + lanes % BLOCK_COLUMNS
+    inner = tl.arange(0, LOWRANK)
+    live = row_ids < rows
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
+    weight = tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :])
+    raw = tl.load(projected + row_ids[:, None] * projected_stride + inner[None, :], mask=live[:, None],
+                  other=0.0).to(tl.float32)
+    scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
+    activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
+    up = tl.dot(activated, tl.trans(weight)).to(tl.bfloat16).to(tl.float32)
+    gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
+    values = tl.load(normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :], mask=live[:, None],
+                     other=0.0).to(tl.float32)
+    if USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
+    products = (gate * values).to(tl.bfloat16).to(tl.float32)
+    total = tl.sum(tl.reshape(products, [BLOCK_ROWS, STREAMS, BLOCK_COLUMNS]), axis=1)
+    tl.store(mixed + row_ids[:, None] * HIDDEN + columns[None, :], (total / STREAMS).to(tl.bfloat16),
+             mask=live[:, None])
+
+
+def _bench_mix(kernel, projected, up_weight, normed, streams, pdl, warps=4):
     rows, width = normed.shape
     hidden, lowrank = width // streams, up_weight.shape[1]
     mixed = torch.empty((rows, hidden), dtype=normed.dtype, device=normed.device)
-    _old_mix_up_kernel[(hidden // 16, triton.cdiv(rows, 16))](
+    kernel[(hidden // 16, triton.cdiv(rows, 16))](
         projected, projected.stride(0), up_weight, normed, mixed, rows, HIDDEN=hidden, LOWRANK=lowrank,
-        STREAMS=streams, BLOCK_ROWS=16, BLOCK_COLUMNS=16, USE_PDL=pdl, num_warps=4,
+        STREAMS=streams, BLOCK_ROWS=16, BLOCK_COLUMNS=16, USE_PDL=pdl, num_warps=warps,
         **({"launch_pdl": True} if pdl else {}))
-    logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
-    return hyper, mixed, logits
+    return mixed
+
+
+def composed(down, mix, warps=4):
+    """An HC from parts: down in ("cublas", "ours"), mix in ("old", "new", "after_wait")."""
+    def fn(hyper, pending, *, norm_weight, eps, streams, projection, up_weight, pdl=False, counters=None):
+        hyper, normed = hyper_ops.inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
+        if down == "cublas":
+            projected = torch.nn.functional.linear(normed, projection)
+        else:
+            projected = hyper_ops.down_projection(normed, projection, counters, pdl)
+        lowrank = up_weight.shape[1]
+        if mix == "new":
+            hyper_ops._MIX_WARPS = warps
+            mixed = hyper_ops.mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
+        else:
+            kernel = _old_mix_up_kernel if mix == "old" else _mix_after_wait_kernel
+            mixed = _bench_mix(kernel, projected[:, :lowrank], up_weight, normed, streams, pdl, warps)
+        logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
+        return hyper, mixed, logits
+    return fn
+
+
+old_hyper_decode = composed("cublas", "old")
 
 
 def run(name, fn):
@@ -197,17 +247,35 @@ def kernel_table(graph, units):
             "by_kernel_us_per_unit": {name[:90]: [round(t / units, 2), c / units] for name, (t, c) in rows[:14]}}
 
 
-VARIANTS = [("old", None), ("new_split8", 8), ("new_split16", 16), ("new_split32", 32)]
+VARIANTS = [
+    ("old", composed("cublas", "old")),
+    ("cublas_down+new_mix", composed("cublas", "new")),
+    ("our_down+old_mix", composed("ours", "old")),
+    ("our_down+mix_after_wait", composed("ours", "after_wait")),
+    ("new_w4", composed("ours", "new", 4)),
+    ("new_w8", composed("ours", "new", 8)),
+]
 
 
-def decode_fn(split):
-    if split is None:
-        return old_hyper_decode
-
-    def fn(*args, **kwargs):
-        hyper_ops._DOWN_SPLIT = split
-        return hyper_ops.hyper_decode(*args, **kwargs)
+def decode_fn(fn):
     return fn
+
+
+def resources():
+    """Registers and spills of every compiled variant of the HC kernels (best effort across Triton versions)."""
+    out = {}
+    for name, fn in (("mix_up", hyper_ops._mix_up_kernel), ("down", hyper_ops._down_kernel),
+                     ("old_mix", _old_mix_up_kernel), ("mix_after_wait", _mix_after_wait_kernel)):
+        try:
+            for device_cache in fn.device_caches.values():
+                for index, kernel in enumerate(device_cache[0].values()):
+                    kernel._init_handles()
+                    out[f"{name}_{index}"] = {"regs": kernel.n_regs, "spills": kernel.n_spills,
+                                              "shared": kernel.metadata.shared,
+                                              "warps": kernel.metadata.num_warps}
+        except Exception as exc:  # noqa: BLE001
+            out[name] = f"{type(exc).__name__}: {exc}"[:200]
+    return out
 
 
 def layer_chain_timing(rows, layers, reps, rounds):
@@ -215,8 +283,7 @@ def layer_chain_timing(rows, layers, reps, rounds):
     hc = moe_test.hyper_weights(layers, "cuda")
     state0 = (torch.randn(rows, 4 * 2048, device="cuda") * 0.5).bfloat16()
     graphs, tables = {}, {}
-    for name, split in VARIANTS:
-        decode = decode_fn(split)
+    for name, decode in VARIANTS:
         moe_counters, hc_counters = moe_ops.counters_for("cuda"), hyper_ops.counters_for("cuda")
 
         def body(decode=decode, moe_counters=moe_counters, hc_counters=hc_counters):
@@ -240,9 +307,8 @@ def hc_only_timing(rows, calls, reps, rounds):
     weights = [moe_test.hyper_weights(1, "cuda", seed=50 + i)[0] for i in range(calls)]
     state0 = (torch.randn(rows, 4 * 2048, device="cuda", generator=g) * 0.5).bfloat16()
     output = (torch.randn(rows, 2048, device="cuda", generator=g) * 0.5).bfloat16()
-    graphs = {}
-    for name, split in VARIANTS:
-        decode = decode_fn(split)
+    graphs, tables = {}, {}
+    for name, decode in VARIANTS:
         hc_counters = hyper_ops.counters_for("cuda")
 
         def body(decode=decode, hc_counters=hc_counters):
@@ -254,7 +320,11 @@ def hc_only_timing(rows, calls, reps, rounds):
                 pending = (output, logits)
             return state
         graphs[name] = capture(body)
-    return time_graphs(graphs, 1, reps, rounds)
+        tables[name] = kernel_table(graphs[name], calls)
+    out = time_graphs(graphs, calls, reps, rounds)
+    for name in out:
+        out[name].update(tables[name])
+    return out
 
 
 def main():
@@ -280,13 +350,15 @@ def main():
             f"layer_chain_{rows}", lambda r=rows: layer_chain_timing(r, args.layers, args.reps, args.rounds))
         print(rows, json.dumps(result["layer_chain_us_per_layer"][str(rows)]), flush=True)
         save()
-    result["hc_only_81_calls_us"] = {}
-    for rows in (1, 3, 8, 16):
-        result["hc_only_81_calls_us"][str(rows)] = run(
+    result["hc_only_us_per_call"] = {}
+    for rows in (1, 16):
+        result["hc_only_us_per_call"][str(rows)] = run(
             f"hc_only_{rows}", lambda r=rows: hc_only_timing(r, 81, args.reps, args.rounds))
-        print(rows, json.dumps(result["hc_only_81_calls_us"][str(rows)]), flush=True)
+        print(rows, json.dumps(result["hc_only_us_per_call"][str(rows)]), flush=True)
         save()
-    hyper_ops._DOWN_SPLIT = 16
+    hyper_ops._MIX_WARPS = 4
+    result["resources"] = resources()
+    save()
     result["plant"] = run("plant", plant_counter_reset)  # last: the planted kernel may fault the context
     print(json.dumps(result["plant"]), flush=True)
     save()
