@@ -480,7 +480,7 @@ class Session:
         )
         runner.speculative_draft_tokens = k
         runner.speculative_max_batch = max_batch if k else None
-        runner._undrafted = set()
+        runner._drafting = set()
         runner._seed_width = H + MULTI
         runner._pending = torch.zeros(1, max_batch, k, dtype=torch.float64) if k else None
         runner._verify_offsets = torch.arange(k + 1)
@@ -551,19 +551,27 @@ class Session:
         self.anchor, self.position, self.output, self.log = {}, {}, {}, []
         self.batch: list[int] = []
 
-    def prefill(self, prompts: dict[int, tuple[int, ...]], first_chunk: dict[int, int] | None = None):
+    def prefill(
+        self,
+        prompts: dict[int, tuple[int, ...]],
+        first_chunk: dict[int, int] | None = None,
+        cached: dict[int, int] | None = None,
+    ):
         """Packed prompt steps over ``prompts`` (sequence -> tokens): one step, or two
-        when ``first_chunk`` gives each sequence's first-step length."""
+        when ``first_chunk`` gives each sequence's first-step length. ``cached``
+        (one step only) gives tokens already in the cache (a prefix hit)."""
         sequences = list(prompts)
+        assert cached is None or first_chunk is None
+        start = cached or dict.fromkeys(sequences, 0)
         chunks = (
-            [{s: prompts[s] for s in sequences}]
+            [{s: prompts[s][start[s] :] for s in sequences}]
             if first_chunk is None
             else [
                 {s: prompts[s][: first_chunk[s]] for s in sequences},
                 {s: prompts[s][first_chunk[s] :] for s in sequences},
             ]
         )
-        contexts = dict.fromkeys(sequences, 0)
+        contexts = dict(start)
         sampled = None
         for chunk in chunks:
             spans, ids, positions, start = [], [], [], 0
@@ -741,7 +749,7 @@ def test_a_batch_over_the_limit_never_drafts_again(runner_module, mode):
     assert session.drafting_steps == 0
     for sequence in (0, 1):
         assert session.output[sequence][:GENERATE] == _reference(sequence)
-    assert session.runner._undrafted == {0, 1}
+    assert session.runner._drafting == set()
 
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
@@ -758,7 +766,7 @@ def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode
     for _ in range(2):
         assert not session.decode([0, 1])
     session.release([1])
-    assert session.runner._undrafted == {0}
+    assert session.runner._drafting == set()
     for _ in range(3):
         assert not session.decode([0])
     session.prefill({2: PROMPTS[2]})
@@ -767,3 +775,32 @@ def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode
     for sequence, generated in session.output.items():
         count = len(generated)
         assert generated == _reference(sequence, count), sequence
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_a_prompt_starting_on_a_prefix_hit_never_drafts(runner_module, mode):
+    """Sequence 3 starts on a prefix-cache hit: its first prompt step has context
+    4, the target state there copied from sequence 0 (which drafted its own
+    prompt). The drafter never wrote sequence 3's KV before position 4, so
+    sequence 3 skips the drafter's prompt pass and decodes ordinarily, alone and
+    within the limit. Tokens match plain decode."""
+    session = Session(runner_module, 3, 1, mode)
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: 4})
+    passes = []
+    prefill_draft = session.runner._prefill_draft
+    session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
+    cache, cached = session.cache, 4
+    source = torch.arange(cached)  # sequence 0's slots, then sequence 3's
+    target = 3 * LENGTH + source
+    for states in (
+        cache.recurrent_states, cache.convolution_states, cache.ngram_context,
+        cache.ple_conv_states, cache.target_hidden_states,
+    ):
+        states[target] = states[source]
+    session.prefill({3: PROMPTS[0]}, cached={3: cached})
+    assert not passes and 3 not in session.runner._draft_hidden
+    _run(session, [3])
+    assert session.drafting_steps == 0
+    assert session.output[3][:GENERATE] == _reference(0)
+    assert session.runner._drafting == {0}

@@ -21,12 +21,12 @@ drafter's KV with the target's streams and seeds the next step. The host reads t
 committed count through the device continuation, one step behind.
 
 Draft length per load: a decode batch drafts only while it has at most
-``speculative_max_batch`` rows and every row has drafted since its prompt (its
-drafter KV and seed are complete). Any other decode batch takes the ordinary
-one-token graphs, and its rows never draft again, so the drafter never reads a KV
-entry it did not write. Larger batches verify k + 1 rows per sequence through MoE
-and attention that are not faster per row, so drafting there loses (measured in
-gates g-specdec-r6-1-2 and g-specdec-r12-2-8).
+``speculative_max_batch`` rows and every row has drafted since its prompt began at
+position 0 (its drafter KV, stored streams and seed are complete). Any other decode
+batch takes the ordinary one-token graphs, and its rows never draft again; a prompt
+whose first step starts past position 0 (a prefix-cache hit) never drafts. So the
+drafter never reads a KV entry it did not write. Larger batches verify k + 1 rows
+per sequence through MoE and attention that are not faster per row.
 
 Attention: every prompt query that keeps every block (position <=
 ``(budget/4 + 1) * 4 - 2``) joins one ragged FlashInfer dense causal paged prefill
@@ -283,9 +283,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self.speculative_max_batch = speculative_max_batch
         # Per-sequence drafter seed: MTP mixed hidden [H] then multi stream [hc * H].
         self._seed_width = config.hidden_size + config.hc_hidden_size
-        # Sequences that took an ordinary decode step (or a prompt step without the
-        # drafter pass): their drafter KV has holes, so they never draft again.
-        self._undrafted: set[int] = set()
+        # Sequences whose drafter KV and stored target streams cover every position
+        # so far: their first prompt step started at position 0 and every step since
+        # drafted. A sequence that takes a step without the drafter (an ordinary
+        # decode step, a prompt step without the drafter pass) or whose first prompt
+        # step starts past position 0 (a prefix-cache hit on pages the drafter may
+        # never have written) is not in it, and never drafts.
+        self._drafting: set[int] = set()
         self.fp8_weights = None
         self.weight_quantization = "checkpoint-fp8-routed-experts"
         self.nvfp4_backend = None
@@ -651,22 +655,29 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         return output
 
     def _may_draft(self, plan) -> bool:
-        """Whether this step's rows draft: at most ``speculative_max_batch`` rows, none
-        of them undrafted. A decode step that does not draft takes the ordinary
-        graphs, and a prompt step that does not skips the drafter's prompt pass (a
-        prompt step of more rows leaves at least that many rows decoding); either
-        way its rows are marked undrafted for good, so no drafter KV entry is read
-        before it is written."""
+        """Whether this step's rows draft: at most ``speculative_max_batch`` rows, each
+        covered by the drafter from position 0 (a decode row, or a prompt row with
+        context > 0, must be in ``_drafting``; a prompt row at context 0 starts
+        fresh). A decode step that does not draft takes the ordinary graphs, and a
+        prompt step that does not skips the drafter's prompt pass (a prompt step of
+        more rows leaves at least that many rows decoding); either way its rows leave
+        ``_drafting`` for good, so no drafter KV entry is read before it is written."""
         if not self.speculative_draft_tokens:
             return False
         sequences = [int(sequence) for sequence in plan.sequence_ids]
         assert self.speculative_max_batch is not None
-        if len(sequences) <= self.speculative_max_batch and self._undrafted.isdisjoint(
-            sequences
-        ):
+        if plan.phase == BatchPhase.PREFILL:
+            covered = all(
+                int(context) == 0 or sequence in self._drafting
+                for sequence, context in zip(sequences, plan.context_lengths, strict=True)
+            )
+        else:
+            covered = self._drafting.issuperset(sequences)
+        if covered and len(sequences) <= self.speculative_max_batch:
+            self._drafting.update(sequences)
             return True
         for sequence in sequences:
-            self._undrafted.add(sequence)
+            self._drafting.discard(sequence)
             self._draft_hidden.pop(sequence, None)
         return False
 
@@ -1133,7 +1144,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def release(self, sequence_ids: list[int]) -> None:
         super().release(sequence_ids)
-        self._undrafted.difference_update(sequence_ids)
+        self._drafting.difference_update(sequence_ids)
 
 
 __all__ = ["Qwen4CudaRunner"]
