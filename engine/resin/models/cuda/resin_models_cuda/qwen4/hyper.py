@@ -29,6 +29,8 @@ always takes the Triton kernels.
 
 # No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
 # parameters only by evaluated annotation (as norms.py and gdn_fused.py note).
+import os
+
 import torch
 import triton
 import triton.language as tl
@@ -183,6 +185,64 @@ def _mix_up_kernel(
     )
 
 
+@triton.jit
+def _mix_up_prompt_kernel(
+    projected,
+    projected_stride,
+    up_weight,
+    normed,
+    mixed,
+    rows,
+    HIDDEN: tl.constexpr,
+    LOWRANK: tl.constexpr,
+    STREAMS: tl.constexpr,
+    BLOCK_ROWS: tl.constexpr,
+    BLOCK_COLUMNS: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+    USE_PDL: tl.constexpr,
+):
+    """``_mix_up_kernel`` for prompt-sized blocks: 64-row tiles, the up GEMM looped over K so each up-weight tile
+    is reused by 64 rows (the decode tiles re-read the whole weight per 16 rows). Same rounding points."""
+    block_c = tl.program_id(0)
+    row_ids = tl.program_id(1) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+    live = row_ids < rows
+    rows64 = row_ids.to(tl.int64)
+    lanes = tl.arange(0, STREAMS * BLOCK_COLUMNS)
+    features = (lanes // BLOCK_COLUMNS) * HIDDEN + block_c * BLOCK_COLUMNS + lanes % BLOCK_COLUMNS
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
+    acc = tl.zeros([BLOCK_ROWS, STREAMS * BLOCK_COLUMNS], dtype=tl.float32)
+    for k0 in tl.static_range(0, LOWRANK, BLOCK_K):
+        inner = k0 + tl.arange(0, BLOCK_K)
+        raw = tl.load(
+            projected + rows64[:, None] * projected_stride + inner[None, :], mask=live[:, None], other=0.0
+        ).to(tl.float32)
+        scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
+        activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
+        weight = tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :])
+        acc = tl.dot(activated, tl.trans(weight), acc)
+    up = acc.to(tl.bfloat16).to(tl.float32)
+    gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
+    values = tl.load(
+        normed + rows64[:, None] * (STREAMS * HIDDEN) + features[None, :], mask=live[:, None], other=0.0
+    ).to(tl.float32)
+    if USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
+    products = (gate * values).to(tl.bfloat16).to(tl.float32)
+    total = tl.sum(tl.reshape(products, [BLOCK_ROWS, STREAMS, BLOCK_COLUMNS]), axis=1)
+    columns = block_c * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+    tl.store(
+        mixed + rows64[:, None] * HIDDEN + columns[None, :],
+        (total / STREAMS).to(tl.bfloat16),
+        mask=live[:, None],
+    )
+
+
+# Prompt-sized mix_up tiles (rows > DOWN_MAX_ROWS): 64 rows x 32 columns (x 4 streams), K in steps of 64.
+_PROMPT_ROWS = 64
+_PROMPT_COLUMNS = 32
+_PROMPT_K = 64
+_PROMPT_WARPS = 8
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
 _MIX_WARPS = 4
@@ -198,7 +258,22 @@ PDL_KERNELS = {
     "_inject_norm_kernel": ("norm_weight",),
     "_down_kernel": ("projection",),
     "_mix_up_kernel": ("up_weight",),
+    "_mix_up_prompt_kernel": (),
 }
+
+
+PREFILL_ENV = "RESIN_QWEN4_HC_PREFILL"
+PREFILL_MODES = ("reference", "fused")
+
+
+def prefill_mode() -> str:
+    """The prompt-path HC chosen by RESIN_QWEN4_HC_PREFILL (unset: "reference", the PyTorch ops of
+    ``Qwen4GatedResidual.forward``; "fused": ``hyper_decode``'s kernels with the inject folded into the next norm);
+    an unknown value is an error."""
+    mode = os.environ.get(PREFILL_ENV, "reference")
+    if mode not in PREFILL_MODES:
+        raise ValueError(f"{PREFILL_ENV}={mode!r}: expected one of {PREFILL_MODES}")
+    return mode
 
 
 def _launch(pdl: bool) -> dict[str, bool]:
@@ -320,6 +395,28 @@ def mix_up(
     if hidden % _MIX_COLUMNS or lowrank & (lowrank - 1):
         raise ValueError(f"unsupported HC geometry hidden={hidden} lowrank={lowrank}")
     mixed = torch.empty((rows, hidden), dtype=normed.dtype, device=normed.device)
+    if rows > DOWN_MAX_ROWS:
+        # Prompt-sized blocks, chosen by shape only (as down_projection), so eager and captured calls agree.
+        if hidden % _PROMPT_COLUMNS or lowrank % _PROMPT_K:
+            raise ValueError(f"unsupported HC geometry hidden={hidden} lowrank={lowrank}")
+        _mix_up_prompt_kernel[(hidden // _PROMPT_COLUMNS, triton.cdiv(rows, _PROMPT_ROWS))](
+            projected,
+            projected.stride(0),
+            up_weight,
+            normed,
+            mixed,
+            rows,
+            HIDDEN=hidden,
+            LOWRANK=lowrank,
+            STREAMS=streams,
+            BLOCK_ROWS=_PROMPT_ROWS,
+            BLOCK_COLUMNS=_PROMPT_COLUMNS,
+            BLOCK_K=_PROMPT_K,
+            USE_PDL=pdl,
+            num_warps=_PROMPT_WARPS,
+            **_launch(pdl),
+        )
+        return mixed
     grid = (hidden // _MIX_COLUMNS, triton.cdiv(rows, _MIX_ROWS))
     _mix_up_kernel[grid](
         projected,
@@ -439,6 +536,8 @@ __all__ = [
     "DOWN_COUNTERS",
     "DOWN_MAX_ROWS",
     "PDL_KERNELS",
+    "PREFILL_ENV",
+    "PREFILL_MODES",
     "apply_pending",
     "counters_for",
     "down_projection",
@@ -447,4 +546,5 @@ __all__ = [
     "inject_norm_reference",
     "mix_up",
     "mix_up_reference",
+    "prefill_mode",
 ]

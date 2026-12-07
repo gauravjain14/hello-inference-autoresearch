@@ -84,7 +84,7 @@ def _time_graph(body, repeats=50):
     return start.elapsed_time(end) / repeats
 
 
-def run(rows: int) -> dict:
+def run(rows: int, calls: int) -> dict:
     generator = torch.Generator().manual_seed(rows)
     weights = _weights(generator)
     hyper = torch.randn(rows, HIDDEN * STREAMS, generator=generator).to("cuda", torch.bfloat16)
@@ -105,12 +105,12 @@ def run(rows: int) -> dict:
 
     def eager_step():
         state = hyper
-        for _ in range(CALLS):
+        for _ in range(calls):
             state, _ = _reference(state, output, weights)
 
     def fused_step():
         state, pending = hyper, (output, logits)
-        for _ in range(CALLS):
+        for _ in range(calls):
             state, _, new_logits = _fused(state, pending, weights)
             pending = (output, new_logits)
 
@@ -125,12 +125,14 @@ def run(rows: int) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
+    parser.add_argument("--rows", default="1,8,16", help="comma-separated row counts (prompt sizes: 2048,8192)")
+    parser.add_argument("--calls", type=int, default=CALLS, help="HC calls per timed graph (81 = one forward)")
     args = parser.parse_args()
     results = {
         "device": torch.cuda.get_device_name(),
         "torch": torch.__version__,
-        "calls_per_step": CALLS,
-        "cases": [run(rows) for rows in (1, 8, 16)],
+        "calls_per_step": args.calls,
+        "cases": [run(int(rows), args.calls) for rows in args.rows.split(",")],
     }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

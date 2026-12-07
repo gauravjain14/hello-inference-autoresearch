@@ -1,0 +1,16 @@
+{
+  "name": "qwen4-hc-prefill-check",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4"
+  ],
+  "workdir": "kar/bench",
+  "command": ["python", "qwen4_hc_prefill_check.py", "--out", "results/hc_prefill.json"],
+  "outputs": ["results/*.json"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 1200,
+  "max_usd": 3.0,
+  "cache": true
+}

@@ -19,7 +19,7 @@ from torch import Tensor, nn
 from resin_models_cuda.qwen4 import norms
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
-from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
+from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode, prefill_mode
 from resin_models_cuda.qwen4.hyper import counters_for as hyper_counters_for
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
@@ -704,9 +704,10 @@ class Qwen4TextModel(nn.Module):
         )
         self.hyper_connection_mixer = Qwen4GatedResidual(config, use_combine=False)
         self.register_buffer("inv_freq", torch.empty(0), persistent=False)
+        self.hc_prefill = prefill_mode()
         _LOG.info(
-            "qwen4 decode kernels: MoE %s (<= %d rows), PDL %s",
-            decode_mode(), MAX_DECODE_ROWS, "on" if decode_pdl() else "off",
+            "qwen4 decode kernels: MoE %s (<= %d rows), PDL %s; prefill HC %s",
+            decode_mode(), MAX_DECODE_ROWS, "on" if decode_pdl() else "off", self.hc_prefill,
         )
 
     def materialize_buffers(self, device: torch.device) -> None:
@@ -767,6 +768,11 @@ class Qwen4TextModel(nn.Module):
             raise ValueError("Qwen4 prefill takes the packed rows' tokens as [1, T]")
         hyper = self.embed_tokens(token_ids).repeat(1, 1, config.hc_count)
         cos, sin = self.rotary(positions, hyper.dtype)
+        if self.hc_prefill == "fused":
+            return self._prefill_fused(
+                hyper, token_ids, positions, cos, sin, cache, attention,
+                recurrent_states, convolution_states, ple_states, packing,
+            )
         ple_out = None
         recurrent_out, convolution_out = [], []
         linear_index = 0
@@ -801,6 +807,68 @@ class Qwen4TextModel(nn.Module):
             torch.stack(convolution_out, dim=1),
             ple_out,
             hyper,
+        )
+
+    def _prefill_fused(
+        self,
+        hyper: Tensor,
+        token_ids: Tensor,
+        positions: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        cache,
+        attention,
+        recurrent_states: Tensor,
+        convolution_states: Tensor,
+        ple_states: tuple[Tensor, Tensor],
+        packing: PackedRows,
+    ) -> tuple[Tensor, Tensor, Tensor, tuple[Tensor, Tensor] | None, Tensor]:
+        """``forward``'s prompt path with every hyper-connection fused (RESIN_QWEN4_HC_PREFILL=fused): the
+        hyper state is [T, hc*H] and each block's gated residual add is carried as ``pending`` into the next
+        hyper-connection's norm kernel, as ``_decode`` does (``Qwen4GatedResidual.decode`` on T rows)."""
+        config = self.config
+        tokens = hyper.shape[1]
+        hyper = hyper.view(tokens, -1)
+        pending: tuple[Tensor, Tensor] | None = None
+        ple_out = None
+        recurrent_out, convolution_out = [], []
+        linear_index = 0
+        for layer in self.layers:
+            if layer.ple is not None:
+                if pending is not None:
+                    hyper = apply_pending(hyper, pending, config.hc_count)
+                    pending = None
+                context, conv_state = ple_states
+                added, context, conv_state = layer.ple(
+                    hyper[None], token_ids, context, conv_state, packing
+                )
+                hyper = hyper + added[0]
+                ple_out = (context, conv_state)
+            hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, pending)
+            if layer.layer_type == "linear_attention":
+                output, recurrent, convolution = layer.linear_attn(
+                    mixed[None],
+                    recurrent_states[:, linear_index],
+                    convolution_states[:, linear_index],
+                    packing=packing,
+                )
+                recurrent_out.append(recurrent)
+                convolution_out.append(convolution)
+                linear_index += 1
+            else:
+                output = layer.self_attn(mixed[None], positions, cos, sin, cache, attention)
+            assert logits is not None
+            pending = (output.reshape(tokens, -1).contiguous(), logits)
+            hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
+            assert logits is not None
+            pending = (layer.mlp(mixed[None]).reshape(tokens, -1).contiguous(), logits)
+        multi, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        return (
+            hidden[None],
+            torch.stack(recurrent_out, dim=1),
+            torch.stack(convolution_out, dim=1),
+            ple_out,
+            multi[None],
         )
 
     def verify(

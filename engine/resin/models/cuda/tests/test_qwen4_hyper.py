@@ -128,8 +128,18 @@ def test_projection_rows_are_checked():
         hyper_ops.hyper_decode(torch.zeros(1, hidden * streams), None, streams=streams, **fused)
 
 
+def test_prefill_mode_switch(monkeypatch):
+    monkeypatch.delenv(hyper_ops.PREFILL_ENV, raising=False)
+    assert hyper_ops.prefill_mode() == "reference"
+    monkeypatch.setenv(hyper_ops.PREFILL_ENV, "fused")
+    assert hyper_ops.prefill_mode() == "fused"
+    monkeypatch.setenv(hyper_ops.PREFILL_ENV, "fast")
+    with pytest.raises(ValueError, match="RESIN_QWEN4_HC_PREFILL"):
+        hyper_ops.prefill_mode()
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
-@pytest.mark.parametrize("rows", [1, 5, 16, 300])
+@pytest.mark.parametrize("rows", [1, 5, 16, 64, 65, 300, 8192])  # > DOWN_MAX_ROWS: _mix_up_prompt_kernel
 def test_triton_matches_torch_at_model_shapes(rows):
     hidden, streams, lowrank = 2048, 4, 256
     generator = torch.Generator().manual_seed(rows)
