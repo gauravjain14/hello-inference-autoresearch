@@ -149,6 +149,23 @@ class _Attention:
     def __init__(self, *, sparse: QsaSparseRun, rotary, split: bool, split_rows: int | None, pdl: bool):
         self.sparse, self.rotary = sparse, rotary
         self.split, self.split_rows, self.pdl = split, split_rows, pdl
+        self._kv_write_cache: dict[tuple[int, tuple[int, ...]], tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+
+    def kv_write_addrs(
+        self, cache, positions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        key = (positions.data_ptr(), tuple(positions.shape))
+        cached = self._kv_write_cache.get(key)
+        if cached is None:
+            base_pages, offsets = cache.page_locations(0, 0, cache.geometry.block_units, positions)
+            base_index_rows = cache.index_key_rows(0, positions)
+            cached = (
+                base_pages.reshape(-1).contiguous(),
+                offsets.reshape(-1).contiguous(),
+                base_index_rows.reshape(-1).contiguous(),
+            )
+            self._kv_write_cache[key] = cached
+        return cached
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
         """``attention(query) * sigmoid(gate)`` as [B, T, H * D]: the split-KV kernels
@@ -198,6 +215,23 @@ class _PackedAttention:
         if dense is None and dense_tokens is not None:
             raise ValueError("dense token indices without a dense plan")
         self.dense, self.dense_tokens, self.sparse = dense, dense_tokens, sparse
+        self._kv_write_cache: dict[tuple[int, tuple[int, ...]], tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+
+    def kv_write_addrs(
+        self, cache, positions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        key = (positions.data_ptr(), tuple(positions.shape))
+        cached = self._kv_write_cache.get(key)
+        if cached is None:
+            base_pages, offsets = cache.page_locations(0, 0, cache.geometry.block_units, positions)
+            base_index_rows = cache.index_key_rows(0, positions)
+            cached = (
+                base_pages.reshape(-1).contiguous(),
+                offsets.reshape(-1).contiguous(),
+                base_index_rows.reshape(-1).contiguous(),
+            )
+            self._kv_write_cache[key] = cached
+        return cached
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
         return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)

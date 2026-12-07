@@ -23,6 +23,7 @@ from resin_models_cuda.qwen4.conv_prefill import packed_causal_conv1d
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
 from resin_models_cuda.qwen4.hyper import counters_for as hyper_counters_for
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
+from resin_models_cuda.qwen4.kv_write import write_kv_and_index
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
 from resin_models_cuda.qwen4.moe_decode import (
     MAX_DECODE_ROWS,
@@ -414,15 +415,9 @@ class Qwen4GatedDeltaNet(nn.Module):
     def verify(
         self, hidden: Tensor, convolution: Tensor, state_pool: tuple[Any, int]
     ) -> tuple[Tensor, Tensor]:
-        """Speculative verification: T tokens per row ([B, T, H]) from the stored state.
-
-        One GEMM over the fused input projection (``fuse_projections``), then the
-        recurrence on the arena (``gdn_decode`` with the pool's pending buffer: the
-        state after token one is written, later tokens keep their updates for
-        ``gdn_commit``). ``convolution`` [B, C, 3] is the stored window; the returned
-        window [B, C, 3 + T] holds the state after every token (after token j:
-        ``window[..., j + 1 : j + 4]``)."""
+        """Speculative verification: T tokens per row ([B, T, H]) from the stored state."""
         from resin_models_cuda.qwen3_5.gdn_decode import gdn_decode
+        from resin_models_cuda.qwen4.gdn_fused import fused_decode_enabled, gdn_fused_verify
 
         if self.in_proj_weight is None:
             raise ValueError("Qwen4 GDN verification needs fuse_projections() after loading")
@@ -430,7 +425,25 @@ class Qwen4GatedDeltaNet(nn.Module):
         batch, tokens = hidden.shape[:2]
         pool, linear_layer = state_pool
         heads = config.linear_num_value_heads
-        qkv, gate, a, b = F.linear(hidden, self.in_proj_weight).split(
+        proj = F.linear(hidden, self.in_proj_weight)
+        if hidden.is_cuda and fused_decode_enabled():
+            normed_core, window = gdn_fused_verify(
+                proj,
+                convolution,
+                self.conv1d.weight,
+                self.A_log,
+                self.dt_bias,
+                self.norm.weight,
+                self.norm.eps,
+                pool,
+                linear_layer,
+                num_key_heads=config.linear_num_key_heads,
+                num_value_heads=heads,
+                key_dim=config.linear_key_head_dim,
+                value_dim=config.linear_value_head_dim,
+            )
+            return self.out_proj(normed_core), window
+        qkv, gate, a, b = proj.split(
             (self.conv_dim, config.linear_value_dim, heads, heads), dim=-1
         )
         window = torch.cat((convolution, qkv.transpose(1, 2)), dim=-1)
@@ -595,12 +608,19 @@ class Qwen4Attention(nn.Module):
         index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
         index_key = projected[..., config.indexer_n_heads * index_dim :]
 
-        pages, offsets = cache.page_locations(
-            0, self.cache_layer, cache.geometry.block_units, positions
-        )
-        cache.keys[pages, offsets] = key
-        cache.values[pages, offsets] = value
-        cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
+        kv_addrs = getattr(attention, "kv_write_addrs", None)
+        if kv_addrs is not None and key.is_cuda:
+            base_pages, offsets, base_index_rows = kv_addrs(cache, positions)
+            write_kv_and_index(
+                cache, self.cache_layer, key, value, index_key, base_pages, offsets, base_index_rows
+            )
+        else:
+            pages, offsets = cache.page_locations(
+                0, self.cache_layer, cache.geometry.block_units, positions
+            )
+            cache.keys[pages, offsets] = key
+            cache.values[pages, offsets] = value
+            cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
         output = attention.run_gated(
             self.cache_layer,
             query,

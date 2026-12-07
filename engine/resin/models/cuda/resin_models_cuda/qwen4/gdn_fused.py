@@ -266,4 +266,235 @@ def gdn_fused_decode(
     return out
 
 
-__all__ = ["fused_decode_enabled", "gdn_fused_decode", "pdl_enabled"]
+@triton.jit
+def _conv_verify_kernel(
+    proj,
+    proj_stride,
+    weight,
+    conv_state,
+    window_out,
+    mixed_out,
+    T: tl.constexpr,
+    C: tl.constexpr,
+    W: tl.constexpr,
+    BC: tl.constexpr,
+):
+    """Fused multi-token causal depthwise conv1d + SiLU + window materialization for SpecDec verify.
+
+    Reads qkv directly from merged ``proj`` [B, T, P] and initial ``conv_state`` [B, C, W-1],
+    writes sliding ``window_out`` [B, C, W-1+T] and post-SiLU ``mixed_out`` [B, T, C].
+    """
+    tl.static_assert(W == 4, "Qwen4 GDN uses a width-4 convolution")
+    i_c = tl.program_id(0)
+    i_b = tl.program_id(1).to(tl.int64)
+    o_c = i_c * BC + tl.arange(0, BC)
+    valid = o_c < C
+    o_c64 = o_c.to(tl.int64)
+
+    w0 = tl.load(weight + o_c64 * W, valid, other=0.0).to(tl.float32)
+    w1 = tl.load(weight + o_c64 * W + 1, valid, other=0.0).to(tl.float32)
+    w2 = tl.load(weight + o_c64 * W + 2, valid, other=0.0).to(tl.float32)
+    w3 = tl.load(weight + o_c64 * W + 3, valid, other=0.0).to(tl.float32)
+
+    st_base = conv_state + i_b * (C * (W - 1)) + o_c64 * (W - 1)
+    s0 = tl.load(st_base, valid, other=0.0)
+    s1 = tl.load(st_base + 1, valid, other=0.0)
+    s2 = tl.load(st_base + 2, valid, other=0.0)
+
+    win_stride = W - 1 + T
+    win_base = window_out + i_b * (C * win_stride) + o_c64 * win_stride
+    tl.store(win_base, s0, valid)
+    tl.store(win_base + 1, s1, valid)
+    tl.store(win_base + 2, s2, valid)
+
+    for t in tl.static_range(T):
+        xt = tl.load(proj + (i_b * T + t) * proj_stride + o_c64, valid, other=0.0)
+        tl.store(win_base + (W - 1 + t), xt, valid)
+        acc = (
+            s0.to(tl.float32) * w0
+            + s1.to(tl.float32) * w1
+            + s2.to(tl.float32) * w2
+            + xt.to(tl.float32) * w3
+        )
+        acc = acc.to(tl.bfloat16).to(tl.float32)
+        tl.store(
+            mixed_out + (i_b * T + t) * C + o_c64,
+            (acc * tl.sigmoid(acc)).to(mixed_out.dtype.element_ty),
+            valid,
+        )
+        s0 = s1
+        s1 = s2
+        s2 = xt
+
+
+@triton.jit
+def _recurrence_verify_norm_kernel(
+    mixed,
+    proj,
+    proj_stride,
+    A_log,
+    dt_bias,
+    norm_weight,
+    states,
+    source,
+    destination,
+    layer_offset,
+    pending,
+    out,
+    scale,
+    eps,
+    T: tl.constexpr,
+    Z_OFF: tl.constexpr,
+    A_OFF: tl.constexpr,
+    B_OFF: tl.constexpr,
+    H: tl.constexpr,
+    HV: tl.constexpr,
+    K: tl.constexpr,
+    V: tl.constexpr,
+):
+    """Fused multi-token GDN verification recurrence + pending update save + gated RMSNorm."""
+    i_nh = tl.program_id(0)
+    i_n = i_nh // HV
+    i_hv = i_nh % HV
+    i_h = i_hv // (HV // H)
+    o_k = tl.arange(0, K)
+    o_v = tl.arange(0, V)
+    head = i_hv * K * V
+    tile = o_k[:, None] * V + o_v[None, :]
+    src = tl.load(source + i_n) + layer_offset + head
+    dst = tl.load(destination + i_n) + layer_offset + head
+    b_h = tl.load(states + src + tile)
+
+    A = -tl.exp(tl.load(A_log + i_hv).to(tl.float32))
+    bias = tl.load(dt_bias + i_hv).to(tl.float32)
+    nw = tl.load(norm_weight + o_v).to(tl.float32)
+
+    for t in tl.static_range(T):
+        tok_idx = (i_n * T + t).to(tl.int64)
+        row = mixed + tok_idx * (2 * H * K + HV * V)
+        b_q = tl.load(row + i_h * K + o_k).to(tl.float32)
+        b_k = tl.load(row + H * K + i_h * K + o_k).to(tl.float32)
+        b_v = tl.load(row + 2 * H * K + i_hv * V + o_v).to(tl.float32)
+        b_q = b_q / tl.sqrt(tl.sum(b_q * b_q) + 1e-6) * scale
+        b_k = b_k / tl.sqrt(tl.sum(b_k * b_k) + 1e-6)
+
+        prow = proj + tok_idx * proj_stride
+        b_beta = (
+            tl.sigmoid(tl.load(prow + B_OFF + i_hv).to(tl.float32))
+            .to(tl.bfloat16)
+            .to(tl.float32)
+        )
+        x = tl.load(prow + A_OFF + i_hv).to(tl.float32) + bias
+        b_g = A * tl.where(x > 20.0, x, tl.log(1.0 + tl.exp(x)))
+
+        if t > 0:
+            slot = pending + ((i_n * (T - 1) + (t - 1)) * HV + i_hv).to(tl.int64) * (
+                K + V + 2
+            )
+            tl.store(slot + o_k, b_k)
+            tl.store(slot + K + o_v, b_v)
+            tl.store(slot + K + V, b_g)
+            tl.store(slot + K + V + 1, b_beta)
+
+        b_h *= tl.exp(b_g)
+        b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
+        b_h += b_k[:, None] * b_v[None, :]
+        if t == 0:
+            tl.store(states + dst + tile, b_h)
+        b_o = tl.sum(b_h * b_q[:, None], 0).to(tl.bfloat16).to(tl.float32)
+
+        rstd = 1.0 / tl.sqrt(tl.sum(b_o * b_o) / V + eps)
+        normed = (b_o * rstd).to(tl.bfloat16).to(tl.float32)
+        normed = (nw * normed).to(tl.bfloat16).to(tl.float32)
+        gate = tl.load(prow + Z_OFF + i_hv * V + o_v).to(tl.float32)
+        tl.store(
+            out + (tok_idx * HV + i_hv) * V + o_v,
+            (normed * tl.sigmoid(gate)).to(out.dtype.element_ty),
+        )
+
+
+def gdn_fused_verify(
+    proj: Tensor,
+    convolution: Tensor,
+    conv_weight: Tensor,
+    A_log: Tensor,
+    dt_bias: Tensor,
+    norm_weight: Tensor,
+    eps: float,
+    pool: "RecurrentStatePool",
+    linear_layer: int,
+    *,
+    num_key_heads: int,
+    num_value_heads: int,
+    key_dim: int,
+    value_dim: int,
+) -> tuple[Tensor, Tensor]:
+    """Fused SpecDec verification for Qwen4 GDN: conv+SiLU+window, recurrence+pending, gated RMSNorm.
+
+    ``proj``: [B, T, conv_dim + HV*V + 2*HV] BF16; ``convolution``: [B, conv_dim, 3] BF16.
+    Returns ``(normed_core [B, T, HV*V] BF16, window [B, conv_dim, 3 + T] BF16)``.
+    """
+    batch, tokens, proj_dim = proj.shape
+    conv_dim = 2 * num_key_heads * key_dim + num_value_heads * value_dim
+    value_total = num_value_heads * value_dim
+    if proj_dim != conv_dim + value_total + 2 * num_value_heads or proj.stride(-1) != 1:
+        raise ValueError(f"merged GDN verify projection has shape {tuple(proj.shape)}")
+    if pool.pending is None:
+        raise ValueError("gdn_fused_verify requires a pending buffer on the state pool")
+    width = conv_weight.shape[-1]
+    proj_2d = proj.reshape(batch * tokens, proj_dim)
+    if proj_2d.stride(1) != 1:
+        proj_2d = proj_2d.contiguous()
+    conv_contig = convolution.contiguous()
+    w_contig = conv_weight[:, 0, :].contiguous()
+
+    mixed = torch.empty((batch, tokens, conv_dim), dtype=proj.dtype, device=proj.device)
+    window = torch.empty(
+        (batch, conv_dim, width - 1 + tokens), dtype=proj.dtype, device=proj.device
+    )
+    block = 512
+    cast(Any, _conv_verify_kernel)[(triton.cdiv(conv_dim, block), batch)](
+        proj_2d,
+        proj_2d.stride(0),
+        w_contig,
+        conv_contig,
+        window,
+        mixed,
+        T=tokens,
+        C=conv_dim,
+        W=width,
+        BC=block,
+        num_warps=4,
+    )
+
+    out = torch.empty((batch, tokens, value_total), dtype=proj.dtype, device=proj.device)
+    source, destination, layer_offset = pool.for_layer(linear_layer)
+    cast(Any, _recurrence_verify_norm_kernel)[(batch * num_value_heads,)](
+        mixed,
+        proj_2d,
+        proj_2d.stride(0),
+        A_log,
+        dt_bias,
+        norm_weight,
+        pool.states,
+        source,
+        destination,
+        layer_offset,
+        pool.pending[linear_layer],
+        out,
+        key_dim**-0.5,
+        eps,
+        T=tokens,
+        Z_OFF=conv_dim,
+        A_OFF=conv_dim + value_total,
+        B_OFF=conv_dim + value_total + num_value_heads,
+        H=num_key_heads,
+        HV=num_value_heads,
+        K=key_dim,
+        V=value_dim,
+        num_warps=8,
+    )
+    return out, window
+
+
+__all__ = ["fused_decode_enabled", "gdn_fused_decode", "gdn_fused_verify", "pdl_enabled"]
