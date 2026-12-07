@@ -269,9 +269,11 @@ def _gate_mean_kernel(
 # up GEMM on cuBLAS (BF16 out), then _gate_mean_kernel.
 _PROMPT_MIX = "tiles"
 _GATE_COLUMNS = 256
-# Prompt-sized mix_up tiles (rows > DOWN_MAX_ROWS): 64 rows x 32 columns (x 4 streams), K in steps of 64.
-_PROMPT_ROWS = 64
-_PROMPT_COLUMNS = 32
+_GATE_WARPS = 4
+# Prompt-sized mix_up tiles (rows > DOWN_MAX_ROWS): 128 rows x 64 columns (x 4 streams), K in steps of 64; the
+# best of 12 configs on H200 (j-kernels-r18-1-19: 0.297 ms at 8192 rows, 116 TFLOP/s; 64 x 32 took 0.426).
+_PROMPT_ROWS = 128
+_PROMPT_COLUMNS = 64
 _PROMPT_K = 64
 _PROMPT_WARPS = 8
 _PROMPT_STAGES = 2
@@ -443,7 +445,7 @@ def mix_up(
                 STREAMS=streams,
                 BLOCK_COLUMNS=_GATE_COLUMNS,
                 USE_PDL=pdl,
-                num_warps=4,
+                num_warps=_GATE_WARPS,
                 **_launch(pdl),
             )
             return mixed
@@ -490,6 +492,21 @@ def mix_up(
     return mixed
 
 
+# cuBLAS runs the prompt-sized down|inject GEMM with N = 260 at 0.207 ms for 8192 rows and with N = 272 (zero rows
+# appended) at 0.054 ms on H200 (j-kernels-r18-1-19); N = 256 (the final mixer) is already a multiple.
+PROJECTION_ROW_MULTIPLE = 16
+
+
+def pad_projection(projection: Tensor) -> Tensor:
+    """``projection`` with zero rows appended up to a multiple of ``PROJECTION_ROW_MULTIPLE`` (itself when it is
+    one already); the extra output columns are zero and ``down_projection`` drops them."""
+    rows = projection.shape[0]
+    target = -(-rows // PROJECTION_ROW_MULTIPLE) * PROJECTION_ROW_MULTIPLE
+    if target == rows:
+        return projection
+    return torch.cat((projection, projection.new_zeros(target - rows, projection.shape[1])))
+
+
 def counters_for(device: torch.device | str) -> Tensor:
     """Zeroed counters for one stream of ``down_projection`` calls (each call leaves them zero)."""
     return torch.zeros(DOWN_COUNTERS, dtype=torch.int32, device=device)
@@ -502,12 +519,15 @@ def down_projection(
     pdl: bool = False,
     *,
     interpreted: bool = False,
+    padded: Tensor | None = None,
 ) -> Tensor:
     """``normed @ projection.T`` -> BF16 [rows, outputs] (the HC down + inject GEMM).
 
     CUDA (or ``interpreted``: Triton's CPU interpreter) runs ``_down_kernel`` for 1 to
     ``DOWN_MAX_ROWS`` rows; more rows, and other CPU tensors, take ``F.linear``. ``counters`` (``counters_for``) may be shared by the calls
     of one stream; without it the call allocates its own. ``pdl`` as in ``inject_norm``.
+    ``padded`` (``pad_projection``): ``projection`` with zero rows appended; prompt-sized blocks multiply it
+    instead and return the first ``outputs`` columns (a strided view).
     """
     if not normed.is_cuda and not interpreted:
         return torch.nn.functional.linear(normed, projection)
@@ -516,7 +536,12 @@ def down_projection(
         # Prompt-sized blocks (the MTP drafter reads a whole prompt chunk through the decode HC) are a GEMM,
         # cuBLAS's job; the split-K GEMV would re-read the weight per 16-row block. Chosen by shape only, so
         # eager runs and graph captures of one shape take the same path.
-        return torch.nn.functional.linear(normed, projection)
+        if padded is None:
+            return torch.nn.functional.linear(normed, projection)
+        outputs = projection.shape[0]
+        if padded.shape[0] < outputs or padded.shape[1] != width:
+            raise ValueError(f"padded projection {tuple(padded.shape)} does not cover {tuple(projection.shape)}")
+        return torch.nn.functional.linear(normed, padded)[:, :outputs]
     outputs = projection.shape[0]
     if interpreted and normed.dtype == projection.dtype == torch.float32:
         pass  # Triton's interpreter does not read BF16 correctly; its tests run FP32 (results still rounded to BF16)
@@ -566,6 +591,7 @@ def hyper_decode(
     up_weight: Tensor,
     pdl: bool = False,
     counters: Tensor | None = None,
+    padded_projection: Tensor | None = None,
 ) -> tuple[Tensor, Tensor, Tensor | None]:
     """One hyper-connection on [rows, streams * hidden] with ``pending`` folded in.
 
@@ -573,13 +599,13 @@ def hyper_decode(
     weight ([lowrank, width]) for the final mixer. Returns the injected hyper state,
     the block input [rows, hidden] and the raw inject logits [rows, streams] (None
     without an inject projection). ``pdl``: the three Triton kernels use PDL
-    (qwen4/pdl.py); ``counters`` as in ``down_projection``.
+    (qwen4/pdl.py); ``counters`` and ``padded_projection`` as in ``down_projection``.
     """
     lowrank = up_weight.shape[1]
     if projection.shape[0] not in (lowrank, lowrank + streams):
         raise ValueError(f"projection has {projection.shape[0]} rows for lowrank {lowrank}")
     hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
-    projected = down_projection(normed, projection, counters, pdl)
+    projected = down_projection(normed, projection, counters, pdl, padded=padded_projection)
     mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
     logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
     return hyper, mixed, logits
@@ -599,5 +625,6 @@ __all__ = [
     "inject_norm_reference",
     "mix_up",
     "mix_up_reference",
+    "pad_projection",
     "prefill_mode",
 ]

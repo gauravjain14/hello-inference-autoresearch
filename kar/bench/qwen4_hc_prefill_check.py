@@ -58,9 +58,14 @@ def reference_step(hyper, output, gates, w):
 
 def fused_step(hyper, pending, w):
     norm, _, up, _, projection = w
+    padded = PADDED.setdefault(projection.data_ptr(), hyper_ops.pad_projection(projection))
     return hyper_ops.hyper_decode(
-        hyper, pending, norm_weight=norm, eps=EPS, streams=STREAMS, projection=projection, up_weight=up
+        hyper, pending, norm_weight=norm, eps=EPS, streams=STREAMS, projection=projection, up_weight=up,
+        padded_projection=padded,
     )
+
+
+PADDED = {}  # padded copy per projection (the engine keeps one storage; here built once per weight)
 
 
 def time_graph(body, repeats=20):
@@ -171,10 +176,10 @@ def run(rows, calls):
 
 
 # (rows, columns, k step, warps, stages) of the prompt mix_up kernel
+# j-kernels-r18-1-19 swept 12 configs (best (128, 64, 64, 8, 2): 0.297 ms at 8192 rows); these are its neighbours.
 SWEEP = [
-    (64, 32, 64, 8, 2), (64, 32, 64, 4, 3), (128, 32, 64, 8, 3), (128, 32, 128, 8, 2), (128, 16, 64, 4, 3),
-    (64, 64, 64, 8, 3), (128, 64, 64, 8, 2), (64, 16, 256, 4, 1), (256, 16, 64, 8, 3), (128, 32, 32, 8, 4),
-    (64, 32, 128, 4, 2), (128, 16, 128, 8, 2),
+    (128, 64, 64, 8, 2), (128, 64, 64, 8, 3), (128, 64, 32, 8, 3), (64, 64, 64, 4, 3), (256, 32, 64, 8, 2),
+    (128, 64, 128, 8, 1),
 ]
 SWEEP_NAMES = ("_PROMPT_ROWS", "_PROMPT_COLUMNS", "_PROMPT_K", "_PROMPT_WARPS", "_PROMPT_STAGES")
 
@@ -213,7 +218,19 @@ def sweep(rows):
                  "max_abs": float((got.float() - want.float()).abs().max()),
                  "ms": time_graph(lambda: hyper_ops.mix_up(projected[:, :LOWRANK], up, normed, STREAMS))}
         activated = F.silu(projected[:, :LOWRANK] / STREAMS)
+        entry["silu_ms"] = time_graph(lambda: F.silu(projected[:, :LOWRANK] / STREAMS))
         entry["up_linear_ms"] = time_graph(lambda: F.linear(activated, up))
+        up_out = F.linear(activated, up)
+        mixed = torch.empty(rows, HIDDEN, dtype=torch.bfloat16, device="cuda")
+        gate = {}
+        for columns, warps in ((256, 4), (512, 4), (1024, 8), (2048, 8), (128, 1), (256, 2)):
+            def launch(columns=columns, warps=warps):
+                hyper_ops._gate_mean_kernel[(rows, HIDDEN // columns)](
+                    up_out, normed, mixed, HIDDEN=HIDDEN, STREAMS=STREAMS, BLOCK_COLUMNS=columns, USE_PDL=False,
+                    num_warps=warps,
+                )
+            gate[f"{columns}x{warps}"] = time_graph(launch)
+        entry["gate_mean_ms"] = gate
         out["mix"].append(entry)
         print(json.dumps(entry), flush=True)
     finally:

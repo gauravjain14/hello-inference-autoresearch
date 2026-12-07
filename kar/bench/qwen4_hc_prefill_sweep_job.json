@@ -7,7 +7,7 @@
     "engine/resin/models/cuda/resin_models_cuda/qwen4"
   ],
   "workdir": "kar/bench",
-  "command": ["python", "qwen4_hc_prefill_check.py", "--out", "results/hc_prefill_sweep.json", "--rows", "", "--sweep-rows", "2048,8192"],
+  "command": ["python", "qwen4_hc_prefill_check.py", "--out", "results/hc_prefill_sweep.json", "--rows", "65,300,2048,8192", "--sweep-rows", "8192"],
   "outputs": ["results/*.json"],
   "gpu": {"type": "H200", "count": 1},
   "max_seconds": 1200,

@@ -19,7 +19,7 @@ from torch import Tensor, nn
 from resin_models_cuda.qwen4 import norms
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
-from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode, prefill_mode
+from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode, pad_projection, prefill_mode
 from resin_models_cuda.qwen4.hyper import counters_for as hyper_counters_for
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
@@ -119,6 +119,7 @@ class Qwen4GatedResidual(nn.Module):
             nn.Linear(width, config.hc_count, bias=False) if use_combine else None
         )
         self.projection_weight: Tensor | None = None  # set by fuse_projections
+        self.padded_projection: Tensor | None = None  # set by fuse_projections
         self.pdl = decode_pdl()
         # Down-projection counters shared by every HC of one stream (set by materialize_buffers).
         self.decode_counters: Tensor | None = None
@@ -138,17 +139,22 @@ class Qwen4GatedResidual(nn.Module):
         """Store ``[input_mix_weight_down; block_inject_weight]`` as one tensor.
 
         Both ``Linear`` weights become row views of it (no extra memory), so decode
-        reads the down and inject projections with one GEMM.
+        reads the down and inject projections with one GEMM. The storage carries zero
+        rows up to ``pad_projection``'s multiple (``padded_projection``, the prompt
+        path's cuBLAS operand); ``projection_weight`` is its leading rows.
         """
         parts = [self.input_mix_weight_down.weight.data]
         if self.block_inject_weight is not None:
             parts.append(self.block_inject_weight.weight.data)
-        fused = torch.cat(parts)
+        rows = sum(part.shape[0] for part in parts)
+        padded = pad_projection(torch.cat(parts))
+        fused = padded[:rows]
         lowrank = self.input_mix_weight_down.out_features
         self.input_mix_weight_down.weight.data = fused[:lowrank]
         if self.block_inject_weight is not None:
             self.block_inject_weight.weight.data = fused[lowrank:]
         self.projection_weight = fused
+        self.padded_projection = padded
 
     def decode(
         self, hyper: Tensor, pending: tuple[Tensor, Tensor] | None
@@ -174,6 +180,7 @@ class Qwen4GatedResidual(nn.Module):
             up_weight=self.input_mix_weight_up.weight,
             pdl=self.pdl,
             counters=self.decode_counters,
+            padded_projection=self.padded_projection,
         )
 
 

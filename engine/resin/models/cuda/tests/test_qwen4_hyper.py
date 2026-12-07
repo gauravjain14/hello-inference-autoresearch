@@ -128,6 +128,15 @@ def test_projection_rows_are_checked():
         hyper_ops.hyper_decode(torch.zeros(1, hidden * streams), None, streams=streams, **fused)
 
 
+def test_pad_projection():
+    projection = torch.randn(260, 64)
+    padded = hyper_ops.pad_projection(projection)
+    assert padded.shape == (272, 64)
+    assert torch.equal(padded[:260], projection) and not padded[260:].any()
+    mixer = torch.randn(256, 64)
+    assert hyper_ops.pad_projection(mixer) is mixer
+
+
 def test_prefill_mode_switch(monkeypatch):
     monkeypatch.delenv(hyper_ops.PREFILL_ENV, raising=False)
     assert hyper_ops.prefill_mode() == "reference"
@@ -176,6 +185,11 @@ def test_down_projection_matches_linear_at_model_shapes(rows, pdl):
         projection = (torch.randn(outputs, width, generator=generator) * width**-0.5).to("cuda", torch.bfloat16)
         got = hyper_ops.down_projection(normed, projection, counters, pdl)
         if rows > hyper_ops.DOWN_MAX_ROWS:
+            padded = hyper_ops.down_projection(
+                normed, projection, counters, pdl, padded=hyper_ops.pad_projection(projection)
+            )
+            # Another cuBLAS shape (N padded to a multiple of 16): FP32 accumulation, maybe another order.
+            torch.testing.assert_close(padded.float(), got.float(), atol=1e-2, rtol=2.0**-7)
             # Prompt-sized blocks are F.linear itself (whose cuBLAS split-K may reduce in BF16 at these M:
             # 0.019 off FP32 at 4096 rows on H200, j-step-r18-1-11), so compare with that call.
             torch.testing.assert_close(got, F.linear(normed, projection), atol=0.0, rtol=0.0)

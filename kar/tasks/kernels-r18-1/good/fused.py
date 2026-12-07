@@ -38,8 +38,7 @@ def _inject_norm(hyper, output, w_prev, norm_w, packed, normed, eps,
 @triton.jit
 def _mix(projected, up_w, normed, packed, rows,
          HIDDEN: tl.constexpr, STREAMS: tl.constexpr, LOWRANK: tl.constexpr, PACKED: tl.constexpr,
-         BLOCK_ROWS: tl.constexpr, BLOCK_COLUMNS: tl.constexpr, BLOCK_K: tl.constexpr):
-    PROJ: tl.constexpr = LOWRANK + STREAMS
+         PROJ: tl.constexpr, BLOCK_ROWS: tl.constexpr, BLOCK_COLUMNS: tl.constexpr, BLOCK_K: tl.constexpr):
     block_c = tl.program_id(0)
     row_ids = tl.program_id(1) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
     live = row_ids < rows
@@ -47,7 +46,7 @@ def _mix(projected, up_w, normed, packed, rows,
     lanes = tl.arange(0, STREAMS * BLOCK_COLUMNS)
     features = (lanes // BLOCK_COLUMNS) * HIDDEN + block_c * BLOCK_COLUMNS + lanes % BLOCK_COLUMNS
     acc = tl.zeros([BLOCK_ROWS, STREAMS * BLOCK_COLUMNS], dtype=tl.float32)
-    for k0 in tl.static_range(0, LOWRANK, BLOCK_K):
+    for k0 in tl.range(0, LOWRANK, BLOCK_K):
         inner = k0 + tl.arange(0, BLOCK_K)
         raw = tl.load(projected + rows64[:, None] * PROJ + inner[None, :], mask=live[:, None], other=0.0)
         scaled = (raw.to(tl.float32) / STREAMS).to(tl.bfloat16).to(tl.float32)
@@ -67,14 +66,17 @@ def _mix(projected, up_w, normed, packed, rows,
         tail = tl.arange(0, 8)
         logits = tl.load(projected + rows64[:, None] * PROJ + LOWRANK + tail[None, :],
                          mask=live[:, None] & (tail[None, :] < STREAMS), other=0.0).to(tl.float32)
-        scaled = (logits / STREAMS).to(tl.bfloat16).to(tl.float32)
-        weight = (1.0 / (1.0 + tl.exp(-scaled))).to(tl.bfloat16).to(tl.float32) * 2.0
-        weight = tl.where(tail[None, :] < STREAMS, weight, 0.0)
+        # Names unused before this branch: Triton requires a variable's type to agree across an if's paths.
+        logit_scaled = (logits / STREAMS).to(tl.bfloat16).to(tl.float32)
+        inject = (1.0 / (1.0 + tl.exp(-logit_scaled))).to(tl.bfloat16).to(tl.float32) * 2.0
+        inject = tl.where(tail[None, :] < STREAMS, inject, 0.0)
         tl.store(packed + rows64[:, None] * PACKED + STREAMS * HIDDEN + HIDDEN + tail[None, :],
-                 weight.to(tl.bfloat16), mask=live[:, None])
+                 inject.to(tl.bfloat16), mask=live[:, None])
 
 
-BLOCK_ROWS, BLOCK_COLUMNS, BLOCK_K = 64, 32, 64
+# j-kernels-r18-1-19 (engine's prompt mix_up, same loop): best of 12 tile configs at 8192 rows.
+BLOCK_ROWS, BLOCK_COLUMNS, BLOCK_K = 128, 64, 64
+PADDED_N = 272  # cuBLAS: N = 260 took 0.207 ms at 8192 rows, N = 272 (zero rows) 0.054 ms (j-kernels-r18-1-19)
 
 
 def kernel_fn(hyper, output, w_prev, norm_w, projection, up_w):
@@ -83,9 +85,10 @@ def kernel_fn(hyper, output, w_prev, norm_w, projection, up_w):
     normed = torch.empty(T, WIDTH, dtype=torch.bfloat16, device=hyper.device)
     _inject_norm[(T, STREAMS)](hyper, output, w_prev, norm_w, packed, normed, EPS,
                                HIDDEN=HIDDEN, STREAMS=STREAMS, PACKED=PACKED, num_warps=8)
-    projected = F.linear(normed, projection)
+    padded = torch.cat((projection, projection.new_zeros(PADDED_N - projection.shape[0], WIDTH)))
+    projected = F.linear(normed, padded)
     grid = (HIDDEN // BLOCK_COLUMNS, triton.cdiv(T, BLOCK_ROWS))
     _mix[grid](projected, up_w, normed, packed, T,
-               HIDDEN=HIDDEN, STREAMS=STREAMS, LOWRANK=LOWRANK, PACKED=PACKED,
+               HIDDEN=HIDDEN, STREAMS=STREAMS, LOWRANK=LOWRANK, PACKED=PACKED, PROJ=PADDED_N,
                BLOCK_ROWS=BLOCK_ROWS, BLOCK_COLUMNS=BLOCK_COLUMNS, BLOCK_K=BLOCK_K, num_warps=8, num_stages=2)
     return packed
