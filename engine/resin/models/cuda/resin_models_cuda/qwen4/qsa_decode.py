@@ -8,12 +8,13 @@ batch 1 on 132 SMs. The model then multiplies by ``sigmoid(gate)`` in two more l
 
 Here two kernels do the same per layer:
 
-1. ``_qsa_split_kernel``, one program per (row, KV head, split): the row's entries are
+1. ``_qsa_split_kernel``, one program per (row, split) for every head: the row's entries are
    its selected blocks (the first ``min(complete, top)`` ids of ``selected``) then the
    tail block of ``(position + 1) % 4`` tokens; each program reads ``split_entries`` of
    them straight from the 128-token KV units through ``units`` (layer 0's unit of each
-   page; the layer adds its index, as ``sparse_pages`` does), scores the 8 query heads
-   of its KV head (Q.K^T in FP32, BF16 operands), and keeps an online softmax in FP32
+   page; the layer adds its index, as ``sparse_pages`` does) with both KV heads of a
+   token in one contiguous row pair, scores all 16 query heads in one product with the
+   other KV head's columns masked (GQA; Q.K^T in FP32, BF16 operands), and keeps an online softmax in FP32
    with P rounded to the KV dtype for the P.V product (as FA2). It writes the split's
    normalized FP32 output and its log-sum-exp.
 2. ``_qsa_merge_kernel``, one program per (row, head, 32 dims): merges the splits by
@@ -40,8 +41,10 @@ PAGE_TOKENS = 128
 ENTRIES = 8  # 4-token entries per inner step: 32 tokens, the N of each tl.dot
 QUERY_ROWS = 16  # tl.dot needs 16 rows; a KV head's 8 query heads are padded by masking
 TARGET_PROGRAMS = 264  # two per SM on an H200 (132 SMs)
-SPLIT_WARPS = 8
-SPLIT_STAGES = 2  # software-pipelined gather steps in flight per split program
+# Split kernel (num_warps, pipelined gather stages) by batch: one step per program at small batches, several at large.
+SMALL_BATCH = 2
+SMALL_BATCH_CONFIG = (8, 1)
+LARGE_BATCH_CONFIG = (4, 2)
 MERGE_SLICE = 32  # head dims per merge program: [<=128 splits, 32] FP32 partials, <= 64 registers at 2 warps
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
 PDL_KERNELS = {"_qsa_split_kernel": (), "_qsa_merge_kernel": ()}
@@ -85,13 +88,16 @@ def _qsa_split_kernel(
     USE_PDL: tl.constexpr,
 ):
     row = tl.program_id(0)
-    kv_head = tl.program_id(1)
-    split = tl.program_id(2)
+    split = tl.program_id(1)
     group = HEADS // KV_HEADS
     heads = tl.arange(0, QUERY_ROWS)
-    head_ok = heads < group
+    head_ok = heads < HEADS
+    head_kv = tl.where(head_ok, heads // group, 0)  # padded rows score KV head 0 and are never stored
     dims = tl.arange(0, DIM)
-    lanes = tl.arange(0, ENTRIES * BLOCK)
+    # Lane = (token slot, KV head): a token's keys for both KV heads are one contiguous row pair.
+    lanes = tl.arange(0, ENTRIES * BLOCK * KV_HEADS)
+    lane_kv = lanes % KV_HEADS
+    slot_index = lanes // KV_HEADS
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     reach = tl.load(positions + row) + 1
@@ -101,27 +107,29 @@ def _qsa_split_kernel(
     entries = count + (tail > 0).to(count.dtype)
     first = split * SPLIT_ENTRIES
     stop = tl.minimum(first + SPLIT_ENTRIES, entries)
-    query_rows = row * HEADS + kv_head * group + heads
+    query_rows = row * HEADS + heads
     q = tl.load(query + query_rows[:, None] * DIM + dims[None, :], mask=head_ok[:, None], other=0.0)
     m_i = tl.full([QUERY_ROWS], float("-inf"), tl.float32)
     l_i = tl.zeros([QUERY_ROWS], tl.float32)
     acc = tl.zeros([QUERY_ROWS, DIM], tl.float32)
-    # Every step starts below `stop`, so its entry `start` holds at least one token and m_new is finite. A loop
-    # without branches lets Triton pipeline the gathers over STAGES steps.
+    # Every step starts below `stop`, so its entry `start` holds at least one token for every KV head and each head's
+    # m_new is finite. A loop without branches lets Triton pipeline the gathers over STAGES steps.
     for start in tl.range(first, stop, ENTRIES, num_stages=STAGES):
-        entry = start + lanes // BLOCK
-        offset = lanes % BLOCK
+        entry = start + slot_index // BLOCK
+        offset = slot_index % BLOCK
         chosen = entry < count
         block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
         block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
         valid = (entry < stop) & (chosen | (offset < tail))
         token = block * BLOCK + offset
         unit = tl.load(units + row * units_stride + token // PAGE, mask=valid, other=0) + layer
-        address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + kv_head * DIM
+        address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + lane_kv * DIM
         k = tl.load(keys + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
         v = tl.load(values + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
+        # GQA: one product scores every query head against both KV heads; a head keeps only its own KV head's
+        # columns (the others become -inf, so P is 0 there and P.V adds nothing from them).
         s = tl.dot(q, tl.trans(k)) * scale
-        s = tl.where(valid[None, :], s, float("-inf"))
+        s = tl.where(valid[None, :] & (head_kv[:, None] == lane_kv[None, :]), s, float("-inf"))
         m_new = tl.maximum(m_i, tl.max(s, axis=1))
         alpha = tl.exp(m_i - m_new)
         p = tl.exp(s - m_new[:, None])
@@ -132,7 +140,7 @@ def _qsa_split_kernel(
         tl.extra.cuda.gdc_launch_dependents()
     has = stop > first
     lse = tl.where(has, m_i + tl.log(l_i), float("-inf"))
-    slot = (row * HEADS + kv_head * group + heads) * SPLITS + split
+    slot = (row * HEADS + heads) * SPLITS + split
     tl.store(part_lse + slot, lse, mask=head_ok)
     tl.store(
         part_out + slot[:, None] * DIM + dims[None, :],
@@ -181,13 +189,19 @@ def _qsa_merge_kernel(
     tl.store(out + program * DIM + dims, (attended * sigmoid).to(raw.dtype))
 
 
-def split_plan(rows: int, kv_heads: int, top: int) -> tuple[int, int]:
+def split_plan(rows: int, top: int) -> tuple[int, int]:
     """(entries per split, splits) for ``rows`` queries over at most ``top + 1`` entries (selected blocks + tail):
-    about TARGET_PROGRAMS programs, each a whole number of ENTRIES steps."""
+    about TARGET_PROGRAMS programs (one per row and split, serving every KV head), each a whole number of ENTRIES
+    steps."""
     entries = top + 1
-    wanted = max(1, TARGET_PROGRAMS // (rows * kv_heads))
+    wanted = max(1, TARGET_PROGRAMS // rows)
     split_entries = triton.cdiv(triton.cdiv(entries, wanted), ENTRIES) * ENTRIES
     return split_entries, triton.cdiv(entries, split_entries)
+
+
+def launch_config(rows: int) -> tuple[int, int]:
+    """(num_warps, pipeline stages) of the split kernel for a batch of ``rows`` (fixed per CUDA graph shape)."""
+    return SMALL_BATCH_CONFIG if rows <= SMALL_BATCH else LARGE_BATCH_CONFIG
 
 
 def unit_rows(cache, rows: int, num_blocks: int, block: int) -> Tensor:
@@ -221,7 +235,7 @@ def qsa_decode(
     """
     rows, heads, dim = query.shape
     _, page, kv_heads, key_dim = keys.shape
-    if key_dim != dim or dim & (dim - 1) or dim < MERGE_SLICE or heads % kv_heads or heads // kv_heads > QUERY_ROWS:
+    if key_dim != dim or dim & (dim - 1) or dim < MERGE_SLICE or heads % kv_heads or heads > QUERY_ROWS:
         raise ValueError(f"unsupported QSA decode geometry heads={heads} kv_heads={kv_heads} dim={dim}")
     if page != PAGE_TOKENS or PAGE_TOKENS % block:
         raise ValueError(f"QSA decode needs {PAGE_TOKENS}-token pages of whole {block}-token blocks")
@@ -238,12 +252,13 @@ def qsa_decode(
     if positions.shape != (rows,):
         raise ValueError("one position per query row")
     top = selected.shape[1]
-    split_entries, splits = split_plan(rows, kv_heads, top)
+    split_entries, splits = split_plan(rows, top)
+    warps, stages = launch_config(rows)
     part_out = torch.empty((rows, heads, splits, dim), dtype=torch.float32, device=query.device)
     part_lse = torch.empty((rows, heads, splits), dtype=torch.float32, device=query.device)
     out = torch.empty((rows, heads * dim), dtype=query.dtype, device=query.device)
     launch = {"launch_pdl": True} if pdl else {}
-    _qsa_split_kernel[(rows, kv_heads, splits)](
+    _qsa_split_kernel[(rows, splits)](
         query,
         keys,
         values,
@@ -268,9 +283,9 @@ def qsa_decode(
         SPLIT_ENTRIES=split_entries,
         ENTRIES=ENTRIES,
         QUERY_ROWS=QUERY_ROWS,
-        STAGES=SPLIT_STAGES,
+        STAGES=stages,
         USE_PDL=pdl,
-        num_warps=SPLIT_WARPS,
+        num_warps=warps,
         **launch,
     )
     _qsa_merge_kernel[(rows * heads, dim // MERGE_SLICE)](
@@ -297,6 +312,7 @@ __all__ = [
     "MODE_ENV",
     "PDL_KERNELS",
     "decode_mode",
+    "launch_config",
     "qsa_decode",
     "split_plan",
     "unit_rows",

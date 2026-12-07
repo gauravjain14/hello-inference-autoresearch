@@ -27,8 +27,12 @@ _SPEC = importlib.util.spec_from_file_location(
 qsa = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(qsa)
 
-SHAPES = {"b1": dict(rows=1, base=2176, spread=1), "b16": dict(rows=16, base=2048, spread=256)}
-VARIANTS = [(e, w, s) for e in (8, 16) for w in (4, 8) for s in (1, 2, 3)]  # (ENTRIES, num_warps, STAGES)
+SHAPES = {
+    "b1": dict(rows=1, base=2176, spread=1),
+    "b8": dict(rows=8, base=2048, spread=256),
+    "b16": dict(rows=16, base=2048, spread=256),
+}
+VARIANTS = [(e, w, s) for e in (4, 8, 16) for w in (4, 8) for s in (1, 2, 3)]  # (ENTRIES, num_warps, STAGES)
 LAYERS, REPLAYS = 10, 30
 
 
@@ -63,12 +67,12 @@ def split_launch(args, entries, warps, stages, top=512):
     query, gate, keys, values, units, selected, positions = args
     rows, heads, dim = query.shape
     qsa.ENTRIES = entries
-    split_entries, splits = qsa.split_plan(rows, 2, top)
+    split_entries, splits = qsa.split_plan(rows, top)
     part_out = torch.empty((rows, heads, splits, dim), dtype=torch.float32, device="cuda")
     part_lse = torch.empty((rows, heads, splits), dtype=torch.float32, device="cuda")
 
     def launch():
-        return qsa._qsa_split_kernel[(rows, 2, splits)](
+        return qsa._qsa_split_kernel[(rows, splits)](
             query, keys, values, units, units.stride(0), selected, selected.stride(0), positions, part_out,
             part_lse, 0, dim**-0.5, keys.stride(0), keys.stride(1), HEADS=heads, KV_HEADS=2, DIM=dim, BLOCK=4,
             PAGE=128, TOP=top, SPLITS=splits, SPLIT_ENTRIES=split_entries, ENTRIES=entries,
@@ -101,7 +105,7 @@ def main():
             results["rows"].append(row)
             print(json.dumps(row), flush=True)
         qsa.ENTRIES = 8
-        launches = [split_launch(args, 8, qsa.SPLIT_WARPS, qsa.SPLIT_STAGES) for args in layers]
+        launches = [split_launch(args, 8, *qsa.launch_config(shape["rows"])) for args in layers]
         for launch, *_ in launches:
             launch()
         rows = shape["rows"]
