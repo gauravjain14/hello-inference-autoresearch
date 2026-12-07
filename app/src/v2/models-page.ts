@@ -52,7 +52,7 @@ export function modelsV2(root: HTMLElement): () => void {
     const dsP90 = Number((ds.best_official_p90_intvty ?? 92.39).toFixed(1));
     const dsBestTag = String(ds.best_setting ?? 'neon-tp4-v14').replace(/-agentx-c16$/, '');
     const dsB16 = Number((ds.best_decode_b16_ms ?? 18.31).toFixed(2));
-    const dsGsm = Number((ds.gsm8k_accuracy_pct ?? 96.66).toFixed(2));
+    const dsGsm = Number((ds.gsm8k_accuracy_pct ?? 97.27).toFixed(2));
     const dsTarget = (targetsApi?.targets ?? []).find((t: Any) => /deepseek/i.test(String(t.target_id)));
 
     const q4BestTurbo = q4.best_turbo ?? null;
@@ -96,7 +96,7 @@ export function modelsV2(root: HTMLElement): () => void {
       h('div', { class: 'stat-cell' },
         h('div', { class: 'stat-k' }, '04 · Quality Gate (1,319-Q GSM8K)'),
         h('div', { class: 'stat-v' }, '2/2', h('span', { class: 'unit' }, 'PASSED')),
-        h('div', { class: 'stat-d' }, h('span', { class: 'up' }, `${dsGsm}% · ${q4Gsm}%`), ` 0.00 / +${(q4Gsm - 96.97).toFixed(2)} pts`)));
+        h('div', { class: 'stat-d' }, h('span', { class: 'up' }, `${dsGsm}% · ${q4Gsm}%`), ` +${(dsGsm - 96.66).toFixed(2)} / +${(q4Gsm - 96.97).toFixed(2)} pts`)));
 
     // Card 1: DeepSeek-V4.1-Flash (4× H200)
     const dsCard = h('div', { class: 'frame interactive reveal', style: 'display:flex;flex-direction:column;justify-content:space-between' },

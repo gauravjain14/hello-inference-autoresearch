@@ -2089,10 +2089,16 @@
     true
    ],
    "gate_facts": {
-    "judged": "2026-12-07, official 3,600s --fresh c=16 AgentX beat vLLM on throughput (26,788.5 vs 26,463.2 tok/s/GPU, +1.23%), p50 interactivity (199.69 vs 188.68, +5.8%), p50 TTFT (205ms vs 275ms, -25.5%), and p50 ITL (5.01ms vs 5.30ms) with 2,520 reqs, 0 errors, 0 retractions, and 35.23M peak HBM cached tokens (6.2x v14)",
+    "judged": "2026-12-07, official 3,600s --fresh c=16 AgentX beat vLLM on throughput (26,788.5 vs 26,463.2 tok/s/GPU, +1.23%), p50 interactivity (199.69 vs 188.68, +5.8%), p50 TTFT (205ms vs 275ms, -25.5%), and p50 ITL (5.01ms vs 5.30ms) with 2,520 reqs, 0 errors, 0 retractions, and 35.23M peak HBM cached tokens (6.2x v14); full 1,319-question GSM8K quality gate passed at 97.27% (+0.61 pts vs vLLM 96.66%, 99.01% agree, 0 empty, 0 no_answer)",
     "synthesized_from": "neon-tp4-v14",
     "target_dir": "targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m",
     "app_id": "ap-8VNLPEpGFWeyk7WtTpUun2",
+    "gsm8k": {
+     "app_id": "ap-SfiyooXo6rnfKjNkdHXiJ1",
+     "ours": "1283 of 1319 (97.27%), 0 errors, 0 empty, 0 no_answer, 2 truncated, 99.01% agree_with_ref, 330.7s",
+     "vllm": "1275 of 1319 (96.66% published)",
+     "outputs_sha256": "cdf6b6e34e9a09ef86d8b0f26aac96ad3132b8386fdf6b406ae7e74648597659"
+    },
     "agentx_c16_3600s": {
      "tput_per_gpu": 26788.5,
      "vllm_tput_per_gpu": 26463.2,
@@ -2107,7 +2113,8 @@
      "errors": 0
     },
     "files": [
-     "runs/neon-dsv41/neon-tp4-v15-agentx-c16.json"
+     "runs/neon-dsv41/neon-tp4-v15-agentx-c16.json",
+     "runs/neon-dsv41/neon-tp4-v15-gsm8k.json"
     ]
    }
   }

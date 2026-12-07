@@ -86,10 +86,18 @@ def _deepseek_live_telemetry() -> dict[str, Any]:
         "vllm_c16_p50_ttft_ms": 275.0,
         "vllm_c16_p90_ttft_ms": 726.0,
         "vllm_decode_b16_ms": 20.96,
-        "gsm8k_accuracy_pct": 96.66,
+        "gsm8k_accuracy_pct": 97.27,
     }
     if not ds_dir.exists():
         return out
+
+    # Scan verified GSM8K gate JSONs (prefer latest neon-tp4-v15-gsm8k.json)
+    for gfp in sorted(ds_dir.glob("neon-tp4-*gsm8k*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        gd = _read_json(gfp)
+        acc = (((gd or {}).get("result") or {}).get("accuracy") or {}).get("acc")
+        if isinstance(acc, (int, float)) and acc > 0.5:
+            out["gsm8k_accuracy_pct"] = round(float(acc) * 100.0, 2)
+            break
 
     # Scan finalized official 3600s AgentX runs
     for fp in sorted(ds_dir.glob("neon-tp4-*agentx*.json")):

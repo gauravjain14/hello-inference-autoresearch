@@ -184,7 +184,7 @@ export function targetsV2(root: HTMLElement): () => void {
           ? h('div', { class: 'mini-kpis', style: 'margin-top:16px' },
               h('div', null, h('div', { class: 'mk-v', style: 'color:var(--blue)' }, `${(lt.best_decode_b16_ms ?? 18.31).toFixed(2)} ms`), h('div', { class: 'mk-k' }, 'b=16 Decode (−12.6% vLLM)')),
               h('div', null, h('div', { class: 'mk-v', style: (lt.best_official_tput_per_gpu ?? 0) >= 26463 ? 'color:var(--green)' : '' }, int(lt.best_official_tput_per_gpu ?? 26029)), h('div', { class: 'mk-k' }, 'Official 3600s c=16')),
-              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${lt.gsm8k_accuracy_pct ?? 96.66}%`), h('div', { class: 'mk-k' }, 'GSM8K (0.00 pts vLLM)')))
+              h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${Number(lt.gsm8k_accuracy_pct ?? 97.27).toFixed(2)}%`), h('div', { class: 'mk-k' }, `GSM8K (+${(Number(lt.gsm8k_accuracy_pct ?? 97.27) - 96.66).toFixed(2)} pts)`)))
           : h('div', { class: 'mini-kpis', style: 'margin-top:16px' },
               h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, int(lt.compiled_best_c16_tput_per_gpu ?? lt.best_c16_tput_per_gpu ?? 14451)), h('div', { class: 'mk-k' }, `c=16 (${((lt.compiled_best_c16_tput_per_gpu ?? 14451) / 14146.4).toFixed(2)}× vLLM)`)),
               h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, int(lt.compiled_best_c8_tput_per_gpu ?? 11538)), h('div', { class: 'mk-k' }, `c=8 (${((lt.compiled_best_c8_tput_per_gpu ?? 11538) / 10328.1).toFixed(2)}× vLLM)`)),

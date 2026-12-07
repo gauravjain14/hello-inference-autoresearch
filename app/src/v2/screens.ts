@@ -449,7 +449,7 @@ export function homeV2(root: HTMLElement): () => void {
     const dsFooterStat = h('div', { class: 'mini-kpis', style: 'margin-top:12px' },
       h('div', null, h('div', { class: 'mk-v', style: 'color:var(--blue)' }, `${dsB16Ms.toFixed(2)} ms`), h('div', { class: 'mk-k' }, `−${dsBeatVllmPct}% vs vLLM b=16`)),
       h('div', null, h('div', { class: 'mk-v', style: dsC16Official >= 26463 ? 'color:var(--green)' : '' }, int(dsC16Official)), h('div', { class: 'mk-k' }, `${dsBestSetting} (3,600s c=16)`)),
-      h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, '96.66%'), h('div', { class: 'mk-k' }, 'GSM8K (0.00 pts · 0 err)')));
+      h('div', null, h('div', { class: 'mk-v', style: 'color:var(--green)' }, `${Number(dsPulse?.gsm8k_accuracy_pct ?? 97.27).toFixed(2)}%`), h('div', { class: 'mk-k' }, `GSM8K (+${(Number(dsPulse?.gsm8k_accuracy_pct ?? 97.27) - 96.66).toFixed(2)} pts · 0 err)`)));
 
     const drawDs = () => {
       const W = 540, H = 205, PL = 46, PR = 20, PT = 22, PB = 28;
@@ -776,10 +776,10 @@ export function homeV2(root: HTMLElement): () => void {
             },
             {
               metric: 'GSM8K (1,319-Q)',
-              ours: '96.66%',
+              ours: `${Number(dsPulse?.gsm8k_accuracy_pct ?? 97.27).toFixed(2)}%`,
               ref: '96.66%',
               win: true,
-              delta: '0.00 pts',
+              delta: `+${(Number(dsPulse?.gsm8k_accuracy_pct ?? 97.27) - 96.66).toFixed(2)} pts`,
             },
           ];
 
@@ -1680,7 +1680,7 @@ export function deploymentsV2(root: HTMLElement): () => void {
             h('h3', { style: 'margin:0' }, x.model.split('/').pop()),
             pill('green', 'Quality gate passed')),
           h('p', { class: 'sub' }, x.slug === 'deepseek-v4.1-flash'
-            ? `4× H200 TP4+EP4 · ${String(dsPulse.best_setting ?? 'neon-tp4-v14').replace(/-agentx-c16$/, '')} (${int(dsPulse.best_official_tput_per_gpu ?? 26029)} tok/s/G 3,600s c=16 · ${(dsPulse.best_decode_b16_ms ?? 18.31).toFixed(2)} ms b=16 · 96.66% GSM8K).`
+            ? `4× H200 TP4+EP4 · ${String(dsPulse.best_setting ?? 'neon-tp4-v15').replace(/-agentx-c16$/, '')} (${int(dsPulse.best_official_tput_per_gpu ?? 26789)} tok/s/G 3,600s c=16 · ${(dsPulse.best_decode_b16_ms ?? 18.31).toFixed(2)} ms b=16 · ${Number(dsPulse.gsm8k_accuracy_pct ?? 97.27).toFixed(2)}% GSM8K).`
             : 'Verified private serving deployment · hardware SoL & quality-gated.'),
           h('div', { class: 'ctl', style: 'margin-top:12px' },
             h('a', { class: 'btn sm primary', href: `/models/${x.slug}/deployment` }, 'Open deployment →'),

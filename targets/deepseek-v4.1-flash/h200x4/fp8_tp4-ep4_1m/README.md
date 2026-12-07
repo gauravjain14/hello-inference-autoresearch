@@ -15,7 +15,7 @@ Self-contained compiled target for **DeepSeek-V4.1-Flash** on **4× NVIDIA H200*
 | **Prefix Cache Hit Rate** | **`96.72%`** | `97.38%` | `-0.66 pts` |
 | **Decode Step `b=16 @ 100K`** | **`18.31 ms`** (`v13/v14`) | `20.96 ms` | **`-12.6%`** |
 | **Requests / Errors / Retractions** | **`2,520` / `0` / `0`** | `2,511` / `0` | **`0` errors** |
-| **1,319-Q GSM8K** | **`96.66%`** (`99.47%` agree) | `96.66%` | **`0.00 pts` (bit-exact)** |
+| **1,319-Q GSM8K** | **`97.27%`** (`99.01%` agree, `0` empty) | `96.66%` | **`+0.61 pts`** |
 
 ## Target-Specific Bottlenecks Eliminated in `neon-tp4-v15`
 

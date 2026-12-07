@@ -84,6 +84,10 @@
       "errors": 0,
       "decode_b1_ms": 9.0245,
       "prefill_8192_ms": 173.405,
+      "gsm8k_accuracy": 0.9727,
+      "gsm8k_agree_with_ref": 0.9901,
+      "gsm8k_outputs_sha256": "cdf6b6e34e9a09ef86d8b0f26aac96ad3132b8386fdf6b406ae7e74648597659",
+      "gsm8k_app_id": "ap-SfiyooXo6rnfKjNkdHXiJ1",
       "app_id": "ap-8VNLPEpGFWeyk7WtTpUun2"
     }
   }
