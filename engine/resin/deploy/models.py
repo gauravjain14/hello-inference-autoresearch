@@ -1146,7 +1146,7 @@ def create_runner(
             speculative_max_batch=speculative_max_batch_from_env(draft_tokens),
             gpu_memory_utilization=memory,
             device=device,
-            cuda_graph_prefill="disabled",
+            cuda_graph_prefill=prefill_graph,
             cuda_graph_decode=decode_graph,
             cuda_graph_decode_shapes=common["cuda_graph_decode_shapes"],
         )

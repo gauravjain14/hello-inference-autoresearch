@@ -142,7 +142,7 @@ def _model(device, dtype, log, hidden, lowrank):
     return model
 
 
-def _run(model, mode, tokens, device, dtype):
+def _run(model, mode, tokens, device, dtype, prefill_region=None):
     width = model.config.hc_hidden_size
     generator = torch.Generator().manual_seed(tokens)
     token_ids = torch.randint(0, VOCAB, (1, tokens), generator=generator).to(device)
@@ -159,6 +159,7 @@ def _run(model, mode, tokens, device, dtype):
         return model.forward(
             token_ids, positions, cache=None, attention=None, recurrent_states=recurrent,
             convolution_states=convolution, ple_states=ple_states, packing=SimpleNamespace(tokens=tokens),
+            prefill_region=prefill_region,
         )
 
 
@@ -189,3 +190,197 @@ def test_fused_prefill_matches_reference_gpu(tokens):
     # The model's HC geometry (the kernels need it); BF16 rounding flips of the normed streams (FP32 rsqrt order)
     # propagate through four layers of stand-ins.
     _compare("cuda", torch.bfloat16, tokens, {"atol": 0.06, "rtol": 0.05}, 2048, 256)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Breakable prompt graphs (prefill_graphs.py): ``_prefill_fused`` with every layer's HC -> MoE -> next-HC span run
+# through PrefillLayerGraphs (padded to a row bucket, the hyper state chained between two buffers without copies)
+# must equal the eager regions. Layers 0 (before the PLE layer) and 3 (the last) end in a pending inject; layers 1
+# and 2 chain into the next attention hyper-connection. Negative control:
+# plants/qwen4_prefill_graphs_skips_fresh_copy.patch (a region input that is not the previous region's output is
+# taken as already in place).
+
+
+def _load_prefill_graphs():
+    """prefill_graphs.py with stand-ins for resin.backend.cuda.graphs' two records (the job image has no resin build;
+    the module only constructs them)."""
+    names = ("resin", "resin.backend", "resin.backend.cuda", "resin.backend.cuda.graphs")
+    saved = {name: sys.modules[name] for name in names if name in sys.modules}
+    graphs = types.ModuleType(names[-1])
+    graphs.CudaGraphMode = lambda shapes, build, capture_inputs: SimpleNamespace(
+        shapes=tuple(shapes), build=build, capture_inputs=capture_inputs
+    )
+    graphs.CudaGraphStep = lambda inputs, output, launch: SimpleNamespace(inputs=inputs, output=output, launch=launch)
+    graphs.GraphShape = tuple
+    shells = {name: types.ModuleType(name) for name in names[:-1]}
+    sys.modules.update({**shells, names[-1]: graphs})
+    try:
+        spec = importlib.util.spec_from_file_location("qwen4_prefill_graphs_test", _QWEN4 / "prefill_graphs.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        for name in names:
+            sys.modules.pop(name, None)
+        sys.modules.update(saved)
+    return module
+
+
+prefill_graphs = _load_prefill_graphs()
+
+
+class _GraphRunner:
+    """The runner surface PrefillLayerGraphs uses. ``capture``: each shape is captured as a CUDA graph on first use
+    (one warm-up launch, one shared pool) and replayed; otherwise a replay runs the step's launch eagerly."""
+
+    def __init__(self, device, capture: bool) -> None:
+        self.device = torch.device(device)
+        self.cuda_graph_prefill = "breakable"
+        self._prefill_graph_active = True
+        self.capture = capture
+        self.modes, self.steps, self.graphs = {}, {}, {}
+        self.replays, self.fallbacks = [], []
+        self.pool = None
+
+    def _require_cuda_graph_executor(self):
+        return self
+
+    def add_mode(self, name, mode):
+        assert name not in self.modes
+        self.modes[name] = mode
+
+    def _cuda_graph_fallback(self, mode, reason):
+        self.fallbacks.append((mode, reason))
+
+    def _run_cuda_graph(self, mode, shape, inputs):
+        assert shape in self.modes[mode].shapes
+        step = self.steps.get(shape)
+        if step is None:
+            step = self.steps[shape] = self.modes[mode].build(shape)
+            if self.capture:
+                stream = torch.cuda.Stream()
+                stream.wait_stream(torch.cuda.current_stream())
+                with torch.cuda.stream(stream):
+                    step.launch()
+                torch.cuda.current_stream().wait_stream(stream)
+                graph = torch.cuda.CUDAGraph()
+                self.pool = torch.cuda.graph_pool_handle() if self.pool is None else self.pool
+                with torch.cuda.graph(graph, pool=self.pool):
+                    step.launch()
+                self.graphs[shape] = graph
+        assert step.inputs is inputs, "a replay must pass the step's own input mapping (nothing staged)"
+        self.replays.append(shape)
+        if self.capture:
+            self.graphs[shape].replay()
+        else:
+            step.launch()
+        return step.output
+
+
+def _padded_eager_region(model, buckets):
+    """The eager region on the inputs zero-padded to the bucket graphs would use, sliced back to the rows."""
+
+    def region(index, hyper, output, logits):
+        tokens = hyper.shape[0]
+        bucket = next(size for size in buckets if size >= tokens)
+
+        def pad(value):
+            return torch.cat((value, value.new_zeros(bucket - tokens, value.shape[1])))
+
+        return tuple(
+            value[:tokens] for value in model.prefill_layer_region(index, pad(hyper), pad(output), pad(logits))
+        )
+
+    return region
+
+
+def _region_compare(device, dtype, token_counts, max_tokens, hidden, lowrank, *, capture, tolerance):
+    """One PrefillLayerGraphs serves forwards of every count in turn; each must match the eager regions (and the
+    eager regions at the padded row count exactly). Returns the graphs' runner."""
+    graph_log = []
+    graph_model = _model(device, dtype, graph_log, hidden, lowrank)
+    graph_model.hc_prefill = "fused"
+    runner = _GraphRunner(device, capture)
+    graphs = prefill_graphs.PrefillLayerGraphs(runner, graph_model, max_tokens=max_tokens, dtype=dtype)
+    assert runner.modes["prefill"].shapes == tuple(
+        (bucket, layer + 1) for layer in range(len(LAYER_TYPES)) for bucket in graphs.buckets
+    )
+    for tokens in token_counts:
+        bucket = next(size for size in graphs.buckets if size >= tokens)
+        eager_log, padded_log = [], []
+        eager = _run(_model(device, dtype, eager_log, hidden, lowrank), "fused", tokens, device, dtype)
+        padded_model = _model(device, dtype, padded_log, hidden, lowrank)
+        padded = _run(
+            padded_model, "fused", tokens, device, dtype, _padded_eager_region(padded_model, graphs.buckets)
+        )
+        del graph_log[:]
+        replays = len(runner.replays)
+        graphed = _run(graph_model, "fused", tokens, device, dtype, graphs.run)
+        assert runner.replays[replays:] == [(bucket, layer + 1) for layer in range(len(LAYER_TYPES))]
+        names = ("hidden", "recurrent", "convolution", "ple", "multi")
+        for name, want, exact, got in zip(names, eager, padded, graphed):
+            pairs = zip(want, exact, got) if name == "ple" else [(want, exact, got)]
+            for want_part, exact_part, got_part in pairs:
+                assert got_part.shape == want_part.shape, name
+                torch.testing.assert_close(got_part, exact_part, atol=0, rtol=0, msg=f"{name} vs padded eager")
+                torch.testing.assert_close(got_part.float(), want_part.float(), **tolerance, msg=name)
+        # Every block input: eager attention (and PLE/GDN) inputs, and, when replays run the launch eagerly, the MoE
+        # inputs at the bucket's rows (zero padding rows). Captured MoE calls log during capture only.
+        wanted, seen = eager_log, list(graph_log)
+        if capture:
+            wanted = [entry for entry in wanted if not entry[0].startswith("mlp")]
+            seen = [entry for entry in seen if not entry[0].startswith("mlp")]
+        assert [name for name, _ in seen] == [name for name, _ in wanted], tokens
+        for (name, want), (_, got) in zip(wanted, seen):
+            if name.startswith("mlp"):
+                assert got.shape[-2] == bucket and torch.count_nonzero(got[..., tokens:, :]) == 0, name
+                got = got[..., :tokens, :]
+            assert got.shape == want.shape, name
+            torch.testing.assert_close(got.float(), want.float(), **tolerance, msg=f"input of {name}")
+    assert runner.fallbacks == []
+    return runner
+
+
+def test_prefill_buckets():
+    assert prefill_graphs.prefill_buckets(96) == (1, 2, 4, 8, 16, 32, 64, 96)
+    buckets = prefill_graphs.prefill_buckets(8192)
+    assert buckets[:11] == (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024) and buckets[-1] == 8192
+    assert len(buckets) == 10 + 3 * 16 + 1
+    # Padding above 1024 rows stays within 1/16 of the rows: 2063 (a 2048-token prompt with 15 decode rows) -> 2176.
+    assert next(size for size in buckets if size >= 2063) == 2176
+    assert all(later - earlier <= earlier // 16 for earlier, later in zip(buckets[10:], buckets[11:]))
+
+
+def test_layer_regions_match_eager_cpu():
+    # 70 then 5 then 64 rows through one set of buffers: stale rows of a larger forward must not leak.
+    _region_compare(
+        "cpu", torch.float32, (70, 5, 64), 96, HIDDEN, LOWRANK, capture=False,
+        tolerance={"atol": 1e-5, "rtol": 1e-5},
+    )
+
+
+def test_layer_regions_eager_when_inactive_or_too_long():
+    log = []
+    model = _model("cpu", torch.float32, log, HIDDEN, LOWRANK)
+    model.hc_prefill = "fused"
+    runner = _GraphRunner("cpu", capture=False)
+    graphs = prefill_graphs.PrefillLayerGraphs(runner, model, max_tokens=8, dtype=torch.float32)
+    want = _run(_model("cpu", torch.float32, [], HIDDEN, LOWRANK), "fused", 9, "cpu", torch.float32)
+    got = _run(model, "fused", 9, "cpu", torch.float32, graphs.run)
+    torch.testing.assert_close(got[0], want[0], atol=1e-5, rtol=1e-5)
+    assert runner.replays == [] and runner.fallbacks == [("prefill", "tokens")] * len(LAYER_TYPES)
+    runner._prefill_graph_active = False
+    _run(model, "fused", 5, "cpu", torch.float32, graphs.run)
+    assert runner.replays == [] and len(runner.fallbacks) == len(LAYER_TYPES)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
+def test_layer_region_graphs_replay_equals_eager_gpu():
+    # The model's HC geometry; decode-sized (40), the first prompt-sized bucket (65 -> 128), prompt chunks exactly at
+    # a bucket (2048, 8192) and padded (300 -> 512, 2063 -> 2176, 4097 -> 4352). Graph replays equal the eager
+    # regions at the padded row count bit for bit; against unpadded eager regions, cuBLAS may pick another kernel
+    # for another row count (BF16 rounding through four layers of stand-ins).
+    runner = _region_compare(
+        "cuda", torch.bfloat16, (40, 65, 300, 2048, 2063, 4097, 8192), 8192, 2048, 256, capture=True,
+        tolerance={"atol": 0.06, "rtol": 0.05},
+    )
+    assert len(runner.graphs) == 7 * len(LAYER_TYPES)

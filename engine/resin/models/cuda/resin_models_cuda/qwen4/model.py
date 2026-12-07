@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -157,13 +158,18 @@ class Qwen4GatedResidual(nn.Module):
         self.padded_projection = padded
 
     def decode(
-        self, hyper: Tensor, pending: tuple[Tensor, Tensor] | None
+        self,
+        hyper: Tensor,
+        pending: tuple[Tensor, Tensor] | None,
+        *,
+        hyper_out: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor | None]:
         """``forward`` on [rows, hc * hidden] with the previous block's ``inject`` folded in.
 
         ``pending`` is ``(output, raw inject logits)`` of the previous block (None
         when nothing is pending). Returns the injected hyper state, the mixed input
         of this block and this block's raw inject logits (None without combine).
+        ``hyper_out``: the buffer that receives the injected state (``hyper.inject_norm``).
         """
         projection = self.projection_weight
         if projection is None:
@@ -181,6 +187,7 @@ class Qwen4GatedResidual(nn.Module):
             pdl=self.pdl,
             counters=self.decode_counters,
             padded_projection=self.padded_projection,
+            hyper_out=hyper_out,
         )
 
 
@@ -757,6 +764,8 @@ class Qwen4TextModel(nn.Module):
         ple_states: tuple[Tensor, Tensor] | None = None,
         recurrent_pool=None,
         packing: PackedRows | None = None,
+        prefill_region: Callable[[int, Tensor, Tensor, Tensor], tuple[Tensor, Tensor, Tensor]]
+        | None = None,
     ) -> tuple[
         Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None, Tensor | None
     ]:
@@ -764,7 +773,10 @@ class Qwen4TextModel(nn.Module):
         positions [1, T], ``packing`` the row boundaries), takes one initial state
         per row and returns each row's final states, plus the pre-final-mixer multi
         stream [1, T, hc*H] (the MTP drafter's input); decode (``recurrent_pool``)
-        reads and writes every state in the arena."""
+        reads and writes every state in the arena. ``prefill_region`` (fused HC
+        prefill only) runs ``prefill_layer_region``'s spans, e.g. as CUDA graphs."""
+        if prefill_region is not None and (recurrent_pool is not None or self.hc_prefill != "fused"):
+            raise ValueError("prefill_region needs a prompt forward with RESIN_QWEN4_HC_PREFILL=fused")
         if recurrent_pool is not None:
             hidden = self._decode(token_ids, positions, cache, attention, recurrent_pool)
             return hidden, None, None, None, None
@@ -779,6 +791,7 @@ class Qwen4TextModel(nn.Module):
             return self._prefill_fused(
                 hyper, token_ids, positions, cos, sin, cache, attention,
                 recurrent_states, convolution_states, ple_states, packing,
+                self.prefill_layer_region if prefill_region is None else prefill_region,
             )
         ple_out = None
         recurrent_out, convolution_out = [], []
@@ -829,29 +842,39 @@ class Qwen4TextModel(nn.Module):
         convolution_states: Tensor,
         ple_states: tuple[Tensor, Tensor],
         packing: PackedRows,
+        region: Callable[[int, Tensor, Tensor, Tensor], tuple[Tensor, Tensor, Tensor]],
     ) -> tuple[Tensor, Tensor, Tensor, tuple[Tensor, Tensor] | None, Tensor]:
         """``forward``'s prompt path with every hyper-connection fused (RESIN_QWEN4_HC_PREFILL=fused): the
         hyper state is [T, hc*H] and each block's gated residual add is carried as ``pending`` into the next
-        hyper-connection's norm kernel, as ``_decode`` does (``Qwen4GatedResidual.decode`` on T rows)."""
+        hyper-connection's norm kernel, as ``_decode`` does (``Qwen4GatedResidual.decode`` on T rows).
+
+        Each layer runs its attention eagerly, then ``region`` (``prefill_layer_region`` or a CUDA graph of
+        it) from the attention output to the next attention's input; layer 0's attention hyper-connection,
+        the PLE layers' (after flushing the pending inject) and the final mixer run here."""
         config = self.config
         tokens = hyper.shape[1]
         hyper = hyper.view(tokens, -1)
         pending: tuple[Tensor, Tensor] | None = None
+        # The next attention's input and inject logits when the previous region ran its hyper-connection.
+        mixed: Tensor | None = None
+        logits: Tensor | None = None
         ple_out = None
         recurrent_out, convolution_out = [], []
         linear_index = 0
-        for layer in self.layers:
-            if layer.ple is not None:
-                if pending is not None:
-                    hyper = apply_pending(hyper, pending, config.hc_count)
-                    pending = None
-                context, conv_state = ple_states
-                added, context, conv_state = layer.ple(
-                    hyper[None], token_ids, context, conv_state, packing
-                )
-                hyper = hyper + added[0]
-                ple_out = (context, conv_state)
-            hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, pending)
+        for index, layer in enumerate(self.layers):
+            if mixed is None:
+                if layer.ple is not None:
+                    if pending is not None:
+                        hyper = apply_pending(hyper, pending, config.hc_count)
+                        pending = None
+                    context, conv_state = ple_states
+                    added, context, conv_state = layer.ple(
+                        hyper[None], token_ids, context, conv_state, packing
+                    )
+                    hyper = hyper + added[0]
+                    ple_out = (context, conv_state)
+                hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, pending)
+                pending = None
             if layer.layer_type == "linear_attention":
                 output, recurrent, convolution = layer.linear_attn(
                     mixed[None],
@@ -865,10 +888,11 @@ class Qwen4TextModel(nn.Module):
             else:
                 output = layer.self_attn(mixed[None], positions, cos, sin, cache, attention)
             assert logits is not None
-            pending = (output.reshape(tokens, -1).contiguous(), logits)
-            hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
-            assert logits is not None
-            pending = (layer.mlp(mixed[None]).reshape(tokens, -1).contiguous(), logits)
+            hyper, block, logits = region(index, hyper, output.reshape(tokens, -1).contiguous(), logits)
+            if self.region_chains(index):
+                mixed = block
+            else:
+                mixed, pending = None, (block, logits)
         multi, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
         return (
             hidden[None],
@@ -877,6 +901,45 @@ class Qwen4TextModel(nn.Module):
             ple_out,
             multi[None],
         )
+
+    def region_chains(self, index: int) -> bool:
+        """Whether layer ``index``'s prompt region ends in layer ``index + 1``'s attention hyper-connection
+        (False before a PLE layer, which needs the injected state first, and after the last layer)."""
+        return index + 1 < len(self.layers) and self.layers[index + 1].ple is None
+
+    def prefill_layer_region(
+        self,
+        index: int,
+        hyper: Tensor,
+        attention_output: Tensor,
+        attention_logits: Tensor,
+        *,
+        hyper_out: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Layer ``index``'s prompt work between its attention and the next attention: the MoE
+        hyper-connection with the attention output's inject folded in, the MoE, and (``region_chains``)
+        layer ``index + 1``'s attention hyper-connection with the MoE output's inject folded in.
+
+        ``hyper`` [T, hc*H], ``attention_output`` [T, H] (contiguous), ``attention_logits`` [T, hc] (its
+        raw inject logits). Returns (hyper, next attention input, its inject logits) when the region chains,
+        else (hyper, MoE output, its inject logits): the pending inject for a PLE layer or the final mixer.
+        Row-wise and free of host reads, so a CUDA graph of it can replay on padded rows. ``hyper_out``
+        receives the returned hyper state."""
+        layers = self.layers
+        tokens = hyper.shape[0]
+        chains = self.region_chains(index)
+        hyper, mixed, logits = layers[index].mlp_hyper_connection.decode(
+            hyper, (attention_output, attention_logits), hyper_out=None if chains else hyper_out
+        )
+        assert logits is not None
+        block = layers[index].mlp(mixed[None]).reshape(tokens, -1).contiguous()
+        if not chains:
+            return hyper, block, logits
+        hyper, mixed, logits = layers[index + 1].attn_hyper_connection.decode(
+            hyper, (block, logits), hyper_out=hyper_out
+        )
+        assert logits is not None
+        return hyper, mixed, logits
 
     def verify(
         self,

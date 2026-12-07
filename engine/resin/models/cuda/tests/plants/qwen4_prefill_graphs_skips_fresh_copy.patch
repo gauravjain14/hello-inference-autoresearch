@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/prefill_graphs.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/prefill_graphs.py
+@@ -167,7 +167,7 @@
+                     f"prompt region input {name} has shape {tuple(value.shape)} and dtype {value.dtype}; "
+                     f"expected ({tokens}, {target.shape[1]}) {target.dtype}"
+                 )
+-            if value.data_ptr() == target.data_ptr() and value.stride() == target.stride():
++            if value.stride() == target.stride():
+                 # The previous region's output: already in place, its padding rows still zero.
+                 continue
+             target[:tokens].copy_(value)

@@ -93,6 +93,7 @@ from resin_models_cuda.qwen4.checkpoint import (
 from resin_models_cuda.qwen4.indexing import dense_head_length, state_after
 from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan
 from resin_models_cuda.qwen4.pdl import decode_pdl
+from resin_models_cuda.qwen4.prefill_graphs import PrefillLayerGraphs, region_buffer_bytes
 from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
 from resin_models_cuda.qwen4.qsa_decode import split_max_rows as qsa_split_max_rows
 
@@ -134,10 +135,6 @@ class _DraftStep:
     logits: torch.Tensor  # [B, k + 1, V]
     acceptance: DeviceAcceptance
     next_seed: torch.Tensor  # [B, H + hc * H]: MTP mixed hidden, then multi stream
-
-
-def _no_prefill_graph(shape: GraphShape):
-    raise RuntimeError(f"Qwen4 captures no prompt CUDA graphs (asked for shape {shape})")
 
 
 class _Attention:
@@ -237,7 +234,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         device: str | torch.device,
         gpu_memory_utilization: float = 0.85,
         cache_slab_capacity: int | None = None,
-        cuda_graph_prefill: str = "disabled",
+        cuda_graph_prefill: str = "breakable",
         cuda_graph_decode: str = "full",
         cuda_graph_decode_shapes: object | None = None,
     ) -> None:
@@ -247,8 +244,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             raise ValueError("prefill_chunk_size must be a positive integer")
         if not 0.0 < gpu_memory_utilization < 1.0:
             raise ValueError("gpu_memory_utilization must be between zero and one")
-        if cuda_graph_prefill != "disabled":
-            raise ValueError("Qwen4 runs prompt chunks eagerly (cuda_graph_prefill='disabled')")
+        if cuda_graph_prefill not in ("disabled", "breakable"):
+            raise ValueError("Qwen4 cuda_graph_prefill must be 'disabled' or 'breakable'")
         if type(speculative_draft_tokens) is not int or speculative_draft_tokens < 0:
             raise ValueError("speculative_draft_tokens must be a non-negative integer")
         drafting = speculative_draft_tokens > 0
@@ -341,13 +338,20 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
         reserved = 1 + graph_scratch_parent_count(self.cache_geometry.packings, max_batch_size)
+        # Prompt graph regions' static buffers sit outside the activation reserve (their
+        # captures' intermediates share the graph pool inside it).
+        region_bytes = (
+            region_buffer_bytes(config, prefill_chunk_size)
+            if cuda_graph_prefill == "breakable"
+            else 0
+        )
         capacity = plan_cache_capacity(
             total_memory,
             free_memory,
             gpu_memory_utilization,
             self.cache_geometry.slab_bytes,
             reserved_parent_count=reserved,
-            overhead_bytes=_CACHE_WORKSPACE_BYTES + _ACTIVATION_RESERVE_BYTES,
+            overhead_bytes=_CACHE_WORKSPACE_BYTES + _ACTIVATION_RESERVE_BYTES + region_bytes,
         )
         slab_capacity = capacity.parent_capacity
         if cache_slab_capacity is not None:
@@ -438,12 +442,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     self._new_speculative_graph_step,
                     self._speculative_graph_capture_inputs,
                 ),
-                # Prompt chunks run eagerly, but CudaRunner._check_cuda_graphs looks
-                # up the "prefill" mode before every prompt step; it has no shapes,
-                # so nothing is captured or replayed (Qwen3.5 with prompt graphs
-                # disabled ends up with the same empty mode).
-                "prefill": CudaGraphMode((), _no_prefill_graph, _no_prefill_graph),
             }
+        )
+        # The "prefill" mode (CudaRunner._check_cuda_graphs reads it before every prompt
+        # step): one graph per (row bucket, decoder layer) of the HC -> MoE -> next-HC span;
+        # no shapes when cuda_graph_prefill is "disabled".
+        self._prefill_layers = PrefillLayerGraphs(
+            self, self._model.language_model, max_tokens=prefill_chunk_size
         )
         self.runner_config = RunnerConfig(
             max_batch_tokens=self.prefill_chunk_size,
@@ -619,7 +624,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             else None
         )
         attention = self._packed_attention(cache, packing, context_list, positions)
-        hidden, recurrent, convolution, ple, multi = self._model.language_model(
+        language = self._model.language_model
+        hidden, recurrent, convolution, ple, multi = language(
             token_ids[None],
             positions[None],
             cache=packed_cache(cache, packing.token_rows),
@@ -628,6 +634,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             convolution_states=convolution,
             ple_states=ple,
             packing=packing,
+            # The layer regions (graphs or eager) exist on the fused HC prompt path only.
+            prefill_region=self._prefill_layers.run if language.hc_prefill == "fused" else None,
         )
         logits = self._model.logits(hidden[0].index_select(0, packing.last_tokens))
         scores = (
@@ -745,7 +753,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def _eager_forward(self, plan, rows, cache, token_ids, positions):
         if plan.phase == BatchPhase.PREFILL:
-            return self._prefill(plan, rows, cache, token_ids, positions)
+            with self._prefill_graphs():
+                return self._prefill(plan, rows, cache, token_ids, positions)
         if self._may_draft(plan):
             return self._speculative_decode(plan, cache, token_ids, positions)
         return self._ordinary_decode(plan, cache, token_ids, positions)

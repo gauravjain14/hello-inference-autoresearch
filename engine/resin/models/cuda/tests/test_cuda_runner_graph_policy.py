@@ -21,6 +21,8 @@ from resin_models_cuda.gpt_oss.cuda import GptOssCudaRunner
 from resin_models_cuda.inkling2.cache import CacheArena, CacheGeometry
 from resin_models_cuda.inkling2.cuda import Inkling2CudaRunner
 from resin_models_cuda.qwen3_5.cuda import Qwen3_5CudaRunner
+from resin_models_cuda.qwen4.cuda import Qwen4CudaRunner
+from resin_models_cuda.qwen4.prefill_graphs import PrefillLayerGraphs
 
 
 def _fail(message: str) -> NoReturn:
@@ -109,12 +111,65 @@ def test_model_runner_passes_graph_policies_to_shared_runtime(
     assert received == [("disabled", "full")]
 
 
+@pytest.mark.parametrize("prefill", ["disabled", "breakable"])
+def test_qwen4_runner_passes_either_prefill_policy(monkeypatch, prefill):
+    class ReachedSharedRuntime(Exception):
+        pass
+
+    received = []
+
+    def initialize(_self, **options):
+        received.append((options["cuda_graph_prefill"], options["cuda_graph_decode"]))
+        raise ReachedSharedRuntime
+
+    monkeypatch.setattr(CudaRunner, "__init__", initialize)
+    with pytest.raises(ReachedSharedRuntime):
+        Qwen4CudaRunner(device="cuda", cuda_graph_prefill=prefill, cuda_graph_decode="full")
+    assert received == [(prefill, "full")]
+
+
+def test_qwen4_runner_rejects_unknown_prefill_policy():
+    with pytest.raises(ValueError, match="cuda_graph_prefill"):
+        Qwen4CudaRunner(device="cuda", cuda_graph_prefill="full")
+
+
+def _qwen4_prefill_graphs(policy: str):
+    """A Qwen4 runner shell whose "prefill" mode is PrefillLayerGraphs' (two layers, 16-token chunks)."""
+    runner = object.__new__(Qwen4CudaRunner)
+    runner.device = torch.device("cpu")
+    runner.cuda_graph_prefill = policy
+    runner._cuda_graph_executor = CudaGraphExecutor(
+        "cpu",
+        {"decode": CudaGraphMode((), lambda _: _fail("no decode graph"), lambda _: {})},
+        synchronize_failure=lambda: _fail("no CUDA work should have begun"),
+    )
+    config = SimpleNamespace(hc_hidden_size=8, hidden_size=2, hc_count=4)
+    model = SimpleNamespace(layers=[None, None], config=config, hc_prefill="fused")
+    PrefillLayerGraphs(runner, model, max_tokens=16, dtype=torch.float32)
+    return runner
+
+
+def test_qwen4_disabled_prefill_graphs_accept_prompt_steps():
+    runner = _qwen4_prefill_graphs("disabled")
+    runner._check_cuda_graphs(BatchPhase.PREFILL)
+    assert runner.cuda_graph_stats["prefill"]["configured_shapes"] == ()
+
+
+def test_qwen4_breakable_prefill_graphs_need_capture_before_prompt_steps():
+    runner = _qwen4_prefill_graphs("breakable")
+    # One shape per (bucket, layer): buckets 1, 2, 4, 8, 16 for two layers.
+    assert len(runner.cuda_graph_stats["prefill"]["configured_shapes"]) == 10
+    with pytest.raises(RuntimeError, match="call runner.capture_cuda_graphs"):
+        runner._check_cuda_graphs(BatchPhase.PREFILL)
+
+
 @pytest.mark.parametrize(
     "runner_type",
     [
         DeepSeekV41CudaRunner,
         Inkling2CudaRunner,
         Qwen3_5CudaRunner,
+        Qwen4CudaRunner,
         GptOssCudaRunner,
         Gemma4CudaRunner,
     ],
