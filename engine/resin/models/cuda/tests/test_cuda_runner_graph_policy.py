@@ -111,8 +111,10 @@ def test_model_runner_passes_graph_policies_to_shared_runtime(
     assert received == [("disabled", "full")]
 
 
-@pytest.mark.parametrize("prefill", ["disabled", "breakable"])
+@pytest.mark.parametrize("prefill", [None, "disabled", "breakable"])
 def test_qwen4_runner_passes_either_prefill_policy(monkeypatch, prefill):
+    """Prompt graphs are opt-in: the runner's default is "disabled"."""
+
     class ReachedSharedRuntime(Exception):
         pass
 
@@ -123,9 +125,10 @@ def test_qwen4_runner_passes_either_prefill_policy(monkeypatch, prefill):
         raise ReachedSharedRuntime
 
     monkeypatch.setattr(CudaRunner, "__init__", initialize)
+    policy = {} if prefill is None else {"cuda_graph_prefill": prefill}
     with pytest.raises(ReachedSharedRuntime):
-        Qwen4CudaRunner(device="cuda", cuda_graph_prefill=prefill, cuda_graph_decode="full")
-    assert received == [(prefill, "full")]
+        Qwen4CudaRunner(device="cuda", **policy)
+    assert received == [(prefill or "disabled", "full")]
 
 
 def test_qwen4_runner_rejects_unknown_prefill_policy():

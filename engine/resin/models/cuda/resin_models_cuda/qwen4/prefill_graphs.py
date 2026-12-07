@@ -20,6 +20,7 @@ row-independent kernels mean valid rows equal an eager run at the bucket's row c
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import torch
@@ -31,11 +32,23 @@ if TYPE_CHECKING:
     from resin_models_cuda.qwen4.model import Qwen4TextModel
 
 MODE = "prefill"
+POLICY_ENV = "RESIN_QWEN4_PREFILL_GRAPH"
+POLICIES = ("disabled", "breakable")
 # Below this many rows every power of two is a bucket; above it, BUCKETS_PER_OCTAVE evenly
 # spaced buckets per octave bound the padding at 1/16 of the rows (a 2048-token prompt with
 # 15 decode rows replays the 2176-row graphs).
 DENSE_FROM = 1024
 BUCKETS_PER_OCTAVE = 16
+
+
+def policy_from_env() -> str:
+    """The Qwen4 prompt graph policy, ``RESIN_QWEN4_PREFILL_GRAPH``: "breakable" captures the layer
+    regions (it needs RESIN_QWEN4_HC_PREFILL=fused); unset or "disabled" runs prompts eagerly. Opt-in
+    until a gate makes it the default; any other value is an error."""
+    value = os.environ.get(POLICY_ENV, "disabled")
+    if value not in POLICIES:
+        raise ValueError(f"{POLICY_ENV}={value!r}; expected one of {POLICIES}")
+    return value
 
 
 def prefill_buckets(max_tokens: int) -> tuple[int, ...]:
@@ -176,4 +189,14 @@ class PrefillLayerGraphs:
         return tuple(value[:tokens] for value in output)
 
 
-__all__ = ["BUCKETS_PER_OCTAVE", "DENSE_FROM", "MODE", "PrefillLayerGraphs", "prefill_buckets", "region_buffer_bytes"]
+__all__ = [
+    "BUCKETS_PER_OCTAVE",
+    "DENSE_FROM",
+    "MODE",
+    "POLICIES",
+    "POLICY_ENV",
+    "PrefillLayerGraphs",
+    "policy_from_env",
+    "prefill_buckets",
+    "region_buffer_bytes",
+]

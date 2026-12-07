@@ -350,6 +350,28 @@ def test_prefill_buckets():
     assert all(later - earlier <= earlier // 16 for earlier, later in zip(buckets[10:], buckets[11:]))
 
 
+def test_prefill_graph_policy_is_opt_in(monkeypatch):
+    monkeypatch.delenv(prefill_graphs.POLICY_ENV, raising=False)
+    assert prefill_graphs.policy_from_env() == "disabled"
+    for value in prefill_graphs.POLICIES:
+        monkeypatch.setenv(prefill_graphs.POLICY_ENV, value)
+        assert prefill_graphs.policy_from_env() == value
+    monkeypatch.setenv(prefill_graphs.POLICY_ENV, "full")
+    with pytest.raises(ValueError, match=prefill_graphs.POLICY_ENV):
+        prefill_graphs.policy_from_env()
+
+
+def test_breakable_graphs_need_the_fused_hyper_connections():
+    model = _model("cpu", torch.float32, [], HIDDEN, LOWRANK)
+    model.hc_prefill = "reference"
+    with pytest.raises(ValueError, match="RESIN_QWEN4_HC_PREFILL=fused"):
+        prefill_graphs.PrefillLayerGraphs(_GraphRunner("cpu", capture=False), model, max_tokens=8)
+    disabled = _GraphRunner("cpu", capture=False)
+    disabled.cuda_graph_prefill = "disabled"
+    graphs = prefill_graphs.PrefillLayerGraphs(disabled, model, max_tokens=8)
+    assert graphs.buckets == () and disabled.modes["prefill"].shapes == ()
+
+
 def test_layer_regions_match_eager_cpu():
     # 70 then 5 then 64 rows through one set of buffers: stale rows of a larger forward must not leak.
     _region_compare(

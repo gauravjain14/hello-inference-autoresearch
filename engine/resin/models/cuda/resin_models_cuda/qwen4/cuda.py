@@ -234,7 +234,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         device: str | torch.device,
         gpu_memory_utilization: float = 0.85,
         cache_slab_capacity: int | None = None,
-        cuda_graph_prefill: str = "breakable",
+        cuda_graph_prefill: str = "disabled",
         cuda_graph_decode: str = "full",
         cuda_graph_decode_shapes: object | None = None,
     ) -> None:
@@ -338,8 +338,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
         reserved = 1 + graph_scratch_parent_count(self.cache_geometry.packings, max_batch_size)
-        # Prompt graph regions' static buffers sit outside the activation reserve (their
-        # captures' intermediates share the graph pool inside it).
+        # Prompt graph regions' static buffers are planned on top of the activation reserve.
+        # Their captures' intermediates (one region at the largest bucket: the pool is shared
+        # and captured largest first) are counted inside the reserve; not measured separately
+        # (gate g-runtime-r3-2-6 captured every bucket up to 8192 rows, then served c1/c8/c16).
         region_bytes = (
             region_buffer_bytes(config, prefill_chunk_size)
             if cuda_graph_prefill == "breakable"
@@ -449,6 +451,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # no shapes when cuda_graph_prefill is "disabled".
         self._prefill_layers = PrefillLayerGraphs(
             self, self._model.language_model, max_tokens=prefill_chunk_size
+        )
+        _LOG.warning(
+            "Qwen4 prompt graphs: %s (%d row buckets x %d layers)",
+            cuda_graph_prefill,
+            len(self._prefill_layers.buckets),
+            self._prefill_layers.layers,
         )
         self.runner_config = RunnerConfig(
             max_batch_tokens=self.prefill_chunk_size,
