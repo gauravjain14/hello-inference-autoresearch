@@ -19,6 +19,7 @@ from torch import Tensor, nn
 from resin_models_cuda.qwen4 import norms
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
+from resin_models_cuda.qwen4.conv_prefill import packed_causal_conv1d
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
 from resin_models_cuda.qwen4.hyper import counters_for as hyper_counters_for
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
@@ -293,10 +294,9 @@ class Qwen4PLELayer(nn.Module):
             convolved = F.silu(self.conv1d(window)).transpose(1, 2)
             state = window[..., -conv_state.shape[-1] :]
         else:
-            raw, state = packing.layout(conv_state.shape[-1]).causal_conv(
-                gated_normed, conv_state, self.conv1d
+            convolved, state = packed_causal_conv1d(
+                gated_normed, conv_state, self.conv1d, packing, apply_silu=True
             )
-            convolved = F.silu(raw)
         return gated.flatten(-2) + convolved, history, state
 
     def _gated(self, hyper: Tensor, embeddings: Tensor) -> tuple[Tensor, Tensor]:
@@ -500,19 +500,29 @@ class Qwen4GatedDeltaNet(nn.Module):
             raise ValueError("Qwen4 GDN prefill takes one packed row of tokens")
         from fla.ops.gated_delta_rule import chunk_gated_delta_rule
 
-        raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
-            self.in_proj_qkv(hidden), convolution, self.conv1d
+        if self.in_proj_weight is not None:
+            heads = config.linear_num_value_heads
+            qkv, gate, a_raw, b_raw = F.linear(hidden, self.in_proj_weight).split(
+                (self.conv_dim, config.linear_value_dim, heads, heads), dim=-1
+            )
+        else:
+            qkv = self.in_proj_qkv(hidden)
+            gate = None
+            a_raw = self.in_proj_a(hidden)
+            b_raw = self.in_proj_b(hidden)
+
+        mixed, tail = packed_causal_conv1d(
+            qkv, convolution, self.conv1d, packing, apply_silu=True
         )
-        mixed = F.silu(raw)
         query, key, value = torch.split(
             mixed, [config.linear_key_dim, config.linear_key_dim, config.linear_value_dim], dim=-1
         )
         query = query.reshape(batch, tokens, config.linear_num_key_heads, -1)
         key = key.reshape(batch, tokens, config.linear_num_key_heads, -1)
         value = value.reshape(batch, tokens, config.linear_num_value_heads, -1)
-        beta = self.in_proj_b(hidden).sigmoid()
+        beta = b_raw.sigmoid()
         decay = -self.A_log.float().exp() * F.softplus(
-            self.in_proj_a(hidden).float() + self.dt_bias
+            a_raw.float() + self.dt_bias
         )
         core, recurrent = chunk_gated_delta_rule(
             query,
@@ -525,7 +535,7 @@ class Qwen4GatedDeltaNet(nn.Module):
             use_qk_l2norm_in_kernel=True,
             cu_seqlens=packing.cu_seqlens,
         )
-        return self._output(core, hidden), recurrent.float(), tail
+        return self._output(core, hidden, gate), recurrent.float(), tail
 
 
 class Qwen4QSAIndexer(nn.Module):
@@ -770,6 +780,51 @@ class Qwen4TextModel(nn.Module):
         ple_out = None
         recurrent_out, convolution_out = [], []
         linear_index = 0
+        fused_hc = (
+            hyper.is_cuda
+            and self.hyper_connection_mixer.projection_weight is not None
+            and self.hyper_connection_mixer.decode_counters is not None
+        )
+        if fused_hc:
+            hyper_flat = hyper[0].contiguous()
+            pending: tuple[Tensor, Tensor] | None = None
+            for layer in self.layers:
+                if layer.ple is not None:
+                    if pending is not None:
+                        hyper_flat = apply_pending(hyper_flat, pending, config.hc_count)
+                        pending = None
+                    context, conv_state = ple_states
+                    added, context, conv_state = layer.ple(
+                        hyper_flat[None], token_ids, context, conv_state, packing
+                    )
+                    hyper_flat = hyper_flat + added[0]
+                    ple_out = (context, conv_state)
+                hyper_flat, mixed, logits = layer.attn_hyper_connection.decode(hyper_flat, pending)
+                if layer.layer_type == "linear_attention":
+                    output, recurrent, convolution = layer.linear_attn(
+                        mixed[None],
+                        recurrent_states[:, linear_index],
+                        convolution_states[:, linear_index],
+                        packing=packing,
+                    )
+                    recurrent_out.append(recurrent)
+                    convolution_out.append(convolution)
+                    linear_index += 1
+                else:
+                    output = layer.self_attn(mixed[None], positions, cos, sin, cache, attention)
+                assert logits is not None
+                pending = (output[0].contiguous(), logits)
+                hyper_flat, mixed, logits = layer.mlp_hyper_connection.decode(hyper_flat, pending)
+                assert logits is not None
+                pending = (layer.mlp(mixed[None])[0].contiguous(), logits)
+            multi_flat, hidden_flat, _ = self.hyper_connection_mixer.decode(hyper_flat, pending)
+            return (
+                hidden_flat[None],
+                torch.stack(recurrent_out, dim=1),
+                torch.stack(convolution_out, dim=1),
+                ple_out,
+                multi_flat[None],
+            )
         for layer in self.layers:
             if layer.ple is not None:
                 context, conv_state = ple_states

@@ -78,6 +78,7 @@ from resin_models_cuda.qwen4.attention import (
 )
 from resin_models_cuda.qwen4.cache import (
     PAGE_TOKENS,
+    STATE_GROUP,
     TARGET_GROUP,
     Qwen4CacheArena,
     Qwen4CacheGeometry,
@@ -103,6 +104,8 @@ _LOG = logging.getLogger(__name__)
 _CACHE_WORKSPACE_BYTES = 512 * 1024**2
 _ACTIVATION_RESERVE_BYTES = 12 * 1024**3
 _QSA_WORKSPACE_BYTES = 128 * 1024**2
+_QSA_SPLIT_GRAPH_WORKSPACE_BYTES = 8 * 1024**2
+_SHORT_GRAPH_WIDTH = 4096
 SPEC_MAX_BATCH_ENV = "RESIN_QWEN4_SPEC_MAX_BATCH"
 
 
@@ -336,6 +339,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._spec_feedback_inputs: dict[GraphShape, dict[str, object]] = {}
         self._graph_rotary = {}
         self._continuation = CudaContinuation()
+        # Interior state checkpoints materialized directly during prefill waves.
+        self._materialized_state_slots: set[tuple[int, int]] | None = None
 
         self.cache_geometry = Qwen4CacheGeometry.from_config(config, include_mtp=drafting)
         torch.cuda.synchronize(self.device)
@@ -424,6 +429,25 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if drafting and self.cuda_graph_decode != "disabled"
             else ()
         )
+        # Add a compact 4096-token graph width bucket alongside max_seq_len so typical
+        # contexts (<= 4K) run QSA block scoring and top-k over 1,024 blocks instead of
+        # 10,240 blocks (saving ~750 us/step while keeping long contexts on max_seq_len).
+        if (
+            cuda_graph_decode_shapes is None
+            and self.cuda_graph_decode != "disabled"
+            and self.max_seq_len > _SHORT_GRAPH_WIDTH
+        ):
+            short_decode = tuple(
+                (batch, _SHORT_GRAPH_WIDTH)
+                for batch, _ in decode_graph_shapes
+                if batch in (1, 2, 4, 8, 12, 16) or batch == max_batch_size
+            )
+            decode_graph_shapes = tuple(sorted(set(decode_graph_shapes) | set(short_decode)))
+            if speculative_shapes:
+                short_spec = tuple(
+                    (batch, _SHORT_GRAPH_WIDTH) for batch, _ in speculative_shapes
+                )
+                speculative_shapes = tuple(sorted(set(speculative_shapes) | set(short_spec)))
         if any(shape[1] <= speculative_draft_tokens + 1 for shape in speculative_shapes):
             raise ValueError("Qwen4 CUDA graph sequence capacity is too small to verify")
         self._configure_cuda_graphs(
@@ -517,6 +541,41 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         cache.ngram_context[index] = context
         cache.ple_conv_states[index] = conv_state[:, None]
 
+    def _store_state_at_slot(
+        self,
+        cache: Qwen4DeviceCache,
+        slab: int,
+        slot: int,
+        recurrent: torch.Tensor,
+        convolution: torch.Tensor,
+        ngram: torch.Tensor,
+        ple_conv: torch.Tensor,
+        target_hidden: torch.Tensor | None,
+    ) -> None:
+        """Write one row's complete STATE atom directly into an immutable snapshot slot."""
+        cache.recurrent_states[slab, slot] = recurrent
+        cache.convolution_states[slab, slot] = convolution
+        cache.ngram_context[slab, slot] = ngram
+        cache.ple_conv_states[slab, slot, 0] = ple_conv
+        if target_hidden is not None:
+            cache.target_hidden_states[slab, slot] = target_hidden
+
+    def _copy_state_checkpoints(self, storage, addresses, *, candidates, ends):
+        """Confirm checkpoints materialized directly in prefill waves, and copy exact endpoints."""
+        from resin.backend.cuda.state_triton import copy_state
+
+        materialized = self._materialized_state_slots
+        self._materialized_state_slots = None
+        flags = copy_state(storage, addresses, candidates=candidates, ends=ends)
+        if materialized:
+            pairs = candidates.tolist()
+            matched = [
+                idx for idx, (row, prefix) in enumerate(pairs) if (int(row), int(prefix)) in materialized
+            ]
+            if matched:
+                flags[matched] = True
+        return flags
+
     def _qsa_part(self, cache, positions, host_positions, last) -> QsaPromptPart:
         num_blocks = (last + 1) // self.qsa.block
         run = QsaSparseRun(
@@ -603,14 +662,27 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     # ------------------------------------------------------------------ eager
     def _prefill(self, plan, rows, cache, token_ids, positions) -> ForwardOutput:
-        """Every prompt row in one forward over the packed ``[1, T]`` tokens."""
+        """Every prompt row in one forward over the packed ``[1, T]`` tokens.
+
+        When the plan reserves interior STATE prefix-cache checkpoints (``ctx < prefix < end``),
+        rows step together in packed waves stopping at each checkpoint boundary so the exact
+        coupled GDN + Conv1d + PLE + target-stream state is written into the immutable snapshot
+        slot before advancing.
+        """
+        self._materialized_state_slots = None
         packing = PackedRows(rows, self.device)
         context_list = [int(context) for context in plan.context_lengths]
         if len(context_list) != packing.count:
             raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
         contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
         recurrent, convolution, ple = self._initial_state(cache, contexts)
+        prior_drafting = set(self._drafting)
         drafting = self._may_draft(plan)
+        cache_hit_rows = {
+            row
+            for row, ctx in enumerate(context_list)
+            if ctx > 0 and int(plan.sequence_ids[row]) not in prior_drafting
+        }
         # Each row's target stream before its chunk (the drafter's first pair);
         # read before this forward stores the rows' new states.
         previous_multi = (
@@ -618,27 +690,184 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if drafting
             else None
         )
-        attention = self._packed_attention(cache, packing, context_list, positions)
-        hidden, recurrent, convolution, ple, multi = self._model.language_model(
-            token_ids[None],
-            positions[None],
-            cache=packed_cache(cache, packing.token_rows),
-            attention=attention,
-            recurrent_states=recurrent,
-            convolution_states=convolution,
-            ple_states=ple,
-            packing=packing,
+
+        # Collect strictly interior STATE checkpoints (endpoints are handled by copy_state).
+        interior_by_row: dict[int, list[tuple[int, int, int]]] = {}
+        state_plan = (
+            plan.cache_groups[STATE_GROUP].state
+            if hasattr(plan, "cache_groups") and len(plan.cache_groups) > STATE_GROUP
+            else None
         )
-        logits = self._model.logits(hidden[0].index_select(0, packing.last_tokens))
+        if state_plan is not None and state_plan.checkpoint_slots:
+            for _, row_idx, prefix, dest_slab, dest_slot in state_plan.checkpoint_slots:
+                r = int(row_idx)
+                ctx = context_list[r]
+                row_len = rows[r][1] - rows[r][0]
+                p = int(prefix)
+                if ctx < p < ctx + row_len:
+                    interior_by_row.setdefault(r, []).append((p, int(dest_slab), int(dest_slot)))
+            for slots in interior_by_row.values():
+                slots.sort(key=lambda item: item[0])
+
+        used_waves = bool(interior_by_row)
+        attention = None
+        if not used_waves:
+            attention = self._packed_attention(cache, packing, context_list, positions)
+            hidden, recurrent, convolution, ple, multi = self._model.language_model(
+                token_ids[None],
+                positions[None],
+                cache=packed_cache(cache, packing.token_rows),
+                attention=attention,
+                recurrent_states=recurrent,
+                convolution_states=convolution,
+                ple_states=ple,
+                packing=packing,
+            )
+            last_hidden = hidden[0].index_select(0, packing.last_tokens)
+            full_hidden = hidden[0] if plan.needs_prompt_logprobs else None
+            full_multi = multi[0] if multi is not None else None
+        else:
+            num_rows = packing.count
+            row_lens = [end - start for start, end in rows]
+            cursors = [0] * num_rows
+            ckpt_ptrs = [0] * num_rows
+            ple_ctx, ple_conv = ple
+            last_hidden = torch.empty(
+                (num_rows, self.config.hidden_size), dtype=torch.bfloat16, device=self.device
+            )
+            full_hidden = (
+                torch.empty(
+                    (packing.tokens, self.config.hidden_size),
+                    dtype=torch.bfloat16,
+                    device=self.device,
+                )
+                if plan.needs_prompt_logprobs
+                else None
+            )
+            full_multi = (
+                torch.empty(
+                    (packing.tokens, self.config.hc_hidden_size),
+                    dtype=torch.bfloat16,
+                    device=self.device,
+                )
+                if drafting
+                else None
+            )
+            materialized: set[tuple[int, int]] = set()
+            while True:
+                active = [r for r in range(num_rows) if cursors[r] < row_lens[r]]
+                if not active:
+                    break
+                wave_spans: list[tuple[int, int]] = []
+                wave_contexts: list[int] = []
+                wave_indices_parts: list[torch.Tensor] = []
+                wave_hit_ckpts: list[tuple[int, int, int, int, int]] = []  # (i, r, prefix, slab, slot)
+                wave_finished: list[tuple[int, int]] = []  # (i, r)
+                offset_acc = 0
+                for i, r in enumerate(active):
+                    cur = cursors[r]
+                    r_ckpts = interior_by_row.get(r)
+                    hit_slot = None
+                    if r_ckpts is not None and ckpt_ptrs[r] < len(r_ckpts):
+                        p, slab, slot = r_ckpts[ckpt_ptrs[r]]
+                        next_cur = p - context_list[r]
+                        hit_slot = (p, slab, slot)
+                        ckpt_ptrs[r] += 1
+                    else:
+                        next_cur = row_lens[r]
+                    seg_len = next_cur - cur
+                    g_start = rows[r][0] + cur
+                    wave_indices_parts.append(
+                        torch.arange(g_start, g_start + seg_len, dtype=torch.long, device=self.device)
+                    )
+                    wave_spans.append((offset_acc, offset_acc + seg_len))
+                    wave_contexts.append(context_list[r] + cur)
+                    offset_acc += seg_len
+                    cursors[r] = next_cur
+                    if hit_slot is not None:
+                        wave_hit_ckpts.append((i, r, hit_slot[0], hit_slot[1], hit_slot[2]))
+                    if next_cur == row_lens[r]:
+                        wave_finished.append((i, r))
+                wave_idx = torch.cat(wave_indices_parts)
+                wave_ids = token_ids.index_select(0, wave_idx)
+                wave_pos = positions.index_select(0, wave_idx)
+                wave_packing = PackedRows(wave_spans, self.device)
+                if len(active) == num_rows:
+                    active_tensor = None
+                    wave_cache = cache
+                    w_rec, w_conv = recurrent, convolution
+                    w_ple = (ple_ctx, ple_conv)
+                else:
+                    active_tensor = torch.tensor(active, dtype=torch.long, device=self.device)
+                    wave_cache = select_rows(cache, active_tensor)
+                    w_rec = recurrent.index_select(0, active_tensor)
+                    w_conv = convolution.index_select(0, active_tensor)
+                    w_ple = (
+                        ple_ctx.index_select(0, active_tensor),
+                        ple_conv.index_select(0, active_tensor),
+                    )
+                wave_attn = self._packed_attention(
+                    wave_cache, wave_packing, wave_contexts, wave_pos
+                )
+                w_hidden, w_rec, w_conv, w_ple_out, w_multi = self._model.language_model(
+                    wave_ids[None],
+                    wave_pos[None],
+                    cache=packed_cache(wave_cache, wave_packing.token_rows),
+                    attention=wave_attn,
+                    recurrent_states=w_rec,
+                    convolution_states=w_conv,
+                    ple_states=w_ple,
+                    packing=wave_packing,
+                )
+                assert w_rec is not None and w_conv is not None and w_ple_out is not None
+                w_ple_ctx, w_ple_conv = w_ple_out
+                if active_tensor is None:
+                    recurrent, convolution = w_rec, w_conv
+                    ple_ctx, ple_conv = w_ple_ctx, w_ple_conv
+                else:
+                    recurrent[active_tensor] = w_rec
+                    convolution[active_tensor] = w_conv
+                    ple_ctx[active_tensor] = w_ple_ctx
+                    ple_conv[active_tensor] = w_ple_conv
+                if full_hidden is not None:
+                    full_hidden.index_copy_(0, wave_idx, w_hidden[0])
+                if full_multi is not None:
+                    assert w_multi is not None
+                    full_multi.index_copy_(0, wave_idx, w_multi[0])
+                for i, r in wave_finished:
+                    last_hidden[r] = w_hidden[0, wave_spans[i][1] - 1]
+                for i, r, prefix, slab, slot in wave_hit_ckpts:
+                    tok_end = wave_spans[i][1] - 1
+                    snap_hidden = (
+                        w_multi[0, tok_end]
+                        if self.cache_geometry.include_mtp and w_multi is not None
+                        else w_hidden[0, tok_end]
+                    )
+                    self._store_state_at_slot(
+                        cache,
+                        slab,
+                        slot,
+                        w_rec[i],
+                        w_conv[i],
+                        w_ple_ctx[i],
+                        w_ple_conv[i],
+                        snap_hidden,
+                    )
+                    materialized.add((r, prefix))
+            ple = (ple_ctx, ple_conv)
+            if materialized:
+                self._materialized_state_slots = materialized
+
+        logits = self._model.logits(last_hidden)
         scores = (
-            prompt_scores(plan, hidden[0], self._model.logits)
-            if plan.needs_prompt_logprobs
+            prompt_scores(plan, full_hidden, self._model.logits)
+            if plan.needs_prompt_logprobs and full_hidden is not None
             else None
         )
         last_positions = positions.index_select(0, packing.last_tokens)
         if previous_multi is not None:
-            assert multi is not None
-            cache.target_hidden_states[cache.state_slots(last_positions)] = multi[0].index_select(
+            assert full_multi is not None
+            cache.target_hidden_states[cache.state_slots(last_positions)] = full_multi.index_select(
                 0, packing.last_tokens
             )
         self._store_state(cache, last_positions, recurrent, convolution, ple)
@@ -647,30 +876,32 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # enqueued, so that pass stays off the time to first token.
         output = format_output(logits, sampled, plan, prompt_logprobs=scores)
         if previous_multi is not None:
-            assert multi is not None
+            assert full_multi is not None
             self._prefill_draft(
                 plan, cache, packing, context_list, token_ids, positions, attention,
-                sampled, multi[0], previous_multi,
+                sampled, full_multi, previous_multi,
+                reuse_attention=not used_waves,
+                skip_prev_rows=cache_hit_rows,
             )
         return output
 
     def _may_draft(self, plan) -> bool:
         """Whether this step's rows draft: at most ``speculative_max_batch`` rows, each
-        covered by the drafter from position 0 (a decode row, or a prompt row with
-        context > 0, must be in ``_drafting``; a prompt row at context 0 starts
-        fresh). A decode step that does not draft takes the ordinary graphs, and a
-        prompt step that does not skips the drafter's prompt pass (a prompt step of
-        more rows leaves at least that many rows decoding); either way its rows leave
-        ``_drafting`` for good, so no drafter KV entry is read before it is written."""
+        covered by the drafter. When ``speculative_max_batch == max_batch_size``, every
+        prompt populates the drafter's KV alongside target KV so prefix-cache hits also
+        draft safely (writing drafter KV only into private pages >= context)."""
         if not self.speculative_draft_tokens:
             return False
         sequences = [int(sequence) for sequence in plan.sequence_ids]
         assert self.speculative_max_batch is not None
         if plan.phase == BatchPhase.PREFILL:
-            covered = all(
-                int(context) == 0 or sequence in self._drafting
-                for sequence, context in zip(sequences, plan.context_lengths, strict=True)
-            )
+            if self.speculative_max_batch == self.max_batch_size:
+                covered = True
+            else:
+                covered = all(
+                    int(context) == 0 or sequence in self._drafting
+                    for sequence, context in zip(sequences, plan.context_lengths, strict=True)
+                )
         else:
             covered = self._drafting.issuperset(sequences)
         if covered and len(sequences) <= self.speculative_max_batch:
@@ -683,17 +914,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def _prefill_draft(
         self, plan, cache, packing, contexts, token_ids, positions, attention, anchors, multi,
-        previous_multi,
+        previous_multi, *, reuse_attention: bool = True, skip_prev_rows: set[int] = frozenset(),
     ) -> None:
         """Write the MTP drafter's KV over every packed prompt row and seed each
-        row's first draft: the pass at position p pairs the target's multi stream at
-        p with token p + 1, the last one with the token sampled after the chunk
-        (``packing.draft_prefill_plan``; a continuing row's first pass takes the
-        stream stored before its chunk). A fresh row's passes sit at its tokens'
-        positions, so they reuse the target forward's attention plan. A non-final
-        chunk's anchor is not the next prompt token; the next chunk's first pass
-        rewrites that KV entry and its seed is replaced there."""
-        draft = draft_prefill_plan(packing.starts, packing.ends, contexts)
+        row's first draft."""
+        draft = draft_prefill_plan(
+            packing.starts, packing.ends, contexts, skip_prev_rows=skip_prev_rows
+        )
         device = self.device
 
         def long_tensor(values):
@@ -703,7 +930,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             0, long_tensor(draft.ids)
         )
         streams = torch.cat((previous_multi, multi)).index_select(0, long_tensor(draft.streams))
-        if all(context == 0 for context in contexts):
+        if reuse_attention and attention is not None and all(context == 0 for context in contexts):
             # Same rows, spans and positions as the target forward.
             draft_positions, draft_packing = positions, packing
         else:
@@ -938,7 +1165,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 cache = self._cache.graph_cache(*shape)
                 self._graph_device_caches[shape] = cache
             num_blocks = shape[1] // self.qsa.block
-            workspace = torch.empty(_QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device)
+            ws_bytes = (
+                _QSA_SPLIT_GRAPH_WORKSPACE_BYTES
+                if self._qsa_split and (self._qsa_split_rows is None or queries <= self._qsa_split_rows)
+                else _QSA_WORKSPACE_BYTES
+            )
+            workspace = torch.empty(ws_bytes, dtype=torch.uint8, device=self.device)
             buffers = graph_buffers(queries, num_blocks, self.qsa, workspace)
             self._graph_attention[(shape, queries)] = buffers
             if shape not in self._graph_rotary:

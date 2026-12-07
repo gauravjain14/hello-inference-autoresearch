@@ -50,9 +50,9 @@ def _inject_norm_kernel(
     INJECT: tl.constexpr,
     USE_PDL: tl.constexpr,
 ):
-    row = tl.program_id(0)
-    stream = tl.program_id(1)
-    columns = tl.arange(0, HIDDEN)
+    row = tl.program_id(0).to(tl.int64)
+    stream = tl.program_id(1).to(tl.int64)
+    columns = tl.arange(0, HIDDEN).to(tl.int64)
     offset = row * (STREAMS * HIDDEN) + stream * HIDDEN + columns
     # Weights only: loaded before the grid-dependency wait (qwen4/pdl.py).
     scale = 1.0 + tl.load(norm_weight + stream * HIDDEN + columns).to(tl.float32)
@@ -183,8 +183,55 @@ def _mix_up_kernel(
     )
 
 
+@triton.jit
+def _mix_up_prefill_kernel(
+    projected,
+    projected_stride,
+    up_weight,
+    normed,
+    mixed,
+    rows,
+    HIDDEN: tl.constexpr,
+    LOWRANK: tl.constexpr,
+    STREAMS: tl.constexpr,
+    BLOCK_ROWS: tl.constexpr,
+    BLOCK_COLUMNS: tl.constexpr,
+):
+    """Prompt-sized mix_up: wider (64 x 64) tile reusing ``activated`` across all streams."""
+    row_ids = tl.program_id(1).to(tl.int64) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS).to(tl.int64)
+    columns = tl.program_id(0).to(tl.int64) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS).to(tl.int64)
+    inner = tl.arange(0, LOWRANK).to(tl.int64)
+    live = row_ids < rows
+    raw = tl.load(
+        projected + row_ids[:, None] * projected_stride + inner[None, :],
+        mask=live[:, None],
+        other=0.0,
+    ).to(tl.float32)
+    scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
+    activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
+    total = tl.zeros([BLOCK_ROWS, BLOCK_COLUMNS], dtype=tl.float32)
+    for stream in tl.static_range(STREAMS):
+        features = stream * HIDDEN + columns
+        weight = tl.load(up_weight + features[None, :] * LOWRANK + inner[:, None])
+        up = tl.dot(activated, weight).to(tl.bfloat16).to(tl.float32)
+        gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
+        values = tl.load(
+            normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
+            mask=live[:, None],
+            other=0.0,
+        ).to(tl.float32)
+        total += (gate * values).to(tl.bfloat16).to(tl.float32)
+    tl.store(
+        mixed + row_ids[:, None] * HIDDEN + columns[None, :],
+        (total / STREAMS).to(tl.bfloat16),
+        mask=live[:, None],
+    )
+
+
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
+_MIX_PREFILL_ROWS = 64
+_MIX_PREFILL_COLUMNS = 64
 _MIX_WARPS = 4
 _DOWN_ROWS = 16  # rows per down-projection program (tl.dot minimum; masked)
 _DOWN_N = 16  # projection rows per program: 260 -> 17 blocks
@@ -320,6 +367,23 @@ def mix_up(
     if hidden % _MIX_COLUMNS or lowrank & (lowrank - 1):
         raise ValueError(f"unsupported HC geometry hidden={hidden} lowrank={lowrank}")
     mixed = torch.empty((rows, hidden), dtype=normed.dtype, device=normed.device)
+    if rows > DOWN_MAX_ROWS and not pdl and hidden % _MIX_PREFILL_COLUMNS == 0:
+        grid = (hidden // _MIX_PREFILL_COLUMNS, triton.cdiv(rows, _MIX_PREFILL_ROWS))
+        _mix_up_prefill_kernel[grid](
+            projected,
+            projected.stride(0),
+            up_weight,
+            normed,
+            mixed,
+            rows,
+            HIDDEN=hidden,
+            LOWRANK=lowrank,
+            STREAMS=streams,
+            BLOCK_ROWS=_MIX_PREFILL_ROWS,
+            BLOCK_COLUMNS=_MIX_PREFILL_COLUMNS,
+            num_warps=_MIX_WARPS,
+        )
+        return mixed
     grid = (hidden // _MIX_COLUMNS, triton.cdiv(rows, _MIX_ROWS))
     _mix_up_kernel[grid](
         projected,
@@ -428,9 +492,10 @@ def hyper_decode(
     lowrank = up_weight.shape[1]
     if projection.shape[0] not in (lowrank, lowrank + streams):
         raise ValueError(f"projection has {projection.shape[0]} rows for lowrank {lowrank}")
-    hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
-    projected = down_projection(normed, projection, counters, pdl)
-    mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
+    use_pdl = pdl and hyper.shape[0] <= DOWN_MAX_ROWS
+    hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, use_pdl)
+    projected = down_projection(normed, projection, counters, use_pdl)
+    mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, use_pdl)
     logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
     return hyper, mixed, logits
 

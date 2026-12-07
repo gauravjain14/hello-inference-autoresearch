@@ -212,12 +212,12 @@ def block_scores(
 
 
 def select_from_scores(
-    scores: Tensor, positions: Tensor, block: int, top_blocks: int
+    scores: Tensor, positions: Tensor, block: int, top_blocks: int, *, sorted: bool = True
 ) -> tuple[Tensor, Tensor]:
     """``select_blocks``'s top-k on precomputed scores: (block ids [N, k], counts [N])."""
     top = min(top_blocks, scores.shape[1])
     complete = torch.div(positions + 1, block, rounding_mode="floor")
-    return torch.topk(scores, top, dim=-1).indices, torch.clamp(complete, max=top)
+    return torch.topk(scores, top, dim=-1, sorted=sorted).indices, torch.clamp(complete, max=top)
 
 
 __all__ = [

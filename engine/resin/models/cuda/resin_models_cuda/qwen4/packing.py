@@ -137,6 +137,8 @@ class PackedRows:
         self.last_tokens = torch.tensor(
             [end - 1 for end in ends], dtype=torch.long, device=device
         )
+        self.row_starts = torch.tensor(starts, dtype=torch.long, device=device)
+        self.row_ends = torch.tensor(ends, dtype=torch.long, device=device)
         self._layouts: dict[int, StateLayout] = {}
 
     def layout(self, state: int) -> StateLayout:
@@ -189,28 +191,45 @@ class DraftPrefillPlan:
 
 
 def draft_prefill_plan(
-    starts: Sequence[int], ends: Sequence[int], contexts: Sequence[int]
+    starts: Sequence[int],
+    ends: Sequence[int],
+    contexts: Sequence[int],
+    *,
+    skip_prev_rows: Sequence[int] | set[int] | frozenset[int] = (),
 ) -> DraftPrefillPlan:
     """:class:`DraftPrefillPlan` of packed rows ``starts[r]:ends[r]`` whose first
-    tokens sit at positions ``contexts[r]``."""
+    tokens sit at positions ``contexts[r]``.
+
+    Rows in ``skip_prev_rows`` (fresh prefix-cache hits whose pages ``< context`` are
+    shared read-only) start at ``start + 1`` so the drafter only writes into the row's
+    own private writable pages at positions ``>= context``.
+    """
     count = len(starts)
     if not (len(ends) == len(contexts) == count) or not count:
         raise ValueError("draft prefill plan needs one start, end and context per row")
+    skip_prev = set(skip_prev_rows)
     tokens = ends[-1]
     ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
     for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
         # Pass at the position before token i reads token i and the stream before it.
-        first = start if context > 0 else start + 1
+        use_prev = context > 0 and row not in skip_prev
+        first = start if use_prev else start + 1
         span_start = len(ids)
-        for token in range(first, end):
-            ids.append(token)
-            streams.append(row if token == start else count + token - 1)
+        if first < end:
+            ids.extend(range(first, end))
+            if use_prev:
+                streams.append(row)
+                if start + 1 < end:
+                    streams.extend(range(count + start, count + end - 1))
+            else:
+                streams.extend(range(count + start, count + end - 1))
         # The anchor pass: the sampled token after the chunk, the last token's stream.
         seeds.append(len(ids))
         ids.append(tokens + row)
         streams.append(count + end - 1)
         first_position = context + first - start - 1
-        positions.extend(range(first_position, first_position + len(ids) - span_start))
+        span_len = len(ids) - span_start
+        positions.extend(range(first_position, first_position + span_len))
         spans.append((span_start, len(ids)))
         firsts.append(first_position)
     return DraftPrefillPlan(

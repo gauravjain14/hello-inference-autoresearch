@@ -14,6 +14,7 @@ n-gram token context (int64). Snapshots copy the whole atom.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -37,7 +38,22 @@ from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.packing import packed_slab_locations
 
 PAGE_TOKENS = 128
-STATE_BLOCK_TOKENS = 4096
+
+
+def _state_block_tokens() -> int:
+    raw = os.environ.get("RESIN_QWEN4_STATE_BLOCK_TOKENS", "1024")
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"RESIN_QWEN4_STATE_BLOCK_TOKENS={raw!r} is not an integer") from None
+    if value <= 0 or value % PAGE_TOKENS != 0:
+        raise ValueError(
+            f"RESIN_QWEN4_STATE_BLOCK_TOKENS={value} must be a positive multiple of {PAGE_TOKENS}"
+        )
+    return value
+
+
+STATE_BLOCK_TOKENS = _state_block_tokens()
 TARGET_GROUP = 0
 STATE_GROUP = 1
 
@@ -206,6 +222,14 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
             STATE_GROUP, positions[:, None], block_tokens=STATE_BLOCK_TOKENS
         )
         return slabs[:, 0].long(), slots[:, 0].long()
+
+    def state_offsets(self, positions: Tensor) -> Tensor:
+        """Element offsets of each row's layer-zero recurrent state slot."""
+        slabs, slots, _ = self.locations(
+            STATE_GROUP, positions[:, None], block_tokens=STATE_BLOCK_TOKENS
+        )
+        stride = self.recurrent_states.stride()
+        return slabs[:, 0].long() * stride[0] + slots[:, 0].long() * stride[1]
 
     def index_key_rows(self, layer: int, positions: Tensor) -> Tensor:
         """Rows of ``index_rows`` holding full layer ``layer``'s keys at ``positions``."""

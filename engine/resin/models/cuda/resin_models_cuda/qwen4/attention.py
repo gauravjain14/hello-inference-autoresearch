@@ -208,26 +208,33 @@ class QsaSparseRun:
         eps: float,
         block_cos: Tensor,
         block_sin: Tensor,
+        *,
+        sorted: bool = True,
     ) -> tuple[Tensor, Tensor]:
         """Top blocks per query: (block ids [N, top] best first, valid counts [N]).
 
         One query per cache row (decode) scores blocks with the fused kernel over
-        each row's complete blocks; a prompt chunk (one row, many queries) builds
-        the row's block keys once and scores every query against them.
+        each row's complete blocks; a short prompt tail (one row, <= 64 queries)
+        also takes the fused kernel to avoid eager block-key materialization.
         """
         geometry = self.geometry
         rows = self.cache.groups[0].slab_ids.shape[0]
-        if self.queries_per_row is not None or rows == index_query.shape[0]:
+        queries = index_query.shape[0]
+        if self.queries_per_row is not None or rows == queries or (rows == 1 and queries <= 64):
             if self.page_rows is None:
-                self.page_rows = self._per_query(
-                    index_page_rows(self.cache, rows, self.num_blocks, geometry.block)
-                )
+                base_pages = index_page_rows(self.cache, rows, self.num_blocks, geometry.block)
+                if self.queries_per_row is not None:
+                    self.page_rows = self._per_query(base_pages)
+                elif rows == 1 and queries > 1:
+                    self.page_rows = base_pages.expand(queries, -1).contiguous()
+                else:
+                    self.page_rows = base_pages
             scores = block_scores(
                 self.cache.index_rows, self.page_rows, layer, index_query, self.positions,
                 norm_weight, eps, block_cos, block_sin, geometry.block,
             )
             return select_from_scores(
-                scores, self.positions, geometry.block, geometry.top_blocks
+                scores, self.positions, geometry.block, geometry.top_blocks, sorted=sorted
             )
         keys = block_keys(
             self.cache, layer, self.num_blocks, norm_weight, eps,
@@ -291,7 +298,9 @@ class QsaSparseRun:
         rows = self.cache.groups[0].slab_ids.shape[0]
         if query.shape[0] != self.decode_queries:
             raise ValueError("split QSA decode takes one query per cache row (T when verifying)")
-        selected, _ = self.select(layer, index_query, norm_weight, eps, block_cos, block_sin)
+        selected, _ = self.select(
+            layer, index_query, norm_weight, eps, block_cos, block_sin, sorted=False
+        )
         if self.units is None:
             self.units = self._per_query(
                 unit_rows(self.cache, rows, self.num_blocks, geometry.block)
