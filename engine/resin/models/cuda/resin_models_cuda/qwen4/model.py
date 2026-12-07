@@ -20,6 +20,7 @@ from resin_models_cuda.qwen4 import norms
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode
+from resin_models_cuda.qwen4.hyper import counters_for as hyper_counters_for
 from resin_models_cuda.qwen4.indexing import ngram_token_shifts
 from resin_models_cuda.qwen4.moe import fused_experts_fp8
 from resin_models_cuda.qwen4.moe_decode import (
@@ -119,6 +120,8 @@ class Qwen4GatedResidual(nn.Module):
         )
         self.projection_weight: Tensor | None = None  # set by fuse_projections
         self.pdl = decode_pdl()
+        # Down-projection counters shared by every HC of one stream (set by materialize_buffers).
+        self.decode_counters: Tensor | None = None
 
     def forward(self, hyper: Tensor) -> tuple[Tensor, Tensor | None]:
         normed = self.hc_norm(hyper)
@@ -159,6 +162,8 @@ class Qwen4GatedResidual(nn.Module):
         projection = self.projection_weight
         if projection is None:
             raise RuntimeError("Qwen4GatedResidual.decode needs fuse_projections() first")
+        if hyper.is_cuda and self.decode_counters is None:
+            raise RuntimeError("Qwen4GatedResidual.decode on CUDA needs materialize_buffers() first")
         return hyper_decode(
             hyper,
             pending,
@@ -168,6 +173,7 @@ class Qwen4GatedResidual(nn.Module):
             projection=projection,
             up_weight=self.input_mix_weight_up.weight,
             pdl=self.pdl,
+            counters=self.decode_counters,
         )
 
 
@@ -714,6 +720,11 @@ class Qwen4TextModel(nn.Module):
         counters = counters_for(device)
         for layer in self.layers:
             layer.mlp.decode_counters = counters
+        # Likewise one set of HC down-projection counters for every hyper-connection.
+        hyper_counters = hyper_counters_for(device)
+        for module in self.modules():
+            if isinstance(module, Qwen4GatedResidual):
+                module.decode_counters = hyper_counters
 
     def fuse_hyper_projections(self) -> None:
         """Give every hyper-connection and GDN block its one-GEMM decode projection (after loading)."""
@@ -940,12 +951,16 @@ class Qwen4MTP(nn.Module):
                 module.fuse_projections()
 
     def share_decode_counters(self, target: Qwen4TextModel) -> None:
-        """Use the target's fused-MoE-decode counters (after its ``materialize_buffers``):
+        """Use the target's fused-MoE-decode and HC down-projection counters (after its ``materialize_buffers``):
         the drafter's MoE runs on the same stream between target blocks, and every
         call leaves the counters zero."""
         counters = target.layers[0].mlp.decode_counters
         for layer in self.layers:
             layer.mlp.decode_counters = counters
+        hyper_counters = target.hyper_connection_mixer.decode_counters
+        for module in self.modules():
+            if isinstance(module, Qwen4GatedResidual):
+                module.decode_counters = hyper_counters
 
     def forward(
         self,

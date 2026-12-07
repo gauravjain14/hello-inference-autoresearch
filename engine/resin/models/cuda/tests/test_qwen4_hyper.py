@@ -153,3 +153,19 @@ def test_triton_matches_torch_at_model_shapes(rows):
     got = hyper_ops.mix_up(projected[:, :lowrank], fused["up_weight"], normed, streams)
     want = hyper_ops.mix_up_reference(projected[:, :lowrank], fused["up_weight"], normed, streams)
     torch.testing.assert_close(got, want, atol=2e-2, rtol=1.6e-2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels need a GPU")
+@pytest.mark.parametrize("rows", [1, 3, 16, 17])
+@pytest.mark.parametrize("pdl", [False, True])
+def test_down_projection_matches_linear_at_model_shapes(rows, pdl):
+    width, generator = 4 * 2048, torch.Generator().manual_seed(rows)
+    counters = hyper_ops.counters_for("cuda")
+    for outputs in (256 + 4, 256):  # [down; inject] of a block, the final mixer's down
+        normed = torch.randn(rows, width, generator=generator).to("cuda", torch.bfloat16)
+        projection = (torch.randn(outputs, width, generator=generator) * width**-0.5).to("cuda", torch.bfloat16)
+        got = hyper_ops.down_projection(normed, projection, counters, pdl)
+        want = F.linear(normed.float(), projection.float())
+        # The BF16 rounding of an FP32 sum (cuBLAS's F.linear output carries the same rounding).
+        torch.testing.assert_close(got.float(), want, atol=1e-3, rtol=2.0**-7)
+        assert int(counters.abs().sum()) == 0

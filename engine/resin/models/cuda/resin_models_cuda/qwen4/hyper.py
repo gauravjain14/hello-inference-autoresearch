@@ -8,11 +8,16 @@ calls. Decode runs them as three launches per call instead:
 1. ``inject_norm``: the previous block's gated residual add (``hyper + output * 2 *
    sigmoid(logits / hc)``) and the group RMSNorm of the result, one program per
    (row, stream);
-2. one GEMM of the normed streams against ``[input_mix_weight_down;
-   block_inject_weight]`` (the two weights share one storage, see
-   ``Qwen4GatedResidual.fuse_projections``);
+2. ``down_projection``: one split-K GEMV of the normed streams against
+   ``[input_mix_weight_down; block_inject_weight]`` (the two weights share one storage,
+   see ``Qwen4GatedResidual.fuse_projections``), the partials summed in a fixed order
+   by the last program of each output block;
 3. ``mix_up``: ``silu(down / hc)``, the up projection, ``sigmoid``, the product with
    the normed streams and the mean over the streams, one program per column block.
+
+With PDL the down and up weights are loaded before each kernel's grid-dependency
+wait, so they stream from HBM while the kernel before it still runs (a cuBLAS GEMM
+in step 2 never waits or triggers, so it could not overlap).
 
 Every intermediate is rounded to BF16 where the reference rounds it (the reference
 runs these ops on BF16 tensors), so the results differ from the eager chain only by
@@ -72,6 +77,60 @@ def _inject_norm_kernel(
 
 
 @triton.jit
+def _down_kernel(
+    normed,
+    projection,
+    partials,
+    counters,
+    projected,
+    rows,
+    outputs,
+    WIDTH: tl.constexpr,
+    SPLIT: tl.constexpr,
+    BLOCK_ROWS: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+    USE_PDL: tl.constexpr,
+):
+    """``projected = normed @ projection.T`` (FP32 accumulation, BF16 out), split over K.
+
+    Program (n block, split, row block) multiplies one K slice; it writes its FP32
+    partial, and the last program of its (row block, n block) to arrive (device
+    counter, reset by that program) sums the SPLIT partials in split order and
+    stores the BF16 result: deterministic, no float atomics.
+    """
+    block_n = tl.program_id(0)
+    split = tl.program_id(1)
+    block_r = tl.program_id(2)
+    BLOCK_K: tl.constexpr = WIDTH // SPLIT
+    cols = block_n * BLOCK_N + tl.arange(0, BLOCK_N)
+    ks = split * BLOCK_K + tl.arange(0, BLOCK_K)
+    col_live = cols < outputs
+    # Weights only: loaded before the grid-dependency wait, so they stream while the
+    # preceding inject_norm runs (qwen4/pdl.py).
+    weight = tl.load(projection + cols[:, None] * WIDTH + ks[None, :], mask=col_live[:, None], other=0.0)
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
+    row_ids = block_r * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
+    live = row_ids < rows
+    x = tl.load(normed + row_ids[:, None] * WIDTH + ks[None, :], mask=live[:, None], other=0.0)
+    if USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
+    partial = tl.dot(x, tl.trans(weight))
+    mask = live[:, None] & col_live[None, :]
+    offsets = row_ids[:, None] * outputs + cols[None, :]
+    stride = rows * outputs
+    tl.store(partials + split * stride + offsets, partial, mask=mask)
+    tl.debug_barrier()
+    counter = counters + block_r * tl.num_programs(0) + block_n
+    if tl.atomic_add(counter, 1, sem="acq_rel", scope="gpu") == SPLIT - 1:
+        total = tl.zeros([BLOCK_ROWS, BLOCK_N], dtype=tl.float32)
+        for part in tl.static_range(SPLIT):
+            total += tl.load(partials + part * stride + offsets, mask=mask, other=0.0, cache_modifier=".cg")
+        tl.store(projected + offsets, total.to(tl.bfloat16), mask=mask)
+        tl.store(counter, 0)
+
+
+@triton.jit
 def _mix_up_kernel(
     projected,
     projected_stride,
@@ -88,8 +147,14 @@ def _mix_up_kernel(
 ):
     row_ids = tl.program_id(1) * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
     columns = tl.program_id(0) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+    # Lane j covers stream j // BLOCK_COLUMNS, column j % BLOCK_COLUMNS: all streams in one dot.
+    lanes = tl.arange(0, STREAMS * BLOCK_COLUMNS)
+    features = (lanes // BLOCK_COLUMNS) * HIDDEN + tl.program_id(0) * BLOCK_COLUMNS + lanes % BLOCK_COLUMNS
     inner = tl.arange(0, LOWRANK)
     live = row_ids < rows
+    # Weights only: loaded before the grid-dependency wait, so they stream while the
+    # down projection runs (qwen4/pdl.py).
+    weight = tl.load(up_weight + features[None, :] * LOWRANK + inner[:, None])
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     raw = tl.load(
@@ -99,20 +164,17 @@ def _mix_up_kernel(
     ).to(tl.float32)
     scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
     activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
-    total = tl.zeros([BLOCK_ROWS, BLOCK_COLUMNS], dtype=tl.float32)
-    for stream in tl.static_range(STREAMS):
-        features = stream * HIDDEN + columns
-        weight = tl.load(up_weight + features[None, :] * LOWRANK + inner[:, None])
-        up = tl.dot(activated, weight).to(tl.bfloat16).to(tl.float32)
-        gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
-        values = tl.load(
-            normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
-            mask=live[:, None],
-            other=0.0,
-        ).to(tl.float32)
-        total += (gate * values).to(tl.bfloat16).to(tl.float32)
+    up = tl.dot(activated, weight).to(tl.bfloat16).to(tl.float32)
+    gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
+    values = tl.load(
+        normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
+        mask=live[:, None],
+        other=0.0,
+    ).to(tl.float32)
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
+    products = (gate * values).to(tl.bfloat16).to(tl.float32)
+    total = tl.sum(tl.reshape(products, [BLOCK_ROWS, STREAMS, BLOCK_COLUMNS]), axis=1)
     tl.store(
         mixed + row_ids[:, None] * HIDDEN + columns[None, :],
         (total / STREAMS).to(tl.bfloat16),
@@ -122,8 +184,17 @@ def _mix_up_kernel(
 
 _MIX_ROWS = 16  # tl.dot needs at least 16 rows; decode batches are padded by masking
 _MIX_COLUMNS = 16  # 2048 / 16 = 128 programs per 16 rows: one per SM at batch <= 16
+_DOWN_ROWS = 16  # rows per down-projection program (tl.dot minimum; masked)
+_DOWN_N = 16  # projection rows per program: 260 -> 17 blocks
+_DOWN_SPLIT = 16  # K slices: 8192 / 16 = 512 columns, 16 KB of weight per program; 17 x 16 = 272 programs
+# Counters for one stream of down projections: (row blocks) x (n blocks) of them, each left zero by its call.
+DOWN_COUNTERS = 1024
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
-PDL_KERNELS = {"_inject_norm_kernel": ("norm_weight",), "_mix_up_kernel": ()}
+PDL_KERNELS = {
+    "_inject_norm_kernel": ("norm_weight",),
+    "_down_kernel": ("projection",),
+    "_mix_up_kernel": ("up_weight",),
+}
 
 
 def _launch(pdl: bool) -> dict[str, bool]:
@@ -259,10 +330,65 @@ def mix_up(
         BLOCK_ROWS=_MIX_ROWS,
         BLOCK_COLUMNS=_MIX_COLUMNS,
         USE_PDL=pdl,
-        num_warps=4,
+        num_warps=8,
         **_launch(pdl),
     )
     return mixed
+
+
+def counters_for(device: torch.device | str) -> Tensor:
+    """Zeroed counters for one stream of ``down_projection`` calls (each call leaves them zero)."""
+    return torch.zeros(DOWN_COUNTERS, dtype=torch.int32, device=device)
+
+
+def down_projection(
+    normed: Tensor,
+    projection: Tensor,
+    counters: Tensor | None = None,
+    pdl: bool = False,
+    *,
+    interpreted: bool = False,
+) -> Tensor:
+    """``normed @ projection.T`` -> BF16 [rows, outputs] (the HC down + inject GEMM).
+
+    CUDA (or ``interpreted``: Triton's CPU interpreter) runs ``_down_kernel``; other CPU
+    tensors take ``F.linear``. ``counters`` (``counters_for``) may be shared by the calls
+    of one stream; without it the call allocates its own. ``pdl`` as in ``inject_norm``.
+    """
+    if not normed.is_cuda and not interpreted:
+        return torch.nn.functional.linear(normed, projection)
+    rows, width = normed.shape
+    outputs = projection.shape[0]
+    _check(normed, "normed", (rows, width))
+    _check(projection, "projection", (outputs, width))
+    if not normed.is_contiguous() or not projection.is_contiguous():
+        raise ValueError("down_projection needs contiguous normed rows and projection")
+    if width % _DOWN_SPLIT or (width // _DOWN_SPLIT) & (width // _DOWN_SPLIT - 1):
+        raise ValueError(f"width {width} does not split into {_DOWN_SPLIT} power-of-two slices")
+    grid = (triton.cdiv(outputs, _DOWN_N), _DOWN_SPLIT, triton.cdiv(rows, _DOWN_ROWS))
+    if counters is None:
+        counters = counters_for(normed.device)
+    if counters.dtype != torch.int32 or counters.numel() < grid[0] * grid[2]:
+        raise ValueError(f"counters must be int32 with at least {grid[0] * grid[2]} entries")
+    partials = torch.empty((_DOWN_SPLIT, rows, outputs), dtype=torch.float32, device=normed.device)
+    projected = torch.empty((rows, outputs), dtype=normed.dtype, device=normed.device)
+    _down_kernel[grid](
+        normed,
+        projection,
+        partials,
+        counters,
+        projected,
+        rows,
+        outputs,
+        WIDTH=width,
+        SPLIT=_DOWN_SPLIT,
+        BLOCK_ROWS=_DOWN_ROWS,
+        BLOCK_N=_DOWN_N,
+        USE_PDL=pdl,
+        num_warps=4,
+        **_launch(pdl),
+    )
+    return projected
 
 
 def hyper_decode(
@@ -275,27 +401,32 @@ def hyper_decode(
     projection: Tensor,
     up_weight: Tensor,
     pdl: bool = False,
+    counters: Tensor | None = None,
 ) -> tuple[Tensor, Tensor, Tensor | None]:
     """One hyper-connection on [rows, streams * hidden] with ``pending`` folded in.
 
     ``projection`` is ``[down; inject]`` ([lowrank + streams, width]) or just the down
     weight ([lowrank, width]) for the final mixer. Returns the injected hyper state,
     the block input [rows, hidden] and the raw inject logits [rows, streams] (None
-    without an inject projection). ``pdl``: both Triton kernels use PDL (qwen4/pdl.py).
+    without an inject projection). ``pdl``: the three Triton kernels use PDL
+    (qwen4/pdl.py); ``counters`` as in ``down_projection``.
     """
     lowrank = up_weight.shape[1]
     if projection.shape[0] not in (lowrank, lowrank + streams):
         raise ValueError(f"projection has {projection.shape[0]} rows for lowrank {lowrank}")
     hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
-    projected = torch.nn.functional.linear(normed, projection)
+    projected = down_projection(normed, projection, counters, pdl)
     mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
     logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None
     return hyper, mixed, logits
 
 
 __all__ = [
+    "DOWN_COUNTERS",
     "PDL_KERNELS",
     "apply_pending",
+    "counters_for",
+    "down_projection",
     "hyper_decode",
     "inject_norm",
     "inject_norm_reference",

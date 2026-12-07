@@ -1,0 +1,7 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py
+@@ -127,4 +127,3 @@ def _down_kernel(
+         for part in tl.static_range(SPLIT):
+             total += tl.load(partials + part * stride + offsets, mask=mask, other=0.0, cache_modifier=".cg")
+         tl.store(projected + offsets, total.to(tl.bfloat16), mask=mask)
+-        tl.store(counter, 0)
