@@ -27,8 +27,8 @@ On CPU tensors the same math runs as PyTorch ops (``*_reference``); the CUDA run
 always takes the Triton kernels.
 """
 
-from __future__ import annotations
-
+# No `from __future__ import annotations`: Triton 3.2's interpreter (the CPU kernel test's) finds constexpr
+# parameters only by evaluated annotation (as norms.py and gdn_fused.py note).
 import torch
 import triton
 import triton.language as tl
