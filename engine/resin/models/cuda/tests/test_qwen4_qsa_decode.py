@@ -126,6 +126,42 @@ def test_mode_switch(monkeypatch):
         module.decode_mode()
 
 
+def _stage(module, args):
+    query, gate, keys, values, units, selected, positions = args
+    rows, heads, dim = query.shape
+    split_entries, splits = module.split_plan(rows, KV_HEADS, TOP)
+    part_out = torch.full((rows, heads, splits, dim), 7.0, dtype=torch.float32)
+    part_lse = torch.full((rows, heads, splits), 7.0, dtype=torch.float32)
+    try:
+        module._qsa_split_kernel[(rows, KV_HEADS, splits)](
+            query, keys, values, units, units.stride(0), selected, selected.stride(0), positions, part_out, part_lse,
+            LAYER, DIM**-0.5, keys.stride(0), keys.stride(1), HEADS=heads, KV_HEADS=KV_HEADS, DIM=dim, BLOCK=BLOCK,
+            PAGE=PAGE, TOP=TOP, SPLITS=splits, SPLIT_ENTRIES=split_entries, ENTRIES=module.ENTRIES,
+            QUERY_ROWS=module.QUERY_ROWS, USE_PDL=False)
+    except Exception as error:  # noqa: BLE001
+        pytest.fail(f"{type(error).__name__} {error}"[:200], pytrace=False)
+    return part_out, part_lse, splits
+
+
+def test_a():
+    _stage(_load(), _inputs(0))
+
+
+def test_b():
+    _, lse, _ = _stage(_load(), _inputs(0))
+    assert not torch.isnan(lse).any()
+
+
+def test_c():
+    _, lse, _ = _stage(_load(), _inputs(0))
+    assert torch.isfinite(lse[:, :, 0]).all()
+
+
+def test_d():
+    out, lse, _ = _stage(_load(), _inputs(0))
+    assert torch.isfinite(out[:, :, 0]).all()
+
+
 def test_split_decode_runs_and_is_finite():
     got = _run(_load(), _inputs(0))
     assert got.shape == (len(POSITIONS), HEADS * DIM)
