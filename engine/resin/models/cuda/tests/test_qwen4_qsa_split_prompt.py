@@ -294,6 +294,8 @@ def test_qsa_split_prompt_run_matches_reference(qsa_modules, row_specs):
     angles = torch.randn(max_pos + 8, ROTARY, generator=gen)
     cos = torch.cos(angles).to(dtype=DTYPE, device=DEVICE)
     sin = torch.sin(angles).to(dtype=DTYPE, device=DEVICE)
+    rotary_pos = torch.arange(num_blocks, device=DEVICE) * BLOCK
+    block_rotary = (cos[rotary_pos].contiguous(), sin[rotary_pos].contiguous())
     eps = 1e-6
 
     split_run = attention.QsaSplitPromptRun(
@@ -302,7 +304,7 @@ def test_qsa_split_prompt_run_matches_reference(qsa_modules, row_specs):
         query_rows,
         positions,
         num_blocks,
-        (cos, sin),
+        block_rotary,
         pdl=False,
     )
     actual = split_run.run_gated(LAYER, query, gate, index_query, norm_weight, eps)
@@ -359,11 +361,13 @@ def test_qsa_split_prompt_run_matches_reference(qsa_modules, row_specs):
                         geometry,
                         row_pos,
                         (ctx + length) // BLOCK,
-                        wrapper,
-                        plan=False,
+                        eager_wrapper=wrapper,
                     ),
-                    (cos, sin),
-                    row_pos.tolist(),
+                    tuple(row_pos.tolist()),
+                    (
+                        cos[torch.arange((ctx + length) // BLOCK, device="cuda") * BLOCK].contiguous(),
+                        sin[torch.arange((ctx + length) // BLOCK, device="cuda") * BLOCK].contiguous(),
+                    ),
                 )
             )
         fi_run = attention.QsaPromptRun(parts, cache, geometry, wrapper)
@@ -460,13 +464,16 @@ def test_packed_attention_run_gated_mixed_dense_and_sparse(qsa_modules, monkeypa
             # Deterministic layer-tagged dense attention output for index_copy_ verification.
             return (q * (1.0 + 0.1 * layer)).to(q.dtype)
 
+    num_blocks = (int(sparse_pos.max()) + 1) // BLOCK
+    rotary_pos = torch.arange(num_blocks, device=DEVICE) * BLOCK
+    block_rotary = (cos[rotary_pos].contiguous(), sin[rotary_pos].contiguous())
     split_run = attention.QsaSplitPromptRun(
         cache,
         geometry,
         sparse_rows,
         sparse_pos,
-        (int(sparse_pos.max()) + 1) // BLOCK,
-        (cos, sin),
+        num_blocks,
+        block_rotary,
         pdl=False,
     )
     packed = cuda_mod._PackedAttention(_ToyDense(), dense_tokens, (sparse_tokens, split_run))

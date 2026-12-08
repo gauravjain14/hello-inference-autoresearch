@@ -13,8 +13,7 @@ in-kernel FP32 Q/K L2 norm with ``eps=1e-6``, query scale ``K**-0.5``, FP32 recu
 state, and output rounded to ``value.dtype``.
 """
 
-from __future__ import annotations
-
+# No postponed annotations: Triton's interpreter reads tl.constexpr from evaluated annotations.
 import os
 from typing import Any, cast
 
