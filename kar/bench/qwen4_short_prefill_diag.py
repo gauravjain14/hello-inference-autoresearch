@@ -160,7 +160,7 @@ def bench_short_prefill():
         su = torch.randn((SHARED_INTER, H), dtype=torch.bfloat16, device=device) * 0.02
         sd = torch.randn((H, SHARED_INTER), dtype=torch.bfloat16, device=device) * 0.02
         sgate = torch.randn((1, H), dtype=torch.bfloat16, device=device) * 0.02
-        moe_sets.append((gate_w, w13, w13_s, w2, w2_s, sg, su, sd, sgate))
+        moe_sets.append((gate_w, sgate, sg, su, sd, w13, w13_s, w2, w2_s))
     moe_counters = moe_decode_mod.counters_for(device)
 
     # HC weights (4 sets)
@@ -224,18 +224,19 @@ def bench_short_prefill():
     buf_block = torch.zeros((bucket, H), dtype=torch.bfloat16, device=device)
     buf_log = torch.zeros((bucket, HC), dtype=torch.bfloat16, device=device)
 
+    def hc_step(hyp_in, pending_out, pending_log, nw, dp, up, hyp_out=None):
+        pending = None if pending_out is None else (pending_out, pending_log)
+        h, nrm = hyper_mod.inject_norm(hyp_in, pending, nw, 1e-6, HC, pdl=True, hyper_out=hyp_out)
+        proj = hyper_mod.down_projection(nrm, dp, counters=hc_counters, pdl=True)
+        mixed = hyper_mod.mix_up(proj[:, :LOWRANK], up, nrm, HC, pdl=True)
+        return h, mixed, proj[:, LOWRANK:]
+
     def region_fn(layer_idx, hyp_in, attn_out, attn_log, hyp_out):
         s = layer_idx % N_SETS
         nw, dp, up = hc_sets[s]
-        h1, mixed, m_log = hyper_mod.hyper_decode(
-            hyp_in, attn_out, attn_log, nw, dp, up, 1e-6, HC,
-            counters=hc_counters, pdl=True,
-        )
+        h1, mixed, m_log = hc_step(hyp_in, attn_out, attn_log, nw, dp, up)
         moe_out = moe_decode_mod.moe_decode(mixed, *moe_sets[s], counters=moe_counters, pdl=True)
-        h2, next_mixed, next_log = hyper_mod.hyper_decode(
-            h1, moe_out, m_log, nw, dp, up, 1e-6, HC,
-            counters=hc_counters, pdl=True, hyper_out=hyp_out,
-        )
+        h2, next_mixed, next_log = hc_step(h1, moe_out, m_log, nw, dp, up, hyp_out=hyp_out)
         return h2, next_mixed, next_log
 
     region_graphs = []
@@ -301,9 +302,7 @@ def bench_short_prefill():
 
     def full_short_prefill_breakable():
         nw, dp, up = hc_sets[0]
-        hyper, mixed, logits = hyper_mod.hyper_decode(
-            hyp_init, None, None, nw, dp, up, 1e-6, HC, counters=hc_counters, pdl=True
-        )
+        hyper, mixed, logits = hc_step(hyp_init, None, None, nw, dp, up)
         buf_hyper[0][:T].copy_(hyper)
         buf_hyper[0][T:].zero_()
         for i in range(L_TOTAL):
@@ -360,9 +359,7 @@ def bench_short_prefill():
     # Also measure: what if ALL 40 layers of T=10 short prefill are captured in ONE CUDA graph?
     def full_short_prefill_one_graph():
         nw, dp, up = hc_sets[0]
-        hyper, mixed, logits = hyper_mod.hyper_decode(
-            hyp_init, None, None, nw, dp, up, 1e-6, HC, counters=hc_counters, pdl=True
-        )
+        hyper, mixed, logits = hc_step(hyp_init, None, None, nw, dp, up)
         for i in range(L_TOTAL):
             if i % 4 != 3:
                 out, _, _ = run_gdn_layer(i, mixed)
@@ -531,7 +528,7 @@ def bench_hc_reuse():
         )
         down_err = float((proj_ref.float() - projected.float()).abs().max().item())
 
-        mixed_ref = hyper_mod.mix_up(proj_ref, up, normed, HC, pdl=True)
+        mixed_ref = hyper_mod.mix_up(proj_ref[:, :LOWRANK], up, normed, HC, pdl=True)
         _mix_up_kernel_reuse[(H // 16,)](
             projected, projected.stride(0), up, normed, mixed_new, rows,
             HIDDEN=H, LOWRANK=LOWRANK, STREAMS=HC, BLOCK_ROWS=16, NUM_RBLOCKS=num_rblocks,
@@ -542,13 +539,16 @@ def bench_hc_reuse():
         def run_old():
             h, b, l = hyp, block, logits
             for nw, dp, up in weights:
-                h, b, l = hyper_mod.hyper_decode(h, b, l, nw, dp, up, 1e-6, HC, counters=counters, pdl=True)
+                h, nrm = hyper_mod.inject_norm(h, (b, l), nw, 1e-6, HC, pdl=True)
+                p = hyper_mod.down_projection(nrm, dp, counters=counters, pdl=True)
+                b = hyper_mod.mix_up(p[:, :LOWRANK], up, nrm, HC, pdl=True)
+                l = p[:, LOWRANK:]
             return b
 
         def run_new():
             h, b, l = hyp, block, logits
             for nw, dp, up in weights:
-                h, nrm = hyper_mod.inject_norm(h, b, l, nw, 1e-6, HC, pdl=True)
+                h, nrm = hyper_mod.inject_norm(h, (b, l), nw, 1e-6, HC, pdl=True)
                 _down_kernel_reuse[(triton.cdiv(LOWRANK + HC, 16), 16)](
                     nrm, dp, partials, counters, projected, rows, LOWRANK + HC,
                     WIDTH=HC_H, SPLIT=16, BLOCK_ROWS=16, NUM_RBLOCKS=num_rblocks, BLOCK_N=16,
@@ -690,7 +690,7 @@ def bench_moe_rows():
         su = torch.randn((SHARED_INTER, H), dtype=torch.bfloat16, device=device) * 0.02
         sd = torch.randn((H, SHARED_INTER), dtype=torch.bfloat16, device=device) * 0.02
         sgate = torch.randn((1, H), dtype=torch.bfloat16, device=device) * 0.02
-        sets.append((gate_w, w13, w13_s, w2, w2_s, sg, su, sd, sgate))
+        sets.append((gate_w, sgate, sg, su, sd, w13, w13_s, w2, w2_s))
     counters = moe_decode_mod.counters_for(device)
     out = {}
     for rows in (16, 24, 32, 48):
