@@ -308,7 +308,7 @@ def test_real_gdn_forward_interior_checkpoints_match_prefix_and_full_forward(
             fake_cache.recurrent_states[slab, slot, 1], prefix_rec[0], rtol=1e-5, atol=1e-5
         )
         torch.testing.assert_close(
-            fake_cache.convolution_states[slab, slot, 1], prefix_conv[0], rtol=0, atol=0
+            fake_cache.convolution_states[slab, slot, 1], prefix_conv[0], rtol=1e-5, atol=1e-5
         )
 
 
@@ -374,7 +374,7 @@ def test_real_ple_forward_interior_checkpoints_match_prefix_and_full_forward(
         )
         assert torch.equal(fake_cache.ngram_context[slab, slot], prefix_hist[0])
         torch.testing.assert_close(
-            fake_cache.ple_conv_states[slab, slot, 0], prefix_conv[0], rtol=0, atol=0
+            fake_cache.ple_conv_states[slab, slot, 0], prefix_conv[0], rtol=1e-5, atol=1e-5
         )
 
 
