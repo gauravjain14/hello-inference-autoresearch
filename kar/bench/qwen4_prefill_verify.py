@@ -16,9 +16,6 @@ sys.path.insert(0, str(ROOT / "engine" / "resin" / "models" / "cuda"))
 
 from resin_models_cuda.qwen4 import gdn_prefill, qsa_prefill
 from resin_models_cuda.qwen4.indexing import PAGE_TOKENS, QsaGeometry
-from resin_models_cuda.qwen4.norms import rms_norm_one_centered
-from resin_models_cuda.qwen4.qsa_decode import unit_rows
-from resin_models_cuda.qwen4.qsa_scores import index_page_rows
 
 
 class _FakeCache:
@@ -78,13 +75,18 @@ def _ref_qsa_gated(cache: _FakeCache, geom: QsaGeometry, row_spans, positions, q
     device = query.device
     out = torch.empty((positions.numel(), geom.num_heads * geom.head_dim), dtype=query.dtype, device=device)
     group = geom.num_heads // geom.num_kv_heads
+    rows_total = cache.groups[0].slab_ids.shape[0]
     for cache_row, first, stop, row_nb in row_spans:
         # 1. block_keys reference
         pos_b = torch.arange(row_nb * geom.block, device=device)
-        idx_r = cache.index_key_rows(layer, pos_b.unsqueeze(0)).squeeze(0)
+        idx_r = cache.index_key_rows(layer, pos_b.unsqueeze(0).expand(rows_total, -1))[cache_row]
         raw = cache.index_rows[idx_r].reshape(row_nb, geom.block, -1)
         pooled = raw.float().mean(dim=1).to(raw.dtype)
-        normed = rms_norm_one_centered(pooled, nw, eps)
+        normed = (
+            pooled.float()
+            * torch.rsqrt(pooled.float().square().mean(-1, keepdim=True) + eps)
+            * (1.0 + nw.float())
+        ).to(pooled.dtype)
         rdim = cos.shape[-1]
         half = rdim // 2
         rot = normed[:, :rdim]
@@ -106,7 +108,7 @@ def _ref_qsa_gated(cache: _FakeCache, geom: QsaGeometry, row_spans, positions, q
         # 3. Exact attention per query over selected blocks + tail tokens
         max_pos = int(pos_r.max().item()) + 1
         all_t = torch.arange(max_pos, device=device)
-        u_all = cache.kv_unit_pages(all_t.unsqueeze(0), layer).squeeze(0)
+        u_all = cache.kv_unit_pages(all_t.unsqueeze(0).expand(rows_total, -1), layer)[cache_row]
         k_all = cache.keys[u_all, all_t % PAGE_TOKENS]  # [max_pos, KVH, D]
         v_all = cache.values[u_all, all_t % PAGE_TOKENS]
         k_rep = k_all.repeat_interleave(group, dim=1)  # [max_pos, H, D]
@@ -148,13 +150,14 @@ def test_qsa_prefill():
     print("=== 1. QSA PREFILL VERIFICATION (multi-row packed + prefix-cache resume + inference_mode + PDL) ===")
     device = "cuda"
     geom = QsaGeometry(
+        block=4,
+        top_blocks=512,
+        index_dim=128,
+        softmax_scale=256**-0.5,
         num_heads=16,
         num_kv_heads=2,
         head_dim=256,
-        block=4,
-        top_blocks=512,
-        dense_limit=2050,
-        softmax_scale=256**-0.5,
+        pages_per_unit=64,
     )
     # Multi-row packed with different contexts, lengths, and mod-4 tails!
     # Row 0: context=0, len=2100 -> sparse [2050, 2100) (50 tokens, nb=525)
