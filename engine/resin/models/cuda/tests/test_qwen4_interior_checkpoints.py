@@ -325,9 +325,9 @@ def test_real_ple_forward_interior_checkpoints_match_prefix_and_full_forward(
 ):
     torch.manual_seed(11)
     cfg = _tiny_config(qwen4_modules.config)
-    ple = qwen4_modules.model.Qwen4PLELayer(cfg, ple_index=0)
+    ple = qwen4_modules.model.Qwen4PLELayer(cfg, ple_index=0).to(torch.bfloat16)
     ple.ple_embedding.table = torch.randn(
-        ple.ple_embedding.padded_rows, ple.ple_embedding.head_dim
+        ple.ple_embedding.padded_rows, ple.ple_embedding.head_dim, dtype=torch.bfloat16
     )
     ple.eval()
 
@@ -338,13 +338,17 @@ def test_real_ple_forward_interior_checkpoints_match_prefix_and_full_forward(
     packed = qwen4_modules.packing.PackedRows(rows, "cpu")
     interior = qwen4_modules.packing.InteriorCheckpoints(packed, entries)
 
-    hyper = torch.randn(1, packed.tokens, cfg.hc_hidden_size)
+    hyper = torch.randn(1, packed.tokens, cfg.hc_hidden_size, dtype=torch.bfloat16)
     token_ids = torch.randint(0, cfg.vocab_size, (1, packed.tokens), dtype=torch.long)
     context = torch.randint(0, cfg.vocab_size, (len(rows), cfg.ngram_size - 1), dtype=torch.long)
-    conv_state = torch.randn(len(rows), cfg.hc_hidden_size, cfg.ple_conv_state_length)
+    conv_state = torch.randn(
+        len(rows), cfg.hc_hidden_size, cfg.ple_conv_state_length, dtype=torch.bfloat16
+    )
     fake_cache = SimpleNamespace(
         ngram_context=torch.full((4, 1, cfg.ngram_size - 1), -1, dtype=torch.long),
-        ple_conv_states=torch.zeros(4, 1, 1, cfg.hc_hidden_size, cfg.ple_conv_state_length),
+        ple_conv_states=torch.zeros(
+            4, 1, 1, cfg.hc_hidden_size, cfg.ple_conv_state_length, dtype=torch.bfloat16
+        ),
     )
 
     out_ref, hist_ref, conv_ref = ple(hyper, token_ids, context, conv_state, packing=packed)
@@ -358,7 +362,7 @@ def test_real_ple_forward_interior_checkpoints_match_prefix_and_full_forward(
         cache=fake_cache,
     )
 
-    torch.testing.assert_close(out_got, out_ref, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(out_got, out_ref, rtol=0, atol=0)
     assert torch.equal(hist_got, hist_ref)
     torch.testing.assert_close(conv_got, conv_ref, rtol=0, atol=0)
 
@@ -374,7 +378,7 @@ def test_real_ple_forward_interior_checkpoints_match_prefix_and_full_forward(
         )
         assert torch.equal(fake_cache.ngram_context[slab, slot], prefix_hist[0])
         torch.testing.assert_close(
-            fake_cache.ple_conv_states[slab, slot, 0], prefix_conv[0], rtol=1e-5, atol=1e-5
+            fake_cache.ple_conv_states[slab, slot, 0], prefix_conv[0], rtol=2e-2, atol=2e-2
         )
 
 
