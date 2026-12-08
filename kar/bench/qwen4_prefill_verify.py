@@ -372,10 +372,26 @@ def test_gdn_prefill():
     ht_buf = torch.empty((1, HV, K, V), dtype=torch.float32, device=device)
     ck_buf = torch.empty((1, HV, K, V), dtype=torch.float32, device=device)
     o_buf = torch.empty_like(v36)
-    ms_prep = _bench(
-        lambda: gdn_prefill._gdn_chunk_prepare_kernel[(total_chunks, HV)](
-            k36, v36, g36, b36, cu36, chunk_seq_t, chunk_loc_t, g_cum, w_buf, u_buf,
-            k36.stride(1), v36.stride(1), g36.stride(1), b36.stride(1),
+    a_buf = torch.empty((total_chunks, HV, 64, 64), dtype=torch.float32, device=device)
+    a_inv = torch.empty((total_chunks, HV, 64, 64), dtype=torch.bfloat16, device=device)
+    ms_kkt = _bench(
+        lambda: gdn_prefill._gdn_chunk_kkt_kernel[(total_chunks, HV)](
+            k36, g36, b36, cu36, chunk_seq_t, chunk_loc_t, g_cum, a_buf,
+            k36.stride(1), g36.stride(1), b36.stride(1),
+            HK=HK, HV=HV, K=K, BT=64, USE_PDL=False, num_warps=4,
+        ),
+        warmup=2, iters=6,
+    )
+    ms_tril = _bench(
+        lambda: gdn_prefill._gdn_chunk_solve_tril_kernel[(total_chunks, HV)](
+            a_buf, a_inv, HV=HV, BT=64, USE_PDL=False, num_warps=4,
+        ),
+        warmup=2, iters=6,
+    )
+    ms_wu = _bench(
+        lambda: gdn_prefill._gdn_chunk_wu_kernel[(total_chunks, HV)](
+            a_inv, k36, v36, g_cum, b36, cu36, chunk_seq_t, chunk_loc_t, w_buf, u_buf,
+            k36.stride(1), v36.stride(1), b36.stride(1),
             HK=HK, HV=HV, K=K, V=V, BT=64, USE_PDL=False, num_warps=4,
         ),
         warmup=2, iters=6,
@@ -389,14 +405,17 @@ def test_gdn_prefill():
         warmup=2, iters=6,
     )
     ms_o = _bench(
-        lambda: gdn_prefill._gdn_chunk_fwd_o_kernel[(V // 32, total_chunks, HV)](
+        lambda: gdn_prefill._gdn_chunk_fwd_o_kernel[(1, total_chunks, HV)](
             q36, k36, v_new, h_buf, g_cum, o_buf, cu36, chunk_seq_t, chunk_loc_t,
             q36.stride(1), k36.stride(1), o_buf.stride(1), K**-0.5,
-            HK=HK, HV=HV, K=K, V=V, BT=64, BV=32, USE_PDL=False, num_warps=4,
+            HK=HK, HV=HV, K=K, V=V, BT=64, BV=128, USE_PDL=False, num_warps=8,
         ),
         warmup=2, iters=6,
     )
-    print(f"  gdn_chunk 36864 breakdown: prepare={ms_prep:.3f} ms, fwd_h={ms_h:.3f} ms, fwd_o={ms_o:.3f} ms (sum={ms_prep+ms_h+ms_o:.3f} ms)")
+    print(
+        f"  gdn_chunk 36864 breakdown: kkt={ms_kkt:.3f} ms, solve_tril={ms_tril:.3f} ms, wu={ms_wu:.3f} ms, "
+        f"fwd_h={ms_h:.3f} ms, fwd_o={ms_o:.3f} ms (sum={ms_kkt+ms_tril+ms_wu+ms_h+ms_o:.3f} ms)"
+    )
 
 
 if __name__ == "__main__":
