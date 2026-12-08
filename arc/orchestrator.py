@@ -193,6 +193,13 @@ class Orchestrator:
         # how often waits look again; ARC_DRY_POLL: a test of a mock run that only reads its record may look more often
         self.poll = float(os.environ.get("ARC_DRY_POLL", "0.4")) if self.mock_agents else 10.0
         self._lock = None  # the run's lock file, held while this process runs it (run())
+        self._tls = threading.local()
+        self._job_lock = threading.Lock()
+        self._git_lock = threading.Lock()
+        self._serve_jobs_lock = threading.Lock()
+        self._active_procs: set[subprocess.Popen] = set()
+        self._holding_jobs = 0
+        self._confirming_jobs = 0
         self.job_proc: subprocess.Popen | None = None
         self.confirming = False  # waiting for Modal to say a job ended: the GPU lease must stay held
         self.term_pending = False  # a stop signal came while a job was held; it is obeyed after the job's check
@@ -205,6 +212,8 @@ class Orchestrator:
                                    self.spec.api_cap())
         self.lane_jobs: dict[str, gpu_jobs.JobRun] = {}  # running lane GPU jobs, by request
         self.kar_runs: dict[str, dict] = {}  # running kar drivers, by request
+        self.gate_threads: dict[str, threading.Thread] = {}  # concurrent H200 gate threads, by request
+        self._gate_halt: Halt | None = None
         gpu_jobs.publish_key(self.dir)  # runs/<rid>/keys/job_verdict.pub: lanes check job verdicts with it
         self.steer = steering.Steering(self)
         self.kloop = kernel_loop.KernelLoop(self)  # kernel tasks the stack writes by itself; off unless the spec says so
@@ -743,7 +752,7 @@ class Orchestrator:
             kind, why = failures.classify(res)
             # a GPU job runs again only when Modal itself lists the last attempt as stopped: on a person's word alone it
             # may still be running, and a second one would run beside it
-            if kind != "infra" or attempt > retries or getattr(self, "end_by_modal", None) is False:
+            if kind != "infra" or attempt > retries or getattr(self._tls, "end_by_modal", getattr(self, "end_by_modal", None)) is False:
                 if attempt > 1:
                     res["attempts"] = attempt
                 return res
@@ -814,6 +823,12 @@ class Orchestrator:
             while True:
                 try:
                     handed = self.adopt_reload_lease(self.spec.hardware.count)  # a reloading predecessor's lease
+                    overran_flag = [False]
+
+                    def _mark_overrun() -> None:
+                        overran_flag[0] = True
+                        self.overran = True
+
                     self.overran = False
                     with (adopted_lease(handed) if handed else
                           low_priority_lease(self.spec.hardware.count, f"run-{self.rid}-{tag}", on_wait=self.waiting,
@@ -821,14 +836,14 @@ class Orchestrator:
                                              promoted=self.lane_priority, priority=self.run_class(),
                                              # its Modal timeout bounds the job: it may backfill behind a reserving
                                              # want, and if it did it is stopped at max_s and rerun like a yield
-                                             max_s=timeout + LEASE_SLACK_S, on_overrun=self._overrun)) as lease:
+                                             max_s=timeout + LEASE_SLACK_S, on_overrun=_mark_overrun)) as lease:
                         if reload_pending(self.read("control")):  # new code for this job: the successor runs it
                             self.reload_now(lease, self.spec.hardware.count, f"run-{self.rid}-{tag}", name, tag)
                         self.rec("phases", "phase_running", phase=self.current, summary=f"{name} job running ({tag})")
                         self._keep_attempt(d / "result.json")  # the yielded try's, when this is its rerun
                         t0 = time.time()
                         rc = self._run(argv, d, t0, watch=True, app=app_name(self.rid, app_job(name, params)), lease=lease,
-                                       attach=bool(attach))
+                                       attach=bool(attach), overran_flag=overran_flag)
                     break
                 except InterruptedError as e:  # stopped while waiting for its lease: nothing was launched
                     self.rec("jobs", "job_done", job=name, tag=tag, rc=None, minutes=0, never_started=True,
@@ -860,40 +875,49 @@ class Orchestrator:
         self.overran = True
 
     def _run(self, argv: list[str], d: Path, t0: float, watch: bool, app: str | None = None,
-             lease: str | None = None, attach: bool = False) -> int:
+             lease: str | None = None, attach: bool = False, overran_flag: list[bool] | None = None) -> int:
         """Run a job's local process. With `app`, the caller holds a GPU lease: this returns or raises only
         after the job has ended on Modal, however the process ended (arc/remote_end.py). `lease` is that lease's id:
         a keeper process owns it meanwhile, so it outlives an orchestrator that is killed outright. `attach`: the
         process collects the call in the job's record, which is therefore kept as it is."""
         record, ended = remote_end.record_of(d / "result.json"), False
+        self._tls.end_by_modal = None
         self.end_by_modal = None  # how this attempt's end was confirmed (None: no GPU job, nothing to confirm)
-        self.holding_job = bool(app)
+        if app:
+            with self._job_lock:
+                self._holding_jobs += 1
+                self.holding_job = True
         if app:
             if not attach:
                 self._set_aside(record)
             if lease:
                 remote_end.keep(lease, self.spec.hardware.count, f"run-{self.rid}-{d.name}", app, record, self.rid)
         try:
-            rc, killed = self._run_local(argv, d, t0, watch, record if app else None)
+            rc, killed = self._run_local(argv, d, t0, watch, record if app else None, overran_flag=overran_flag)
             for _ in range(REATTACH):  # the job process died with its detached call open: another collects it
                 if not app or killed or not (call := detached.attachable(record, app)):
                     break
                 self.rec("jobs", "job_reattach", app=app, app_id=call.get("app_id"), call_id=call.get("call_id"),
                          summary=f"{app}: its job process ended with the call still open; collecting it (--attach)")
                 rc, killed = self._run_local([*argv, *([] if "--attach" in argv else ["--attach"])], d, t0, watch,
-                                             record)
+                                             record, overran_flag=overran_flag)
             if app:  # every way out, a normal end too: the process ending does not show that its app has
                 self._confirm_ended(app, record)
             ended = True
         finally:
             if not ended and app:  # an exception, e.g. a failure in the watch loop
                 self._confirm_ended(app, record)
-            self.confirming = False
-            self.holding_job = False
+            if app:
+                with self._job_lock:
+                    self._holding_jobs = max(0, self._holding_jobs - 1)
+                    self.holding_job = self._holding_jobs > 0
+                    self.confirming = self._confirming_jobs > 0
         if self.term_pending:
-            sys.exit(143)
+            if threading.current_thread() is threading.main_thread():
+                sys.exit(143)
+            raise Halt("stopped", "run stopped while concurrent gate was active")
         if killed in ("yield", "overrun"):
-            raise Yielded(getattr(self, "yield_to", "a higher-priority job"))
+            raise Yielded(getattr(self._tls, "yield_to", getattr(self, "yield_to", "a higher-priority job")))
         if killed:
             raise Halt({"stop": "stopped", "budget": "budget", "timeline": "timeline"}[killed],
                        f"a running job was stopped: {killed}")
@@ -911,7 +935,9 @@ class Orchestrator:
 
     def _confirm_ended(self, app: str, record: Path | None, unknown: bool = False) -> None:
         """Wait until a job has ended on Modal, and tell people: the phase says so at once, an alert follows."""
-        self.confirming = True
+        with self._job_lock:
+            self._confirming_jobs += 1
+            self.confirming = True
         told = {"phase": False, "alert": False, "unconfirmed": False}
 
         def note(what: str, waited: float) -> None:
@@ -939,7 +965,10 @@ class Orchestrator:
             got = getattr(e, "job_end", None)
             raise
         finally:
-            self.confirming = False
+            with self._job_lock:
+                self._confirming_jobs = max(0, self._confirming_jobs - 1)
+                self.confirming = self._confirming_jobs > 0
+            self._tls.end_by_modal = bool(got and got["modal_gone"])
             self.end_by_modal = bool(got and got["modal_gone"])
             try:
                 if got:
@@ -1077,53 +1106,65 @@ class Orchestrator:
                 self._confirm_ended(app, record, unknown=not record.exists())
 
     def _run_local(self, argv: list[str], d: Path, t0: float, watch: bool,
-                   record: Path | None = None) -> tuple[int, str | None]:
+                   record: Path | None = None, overran_flag: list[bool] | None = None) -> tuple[int, str | None]:
         spent0 = self.spent()
         if record:
             remote_end.note_event(record, "spawning")
         with open(d / "job.log", "ab") as log:
             try:
-                self.job_proc = subprocess.Popen(argv, cwd=str(CODE), stdout=log, stderr=subprocess.STDOUT,
-                                                 start_new_session=True)
+                proc = subprocess.Popen(argv, cwd=str(CODE), stdout=log, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
             except Exception:
                 if record:  # no process was made, so it can have started nothing
                     remote_end.note_event(record, "spawn_failed")
                 raise
+        with self._job_lock:
+            self._active_procs.add(proc)
+            self.job_proc = proc
         if record:
-            remote_end.note_event(record, "spawned", pid=self.job_proc.pid, born=remote_end.born(self.job_proc.pid))
+            remote_end.note_event(record, "spawned", pid=proc.pid, born=remote_end.born(proc.pid))
         killed = None
-        while self.job_proc.poll() is None:
-            time.sleep(15)
-            self.serve_jobs()  # lane GPU jobs keep starting and finishing while this job runs
-            if not watch:
-                continue
-            running = (time.time() - t0) / 3600 * self.price_h
-            hw = None if self.lane_priority() or self.scored_started(d / "job.log") else should_yield(self.run_class() or "run")
-            # (a launch-class run yields to nothing above its class: run 1204-013634's traced re-measure yielded at once to
-            # a launch-class fixed benchmark that queued after it)
-            if spent0 + running > self.spec.budget_usd:
-                killed = "budget"
-            elif hw:
-                killed = "yield"
-                self.yield_to = f"{hw['label']} ({hw['gpus']} GPU)"
-            elif getattr(self, "overran", False):
-                killed = "overrun"
-                self.yield_to = "the want it backfilled behind (its max_s ran out)"
-            elif self.stop_requested() or self.term_pending:
-                killed = "stop"
-            elif time.time() > self.deadline:
-                killed = "timeline"
-            if killed:
-                self.confirming = record is not None  # from here a second stop must not free the GPU
-                self.log(f"stopping the job: {killed}")
-                os.killpg(self.job_proc.pid, signal.SIGTERM)
-                try:
-                    self.job_proc.wait(120)
-                except subprocess.TimeoutExpired:
-                    os.killpg(self.job_proc.pid, signal.SIGKILL)
-                break
-        rc = self.job_proc.wait()
-        self.job_proc = None
+        try:
+            while proc.poll() is None:
+                time.sleep(15)
+                if threading.current_thread() is threading.main_thread():
+                    self.serve_jobs()  # lane GPU jobs keep starting and finishing while this job runs
+                if not watch:
+                    continue
+                running = (time.time() - t0) / 3600 * self.price_h
+                hw = None if self.lane_priority() or self.scored_started(d / "job.log") else should_yield(self.run_class() or "run")
+                # (a launch-class run yields to nothing above its class: run 1204-013634's traced re-measure yielded at once to
+                # a launch-class fixed benchmark that queued after it)
+                if spent0 + running > self.spec.budget_usd:
+                    killed = "budget"
+                elif hw:
+                    killed = "yield"
+                    self._tls.yield_to = f"{hw['label']} ({hw['gpus']} GPU)"
+                    self.yield_to = self._tls.yield_to
+                elif (overran_flag and overran_flag[0]) or (overran_flag is None and getattr(self, "overran", False)):
+                    killed = "overrun"
+                    self._tls.yield_to = "the want it backfilled behind (its max_s ran out)"
+                    self.yield_to = self._tls.yield_to
+                elif self.stop_requested() or self.term_pending:
+                    killed = "stop"
+                elif time.time() > self.deadline:
+                    killed = "timeline"
+                if killed:
+                    if record is not None:
+                        self.confirming = True  # from here a second stop must not free the GPU
+                    self.log(f"stopping the job: {killed}")
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.wait(120)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    break
+            rc = proc.wait()
+        finally:
+            with self._job_lock:
+                self._active_procs.discard(proc)
+                if self.job_proc is proc:
+                    self.job_proc = next(iter(self._active_procs), None)
         return rc, killed
 
     @staticmethod
@@ -3595,9 +3636,12 @@ class Orchestrator:
                     self._close_unjudged(n, recs[n], out)
             if not live:
                 self.serve_requests()
-                while self.lane_jobs:  # their agents have ended: cancelled jobs end within the grace period
+                while self.gate_threads or self.lane_jobs:  # drain concurrent gates & cancelled GPU jobs cleanly
                     time.sleep(self.poll)
-                    self.serve_jobs()
+                    self.serve_requests()
+                if self._gate_halt is not None:
+                    h, self._gate_halt = self._gate_halt, None
+                    raise h
                 return
             self.check()
             if time.time() - t0 - (self.steer.paused_s - held0) > limit_s:
@@ -3611,39 +3655,96 @@ class Orchestrator:
         st = self.lever_states().get(lever or "", {})
         if rec["lane"] in ("winner", "port") or not lever:
             return
+        g_recs = self.read("gate")
+        judged_g = {r["request"] for r in g_recs if r.get("kind") == "gate_verdict"}
+        pending_levers = {r.get("lever") for r in g_recs if r.get("kind") == "gate_requested" and r["request"] not in judged_g}
+        if lever in pending_levers:
+            return  # gate is still running asynchronously; its verdict will close the lever
         if st.get("status") in ("staffed", "testing"):
             self.set_lever(lever, "failed", owner=agent,
                            evidence=f"agent ended without a gated change ({out.get('subtype')}): "
                                     f"{(out.get('result') or '')[:300]}")
 
+    def _max_parallel_gates(self) -> int:
+        """Up to min(max_concurrent, operator_gpu_cap // run_gpus) concurrent gates on live runs."""
+        if self.dry or self.mock_agents:
+            return 1
+        cap = max(1, int(gpu_lease.cap()))
+        per = max(1, int(self.spec.hardware.count))
+        return max(1, min(int(self.spec.lanes.max_concurrent), cap // per))
+
+    def _reap_gates(self) -> None:
+        for rq, th in list(self.gate_threads.items()):
+            if not th.is_alive():
+                del self.gate_threads[rq]
+        if self._gate_halt is not None and not self.gate_threads:
+            h, self._gate_halt = self._gate_halt, None
+            raise h
+
+    def _drain_gates(self) -> None:
+        while self.gate_threads:
+            time.sleep(self.poll)
+            self.serve_requests()
+        if self._gate_halt is not None:
+            h, self._gate_halt = self._gate_halt, None
+            raise h
+
+    def _run_gate_bg(self, req: dict) -> None:
+        try:
+            self.run_gate(req)
+        except Halt as h:
+            if self._gate_halt is None:
+                self._gate_halt = h
+        except Exception as e:  # noqa: BLE001
+            self.log(f"concurrent gate {req.get('request')} failed unexpectedly: {type(e).__name__}: {e}")
+
     def serve_requests(self) -> None:
-        """Check the ledger, read the agents' spools, record operator acceptances, then run queued gate, kar and
-        negative-control requests, one at a time (they share the run's GPUs)."""
+        """Check the ledger, read the agents' spools, record operator acceptances, then run queued negative-control,
+        kar, and gate requests — executing independent GPU gates concurrently up to operator GPU capacity."""
         self.guard()
         self.alert_spend()
         self.ingest_spools()
         recorded = review.record_acceptances(self.rid)  # only the orchestrator records an operator's acceptance
         if recorded:
-            self.anchor.note("acceptance")
+            with self._ledger_lock:
+                self.anchor.note("acceptance")
         for a in recorded:
             self.log(f"acceptance {'recorded' if a['ok'] else 'refused'}: {a.get('request')}/{a.get('finding')}")
         self.serve_jobs()
         self.serve_kar()
-        handlers = {"negctl": self.run_negctl, "kar": self.run_kar, "gate": self.run_gate}
-        for stream, run in handlers.items():
+        self._reap_gates()
+        for stream, run in (("negctl", self.run_negctl), ("kar", self.run_kar)):
             recs = self.read(stream)
             judged = {r["request"] for r in recs if r.get("kind") == f"{stream}_verdict"}
             for r in recs:
                 if r.get("kind") == f"{stream}_requested" and r["request"] not in judged \
                         and r["request"] not in self.kar_runs:
-                    if stream == "gate" and (self.lever_states().get(r.get("lever")) or {}).get("status") == "vetoed":
-                        self.rec("gate", "gate_verdict", request=r["request"], agent=r["agent"], lane=r.get("lane"),
-                                 lever=r.get("lever"), branch=r.get("branch"), commit=r.get("commit"),
-                                 verdict="vetoed", reason="the owner vetoed this lever before its gate ran; the "
-                                                          "commit stays on its branch")
-                    else:
-                        run(r)
+                    run(r)
                     judged.add(r["request"])
+        g_recs = self.read("gate")
+        judged_g = {r["request"] for r in g_recs if r.get("kind") == "gate_verdict"}
+        max_par = self._max_parallel_gates()
+        for r in g_recs:
+            rq = r.get("request")
+            if r.get("kind") != "gate_requested" or rq in judged_g or rq in self.gate_threads:
+                continue
+            if (self.lever_states().get(r.get("lever")) or {}).get("status") == "vetoed":
+                self.rec("gate", "gate_verdict", request=rq, agent=r["agent"], lane=r.get("lane"),
+                         lever=r.get("lever"), branch=r.get("branch"), commit=r.get("commit"),
+                         verdict="vetoed", reason="the owner vetoed this lever before its gate ran; the "
+                                                  "commit stays on its branch")
+                judged_g.add(rq)
+                continue
+            if max_par <= 1:
+                self.run_gate(r)
+                judged_g.add(rq)
+            elif len(self.gate_threads) < max_par and self._gate_halt is None:
+                th = threading.Thread(target=self._run_gate_bg, args=(r,), name=f"gate-{rq}", daemon=True)
+                self.gate_threads[rq] = th
+                th.start()
+                self.log(f"launched concurrent gate {rq} ({len(self.gate_threads)}/{max_par} parallel H200 gate slots)")
+            else:
+                break
 
     # ---- the agents' spools: the only way an agent's request reaches the ledger ---------------------------------
     def ingest_spools(self) -> None:
@@ -3704,7 +3805,9 @@ class Orchestrator:
             need(isinstance(c, str) and re.fullmatch(r"[0-9a-f]{40}", c or "") is not None, "commit must be a full sha")
             need(start.get("git_config_sha") and agents.git_config_sha(clone) == start["git_config_sha"],
                  "the clone's .git/config is not the one the orchestrator wrote")
-            need(agents.fetch(clone, branch, c), f"{c[:12]} is not on {branch}")
+            with self._git_lock:
+                fetched = agents.fetch(clone, branch, c)
+            need(fetched, f"{c[:12]} is not on {branch}")
             return c
 
         if cmd == "gate":
@@ -3867,6 +3970,14 @@ class Orchestrator:
         """Record starts, judge finished jobs, cancel what was cancelled or whose agent has ended, and start queued
         jobs (first come, first served) while the parallel limit, the run's GPUs and its money allow. start=False
         (the run is paused): only the jobs already running are seen through."""
+        if not self._serve_jobs_lock.acquire(blocking=threading.current_thread() is threading.main_thread()):
+            return
+        try:
+            self._serve_jobs_inner(start=start)
+        finally:
+            self._serve_jobs_lock.release()
+
+    def _serve_jobs_inner(self, start: bool = True) -> None:
         if not self.lane_jobs and not any(r.get("kind") == "job_requested" for r in self.read("jobs")):
             return
         if not getattr(self, "_jobs_reconciled", False):
@@ -4053,7 +4164,8 @@ class Orchestrator:
             self.set_lever(req["lever"], "testing", owner=req["agent"], evidence=f"gate {req['request']}")
         ran, switch = "not recorded", None  # what the engine reports it ran, and the settings it ran with
         try:  # measure the exact commit, in a checkout of the orchestrator's own (the lane's clone may move on)
-            wt, _ = agents.worktree(self.rid, f"gate-{req['request']}", req["commit"], sparse=self.sparse)
+            with self._git_lock:
+                wt, _ = agents.worktree(self.rid, f"gate-{req['request']}", req["commit"], sparse=self.sparse)
         except Exception as e:  # noqa: BLE001
             wt, v = None, {"verdict": "failed", "reason": f"no checkout of {req['commit'][:12]}: {e}"[:400]}
         if wt is not None:
@@ -4122,7 +4234,8 @@ class Orchestrator:
                                          branch=req.get("branch"), commit=req["commit"], **v,
                                          **{"pass": v["verdict"] == "confirmed"}, **self.proof_fields(), ran=ran,
                                          switch=switch)
-        self.anchor.commit()
+        with self._ledger_lock:
+            self.anchor.commit()
         if req.get("lane") != "port":
             self.kb_from_gate(req, v, sha)
             st = review.status(self.rid, stored)
@@ -4159,7 +4272,8 @@ class Orchestrator:
         text, files = review.diff(ROOT, base, req["commit"])
         hits = review.touches_kv_or_graphs(text, files)
         name = f"review-{req['request']}"
-        wt, _ = agents.worktree(self.rid, name, req["commit"], sparse=self.sparse)
+        with self._git_lock:
+            wt, _ = agents.worktree(self.rid, name, req["commit"], sparse=self.sparse)
         cwd = self.dir / "agents" / name / "cwd"  # empty: no CLAUDE.md, no .claude/ from the candidate
         cwd.mkdir(parents=True, exist_ok=True)
         cut = len(text) > review.DIFF_LIMIT
@@ -4923,16 +5037,33 @@ class Orchestrator:
             if not diag.get("needs_architect_intervention"):
                 return diag
 
-            # Run Chief Architect + Web Research when structural blockers fire or loop plateaus
+            # Run Chief Architect + Web Research when structural blockers fire, uncovered triggers exist, or loop plateaus
             integ, _ = self.integration()
             states = self.lever_states()
-            open_arch = [
-                k for k, st in states.items()
+            open_states = [
+                (k, st) for k, st in states.items()
                 if st.get("status") in ("proposed", "staffed", "testing")
-                and str(st.get("source") or "").startswith("architect")
             ]
-            # Avoid spamming duplicate architect LLM calls every round while architect levers are already queued
-            if len(open_arch) >= 2 and diag.get("plateau_rounds", 0) < 2:
+            open_arch = [
+                k for k, st in open_states
+                if str(st.get("source") or "").startswith("architect")
+            ]
+            # Check whether any active structural trigger has ZERO open levers targeting it
+            _TRIG_KWS = {
+                "CACHE_REGIME_MISMATCH": ("prefix", "cache", "checkpoint", "state_block", "snapshot"),
+                "GRAPH_COVERAGE_COLLAPSE": ("graph", "prefill", "piecewise", "breakable"),
+                "SPECDEC_BATCH_COLLAPSE": ("spec", "draft", "verify", "mtp"),
+                "CONTEXT_ENVELOPE_OVERFLOW": ("context", "overflow", "window", "bucket"),
+            }
+            uncovered_triggers = []
+            for tc in diag.get("trigger_codes") or []:
+                kws = _TRIG_KWS.get(tc)
+                if not kws:
+                    continue
+                if not any(any(kw in k.lower() for kw in kws) for k, _ in open_states):
+                    uncovered_triggers.append(tc)
+            # Only skip when every structural trigger already has an open lever AND >=2 architect levers are queued
+            if not uncovered_triggers and len(open_arch) >= 2 and diag.get("plateau_rounds", 0) < 2:
                 return diag
 
             rejected = [
@@ -4940,6 +5071,9 @@ class Orchestrator:
                 for v in gate_vs[-8:]
                 if v.get("verdict") in ("rejected", "failed")
             ]
+            # Feed recent lane diagnostic reports so Chief Architect learns exact root causes from prior misses
+            for rep in [r for r in self.read("agents") if r.get("kind") == "agent_report"][-4:]:
+                rejected.append(f"Lane report ({rep.get('agent')}): {str(rep.get('summary') or '')[:320]}")
             plan = architect.plan_round(
                 rid=self.rid,
                 checkout=integ,
@@ -5059,6 +5193,7 @@ class Orchestrator:
                 self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
                 self.architect_turn()  # holistic SoL + structural diagnosis, web research, & strategic campaign planning
                 self.serve_requests()  # finish any gate/negctl already queued before a timeline/stop halt
+                self._drain_gates()
                 cleared = self.cleared()
                 if cleared:
                     self.log(f"round {self.round_no}: integrating {len(cleared)} newly cleared lever(s) before staffing")
@@ -6419,9 +6554,10 @@ def install_stop(o: Orchestrator) -> None:
     def first():
         if o.holding_job:
             o.term_pending = True
-            if o.job_proc is not None:
+            procs = list(getattr(o, "_active_procs", ())) or ([o.job_proc] if o.job_proc is not None else [])
+            for proc in procs:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(o.job_proc.pid, signal.SIGTERM)
+                    os.killpg(proc.pid, signal.SIGTERM)
             return
         sys.exit(143)
     remote_end.on_first_stop(first)

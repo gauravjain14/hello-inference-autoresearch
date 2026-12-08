@@ -8,6 +8,7 @@ GPU list prices are Modal's (modal.com/pricing, checked 2026-12-01). They price 
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import time
@@ -800,8 +801,15 @@ def run_id(spec: RunSpec, now: float | None = None) -> str:
 
 
 def app_name(rid: str, job: str) -> str:
-    """Modal app name for one job of a run: billing attributes spend to the run by this prefix."""
-    return f"neon-arc-run-{rid}-{job}"[:63]
+    """Modal app name for one job of a run: billing attributes spend to the run by this prefix.
+    When > 63 chars, disambiguate the tail with a stable 6-char hash so concurrent gates never collide."""
+    prefix = f"neon-arc-run-{rid}-"
+    full = f"{prefix}{job}"
+    if len(full) <= 63:
+        return full
+    h = hashlib.sha1(job.encode()).hexdigest()[:6]
+    keep = max(0, 63 - len(prefix) - 7)
+    return f"{prefix}{job[:keep]}-{h}"[:63]
 
 
 def app_job(job: str, params: dict) -> str:
