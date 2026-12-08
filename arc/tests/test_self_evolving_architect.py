@@ -21,6 +21,7 @@ Verifies:
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from arc import architect, meta_learner, researcher, rule_engine
@@ -213,3 +214,65 @@ def test_phase3_meta_learner_playbooks_promotion_and_rule_self_update(tmp_path: 
     # Confirm promoted playbook is persisted in JSON store
     saved = json.loads(pb_path.read_text(encoding="utf-8"))
     assert any(pb["id"] == rep["promoted_playbooks"][0] for pb in saved["playbooks"])
+
+
+def test_neon_agy_worker_backend_and_stream_parser(tmp_path: Path, monkeypatch) -> None:
+    from arc import agents, sandbox
+
+    monkeypatch.delenv("ARC_AGENT_BACKEND", raising=False)
+    assert agents.active_backend() == "agy"
+
+    settings_p = agents.agy_settings_file(tmp_path / "ro.json", read_only=True, clone=tmp_path / "clone")
+    cfg = json.loads(settings_p.read_text())
+    assert "write_file(*)" in cfg["permissions"]["deny"]
+    assert "command(*)" in cfg["permissions"]["deny"]
+
+    argv = agents.agy_argv("Say OK", read_only=True, add_dir=tmp_path, settings_path=settings_p)
+    assert "--output-format" in argv and "stream-json" in argv
+    assert "--dangerously-skip-permissions" in argv
+    assert any(a.startswith("--print=") for a in argv)
+
+    bwrap_cmd = sandbox.build([], [tmp_path], tmp_path, ["/usr/bin/true"], {"HOME": str(tmp_path)}, allow_net=True)
+    assert "--unshare-net" not in bwrap_cmd
+    assert "/etc/resolv.conf" in bwrap_cmd
+
+    rid = "test-agy-stream"
+    ag = "lane-1"
+    monkeypatch.setattr(agents, "ROOT", tmp_path)
+    ad = tmp_path / "runs" / rid / "agents" / ag
+    ad.mkdir(parents=True, exist_ok=True)
+    (ad / "stream.jsonl").write_text("\n".join([
+        json.dumps({"event": "init", "conversation_id": "conv-abc"}),
+        json.dumps({"event": "step_update", "step_update": {"state": "DONE", "step_type": "view_file"}}),
+        json.dumps({"event": "step_update", "step_update": {"state": "DONE", "step_type": "agent_response"}}),
+        json.dumps({"event": "result", "result": {"conversation_id": "conv-abc", "status": "SUCCESS", "response": "READY\n", "num_turns": 2}}),
+    ]))
+    out = agents.outcome(rid, ag)
+    assert out["subtype"] == "success"
+    assert out["turns"] == 2
+    assert out["tool_calls"] == 1
+    assert "READY" in (out["result"] or "")
+    assert agents.result_text(rid, ag) == "READY\n"
+    assert agents.session_id(rid, ag) == "conv-abc"
+
+
+def test_neon_agy_live_smoke(tmp_path: Path) -> None:
+    """Verify headless `agy` (Neon) executes cleanly via agy_argv + agy_settings_file and emits valid stream-json."""
+    import subprocess
+    from arc import agents
+
+    if not Path(agents.agy_binary()).is_file():
+        return
+    settings_p = agents.agy_settings_file(tmp_path / "agy_settings.json", read_only=True)
+    cmd = agents.agy_argv(
+        "Reply with exactly NEON_WORKER_OK",
+        read_only=True,
+        settings_path=settings_p,
+    )
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "ANTHROPIC_API_KEY")
+    }
+    proc = subprocess.run(cmd, cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, f"agy failed rc={proc.returncode}: {(proc.stderr or proc.stdout)[-600:]}"
+    assert '"event":"result"' in proc.stdout and "NEON_WORKER_OK" in proc.stdout

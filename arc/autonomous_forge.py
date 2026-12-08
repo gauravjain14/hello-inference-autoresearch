@@ -276,7 +276,7 @@ def run_autonomous_cycle(
     avail = detect_backends()
     chosen = backend
     if chosen == "auto":
-        for cand in ("claude", "codex", "agy"):
+        for cand in ("agy", "codex", "claude"):
             if avail.get(cand):
                 chosen = cand
                 break

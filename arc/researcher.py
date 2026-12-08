@@ -25,10 +25,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from arc import ledger
+from arc import agents, ledger
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE_BIN = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
+AGY_BIN = os.environ.get("ARC_AGY", "/home/gaurav/.local/bin/agy")
 
 PREFERRED_DOMAINS = (
     "docs.nvidia.com",
@@ -225,9 +226,10 @@ def research_bottleneck(
     if mock:
         parsed = _mock_research_brief(topic, bottleneck_summary, feats, hw_name)
     else:
-        claude_path = Path(CLAUDE_BIN)
-        if not claude_path.exists():
-            raw_error = f"claude binary not found at {CLAUDE_BIN}"
+        backend = agents.active_backend()
+        bin_path = Path(agents.agy_binary()) if backend == "agy" else Path(CLAUDE_BIN)
+        if not bin_path.exists():
+            raw_error = f"{backend} binary not found at {bin_path}"
         else:
             prompt = _build_research_prompt(
                 topic=topic,
@@ -236,21 +238,36 @@ def research_bottleneck(
                 hw_name=hw_name,
             )
             with tempfile.TemporaryDirectory(prefix="arc_research_") as tmpdir:
-                cmd = [
-                    str(claude_path.resolve()),
-                    "-p",
-                    prompt,
-                    "--output-format",
-                    "text",
-                    "--permission-mode",
-                    "dontAsk",
-                    "--allowedTools",
-                    "WebSearch,WebFetch",
-                    "--disallowedTools",
-                    "Edit,Write,Bash,NotebookEdit,Read,Glob,Grep",
-                    "--max-budget-usd",
-                    f"{max_budget_usd:.2f}",
-                ]
+                if backend == "agy":
+                    settings_p = Path(tmpdir) / "web_only_settings.json"
+                    settings_p.write_text(json.dumps({
+                        "permissions": {"deny": ["write_file(*)", "command(*)", "mcp(*)"]}
+                    }))
+                    cmd = [
+                        str(bin_path.resolve()),
+                        "--dangerously-skip-permissions",
+                        "--effort", os.environ.get("ARC_AGY_EFFORT", "high"),
+                        "--disable-slash-commands",
+                        "--output-format", "json",
+                        "--settings", str(settings_p),
+                        f"--print={prompt}",
+                    ]
+                else:
+                    cmd = [
+                        str(bin_path.resolve()),
+                        "-p",
+                        prompt,
+                        "--output-format",
+                        "text",
+                        "--permission-mode",
+                        "dontAsk",
+                        "--allowedTools",
+                        "WebSearch,WebFetch",
+                        "--disallowedTools",
+                        "Edit,Write,Bash,NotebookEdit,Read,Glob,Grep",
+                        "--max-budget-usd",
+                        f"{max_budget_usd:.2f}",
+                    ]
                 env = {
                     k: v
                     for k, v in os.environ.items()
@@ -265,10 +282,18 @@ def research_bottleneck(
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=timeout_s,
+                        timeout=max(timeout_s, 180),
                     )
                     if proc.returncode == 0:
-                        parsed = _extract_json_block(proc.stdout)
+                        raw_out = proc.stdout
+                        if backend == "agy":
+                            try:
+                                env_obj = json.loads(raw_out)
+                                if isinstance(env_obj, dict) and env_obj.get("response"):
+                                    raw_out = str(env_obj["response"])
+                            except ValueError:
+                                pass
+                        parsed = _extract_json_block(raw_out)
                         if parsed is None:
                             raw_error = "unparseable JSON in research agent output"
                     else:

@@ -83,20 +83,27 @@ EXEC = str(Path(__file__).resolve().parent / "sandbox_exec.py")
 
 
 def build(ro: list[Path | str], rw: list[Path | str], cwd: Path, cmd: list[str], env: dict,
-          ro_inside: list[Path] | None = None, model_socket: Path | None = None, userns: bool = False) -> list[str]:
+          ro_inside: list[Path] | None = None, model_socket: Path | None = None, userns: bool = False,
+          allow_net: bool = False) -> list[str]:
     """The bwrap command line (without the availability check). Unless `userns`, it starts through
     arc/sandbox_exec.py, whose seccomp filter refuses new user namespaces inside (no `unshare -Urm`, no nested
     bwrap). Only kar's driver sandbox, started by the orchestrator, may create them, to build its agents' narrower
     views (arc/sandbox_nest.py)."""
-    argv = ([shutil.which("bwrap") or "bwrap"] if userns else [PY, "-I", EXEC]) + ["--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-            "--unshare-cgroup-try", "--die-with-parent", "--new-session", "--clearenv",
-            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+    net_flags = [] if allow_net else ["--unshare-net"]
+    argv = ([shutil.which("bwrap") or "bwrap"] if userns else [PY, "-I", EXEC]) + [
+        *net_flags, "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+        "--unshare-cgroup-try", "--die-with-parent", "--new-session", "--clearenv",
+        "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
     for link in MERGED_USR:
         if os.path.islink(link):
             argv += ["--symlink", os.readlink(link), link]
         elif os.path.isdir(link):
             argv += ["--ro-bind", link, link]
     argv += [x for p in SYSTEM_RO if os.path.exists(p) for x in ("--ro-bind", p, p)]
+    if allow_net and os.path.exists("/etc/resolv.conf"):
+        resolv = str(Path("/etc/resolv.conf").resolve())
+        if os.path.exists(resolv):
+            argv += ["--ro-bind", resolv, "/etc/resolv.conf"]
     argv += [x for p in toolchains() + [str(q) for q in ro] if os.path.exists(p) for x in ("--ro-bind", str(p), str(p))]
     argv += [x for p in rw for x in ("--bind", str(p), str(p))]
     argv += [x for p in ro_inside or [] if p.exists() for x in ("--ro-bind", str(p), str(p))]
@@ -108,12 +115,13 @@ def build(ro: list[Path | str], rw: list[Path | str], cwd: Path, cmd: list[str],
 
 
 def argv(ro: list[Path | str], rw: list[Path | str], cwd: Path, cmd: list[str], env: dict,
-         ro_inside: list[Path] | None = None, model_socket: Path | None = None, userns: bool = False) -> list[str]:
+         ro_inside: list[Path] | None = None, model_socket: Path | None = None, userns: bool = False,
+         allow_net: bool = False) -> list[str]:
     """The sandboxed command; raises Unavailable instead of running anything unsandboxed."""
     ok, why = available()
     if not ok:
         raise Unavailable(why)
-    return build(ro, rw, cwd, cmd, env, ro_inside, model_socket, userns)
+    return build(ro, rw, cwd, cmd, env, ro_inside, model_socket, userns, allow_net=allow_net)
 
 
 def through_proxy(cmd: list[str]) -> list[str]:

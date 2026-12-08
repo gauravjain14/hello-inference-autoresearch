@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import os
+import shutil
 import signal
 import string
 import subprocess
@@ -38,6 +39,8 @@ from arc.gpu_lease import ROOT
 
 PY = "/home/gaurav/anaconda3/bin/python"
 CLAUDE = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
+AGY = os.environ.get("ARC_AGY", "/home/gaurav/.local/bin/agy")
+AGENT_BACKEND = os.environ.get("ARC_AGENT_BACKEND", "agy").strip().lower() or "agy"
 WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / f"{ROOT.name}-runs")))
 LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
 KAR_REPO = Path("/home/gaurav/Work/Compilers/kernel-autoresearch-public")
@@ -104,6 +107,90 @@ def isolated_home(path: Path) -> Path:
 def claude_binary() -> str:
     """The real Claude Code executable (the sandbox mounts the file, not the symlink chain in $HOME)."""
     return str(Path(CLAUDE).resolve())
+
+
+def agy_binary() -> str:
+    """The real Antigravity / Neon CLI executable (`agy`)."""
+    cand = os.environ.get("ARC_AGY") or AGY
+    if cand and Path(cand).exists():
+        return str(Path(cand).resolve())
+    found = shutil.which("agy")
+    if found:
+        return str(Path(found).resolve())
+    return str(Path(AGY))
+
+
+def active_backend() -> str:
+    """Which autonomous worker CLI backend to use: defaults to 'agy' (Neon)."""
+    want = os.environ.get("ARC_AGENT_BACKEND", AGENT_BACKEND).strip().lower() or "agy"
+    if want in ("neon", "antigravity"):
+        want = "agy"
+    if want == "agy" and Path(agy_binary()).is_file():
+        return "agy"
+    if want == "claude" and Path(CLAUDE).exists():
+        return "claude"
+    if Path(agy_binary()).is_file():
+        return "agy"
+    return "claude"
+
+
+def agy_settings_file(path: Path, *, read_only: bool, clone: Path | None = None,
+                      spool: Path | None = None) -> Path:
+    """Write a read-only session settings JSON for headless `agy` (Neon) workers."""
+    deny = [
+        f"write_file({ROOT}/arc/**)",
+        f"write_file({ROOT}/engine/**)",
+        f"write_file({ROOT}/infra/**)",
+        f"write_file({ROOT}/app/**)",
+        f"write_file({ROOT}/state/**)",
+        f"write_file({ROOT}/runs/*/ledger/**)",
+        f"write_file({KAR_REPO}/**)",
+        f"read_file({ROOT}/state/**)",
+        f"read_file({anchor_home()}/**)",
+        "command(modal *)",
+        "command(git push*)",
+    ]
+    if clone:
+        deny.append(f"write_file({clone}/.git/**)")
+    if read_only:
+        deny += ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
+    data = {"permissions": {"deny": deny}}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.chmod(0o644)
+    path.write_text(json.dumps(data, indent=1))
+    path.chmod(0o444)
+    return path
+
+
+def agy_argv(brief: str, *, read_only: bool = False, add_dir: Path | None = None,
+             settings_path: Path | None = None, model: str | None = None,
+             resume_session: str | None = None, brief_file: Path | None = None) -> list[str]:
+    """Headless Antigravity / Neon (`agy`) CLI invocation for lane workers and reviewers."""
+    argv = [
+        agy_binary(),
+        "--dangerously-skip-permissions",
+        "--effort", os.environ.get("ARC_AGY_EFFORT", "high"),
+        "--disable-slash-commands",
+        "--output-format", "stream-json",
+    ]
+    if settings_path:
+        argv += ["--settings", str(settings_path)]
+    if add_dir:
+        argv += ["--add-dir", str(add_dir)]
+    use_model = os.environ.get("ARC_AGY_MODEL") or (
+        model if model and not str(model).lower().startswith("claude") else None
+    )
+    if use_model:
+        argv += ["--model", str(use_model)]
+    if resume_session:
+        argv += ["--resume", str(resume_session)]
+    if brief_file and len(brief.encode("utf-8", errors="ignore")) > 90_000:
+        prompt_arg = f"Read and execute the complete task brief at {brief_file} immediately."
+    else:
+        prompt_arg = brief
+    argv.append(f"--print={prompt_arg}")
+    return argv
 
 
 def _git(*args: str, cwd: Path | str = ROOT, check: bool = True) -> str:
@@ -402,7 +489,47 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
         cmd = [PY, str(ROOT / "arc" / "mock_agent.py"), "--run", rid, "--agent", agent, "--lane", lane,
                "--extra", json.dumps(extra or {})]
         env.update({k: os.environ[k] for k in DRY_RUN_KNOBS if k in os.environ})
+        mode_name = "mock"
+        allow_net = False
+        use_socket = model_socket
+    elif active_backend() == "agy":
+        mode_name = "agy"
+        settings_path = agy_settings_file(d / "agy_settings.json", read_only=read_only,
+                                          clone=None if read_only else cwd, spool=None if read_only else spool)
+        brief_file = (d / f"resume-{len(list(d.glob('resume-*.md')))}.md") if resume_session else (d / "brief.md")
+        cmd = agy_argv(
+            brief,
+            read_only=read_only,
+            add_dir=add_dir if read_only else None,
+            settings_path=settings_path,
+            model=model,
+            resume_session=resume_session,
+            brief_file=brief_file,
+        )
+        agy_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "ANTHROPIC_API_KEY")
+        }
+        agy_env.update({
+            "ARC_HOME": str(ROOT),
+            "ARC_RUN": rid,
+            "ARC_AGENT": agent,
+            **AGENT_ENV,
+        })
+        with open(stream, "ab") as out, open(d / "stderr.log", "ab") as err:
+            p = subprocess.Popen(cmd, cwd=str(cwd), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                                 env=agy_env, start_new_session=True)
+        (d / "pid").write_text(str(p.pid))
+        return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
+                "mode": mode_name, "stream_file": str(stream.relative_to(ROOT)),
+                "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "agy-settings",
+                "spool": None if read_only else str(spool.relative_to(ROOT)),
+                "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
+                "allowed_tools": None if mock else (REVIEW_TOOLS if read_only else allowed_tools())}
     else:
+        mode_name = "claude"
+        allow_net = False
+        use_socket = model_socket
         if not model_socket:
             raise SandboxUnavailable("no model-API proxy socket: a real agent has no other way to the model")
         ro.append(claude_binary())
@@ -415,13 +542,13 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
         if q.is_symlink() or (q.exists() and cwd.resolve() not in q.resolve().parents):
             raise SandboxUnavailable(f"{q} is a link or leads out of the clone; the agent's clone is not started")
     ro_inside.append(home / ".claude" / "settings.json")
-    argv = sandbox.argv(ro, rw, cwd, cmd, env, ro_inside=ro_inside, model_socket=model_socket)
+    argv = sandbox.argv(ro, rw, cwd, cmd, env, ro_inside=ro_inside, model_socket=use_socket, allow_net=allow_net)
     with open(stream, "ab") as out, open(d / "stderr.log", "ab") as err:
         p = subprocess.Popen(argv, cwd=str(cwd), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
                              env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
     (d / "pid").write_text(str(p.pid))
     return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
-            "mode": "mock" if mock else "claude", "stream_file": str(stream.relative_to(ROOT)),
+            "mode": mode_name, "stream_file": str(stream.relative_to(ROOT)),
             "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "bubblewrap",
             "spool": None if read_only else str(spool.relative_to(ROOT)),
             "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
@@ -470,8 +597,29 @@ def stop(pid: int) -> None:
         pass
 
 
+def session_id(rid: str, agent: str) -> str | None:
+    """Actual conversation/session id recorded in stream.jsonl (used by agy --resume)."""
+    f = ROOT / "runs" / rid / "agents" / agent / "stream.jsonl"
+    if not f.exists():
+        return None
+    cid = None
+    for ln in f.read_text(errors="replace").splitlines():
+        try:
+            e = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(e, dict):
+            if e.get("conversation_id"):
+                cid = str(e["conversation_id"])
+            elif isinstance(e.get("result"), dict) and e["result"].get("conversation_id"):
+                cid = str(e["result"]["conversation_id"])
+            elif e.get("session_id"):
+                cid = str(e["session_id"])
+    return cid
+
+
 def outcome(rid: str, agent: str) -> dict:
-    """Parse the agent's stream-json: turns, API cost, denials, its final text."""
+    """Parse the agent's stream-json (both Neon/agy and legacy Claude formats): turns, cost, denials, final text."""
     f = ROOT / "runs" / rid / "agents" / agent / "stream.jsonl"
     res: dict = {"turns": 0, "cost_usd": 0.0, "denials": 0, "result": None, "subtype": None, "tool_calls": 0}
     if not f.exists():
@@ -481,7 +629,30 @@ def outcome(rid: str, agent: str) -> dict:
             e = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        if e.get("type") == "assistant":
+        if not isinstance(e, dict):
+            continue
+        # Neon / agy stream-json schema
+        ev = e.get("event")
+        if ev == "step_update":
+            su = e.get("step_update") or {}
+            st_type = str(su.get("step_type") or "")
+            if su.get("state") == "DONE":
+                if "tool" in st_type or st_type in ("run_command", "view_file", "replace_file_content",
+                                                    "multi_replace_file_content", "write_to_file", "grep_search",
+                                                    "find_by_name", "list_dir", "search_web"):
+                    res["tool_calls"] += 1
+                elif st_type == "agent_response":
+                    res["turns"] += 1
+        elif ev == "result" and isinstance(e.get("result"), dict):
+            r = e["result"]
+            status = str(r.get("status") or "").lower()
+            res.update(
+                subtype="success" if status in ("success", "ok", "done") else (status or "error"),
+                result=str(r.get("response") or r.get("error") or "")[:2000],
+                turns=int(r.get("num_turns") or res["turns"] or 1),
+            )
+        # Legacy Claude stream-json schema
+        elif e.get("type") == "assistant":
             res["turns"] += 1
             res["tool_calls"] += sum(1 for c in e.get("message", {}).get("content", []) if c.get("type") == "tool_use")
         elif e.get("type") == "result":  # Claude --resume reports cumulative total_cost_usd across parts
@@ -492,7 +663,7 @@ def outcome(rid: str, agent: str) -> dict:
 
 
 # An agent the model API cut off (rate limit, overload, expired OAuth token) is resumed, not judged: arc/orchestrator.py _wait.
-API_LIMIT = re.compile(r"API Error[^\n]*?(\b401\b|\b429\b|\b529\b|rate limit|overloaded|token has expired)", re.I)
+API_LIMIT = re.compile(r"API Error[^\n]*?(\b401\b|\b429\b|\b529\b|rate limit|overloaded|token has expired|RESOURCE_EXHAUSTED|UNAVAILABLE)", re.I)
 API_RESUMES = 3
 API_BACKOFF_S = (120.0, 300.0, 600.0)
 
@@ -512,7 +683,11 @@ def result_text(rid: str, agent: str) -> str | None:
                 e = json.loads(ln)
             except json.JSONDecodeError:
                 continue
-            if e.get("type") == "result":
+            if not isinstance(e, dict):
+                continue
+            if e.get("event") == "result" and isinstance(e.get("result"), dict):
+                text = str(e["result"].get("response") or "")
+            elif e.get("type") == "result":
                 text = str(e.get("result") or "")
     return text
 

@@ -3446,7 +3446,7 @@ class Orchestrator:
                                budget_usd=lever.get("budget_usd") or self.meter.cap_for(name),
                                extra={**(extra or {}), **lever},
                                model=self.spec.lanes.agent_model,
-                               model_socket=self.proxy_socket(name))
+                               model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(name))
         except agents.SandboxUnavailable as e:  # fail closed: no lane runs unsandboxed
             raise Halt("sandbox", f"lanes refused: no working sandbox ({e})") from e
         self.rec("agents", "agent_start", **rec, branch=branch, base_commit=lever.get("review_base") or agents.head(wt),
@@ -3549,7 +3549,8 @@ class Orchestrator:
                 f"same task in the same clone, from where you stopped. {last}You have ${left:.2f} left of your budget.")
         rec = agents.start(self.rid, n, r["lane"], note, Path(r["worktree"]), mock=self.mock_agents, budget_usd=left,
                            extra={"lever": r.get("lever"), "resumed": tries + 1}, model=self.spec.lanes.agent_model,
-                           model_socket=self.proxy_socket(n), resume_session=r.get("session"))
+                           model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(n),
+                           resume_session=agents.session_id(self.rid, n) or r.get("session"))
         self.rec("agents", "agent_resumed", agent=n, lane=r["lane"], attempt=tries + 1, pid=rec["pid"],
                  session=rec["session"], budget_usd=left, summary=f"{n} resumed (attempt {tries + 1}), ${left:.2f} left")
         return rec["pid"]
@@ -4284,7 +4285,7 @@ class Orchestrator:
         rec = agents.start(self.rid, name, "review", brief, cwd, mock=self.mock_agents,
                            budget_usd=self.spec.lanes.max_agent_usd, extra={"diff": text[:20_000]},
                            model=self.spec.lanes.agent_model, read_only=True, add_dir=wt,
-                           model_socket=self.proxy_socket(name))
+                           model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(name))
         self.rec("agents", "agent_start", **rec, branch=None, base_commit=base, lever=None, reviews=req["request"],
                  round=getattr(self, "round_no", 0))
         t0, limit = time.time(), (5 * 60 if self.mock_agents else 45 * 60)

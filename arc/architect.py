@@ -30,14 +30,16 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-from arc import ledger, researcher, rule_engine
+from arc import agents, ledger, researcher, rule_engine
 from arc.live import sol_watch
 
 ROOT = Path(__file__).resolve().parents[1]
+AGY_BIN = os.environ.get("ARC_AGY", "/home/gaurav/.local/bin/agy")
 CLAUDE_BIN = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
 
 
@@ -433,8 +435,9 @@ def plan_round(
     architect_error: str | None = None
 
     if use_llm_architect and not mock and diagnosis.get("needs_architect_intervention"):
-        claude_path = Path(CLAUDE_BIN)
-        if claude_path.exists() and Path(checkout).is_dir():
+        backend = agents.active_backend()
+        bin_path = Path(agents.agy_binary()) if backend == "agy" else Path(CLAUDE_BIN)
+        if bin_path.exists() and Path(checkout).is_dir():
             prompt = _build_architect_prompt(
                 diagnosis=diagnosis,
                 playbooks=playbooks,
@@ -442,21 +445,6 @@ def plan_round(
                 existing_levers=list(existing_set),
                 rejected_summary=rejected_summary or [],
             )
-            cmd = [
-                str(claude_path.resolve()),
-                "-p",
-                prompt,
-                "--output-format",
-                "text",
-                "--permission-mode",
-                "dontAsk",
-                "--allowedTools",
-                "Read,Glob,Grep",
-                "--disallowedTools",
-                "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch",
-                "--max-budget-usd",
-                "1.25",
-            ]
             env = {
                 k: v
                 for k, v in os.environ.items()
@@ -465,16 +453,58 @@ def plan_round(
             env["DISABLE_AUTOUPDATER"] = "1"
             env["DISABLE_TELEMETRY"] = "1"
             try:
-                proc = subprocess.run(
-                    cmd,
-                    cwd=str(checkout),
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_s,
-                )
+                with tempfile.TemporaryDirectory(prefix="arc_arch_") as tmpdir:
+                    if backend == "agy":
+                        settings_p = Path(tmpdir) / "arch_settings.json"
+                        settings_p.write_text(json.dumps({
+                            "permissions": {"deny": ["write_file(*)", "command(*)", "mcp(*)"]}
+                        }))
+                        cmd = [
+                            str(bin_path.resolve()),
+                            "--dangerously-skip-permissions",
+                            "--effort", os.environ.get("ARC_AGY_EFFORT", "high"),
+                            "--disable-slash-commands",
+                            "--output-format", "json",
+                            "--settings", str(settings_p),
+                            "--add-dir", str(checkout),
+                            f"--print={prompt}",
+                        ]
+                        run_cwd = str(checkout)
+                    else:
+                        cmd = [
+                            str(bin_path.resolve()),
+                            "-p",
+                            prompt,
+                            "--output-format",
+                            "text",
+                            "--permission-mode",
+                            "dontAsk",
+                            "--allowedTools",
+                            "Read,Glob,Grep",
+                            "--disallowedTools",
+                            "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch",
+                            "--max-budget-usd",
+                            "1.25",
+                        ]
+                        run_cwd = str(checkout)
+                    proc = subprocess.run(
+                        cmd,
+                        cwd=run_cwd,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=max(timeout_s, 240),
+                    )
                 if proc.returncode == 0:
-                    parsed = _extract_json_block(proc.stdout)
+                    raw_out = proc.stdout
+                    if backend == "agy":
+                        try:
+                            env_obj = json.loads(raw_out)
+                            if isinstance(env_obj, dict) and env_obj.get("response"):
+                                raw_out = str(env_obj["response"])
+                        except ValueError:
+                            pass
+                    parsed = _extract_json_block(raw_out)
                     if parsed and isinstance(parsed.get("proposals"), list):
                         architect_mode = "llm_architect"
                         macro_diagnosis = str(parsed.get("macro_diagnosis") or "")[:1000]
