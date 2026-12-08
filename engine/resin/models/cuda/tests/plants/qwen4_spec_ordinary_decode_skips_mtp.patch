@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
-@@ -767,11 +767,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+@@ -767,11 +767,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
      def _keep_draft_state(self, cache, sampled, multi, positions, attention) -> torch.Tensor:
          """Keep MTP KV and ``target_hidden_states`` complete across an ordinary decode
          step, returning each row's next drafter seed [B, H + hc * H]."""
