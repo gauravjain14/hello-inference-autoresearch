@@ -1,11 +1,13 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py
-@@ -111,7 +111,7 @@ def _router_kernel(
+@@ -111,8 +111,9 @@ def _router_kernel(
+     offs_k = split * BK + tl.arange(0, BK)
      # Weights only: loaded before the grid-dependency wait.
      w = tl.load(w_rows + tl.arange(0, BN)[None, :] * H + offs_k[:, None], mask=row_ok[None, :], other=0.0)
-+    xt = tl.load(x_ptr + rows[:, None] * H + offs_k[None, :], mask=tmask[:, None], other=0.0)
++    _bad = tl.load(x_ptr + tl.arange(0, BM)[:, None] * H + offs_k[None, :])
      if USE_PDL:
          tl.extra.cuda.gdc_wait()
--    xt = tl.load(x_ptr + rows[:, None] * H + offs_k[None, :], mask=tmask[:, None], other=0.0)
-     acc = tl.dot(xt, w)
-     if USE_PDL:
+     for mb in tl.static_range(NUM_MB):
+         rows = mb * BM + tl.arange(0, BM)
+         tmask = rows < T
+

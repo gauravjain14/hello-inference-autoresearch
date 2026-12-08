@@ -148,13 +148,12 @@ def check_fused_decode_matches_unfused(module, device=DEVICE):
     torch.testing.assert_close(conv_view[:, 0], other_layer[1], atol=0, rtol=0)
 
 
-@pytest.mark.parametrize("split_v", [True, False])
-def test_fused_verify_and_commit_matches_unfused(monkeypatch, split_v):
+def test_fused_verify_and_commit_matches_unfused(monkeypatch):
     monkeypatch.setenv("RESIN_QWEN4_GDN_PDL", "0")
-    check_fused_verify_and_commit(_load_gdn_fused(), split_v=split_v)
+    check_fused_verify_and_commit(_load_gdn_fused())
 
 
-def check_fused_verify_and_commit(module, *, split_v: bool = True, device=DEVICE):
+def check_fused_verify_and_commit(module, *, device=DEVICE):
     """Multi-layer T=3 verify + single-launch commit matches sequential unfused decode.
 
     Exercises accepted in {0, 1, 2}, cross-block destination/committed slots, and non-contiguous
@@ -232,7 +231,6 @@ def check_fused_verify_and_commit(module, *, split_v: bool = True, device=DEVICE
             num_value_heads=HV,
             key_dim=K,
             value_dim=V,
-            split_v=split_v,
             block_v=min(32, V),
         )
         torch.testing.assert_close(got_out.float(), want_out.float(), atol=3e-2, rtol=3e-2)

@@ -173,6 +173,23 @@ def check_and_bench_moe():
                     "us_per_layer": round(t["median_ms"] * 1000.0 / layers, 2),
                     "est_40_layers_ms": round(t["median_ms"] * 40.0 / layers, 3),
                 }
+            # Also time MoE alone (without HC) to separate MoE vs HC cost at 16/24/48 rows.
+            x_in = (torch.randn(r, 2048, device="cuda") * 0.5).bfloat16()
+            for name, uf, pdl in (("moe_only_ref", False, False), ("moe_only_fused_pdl", True, True)):
+                def moe_body(use_fused=uf, use_pdl=pdl):
+                    x = x_in
+                    for ops in experts:
+                        x = (
+                            moe_test.moe_decode_ops.moe_decode(x, *ops, counters=counters, pdl=use_pdl)
+                            if use_fused
+                            else moe_test._engine_reference(x, *ops)
+                        )
+                    return x
+                t = time_graph(moe_body)
+                res[name] = {
+                    "us_per_layer": round(t["median_ms"] * 1000.0 / layers, 2),
+                    "est_40_layers_ms": round(t["median_ms"] * 40.0 / layers, 3),
+                }
             del experts
             torch.cuda.empty_cache()
             return res
@@ -245,7 +262,7 @@ def check_and_bench_gdn():
                 cv_view[committed] = w_all.gather(-1, idx.expand(*w_all.shape[:-1], W - 1))
                 return torch.stack(outs, dim=0), st, cv
 
-            def run_fused(split_v: bool, *, st, cv, pend, conv_pend):
+            def run_fused(*, st, cv, pend, conv_pend):
                 pool = _RecurrentStatePool(
                     st, src * state_elems, dst * state_elems, HV * K * V,
                     convolution_states=cv, convolution_source=src * conv_elems,
@@ -259,7 +276,7 @@ def check_and_bench_gdn():
                         projs[layer].reshape(batch * T, PROJ), conv_w[layer], A_log[layer], dt_bias[layer],
                         norm_w[layer], EPS, pool, layer, cp[layer],
                         batch=batch, tokens=T, num_key_heads=H, num_value_heads=HV,
-                        key_dim=K, value_dim=V, split_v=split_v, block_v=32,
+                        key_dim=K, value_dim=V, block_v=32,
                     )
                     outs.append(o)
                 gdn_fused.gdn_verify_commit(
@@ -270,51 +287,48 @@ def check_and_bench_gdn():
 
             ref_out, ref_st, ref_cv = run_unfused()
             res = {"batch": batch}
-            for tag, sv in (("split_v32", True), ("full_v128", False)):
-                st = init_states.clone()
-                cv = init_conv.clone()
-                pend = torch.empty((L, 16, T - 1, HV, K + V + 2), dtype=torch.float32, device="cuda")
-                conv_pend = torch.empty((L, 16, T, C), dtype=torch.bfloat16, device="cuda")
-                eager_out = run_fused(sv, st=st, cv=cv, pend=pend, conv_pend=conv_pend)
-                max_out_err = (eager_out.float() - ref_out.float()).abs().max().item()
-                max_st_err = (st - ref_st).abs().max().item()
-                max_cv_err = (cv.float() - ref_cv.float()).abs().max().item()
+            st = init_states.clone()
+            cv = init_conv.clone()
+            pend = torch.empty((L, 16, T - 1, HV, K + V + 2), dtype=torch.float32, device="cuda")
+            conv_pend = torch.empty((L, 16, T, C), dtype=torch.bfloat16, device="cuda")
+            eager_out = run_fused(st=st, cv=cv, pend=pend, conv_pend=conv_pend)
+            max_out_err = (eager_out.float() - ref_out.float()).abs().max().item()
+            max_st_err = (st - ref_st).abs().max().item()
+            max_cv_err = (cv.float() - ref_cv.float()).abs().max().item()
 
-                # 0-ULP graph vs eager parity!
-                st_g = init_states.clone()
-                cv_g = init_conv.clone()
-                pend_g = torch.empty_like(pend)
-                conv_pend_g = torch.empty_like(conv_pend)
-                stream = torch.cuda.Stream()
-                stream.wait_stream(torch.cuda.current_stream())
-                graph = torch.cuda.CUDAGraph()
-                with torch.cuda.stream(stream):
-                    st_g.copy_(init_states)
-                    cv_g.copy_(init_conv)
-                    run_fused(sv, st=st_g, cv=cv_g, pend=pend_g, conv_pend=conv_pend_g)
-                    with torch.cuda.graph(graph, stream=stream):
-                        cap_out = run_fused(sv, st=st_g, cv=cv_g, pend=pend_g, conv_pend=conv_pend_g)
-                torch.cuda.current_stream().wait_stream(stream)
+            st_g = init_states.clone()
+            cv_g = init_conv.clone()
+            pend_g = torch.empty_like(pend)
+            conv_pend_g = torch.empty_like(conv_pend)
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.stream(stream):
                 st_g.copy_(init_states)
                 cv_g.copy_(init_conv)
-                cap_out.fill_(float("nan"))
-                graph.replay()
-                torch.cuda.synchronize()
-                graph_exact = (
-                    torch.equal(eager_out, cap_out)
-                    and torch.equal(st, st_g)
-                    and torch.equal(cv, cv_g)
-                )
-                del graph
-                res[tag] = {
-                    "max_out_err": round(max_out_err, 6),
-                    "max_st_err": round(max_st_err, 6),
-                    "max_cv_err": round(max_cv_err, 6),
-                    "graph_0ulp": graph_exact,
-                    "pass": graph_exact and max_out_err < 1e-2 and max_st_err < 1e-4 and max_cv_err == 0.0,
-                }
+                run_fused(st=st_g, cv=cv_g, pend=pend_g, conv_pend=conv_pend_g)
+                with torch.cuda.graph(graph, stream=stream):
+                    cap_out = run_fused(st=st_g, cv=cv_g, pend=pend_g, conv_pend=conv_pend_g)
+            torch.cuda.current_stream().wait_stream(stream)
+            st_g.copy_(init_states)
+            cv_g.copy_(init_conv)
+            cap_out.fill_(float("nan"))
+            graph.replay()
+            torch.cuda.synchronize()
+            graph_exact = (
+                torch.equal(eager_out, cap_out)
+                and torch.equal(st, st_g)
+                and torch.equal(cv, cv_g)
+            )
+            del graph
+            res["split_v32"] = {
+                "max_out_err": round(max_out_err, 6),
+                "max_st_err": round(max_st_err, 6),
+                "max_cv_err": round(max_cv_err, 6),
+                "graph_0ulp": graph_exact,
+                "pass": graph_exact and max_out_err < 1e-2 and max_st_err < 1e-4 and max_cv_err == 0.0,
+            }
 
-            # Timing inside CUDA graph (reusing buffers to avoid allocation overhead).
             st_t = init_states.clone()
             cv_t = init_conv.clone()
             pend_t = torch.empty((L, 16, T - 1, HV, K + V + 2), dtype=torch.float32, device="cuda")
@@ -351,8 +365,7 @@ def check_and_bench_gdn():
 
             res["timing_30L_ms"] = {
                 "unfused": time_graph(unfused_body)["median_ms"],
-                "fused_split_v32": time_graph(lambda: run_fused(True, st=st_t, cv=cv_t, pend=pend_t, conv_pend=cp_t))["median_ms"],
-                "fused_full_v128": time_graph(lambda: run_fused(False, st=st_t, cv=cv_t, pend=pend_t, conv_pend=cp_t))["median_ms"],
+                "fused_split_v32": time_graph(lambda: run_fused(st=st_t, cv=cv_t, pend=pend_t, conv_pend=cp_t))["median_ms"],
             }
             torch.cuda.empty_cache()
             return res

@@ -435,94 +435,6 @@ def _gated_rms_norm_proj_kernel(
 
 
 @triton.jit
-def _recurrence_norm_verify_kernel(
-    mixed,
-    proj,
-    proj_stride,
-    A_log,
-    dt_bias,
-    norm_weight,
-    states,
-    source,
-    destination,
-    layer_offset,
-    pending,
-    pending_batch_stride,
-    out,
-    scale,
-    eps,
-    Z_OFF: tl.constexpr,
-    A_OFF: tl.constexpr,
-    B_OFF: tl.constexpr,
-    T: tl.constexpr,
-    H: tl.constexpr,
-    HV: tl.constexpr,
-    K: tl.constexpr,
-    V: tl.constexpr,
-    USE_PDL: tl.constexpr,
-):
-    """Full-V T-token GDN verification recurrence fused with Qwen4GatedRMSNorm."""
-    i_nh = tl.program_id(0)
-    i_n = i_nh // HV
-    i_hv = i_nh % HV
-    i_h = i_hv // (HV // H)
-    o_k = tl.arange(0, K)
-    o_v = tl.arange(0, V)
-    A = -tl.exp(tl.load(A_log + i_hv).to(tl.float32))
-    bias = tl.load(dt_bias + i_hv).to(tl.float32)
-    nw = tl.load(norm_weight + o_v).to(tl.float32)
-    if USE_PDL:
-        gdc_wait()
-        gdc_launch_dependents()
-    head = i_hv * K * V
-    tile = o_k[:, None] * V + o_v[None, :]
-    src = tl.load(source + i_n) + layer_offset + head
-    dst = tl.load(destination + i_n) + layer_offset + head
-    b_h = tl.load(states + src + tile)
-    conv_dim: tl.constexpr = 2 * H * K + HV * V
-    for t in tl.static_range(T):
-        row_idx = i_n.to(tl.int64) * T + t
-        row = mixed + row_idx * conv_dim
-        b_q = tl.load(row + i_h * K + o_k).to(tl.float32)
-        b_k = tl.load(row + H * K + i_h * K + o_k).to(tl.float32)
-        b_v = tl.load(row + 2 * H * K + i_hv * V + o_v).to(tl.float32)
-        b_q = b_q / tl.sqrt(tl.sum(b_q * b_q) + 1e-6) * scale
-        b_k = b_k / tl.sqrt(tl.sum(b_k * b_k) + 1e-6)
-        prow = proj + row_idx * proj_stride
-        b_beta = (
-            tl.sigmoid(tl.load(prow + B_OFF + i_hv).to(tl.float32))
-            .to(tl.bfloat16)
-            .to(tl.float32)
-        )
-        x = tl.load(prow + A_OFF + i_hv).to(tl.float32) + bias
-        b_g = A * tl.where(x > 20.0, x, tl.log(1.0 + tl.exp(x)))
-        if t > 0:
-            slot = (
-                pending
-                + i_n.to(tl.int64) * pending_batch_stride
-                + ((t - 1) * HV + i_hv).to(tl.int64) * (K + V + 2)
-            )
-            tl.store(slot + o_k, b_k)
-            tl.store(slot + K + o_v, b_v)
-            tl.store(slot + K + V, b_g)
-            tl.store(slot + K + V + 1, b_beta)
-        b_h *= tl.exp(b_g)
-        b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
-        b_h += b_k[:, None] * b_v[None, :]
-        if t == 0:
-            tl.store(states + dst + tile, b_h)
-        b_o = tl.sum(b_h * b_q[:, None], 0).to(tl.bfloat16).to(tl.float32)
-        rstd = 1.0 / tl.sqrt(tl.sum(b_o * b_o) / V + eps)
-        normed = (b_o * rstd).to(tl.bfloat16).to(tl.float32)
-        normed = (nw * normed).to(tl.bfloat16).to(tl.float32)
-        gate = tl.load(prow + Z_OFF + i_hv * V + o_v).to(tl.float32)
-        tl.store(
-            out + (row_idx * HV + i_hv) * V + o_v,
-            (normed * tl.sigmoid(gate)).to(out.dtype.element_ty),
-        )
-
-
-@triton.jit
 def _gdn_commit_all_layers_kernel(
     states,
     stored,
@@ -635,7 +547,6 @@ def gdn_fused_verify(
     num_value_heads: int,
     key_dim: int,
     value_dim: int,
-    split_v: bool = True,
     block_v: int = 32,
 ) -> Tensor:
     """Fused T-token GDN speculative verification on merged proj [B*T, proj_dim].
@@ -683,80 +594,50 @@ def gdn_fused_verify(
     source, destination, layer_offset = pool.for_layer(linear_layer)
     pending_layer = pool.pending[linear_layer]
     out = torch.empty((batch, tokens, value_total), dtype=proj.dtype, device=proj.device)
-    if split_v:
-        core = torch.empty(
-            (batch, tokens, num_value_heads, value_dim), dtype=proj.dtype, device=proj.device
-        )
-        cast(Any, _recurrence_verify_splitv_kernel)[(value_dim // block_v, batch * num_value_heads)](
-            mixed,
-            proj,
-            proj.stride(0),
-            A_log,
-            dt_bias,
-            pool.states,
-            source,
-            destination,
-            layer_offset,
-            pending_layer,
-            pending_layer.stride(0),
-            core,
-            key_dim**-0.5,
-            Z_OFF=conv_dim,
-            A_OFF=conv_dim + value_total,
-            B_OFF=conv_dim + value_total + num_value_heads,
-            T=tokens,
-            H=num_key_heads,
-            HV=num_value_heads,
-            K=key_dim,
-            V=value_dim,
-            BV=block_v,
-            USE_PDL=use_pdl,
-            num_warps=4,
-            **pdl,
-        )
-        cast(Any, _gated_rms_norm_proj_kernel)[(batch * tokens * num_value_heads,)](
-            core,
-            proj,
-            proj.stride(0),
-            norm_weight,
-            out,
-            eps,
-            Z_OFF=conv_dim,
-            HV=num_value_heads,
-            V=value_dim,
-            USE_PDL=use_pdl,
-            num_warps=4,
-            **pdl,
-        )
-    else:
-        cast(Any, _recurrence_norm_verify_kernel)[(batch * num_value_heads,)](
-            mixed,
-            proj,
-            proj.stride(0),
-            A_log,
-            dt_bias,
-            norm_weight,
-            pool.states,
-            source,
-            destination,
-            layer_offset,
-            pending_layer,
-            pending_layer.stride(0),
-            out,
-            key_dim**-0.5,
-            eps,
-            Z_OFF=conv_dim,
-            A_OFF=conv_dim + value_total,
-            B_OFF=conv_dim + value_total + num_value_heads,
-            T=tokens,
-            H=num_key_heads,
-            HV=num_value_heads,
-            K=key_dim,
-            V=value_dim,
-            USE_PDL=use_pdl,
-            num_warps=8,
-            **pdl,
-        )
+    core = torch.empty(
+        (batch, tokens, num_value_heads, value_dim), dtype=proj.dtype, device=proj.device
+    )
+    cast(Any, _recurrence_verify_splitv_kernel)[(value_dim // block_v, batch * num_value_heads)](
+        mixed,
+        proj,
+        proj.stride(0),
+        A_log,
+        dt_bias,
+        pool.states,
+        source,
+        destination,
+        layer_offset,
+        pending_layer,
+        pending_layer.stride(0),
+        core,
+        key_dim**-0.5,
+        Z_OFF=conv_dim,
+        A_OFF=conv_dim + value_total,
+        B_OFF=conv_dim + value_total + num_value_heads,
+        T=tokens,
+        H=num_key_heads,
+        HV=num_value_heads,
+        K=key_dim,
+        V=value_dim,
+        BV=block_v,
+        USE_PDL=use_pdl,
+        num_warps=4,
+        **pdl,
+    )
+    cast(Any, _gated_rms_norm_proj_kernel)[(batch * tokens * num_value_heads,)](
+        core,
+        proj,
+        proj.stride(0),
+        norm_weight,
+        out,
+        eps,
+        Z_OFF=conv_dim,
+        HV=num_value_heads,
+        V=value_dim,
+        USE_PDL=use_pdl,
+        num_warps=4,
+        **pdl,
+    )
     return out
 
 
