@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py
+@@ -340,7 +340,7 @@ def select_from_scores(
+     rows, num_blocks = scores.shape
+     top = min(top_blocks, num_blocks)
+     if num_blocks <= top_blocks:
+-        complete = torch.div(positions + 1, block, rounding_mode="floor").clamp(0, top)
++        complete = torch.div(positions + 1, block, rounding_mode="floor").clamp(1, top)
+         indices = (
+             torch.arange(top, dtype=torch.long, device=scores.device)
+             .unsqueeze(0)

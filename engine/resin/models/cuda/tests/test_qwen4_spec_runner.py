@@ -503,6 +503,8 @@ def runner_module(monkeypatch):
         "resin.backend.cuda.failures": _module(
             "f", GraphInputError=type("GraphInputError", (RuntimeError,), {})
         ),
+        "resin.backend.cuda.metrics": _module("m", observe_execution=lambda fn: fn),
+        "resin.backend.cuda.state": _module("s", execute_state=lambda fn: fn),
         "resin.backend.cuda.staging": _module("s", TensorStager=_Stager),
         "resin.backend.sampling": _module("s", SAMPLING_OFFSET_STRIDE=1, token_output=_unused),
         "resin.backend.cuda.graphs": _module(
@@ -510,7 +512,7 @@ def runner_module(monkeypatch):
             resolve_decode_graph_shapes=_unused,
         ),
         "resin.backend.cuda.runner": _module(
-            "r", CudaRunner=object, capture_sampling_inputs=_unused,
+            "r", CudaRunner=object, capture_sampling_inputs=_unused, forward_paged=_unused,
             graph_sample=lambda sampler, logits, sampling, step: logits.argmax(-1),
             pad_sampling_inputs=lambda sampler, plan, vocab, padding: {},
         ),
