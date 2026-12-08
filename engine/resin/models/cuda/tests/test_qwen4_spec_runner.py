@@ -535,6 +535,8 @@ class Session:
         runner._spec_acceptance, runner._spec_logits = {}, {}
         runner._spec_next_seed, runner._spec_feedback_inputs = {}, {}
         runner._graph_rotary = {}
+        runner._qsa_split = False
+        runner._qsa_split_rows = None
         runner._continuation = module.CudaContinuation()
         cache = self.cache
         runner._cache = SimpleNamespace(

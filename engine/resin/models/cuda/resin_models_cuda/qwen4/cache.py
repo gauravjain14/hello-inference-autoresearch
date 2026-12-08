@@ -242,8 +242,8 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
     ple_conv_states: Tensor
     ngram_context: Tensor
     index_rows: Tensor  # [N, index_dim] BF16 view of the whole arena
-    mtp_keys: Tensor | None = None
-    mtp_values: Tensor | None = None
+    mtp_keys: Tensor | None
+    mtp_values: Tensor | None
 
     def kv_tensors(self, group: int = TARGET_GROUP) -> tuple[Tensor, Tensor]:
         """``(keys, values)`` views matching the page addressing of ``group``."""
