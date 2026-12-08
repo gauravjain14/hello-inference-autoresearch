@@ -49,10 +49,9 @@ W2_BN = 64              # ... and above
 W2_FEW_ROWS = 2
 W2_WARPS = 4
 W2_STAGES = 3
-# The largest row count the GPU tests check against the engine reference (1/3/8/16 rows, and the PDL graph chain at
-# 1/8/16). Every block of 1..16 rows runs one configuration (16-row tiles, 128 routes); larger blocks take the
-# reference path.
-MAX_DECODE_ROWS = 16
+# Every block of 1..16 rows runs 16-row tiles (128 routes); 17..32 rows (speculative verify up to batch 10 at k=2)
+# run 32-row tiles (256 routes); larger blocks take the reference path.
+MAX_DECODE_ROWS = 32
 MODE_ENV = "RESIN_QWEN4_MOE_DECODE"
 MODES = ("reference", "fused")
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
@@ -382,7 +381,7 @@ def moe_decode(
         counters = counters_for(device)
     _check("counters", counters, (_counter_count(),), torch.int32)
 
-    max_t = MAX_DECODE_ROWS  # one tile height for every row count (tl.dot needs >= 16 rows)
+    max_t = 16 if rows <= 16 else 32  # 16-row tiles for <= 16 rows (tl.dot >= 16), 32-row tiles for 17..32
     routes = max_t * TOPK
     max_live = min(rows * TOPK, EXPERTS)
     w2_bn = W2_BN_FEW if rows <= W2_FEW_ROWS else W2_BN

@@ -375,7 +375,7 @@ def bench_moe_spec_batch():
         return start.elapsed_time(end) / iters
 
     results = {}
-    for m in (1, 3, 6, 8, 9, 12, 15, 16, 18, 21, 24, 36, 48):
+    for m in (1, 3, 6, 8, 9, 12, 15, 16, 18, 21, 24, 32, 36, 48):
         x = torch.randn((m, 2048), dtype=torch.bfloat16, device=device)
         if m <= moe_decode.MAX_DECODE_ROWS:
             us_fused = bench(lambda: moe_decode.moe_decode(
@@ -450,6 +450,19 @@ def main():
     cases.append(("packed_mtp_flashinfer", test_packed_mtp_flashinfer, {}))
     cases.append(("zero_jit_recompiles", test_zero_jit_recompiles, {}))
     cases.append(("bench_moe_spec_batch", bench_moe_spec_batch, {}))
+    moe_decode_test = load(TESTS / "test_qwen4_moe_decode.py", "qwen4_moe_decode_test")
+    for m in (1, 16, 18, 21, 24, 32):
+        cases.append((
+            f"moe_decode_matches_ref_M{m}",
+            moe_decode_test.test_matches_engine_reference_on_gpu,
+            {"rows": m},
+        ))
+    for m in (16, 18, 24, 32):
+        cases.append((
+            f"moe_decode_pdl_graph_eq_eager_M{m}",
+            moe_decode_test.test_decode_chain_graph_with_pdl_matches_eager,
+            {"rows": m},
+        ))
 
     results = []
     extras = {}
