@@ -3651,6 +3651,38 @@ class Orchestrator:
                 self.log(f"agents over their time limit, stopped: {live}")
             time.sleep(self.poll)
 
+    @staticmethod
+    def _quota_reset_seconds(text: str) -> int | None:
+        """Detect transient 429/RESOURCE_EXHAUSTED quota errors and parse reset wait seconds."""
+        low = (text or "").lower()
+        if not any(k in low for k in ("resource_exhausted", "individual quota reached", "code 429")):
+            return None
+        m = re.search(r"resets?\s+in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?", low)
+        if m and any(m.groups()):
+            secs = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
+            if secs > 0:
+                return max(60, min(5400, secs + 30))
+        return 900
+
+    def _sleep_quota_backoff(self, wait_s: int, why: str) -> None:
+        """Sleep through a transient API/CLI quota window while honoring stop/pause checks."""
+        until = max(getattr(self, "_quota_backoff_until", 0.0), time.time() + wait_s)
+        self._quota_backoff_until = until
+        rem = int(max(0.0, until - time.time()))
+        if rem <= 0:
+            return
+        self.log(f"quota backoff ({why}): sleeping {rem}s until quota reset")
+        while time.time() < until:
+            self.check()
+            time.sleep(min(10.0, max(1.0, until - time.time())))
+
+    def _has_quota_failed_levers(self) -> bool:
+        return any(
+            st.get("status") == "failed"
+            and self._quota_reset_seconds(str(st.get("evidence") or "")) is not None
+            for st in self.lever_states().values()
+        )
+
     def _close_unjudged(self, agent: str, rec: dict, out: dict) -> None:
         lever = rec.get("lever")
         st = self.lever_states().get(lever or "", {})
@@ -3662,6 +3694,16 @@ class Orchestrator:
         if lever in pending_levers:
             return  # gate is still running asynchronously; its verdict will close the lever
         if st.get("status") in ("staffed", "testing"):
+            err_txt = str(out.get("result") or "")
+            stderr_p = self.dir / "agents" / agent / "stderr.log"
+            if not err_txt and stderr_p.is_file():
+                err_txt = stderr_p.read_text(errors="replace")[-500:]
+            wait_s = self._quota_reset_seconds(err_txt) if out.get("subtype") == "error" else None
+            if wait_s is not None:
+                self._quota_backoff_until = max(getattr(self, "_quota_backoff_until", 0.0), time.time() + wait_s)
+                self.set_lever(lever, "proposed", owner=agent,
+                               evidence=f"transient 429 quota exhaustion ({wait_s}s backoff); returned to proposed")
+                return
             self.set_lever(lever, "failed", owner=agent,
                            evidence=f"agent ended without a gated change ({out.get('subtype')}): "
                                     f"{(out.get('result') or '')[:300]}")
@@ -4302,26 +4344,39 @@ class Orchestrator:
             "RID": self.rid, "WT": str(wt), "BASE": base[:12], "COMMIT": req["commit"][:12], "NFILES": len(files),
             "TRUNCATED": "; truncated here, read the rest in the checkout" if cut else "",
             "DIFF": text[:review.DIFF_LIMIT], "RUBRIC": review.RUBRIC.read_text()}, common=False)
-        rec = agents.start(self.rid, name, "review", brief, cwd, mock=self.mock_agents,
-                           budget_usd=self.spec.lanes.max_agent_usd, extra={"diff": text[:20_000]},
-                           model=self.spec.lanes.agent_model, read_only=True, add_dir=wt,
-                           model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(name))
-        self.rec("agents", "agent_start", **rec, branch=None, base_commit=base, lever=None, reviews=req["request"],
-                 round=getattr(self, "round_no", 0))
-        t0, limit = time.time(), (5 * 60 if self.mock_agents else 45 * 60)
-        try:
-            while agents.alive(rec["pid"]) and time.time() - t0 < limit:
-                self.check()
-                time.sleep(self.poll)
-        finally:
-            if agents.alive(rec["pid"]):
-                agents.stop(rec["pid"])
-        out = agents.outcome(self.rid, name)
-        self.rec("agents", "agent_done", agent=name, lane="review", **out)
-        verdict = review.parse(agents.result_text(self.rid, name))
-        return {"reviewer": name, "base": base, "files": len(files), "kv_graph_hits": hits,
-                "cost_usd": out.get("cost_usd"), **verdict,
-                "touches_kv_or_graphs": verdict["touches_kv_or_graphs"] or bool(hits)}
+        for attempt in range(2):
+            rname = name if attempt == 0 else f"{name}-retry{attempt}"
+            rcwd = cwd if attempt == 0 else (self.dir / "agents" / rname / "cwd")
+            rcwd.mkdir(parents=True, exist_ok=True)
+            rec = agents.start(self.rid, rname, "review", brief, rcwd, mock=self.mock_agents,
+                               budget_usd=self.spec.lanes.max_agent_usd, extra={"diff": text[:20_000]},
+                               model=self.spec.lanes.agent_model, read_only=True, add_dir=wt,
+                               model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(rname))
+            self.rec("agents", "agent_start", **rec, branch=None, base_commit=base, lever=None, reviews=req["request"],
+                     round=getattr(self, "round_no", 0))
+            t0, limit = time.time(), (5 * 60 if self.mock_agents else 45 * 60)
+            try:
+                while agents.alive(rec["pid"]) and time.time() - t0 < limit:
+                    self.check()
+                    time.sleep(self.poll)
+            finally:
+                if agents.alive(rec["pid"]):
+                    agents.stop(rec["pid"])
+            out = agents.outcome(self.rid, rname)
+            self.rec("agents", "agent_done", agent=rname, lane="review", **out)
+            err_txt = str(out.get("result") or "")
+            stderr_p = self.dir / "agents" / rname / "stderr.log"
+            if not err_txt and stderr_p.is_file():
+                err_txt = stderr_p.read_text(errors="replace")[-500:]
+            wait_s = self._quota_reset_seconds(err_txt) if out.get("subtype") == "error" else None
+            if wait_s is not None and attempt == 0:
+                self._sleep_quota_backoff(wait_s, f"review {rname}")
+                continue
+            verdict = review.parse(agents.result_text(self.rid, rname))
+            return {"reviewer": rname, "base": base, "files": len(files), "kv_graph_hits": hits,
+                    "cost_usd": out.get("cost_usd"), **verdict,
+                    "touches_kv_or_graphs": verdict["touches_kv_or_graphs"] or bool(hits)}
+        return {"reviewer": name, **review.failed("review failed after quota retry")}
 
     def run_negctl(self, req: dict) -> dict:
         """A negative control on the candidate's commit, sandboxed: the test passes as committed and fails with the
@@ -4456,12 +4511,16 @@ class Orchestrator:
                 continue
             old_rule = v.get("rule") != RULE
             perf = v.get("perf") or {}
+            base_has_invalid = any(
+                isinstance(p, dict) and p.get("valid") is False
+                for p in (self.baseline().get("points") or [])
+            )
             ttft_retry = (
                 not old_rule
                 and latest_by_lever.get(v.get("lever") or "") == req
                 and v.get("verdict") == "rejected"
                 and perf.get("ttft_regression") is True
-                and perf.get("ttft_noise_floor_s") is None
+                and (perf.get("ttft_noise_floor_s") is None or base_has_invalid)
                 and not v.get("broken")
                 and not v.get("blocked")
                 and ((perf.get("delta_pct") or 0) >= 3.0 or (perf.get("ttft_gain_pct") or 0) >= 5.0)
@@ -4859,6 +4918,24 @@ class Orchestrator:
                     evidence="requeued: authoritative vLLM reference source is now staged in checkpoint_meta/reference_code",
                 )
             elif (st.get("status") == "failed"
+                  and self._quota_reset_seconds(str(st.get("evidence") or "")) is not None):
+                passed_gates = [gr for gr in g if gr.get("kind") == "gate_verdict" and gr.get("lever") == lever
+                                and gr.get("verdict") == "confirmed" and self._on_integration(gr.get("commit"))]
+                if passed_gates:
+                    pg = passed_gates[-1]
+                    rst = review.status(self.rid, pg)
+                    self.set_lever(
+                        lever, "confirmed" if rst["clear"] else "review_blocked",
+                        owner=pg.get("agent"), branch=pg.get("branch"), commit=pg.get("commit"),
+                        evidence=("restored confirmed commit after transient 429 quota interruption"
+                                  if rst["clear"] else self._blocked_text(rst)),
+                    )
+                else:
+                    self.set_lever(
+                        lever, "proposed",
+                        evidence="requeued: prior attempt hit transient 429 quota exhaustion",
+                    )
+            elif (st.get("status") == "failed"
                   and any(m in str(st.get("evidence") or "").lower()
                           for m in ("denied by your permission settings", "refused every file write",
                                     "refuses every file write", "every write to my clone is being refused",
@@ -5223,6 +5300,9 @@ class Orchestrator:
             self.round_no += 1
             try:
                 self.guard()
+                rem_backoff = int(getattr(self, "_quota_backoff_until", 0.0) - time.time())
+                if rem_backoff > 0:
+                    self._sleep_quota_backoff(rem_backoff, f"round {self.round_no}")
             except Halt as h:
                 return self.finish(self.stop_verdict([], [], [], halt=h))
             if self.steer.redirect:  # the owner redirected the run: re-plan before ranking
@@ -6370,8 +6450,9 @@ class Orchestrator:
                 lv = (self.result("loop") or {}).get("verdict")
                 reopen_tl = lv == "timeline" and self.elapsed_h() < self.timeline_h()
                 reopen_bg = lv == "budget" and self.spent() < self.spec.budget_usd and self.api_spent() < self._run_api_cap()
+                reopen_quota = lv == "no_open_levers" and self._has_quota_failed_levers()
                 if not (name == "loop" and (lv in ("stopped", "review_blocked")
-                                            or reopen_tl or reopen_bg
+                                            or reopen_tl or reopen_bg or reopen_quota
                                             or self.tamper_cleared() or retrace or void
                                             or self.v2_kernel_loop_more())):
                     continue  # a loop the user stopped, one waiting on review acceptances, one whose timeline/budget
