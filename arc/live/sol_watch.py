@@ -20,9 +20,9 @@ from arc import roofline
 
 # Default thresholds (can be overridden by state/rules.json via arc.rule_engine)
 DEFAULT_SOL_THRESHOLDS: dict[str, float] = {
-    "min_decode_sol_eff": 0.68,           # trigger if decode efficiency < 68% of roofline SoL
-    "min_prefill_sol_eff": 0.55,          # trigger if prefill efficiency < 55% of roofline SoL
-    "max_avoidable_waste_pct": 18.0,      # trigger if >18% GPU spend is avoidable vs SoL/ref
+    "min_decode_sol_eff": 0.80,           # trigger if decode efficiency < 80% of hardware roofline SoL
+    "min_prefill_sol_eff": 0.72,          # trigger if prefill efficiency < 72% of hardware roofline SoL
+    "max_avoidable_waste_pct": 12.0,      # trigger if >12% GPU spend is avoidable vs silicon SoL
     "min_prefill_graph_coverage": 0.85,   # trigger GRAPH_COVERAGE_COLLAPSE below 85% graphed prefills
     "min_decode_graph_coverage": 0.99,    # trigger if any meaningful eager decode fallback
     "max_host_gap_frac": 0.30,            # trigger if CPU/Python dispatch gap > 30% of step wall
@@ -106,20 +106,28 @@ def _compute_roofline_bounds(
     if model_id not in roofline.MODEL_SPECS or hw is None:
         return out
     try:
-        spec = roofline.MODEL_SPECS[model_id]
-        topo = roofline.Topology(
-            gpus=max(1, int(gpus)),
-            tp=max(1, int(gpus)),
-            ep=max(1, int(gpus)),
-            dp=1,
-            cp=1,
-            interconnect="nvlink72" if gpus >= 16 else "nvlink",
+        n_gpu = max(1, int(gpus))
+        dec = roofline.estimate_decode_sol(
+            model_id,
+            hw_name,
+            batch=max(1, int(batch)),
+            verify_rows_per_seq=1,
+            tp=n_gpu,
+            ep=n_gpu,
+            context_tokens=max(256, int(ctx_tokens)),
         )
-        dec = roofline.compute_decode_sol(spec, hw, topo, batch=max(1, int(batch)), ctx_len=max(256, int(ctx_tokens)))
-        out["sol_decode_ms"] = round(float(dec.get("sol_step_ms") or dec.get("total_sol_ms") or 0.0), 3) or None
-        if hasattr(roofline, "compute_prefill_sol"):
-            pre = roofline.compute_prefill_sol(spec, hw, topo, chunk_tokens=max(128, int(prefill_tokens)), ctx_len=max(256, int(ctx_tokens)))
-            out["sol_prefill_ms"] = round(float(pre.get("sol_step_ms") or pre.get("total_sol_ms") or 0.0), 3) or None
+        out["sol_decode_ms"] = round(float(dec.get("total_sol_ms") or 0.0), 3) or None
+        out["sol_decode_subsystems"] = dec.get("subsystems")
+        pre = roofline.estimate_decode_sol(
+            model_id,
+            hw_name,
+            batch=1,
+            verify_rows_per_seq=max(128, int(prefill_tokens)),
+            tp=n_gpu,
+            ep=n_gpu,
+            context_tokens=max(256, int(ctx_tokens)),
+        )
+        out["sol_prefill_ms"] = round(float(pre.get("total_sol_ms") or 0.0), 3) or None
     except Exception:  # noqa: BLE001
         pass
     return out

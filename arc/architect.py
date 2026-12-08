@@ -159,6 +159,7 @@ def diagnose_full_stack(
         )[:6],
         "needs_architect_intervention": bool(
             macro_blockers
+            or "SOL_GAP_SUSTAINED" in trigger_codes
             or plateau_rounds >= int(rule_engine.get_rule("architect_plateau_rounds", 2))
             or (sig.get("ref_tput_gap_pct") or 0.0) >= 15.0
         ),
@@ -203,11 +204,14 @@ deepest first-principles mastery of:
 You have READ-ONLY access to this engine repository (both Rust core and Python/Triton/CUDA runners).
 Inspect the actual source files directly, analyze the measured telemetry and prior lane failure reports
 from first principles, and design the highest-leverage next optimization campaign(s) to push the engine
-to hardware Speed-of-Light and decisively beat the reference engine across all concurrencies.
+to **absolute hardware Speed-of-Light** (crushing the reference engine is ONLY an intermediate sanity waypoint, NEVER the goal!).
 
-## Full-Stack Measured Telemetry
+## Full-Stack Measured Telemetry & Hardware Roofline
 - Model: {diagnosis.get('model')} ({diagnosis.get('hardware')})
 - Architecture Features: {', '.join(diagnosis.get('model_features') or [])}
+- Hardware Roofline Floor: {json.dumps(sol.get('hardware') or {})}
+- Hardware SoL Efficiency: {json.dumps(sol.get('efficiency') or {})}
+- Top Accounting Gaps Above Silicon Floor (ms): {json.dumps(diagnosis.get('top_accounting_gaps') or [])}
 - Throughput (max conc c={sig.get('max_conc')}): {sig.get('tput_per_gpu')} tok/s/GPU vs ref {sig.get('ref_tput_per_gpu')} (gap: {sig.get('ref_tput_gap_pct')}%)
 - p90 Interactivity: {sig.get('p90_intvty')} vs ref {sig.get('ref_p90_intvty')} | TTFT p50/p90: {sig.get('p50_ttft_ms')} / {sig.get('p90_ttft_ms')} ms (ref p50: {sig.get('ref_p50_ttft_ms')} ms)
 - Cache Hit Rate: {sig.get('cache_hit_rate')} vs expected/ref {sig.get('expected_reuse_share')} (gap: {sig.get('cache_hit_gap_pp')} pp, evictions: {sig.get('evictions')})
@@ -215,9 +219,8 @@ to hardware Speed-of-Light and decisively beat the reference engine across all c
 - Prefill Step Profile: wall={sig.get('prefill_wall_ms')} ms, gpu_busy={sig.get('prefill_gpu_busy_ms')} ms, host_gap={sig.get('prefill_host_gap_frac')}, launches={sig.get('prefill_kernel_launches')}
 - Decode Step Profile: b1={sig.get('b1_decode_ms')} ms, b16={sig.get('b16_decode_ms')} ms, prefill_gpu_share={sig.get('prefill_gpu_share')}
 - SpecDec Acceptance Length: c=1={sig.get('c1_acceptance_length')} vs high-c={sig.get('high_c_acceptance_length')}
-- Active Structural Triggers: {', '.join(diagnosis.get('trigger_codes') or ['none'])}
+- Active Structural & SoL Triggers: {', '.join(diagnosis.get('trigger_codes') or ['none'])}
 - Plateau rounds without confirmed merge: {diagnosis.get('plateau_rounds')}
-- Hardware SoL efficiency: {json.dumps(sol.get('efficiency') or {})}
 
 ## Macro Blockers Detected
 {chr(10).join('- ' + b for b in (diagnosis.get('macro_blockers') or ['None']))}
@@ -231,7 +234,8 @@ to hardware Speed-of-Light and decisively beat the reference engine across all c
 - Open/closed levers (sample): {', '.join(existing_levers[-15:]) if existing_levers else 'none'}
 - Recent rejections & lane reports: {'; '.join(rejected_summary[-10:]) if rejected_summary else 'none'}
 
-## Rules of Engagement (Production-Grade Standards)
+## Rules of Engagement (Production-Grade Speed-of-Light Standards)
+0. **Hardware Speed-of-Light is the ONLY finish line — NOT the reference engine!** Even when Resin already beats vLLM/SGLang, compute the exact milliseconds above the GPU silicon floor (`sol_decode_ms`, `sol_prefill_ms`, `top_accounting_gaps`) and target `>=80%` HBM3e bandwidth on decode, `>=72%` tensor-core compute on prefill, full-concurrency speculative acceptance, and near-zero launch/host/padding overhead.
 1. **Inspect actual source files** (Rust core + Python runner + cache + scheduler + Triton/CUDA kernels) before proposing anything — cite exact file paths, line numbers, and constants.
 2. **NEVER assume a 0% metric means "nothing to optimize" when the reference achieves >0% on the exact same workload!** If ref `cache_hit_rate` is e.g. 46% and ours is 0%, the workload DOES share prefixes — find out WHY our engine misses (block/checkpoint granularity larger than prompt length, alignment mismatch, hash/key mismatch, missing state snapshot, or disabled switch). **Never treat hardcoded constants (like block sizes, alignment intervals, or batch caps) as immutable!**
 3. **Attack the largest remaining end-to-end Amdahl bottleneck first** (never waste a round on 0.1 ms micro-kernels while prefix cache hit lags reference by >20 pp, prefill has >100 ms excess over roofline, or batched speculative decoding is capped or stalled).
