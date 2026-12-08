@@ -84,6 +84,22 @@ def prefill_modules(monkeypatch):
     monkeypatch.setitem(sys.modules, "resin_models_cuda", pkg_root)
     monkeypatch.setitem(sys.modules, "resin_models_cuda.qwen4", pkg_q4)
     monkeypatch.setitem(sys.modules, "flashinfer", _module("flashinfer", BatchDecodeWithPagedKVCacheWrapper=object))
+    monkeypatch.setitem(
+        sys.modules,
+        "resin_models_cuda.qwen4.cache",
+        _module(
+            "resin_models_cuda.qwen4.cache",
+            PAGE_TOKENS=PAGE,
+            STATE_GROUP=1,
+            TARGET_GROUP=0,
+            Qwen4CacheArena=object,
+            Qwen4CacheGeometry=object,
+            Qwen4DeviceCache=object,
+            packed_cache=None,
+            select_rows=None,
+            state_block_tokens=lambda: 4096,
+        ),
+    )
     norms = _load_qwen4_module("norms")
     indexing = _load_qwen4_module("indexing")
     qsa_scores = _load_qwen4_module("qsa_scores")
