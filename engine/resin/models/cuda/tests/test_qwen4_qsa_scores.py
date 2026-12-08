@@ -107,6 +107,20 @@ def test_scores_and_selection_match_reference(layer):
         assert set(selected[row, :count].tolist()) == set(want_selected[row, :count].tolist())
 
 
+def test_select_from_scores_small_and_negative_positions():
+    """When num_blocks <= top_blocks, select_from_scores emits 0..num_blocks-1 and clamps counts."""
+    scores = torch.randn((4, 32), dtype=torch.float32)
+    positions = torch.tensor([-1, 2, 15, 200], dtype=torch.long)
+    selected, counts = scores_ops.select_from_scores(scores, positions, BLOCK, 64)
+    assert selected.shape == (4, 32)
+    assert counts.tolist() == [0, 0, 4, 32]
+    for row in range(4):
+        assert selected[row].tolist() == list(range(32))
+    assert scores_ops.fast_topk_supported(torch.device("cuda"), 10240, 512) is True
+    assert scores_ops.fast_topk_supported(torch.device("cuda"), 256, 512) is True
+    assert scores_ops.fast_topk_supported(torch.device("cuda"), 10240, 300) is False
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernel needs a GPU")
 @pytest.mark.parametrize("rows", [1, 16])
 def test_triton_matches_torch_at_model_geometry(rows):

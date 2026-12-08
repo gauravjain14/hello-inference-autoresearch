@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -1806,7 +1806,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+             length = end - start
+             token_ids[row, :length] = plan_tokens[start:end]
+             positions[row, :length] = np.arange(context, context + length, dtype=np.int64)
+-            commit_index[row] = length - 1
++            commit_index[row] = length
+             draft_positions[row, : length + 1] = np.arange(
+                 context - 1, context + length, dtype=np.int64
+             )

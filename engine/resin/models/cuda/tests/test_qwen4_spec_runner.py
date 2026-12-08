@@ -1200,3 +1200,107 @@ def test_filtered_sampling_helper_and_graph_fallback(runner_module, monkeypatch)
     cache_plan = SimpleNamespace(groups=[SimpleNamespace(block_indptr=np.arange(2))])
     assert session.runner._graph_forward(plan, cache_plan) is None
     assert 0 in session.runner._drafting
+
+
+def test_short_prefill_graph_forward_staging_and_fallbacks(runner_module, monkeypatch):
+    """Short continuation prefills (context > 0, len <= 16) stage exact token_ids,
+    positions, commit_index (= len - 1), and draft_positions (context - 1 .. context + len - 1)
+    with -1 padding; ineligible plans cleanly fall back to eager."""
+    cls = runner_module.Qwen4CudaRunner
+    # Interior checkpoint detection
+    ckpt_plan = SimpleNamespace(
+        cache_groups=[
+            SimpleNamespace(state=None),
+            SimpleNamespace(state=SimpleNamespace(checkpoint_slots=[(0, 0, 2052, 1, 0)])),
+        ]
+    )
+    assert cls._has_interior_checkpoint(ckpt_plan, ((0, 10),), [2048]) is True
+    # Endpoint checkpoint (2058 == context + len) is NOT interior
+    end_ckpt_plan = SimpleNamespace(
+        cache_groups=[
+            SimpleNamespace(state=None),
+            SimpleNamespace(state=SimpleNamespace(checkpoint_slots=[(0, 0, 2058, 1, 0)])),
+        ]
+    )
+    assert cls._has_interior_checkpoint(end_ckpt_plan, ((0, 10),), [2048]) is False
+
+    captured_inputs = {}
+    runner = object.__new__(cls)
+    runner.vocab_size = V
+    runner.speculative_draft_tokens = 2
+    runner.speculative_max_batch = 16
+    runner._sampler = None
+    runner._drafting = set()
+    runner._draft_hidden = {}
+    runner._prefill_checkpoint_done = None
+    runner._cuda_graph_mode_enabled = lambda mode: mode == "short_prefill"
+    runner._select_cuda_graph = lambda mode, match: (2, 4096) if match((2, 4096)) else None
+    runner._cuda_graph_fallback = lambda mode, reason: None
+    runner._graph_device_caches = {(2, 4096): object()}
+    runner._cache = SimpleNamespace(graph_plan_inputs=lambda cache, plan: {})
+    runner._short_prefill_logits = {(2, 4096): torch.zeros((2, V), dtype=torch.bfloat16)}
+    runner._short_prefill_complete = {(2, 4096): torch.tensor([True, False])}
+    runner._short_prefill_next_seed = {(2, 4096): torch.ones((2, H + MULTI), dtype=torch.bfloat16)}
+
+    def fake_run(mode, shape, inputs):
+        captured_inputs.clear()
+        captured_inputs.update(inputs)
+        return torch.tensor([7, 0], dtype=torch.long)
+
+    runner._run_cuda_graph = fake_run
+    monkeypatch.setattr(
+        runner_module,
+        "pad_sampling_inputs",
+        lambda sampler, plan, vocab, padding: {"sampling_stochastic_mask": (False,) * (plan.num_sequences + padding)},
+    )
+    monkeypatch.setattr(
+        runner_module,
+        "format_output",
+        lambda logits, sampled, plan: SimpleNamespace(logits=logits, sampled=sampled),
+    )
+
+    cache_plan = SimpleNamespace(groups=[SimpleNamespace(block_indptr=np.array([0, 17]))])
+    # Ineligible: context == 0
+    fresh_plan = SimpleNamespace(
+        phase=runner_module.BatchPhase.PREFILL,
+        needs_prompt_logprobs=False,
+        num_sequences=1,
+        context_lengths=np.array([0], dtype=np.int64),
+        sequence_ids=np.array([42], dtype=np.int64),
+        token_ids=np.arange(10, 20, dtype=np.int64),
+        cache_groups=(),
+    )
+    assert runner._short_prefill_graph_forward(fresh_plan, ((0, 10),), cache_plan) is None
+
+    # Ineligible: length > _SHORT_PREFILL_MAX_TOKENS
+    long_plan = SimpleNamespace(
+        phase=runner_module.BatchPhase.PREFILL,
+        needs_prompt_logprobs=False,
+        num_sequences=1,
+        context_lengths=np.array([2048], dtype=np.int64),
+        sequence_ids=np.array([42], dtype=np.int64),
+        token_ids=np.arange(17, dtype=np.int64),
+        cache_groups=(),
+    )
+    assert runner._short_prefill_graph_forward(long_plan, ((0, 17),), cache_plan) is None
+
+    # Eligible: B=1, context=2048, len=10 padded into shape=(2, 4096)
+    hit_plan = SimpleNamespace(
+        phase=runner_module.BatchPhase.PREFILL,
+        needs_prompt_logprobs=False,
+        num_sequences=1,
+        context_lengths=np.array([2048], dtype=np.int64),
+        sequence_ids=np.array([42], dtype=np.int64),
+        token_ids=np.arange(100, 110, dtype=np.int64),
+        cache_groups=(),
+    )
+    out = runner._short_prefill_graph_forward(hit_plan, ((0, 10),), cache_plan)
+    assert out is not None
+    assert captured_inputs["commit_index"].tolist() == [9, 0]
+    assert captured_inputs["positions"][0, :10].tolist() == list(range(2048, 2058))
+    assert captured_inputs["positions"][0, 10:].tolist() == [-1] * 6
+    assert captured_inputs["positions"][1, 0] == 1 and captured_inputs["positions"][1, 1:].tolist() == [-1] * 15
+    assert captured_inputs["draft_positions"][0, :11].tolist() == list(range(2047, 2058))
+    assert captured_inputs["draft_positions"][0, 11:].tolist() == [-1] * 6
+    assert captured_inputs["draft_positions"][1].tolist() == [-1] * 17
+    assert 42 in runner._drafting and 42 in runner._draft_hidden
