@@ -61,8 +61,8 @@ V, EOS = 13, 12  # vocabulary; EOS fills a fresh row's n-gram history
 H, MULTI = 2, 10  # hidden [next token, sharpness]; multi stream = encoded state
 HMOD = 101  # recurrent state modulus (< 256: exact in BF16)
 CONV, NGRAM, PLE = 3, 2, 4  # sliding state lengths
-ROWS_MAX, LENGTH = 4, 256  # graph batch and positions per sequence
-SEQUENCES = 2 * ROWS_MAX  # real sequences 0..3, graph padding rows 4..7
+ROWS_MAX, LENGTH = 16, 256  # graph batch and positions per sequence
+SEQUENCES = 2 * ROWS_MAX  # real sequences 0..15, graph padding rows 16..31
 SHARP = 4.0
 # The drafter is wrong for positions 2, 3 (mod 7). With a period prime to every step
 # length, each run reaches steps that keep no draft (anchor at 2 mod 7) and every
@@ -266,7 +266,8 @@ class ToyLanguageModel:
         prefill_region=None, interior_checkpoints=None,
     ):
         if recurrent_pool is not None:
-            return self._decode(token_ids, positions, cache, recurrent_pool), None, None, None, None
+            hidden, multi = self._decode(token_ids, positions, cache, recurrent_pool)
+            return hidden, None, None, None, multi
         return self._prefill(
             token_ids, cache, recurrent_states, convolution_states, ple_states, packing,
             interior_checkpoints=interior_checkpoints,
@@ -340,6 +341,7 @@ class ToyLanguageModel:
         read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
         write = cache.state_slots(positions[:, 0])
         hidden = torch.zeros(rows, 1, H, dtype=torch.bfloat16)
+        multi = torch.zeros(rows, 1, MULTI, dtype=torch.bfloat16)
         for row in range(rows):
             state = advance(self._stored(cache, pool, read, row), token_ids[row, 0])
             h, conv, history, window = state
@@ -348,7 +350,8 @@ class ToyLanguageModel:
             cache.ngram_context[write[row]] = torch.tensor(history)
             cache.ple_conv_states[write[row], 0, 0] = torch.tensor(window, dtype=torch.float64)
             hidden[row, 0] = _row([next_token(state), SHARP])
-        return hidden
+            multi[row, 0] = _row(encode(state))
+        return hidden, multi
 
     def verify(self, token_ids, positions, cache, attention, pool):
         """``Qwen4TextModel.verify``'s contract: T tokens per row, the state after
@@ -738,6 +741,14 @@ class Session:
                 groups=[SimpleNamespace(block_indptr=np.arange(len(sequences) + 1))]
             )
             emitted = self.runner._graph_forward(plan, cache_plan)
+            if emitted is None:
+                emitted = self.runner._eager_forward(
+                    plan,
+                    None,
+                    self.cache,
+                    torch.tensor(plan.token_ids),
+                    torch.tensor(plan.positions),
+                )
         else:
             emitted = self.runner._eager_forward(
                 plan, None, self.cache, torch.tensor(plan.token_ids), torch.tensor(plan.positions)
@@ -1071,3 +1082,121 @@ def test_mixed_drafted_and_undrafted_prompt_batch_only_drafts_complete_rows(runn
     assert [pos for seq, pos in session.cache.writes if seq == 3] == []
     assert 2 in session.runner._drafting and 2 in session.runner._draft_hidden
     assert 3 not in session.runner._drafting and 3 not in session.runner._draft_hidden
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_single_undrafted_row_does_not_poison_unrelated_drafting_rows(runner_module, mode):
+    """Under speculative_max_batch >= len(batch), a single non-drafting row sharing a
+    decode step with a drafting row must not permanently clear drafter_complete on the
+    drafting row; once the non-drafting row leaves, drafting resumes with exact acceptance."""
+    session = Session(runner_module, 2, 2, mode)
+    cached = 4
+    # Produce an undrafted snapshot on seq 1 via a 3-row (> limit 2) decode step.
+    session.prefill({0: PROMPTS[0], 1: PROMPTS[1]})
+    session.prefill({2: PROMPTS[2]})
+    assert not session.decode([0, 1, 2])
+    assert int(session.cache.drafter_complete.values[1]) == 0
+    session.release([0, 2])
+    # Fresh drafting seq 0 and seq 3 resuming from undrafted seq 1.
+    session.prefill({0: PROMPTS[0]})
+    session.cache.resume(1, 3, cached)
+    session.prefill({3: PROMPTS[1]}, cached={3: cached})
+    assert 0 in session.runner._drafting and 3 not in session.runner._drafting
+
+    del session.cache.writes[:]
+    for _ in range(2):
+        assert not session.decode([0, 3])
+    # Seq 3 had zero drafter KV written; seq 0 stayed drafter-complete.
+    assert [pos for seq, pos in session.cache.writes if seq == 3] == []
+    assert 0 in session.runner._drafting and int(session.cache.drafter_complete.values[0]) == 1
+    assert 3 not in session.runner._drafting and int(session.cache.drafter_complete.values[3]) == 0
+
+    session.release([3])
+    assert session.decode([0])  # immediately resumes speculative drafting
+    _run(session, [0])
+    assert session.output[0][:GENERATE] == _reference(0)
+    truth = _true_sequence(PROMPTS[0], LENGTH)
+    drafted_steps = [entry for entry in session.log if entry[0] == 0 and entry[3]]
+    assert drafted_steps and drafted_steps == [
+        (0, anchor, _expected_accepted(*truth, anchor, 2), True)
+        for _, anchor, _, _ in drafted_steps
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_full_batch_16_speculative_decode_matches_plain_decode(runner_module, mode):
+    """Full B=16, k=2 speculative decoding prefills and drafts all 16 concurrent sequences
+    with exact token parity and exact per-step acceptance."""
+    session = Session(runner_module, 2, 16, mode)
+    prompts = {
+        seq: tuple(((seq * 3 + i * 5 + 1) % (V - 1)) for i in range(6 + (seq % 5)))
+        for seq in range(16)
+    }
+    session.prefill(prompts)
+    assert session.runner._drafting == set(range(16))
+    for _ in range(12):
+        assert session.decode(list(range(16)))
+    for seq, prompt in prompts.items():
+        truth = _true_sequence(prompt, LENGTH)
+        generated = session.output[seq]
+        assert generated == truth[0][len(prompt) : len(prompt) + len(generated)], seq
+        steps = [entry for entry in session.log if entry[0] == seq]
+        assert steps and steps == [
+            (seq, anchor, _expected_accepted(*truth, anchor, 2), True)
+            for _, anchor, _, _ in steps
+        ]
+
+
+def test_filtered_sampling_helper_and_graph_fallback(runner_module, monkeypatch):
+    """Greedy/unfiltered batches stay on the fast unfiltered graph; top-k/top-p filtered
+    batches return None from _graph_forward without mutating _drafting."""
+    assert not runner_module._has_sampling_filter({}, V)
+    assert not runner_module._has_sampling_filter(
+        {
+            "sampling_stochastic_mask": (False, True),
+            "sampling_top_ks": (1, V),
+            "sampling_top_ps": (0.5, 1.0),
+        },
+        V,
+    )
+    assert runner_module._has_sampling_filter(
+        {
+            "sampling_stochastic_mask": (False, True),
+            "sampling_top_ks": (V, 5),
+            "sampling_top_ps": (1.0, 1.0),
+        },
+        V,
+    )
+    assert runner_module._has_sampling_filter(
+        {
+            "sampling_stochastic_mask": (True,),
+            "sampling_top_ks": (V,),
+            "sampling_top_ps": (0.9,),
+        },
+        V,
+    )
+    session = Session(runner_module, 2, 4, "graph")
+    session.prefill({0: PROMPTS[0]})
+    assert 0 in session.runner._drafting
+    monkeypatch.setattr(
+        runner_module,
+        "pad_sampling_inputs",
+        lambda sampler, plan, vocab, padding: {
+            "sampling_stochastic_mask": (True,),
+            "sampling_top_ks": (V,),
+            "sampling_top_ps": (0.9,),
+        },
+    )
+    plan = SimpleNamespace(
+        phase=runner_module.BatchPhase.DECODE,
+        sequence_ids=np.array([0], dtype=np.int64),
+        token_ids=np.array([session.anchor[0]], dtype=np.int64),
+        positions=np.array([session.position[0]], dtype=np.int64),
+        num_sequences=1,
+        needs_logprobs=False,
+    )
+    cache_plan = SimpleNamespace(groups=[SimpleNamespace(block_indptr=np.arange(2))])
+    assert session.runner._graph_forward(plan, cache_plan) is None
+    assert 0 in session.runner._drafting

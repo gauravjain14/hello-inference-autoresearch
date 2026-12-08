@@ -96,6 +96,7 @@ class FusedSampler:
         tensors: SamplingTensors,
         *,
         out: torch.Tensor | None = None,
+        filtered: bool = True,
     ) -> torch.Tensor:
         self._validate_inputs(
             logits,
@@ -107,12 +108,16 @@ class FusedSampler:
             tensors.stochastic_mask,
             out,
         )
-        filters = self._prepare_filters(
-            logits,
-            tensors.temperatures,
-            tensors.top_ks,
-            tensors.top_ps,
-            tensors.stochastic_mask,
+        filters = (
+            self._prepare_filters(
+                logits,
+                tensors.temperatures,
+                tensors.top_ks,
+                tensors.top_ps,
+                tensors.stochastic_mask,
+            )
+            if filtered
+            else None
         )
         return self._sample_logits(
             logits,
@@ -131,6 +136,7 @@ class FusedSampler:
         *,
         out: torch.Tensor | None = None,
         start_step: int = 0,
+        filtered: bool = True,
     ) -> torch.Tensor:
         """Sample all [request, verified position, vocabulary] logits together.
 
@@ -187,7 +193,9 @@ class FusedSampler:
             )
             flat_out = out.view(rows * width)
         expanded = expand_sampling(tensors, width, start_step)
-        result = self.sample_tensors(flat_logits, expanded, out=flat_out)
+        result = self.sample_tensors(
+            flat_logits, expanded, out=flat_out, filtered=filtered
+        )
         return out if out is not None else result.view(rows, width)
 
     def tensors(

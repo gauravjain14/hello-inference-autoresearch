@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -1282,7 +1282,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+             columns.append(sample(self._model.logits(hidden), step))
+         drafts = torch.stack(columns, dim=1)
+         verify_ids = torch.cat((anchors[:, None], drafts), dim=1)
+-        verify_positions = positions[:, None] + self._verify_offsets
++        verify_positions = positions[:, None] + torch.zeros_like(self._verify_offsets)
+         previous = (positions - 1).clamp_min(0)
+         assert self._pending is not None
+         pool = replace(

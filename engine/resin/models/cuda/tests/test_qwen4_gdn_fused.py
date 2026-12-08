@@ -80,6 +80,7 @@ class RecurrentStatePool:
     convolution_source: torch.Tensor
     convolution_destination: torch.Tensor
     convolution_layer_stride: int
+    pending: torch.Tensor | None = None
 
     def for_layer(self, linear_layer):
         return self.source, self.destination, linear_layer * self.layer_stride
@@ -145,3 +146,114 @@ def check_fused_decode_matches_unfused(module, device=DEVICE):
     torch.testing.assert_close(conv_states[kept], untouched[1], atol=0, rtol=0)
     torch.testing.assert_close(state_view[:, 0], other_layer[0], atol=0, rtol=0)
     torch.testing.assert_close(conv_view[:, 0], other_layer[1], atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("split_v", [True, False])
+def test_fused_verify_and_commit_matches_unfused(monkeypatch, split_v):
+    monkeypatch.setenv("RESIN_QWEN4_GDN_PDL", "0")
+    check_fused_verify_and_commit(_load_gdn_fused(), split_v=split_v)
+
+
+def check_fused_verify_and_commit(module, *, split_v: bool = True, device=DEVICE):
+    """Multi-layer T=3 verify + single-launch commit matches sequential unfused decode.
+
+    Exercises accepted in {0, 1, 2}, cross-block destination/committed slots, and non-contiguous
+    sliced pending buffers (allocating max_batch > B, slicing [:, :B]) as the runner does.
+    """
+    torch.manual_seed(7)
+    tokens = 3
+    max_batch = B + 2
+    state_elems = LAYERS * HV * K * V
+    conv_elems = LAYERS * CONV * (W - 1)
+    states = (torch.randn(SLOTS, state_elems) * 0.1).to(device)
+    conv_states = torch.randn(SLOTS, conv_elems).to(device, torch.bfloat16)
+    source = torch.tensor([1, 2, 3], device=device)
+    destination = torch.tensor([1, 6, 3], device=device)  # row 1 crosses state block on token 0
+    committed = torch.tensor([1, 6, 4], device=device)  # row 2 crosses state block on commit
+    accepted = torch.tensor([0, 1, 2], dtype=torch.long, device=device)
+
+    pending_full = torch.empty((LAYERS, max_batch, tokens - 1, HV, K + V + 2), dtype=torch.float32, device=device)
+    conv_pending_full = torch.empty((LAYERS, max_batch, tokens, CONV), dtype=torch.bfloat16, device=device)
+    pool = RecurrentStatePool(
+        states,
+        source * state_elems,
+        destination * state_elems,
+        HV * K * V,
+        convolution_states=conv_states,
+        convolution_source=source * conv_elems,
+        convolution_destination=destination * conv_elems,
+        convolution_layer_stride=CONV * (W - 1),
+        pending=pending_full[:, :B],
+    )
+    conv_pending = conv_pending_full[:, :B]
+
+    state_view = states.view(SLOTS, LAYERS, HV, K, V)
+    conv_view = conv_states.view(SLOTS, LAYERS, CONV, W - 1)
+    kept = [0, 5, 7]
+    untouched = (states[kept].clone(), conv_states[kept].clone())
+
+    want_states = []
+    want_windows = []
+    for layer in range(LAYERS):
+        proj = torch.randn(B, tokens, CONV + HV * V + 2 * HV).to(device, torch.bfloat16)
+        conv_w = (torch.randn(CONV, 1, W) * 0.3).to(device, torch.bfloat16)
+        A_log = (torch.rand(HV) * 2).to(device, torch.bfloat16)
+        dt_bias = (torch.randn(HV) * 0.5).to(device, torch.bfloat16)
+        norm_w = (1 + torch.randn(V) * 0.1).to(device, torch.bfloat16)
+
+        # Sequential unfused reference across t = 0..tokens-1.
+        ref_state = state_view[source, layer].clone()
+        ref_win = conv_view[source, layer].clone()
+        ref_outs = []
+        ref_states_per_t = []
+        ref_wins_per_t = []
+        for t in range(tokens):
+            ref_out, ref_state, ref_win = unfused(proj[:, t], conv_w, A_log, dt_bias, norm_w, ref_state, ref_win)
+            ref_outs.append(ref_out)
+            ref_states_per_t.append(ref_state.clone())
+            ref_wins_per_t.append(ref_win.clone())
+        want_out = torch.stack(ref_outs, dim=1)
+        want_states.append(torch.stack([ref_states_per_t[int(accepted[r])][r] for r in range(B)], dim=0))
+        want_windows.append(torch.stack([ref_wins_per_t[int(accepted[r])][r] for r in range(B)], dim=0))
+
+        got_out = module.gdn_fused_verify(
+            proj.reshape(B * tokens, -1),
+            conv_w,
+            A_log,
+            dt_bias,
+            norm_w,
+            EPS,
+            pool,
+            layer,
+            conv_pending[layer],
+            batch=B,
+            tokens=tokens,
+            num_key_heads=H,
+            num_value_heads=HV,
+            key_dim=K,
+            value_dim=V,
+            split_v=split_v,
+            block_v=min(32, V),
+        )
+        torch.testing.assert_close(got_out.float(), want_out.float(), atol=3e-2, rtol=3e-2)
+
+    module.gdn_verify_commit(
+        pool,
+        conv_pending,
+        LAYERS,
+        pool.destination,
+        committed * state_elems,
+        committed * conv_elems,
+        accepted,
+        num_value_heads=HV,
+        key_dim=K,
+        value_dim=V,
+        conv_dim=CONV,
+        conv_width=W,
+        block_v=min(32, V),
+    )
+    for layer in range(LAYERS):
+        torch.testing.assert_close(state_view[committed, layer], want_states[layer], atol=2e-2, rtol=0)
+        torch.testing.assert_close(conv_view[committed, layer], want_windows[layer], atol=0, rtol=0)
+    torch.testing.assert_close(states[kept], untouched[0], atol=0, rtol=0)
+    torch.testing.assert_close(conv_states[kept], untouched[1], atol=0, rtol=0)

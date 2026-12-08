@@ -260,6 +260,8 @@ class QsaSparseRun:
             _plan(wrapper, indptr, pages, last, geometry)
         else:
             buffers = self.graph
+            if buffers.wrapper is None:
+                raise RuntimeError("split-KV QSA graph buffer cannot execute FlashInfer path")
             sparse_pages(
                 self.cache, selected, counts, self.positions, geometry,
                 out_indptr=buffers.indptr,
@@ -449,10 +451,15 @@ class QsaSplitPromptRun:
 @dataclass(slots=True)
 class _GraphBuffers:
     wrapper: Any
-    indptr: Tensor
-    base: Tensor
-    pages: Tensor
-    last: Tensor
+    indptr: Tensor | None
+    base: Tensor | None
+    pages: Tensor | None
+    last: Tensor | None
+
+
+def split_only_graph_buffers() -> _GraphBuffers:
+    """Placeholder graph handle when split-KV QSA runs every query without FlashInfer workspace."""
+    return _GraphBuffers(None, None, None, None, None)
 
 
 def graph_buffers(
@@ -485,4 +492,5 @@ __all__ = [
     "select_blocks",
     "sigmoid_gate",
     "sparse_pages",
+    "split_only_graph_buffers",
 ]
