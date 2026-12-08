@@ -21,10 +21,9 @@ On CPU tensors the same math runs as PyTorch ops (``block_scores_reference``); t
 CUDA runner always takes the Triton kernel.
 """
 
-from __future__ import annotations
-
 import math
-from typing import Any
+import os
+from typing import Any, cast
 
 import torch
 import triton
@@ -33,6 +32,7 @@ from torch import Tensor
 
 PAGE_TOKENS = 128
 _TILE = 16  # blocks per program
+_TOPK_CHUNK = 1024  # single-tile fast path width for _select_topk_kernel
 
 
 @triton.jit
@@ -211,13 +211,142 @@ def block_scores(
     return scores
 
 
+@triton.jit
+def _select_topk_kernel(
+    scores_ptr,
+    positions_ptr,
+    out_ptr,
+    counts_ptr,
+    num_blocks,
+    BLOCK: tl.constexpr,
+    TOP: tl.constexpr,
+    CHUNK: tl.constexpr,
+):
+    """Exact top-TOP block-index selection per query row without host sync.
+
+    - ``complete <= TOP``: emits ``0..TOP-1`` directly (zero score reads).
+    - ``TOP < complete <= CHUNK``: loads all complete scores once into registers,
+      finds the exact uint32 order-mapped threshold via 32-step binary search,
+      and scatters the exact top-TOP indices (deterministic lowest-index tie-break).
+    - ``complete > CHUNK``: streams over ``0..complete`` in ``CHUNK``-wide tiles
+      for both the threshold search and exact scatter.
+    """
+    row = tl.program_id(0)
+    pos = tl.load(positions_ptr + row)
+    complete = tl.minimum(tl.maximum((pos + 1) // BLOCK, 0), num_blocks)
+    tl.store(counts_ptr + row, tl.minimum(complete, TOP))
+    if complete <= TOP:
+        offs = tl.arange(0, TOP)
+        tl.store(out_ptr + row * TOP + offs, offs.to(tl.int64))
+        return
+
+    row_scores = scores_ptr + row.to(tl.int64) * num_blocks
+    sign_mask = tl.full((), 0x80000000, dtype=tl.uint32)
+    all_ones = tl.full((), 0xFFFFFFFF, dtype=tl.uint32)
+
+    if complete <= CHUNK:
+        offs = tl.arange(0, CHUNK)
+        valid = offs < complete
+        vals = tl.load(row_scores + offs, mask=valid, other=float("-inf"))
+        bits = vals.to(tl.uint32, bitcast=True)
+        key = tl.where((bits & sign_mask) != 0, bits ^ all_ones, bits ^ sign_mask)
+        thresh = tl.full((), 0, dtype=tl.uint32)
+        for i in tl.static_range(32):
+            cand = thresh | tl.full((), 1 << (31 - i), dtype=tl.uint32)
+            cnt = tl.sum((valid & (key >= cand)).to(tl.int32), axis=0)
+            thresh = tl.where(cnt >= TOP, cand, thresh)
+        strict = valid & (key > thresh)
+        n_strict = tl.sum(strict.to(tl.int32), axis=0)
+        need_eq = TOP - n_strict
+        eq = valid & (key == thresh)
+        eq_rank = tl.cumsum(eq.to(tl.int32), axis=0)
+        keep = strict | (eq & (eq_rank <= need_eq))
+        dst = tl.cumsum(keep.to(tl.int32), axis=0) - 1
+        tl.store(out_ptr + row * TOP + dst, offs.to(tl.int64), mask=keep)
+        return
+
+    thresh = tl.full((), 0, dtype=tl.uint32)
+    lanes = tl.arange(0, CHUNK)
+    for i in tl.static_range(32):
+        cand = thresh | tl.full((), 1 << (31 - i), dtype=tl.uint32)
+        cnt = tl.full((), 0, dtype=tl.int32)
+        for base in range(0, complete, CHUNK):
+            offs = base + lanes
+            valid = offs < complete
+            vals = tl.load(row_scores + offs, mask=valid, other=float("-inf"))
+            bits = vals.to(tl.uint32, bitcast=True)
+            key = tl.where((bits & sign_mask) != 0, bits ^ all_ones, bits ^ sign_mask)
+            cnt += tl.sum((valid & (key >= cand)).to(tl.int32), axis=0)
+        thresh = tl.where(cnt >= TOP, cand, thresh)
+
+    n_strict = tl.full((), 0, dtype=tl.int32)
+    for base in range(0, complete, CHUNK):
+        offs = base + lanes
+        valid = offs < complete
+        vals = tl.load(row_scores + offs, mask=valid, other=float("-inf"))
+        bits = vals.to(tl.uint32, bitcast=True)
+        key = tl.where((bits & sign_mask) != 0, bits ^ all_ones, bits ^ sign_mask)
+        n_strict += tl.sum((valid & (key > thresh)).to(tl.int32), axis=0)
+
+    need_eq = TOP - n_strict
+    out_cursor = tl.full((), 0, dtype=tl.int32)
+    eq_seen = tl.full((), 0, dtype=tl.int32)
+    for base in range(0, complete, CHUNK):
+        offs = base + lanes
+        valid = offs < complete
+        vals = tl.load(row_scores + offs, mask=valid, other=float("-inf"))
+        bits = vals.to(tl.uint32, bitcast=True)
+        key = tl.where((bits & sign_mask) != 0, bits ^ all_ones, bits ^ sign_mask)
+        strict = valid & (key > thresh)
+        eq = valid & (key == thresh)
+        eq_rank = eq_seen + tl.cumsum(eq.to(tl.int32), axis=0)
+        eq_seen += tl.sum(eq.to(tl.int32), axis=0)
+        keep = strict | (eq & (eq_rank <= need_eq))
+        dst = out_cursor + tl.cumsum(keep.to(tl.int32), axis=0) - 1
+        out_cursor += tl.sum(keep.to(tl.int32), axis=0)
+        tl.store(out_ptr + row * TOP + dst, offs.to(tl.int64), mask=keep)
+
+
 def select_from_scores(
     scores: Tensor, positions: Tensor, block: int, top_blocks: int
 ) -> tuple[Tensor, Tensor]:
     """``select_blocks``'s top-k on precomputed scores: (block ids [N, k], counts [N])."""
-    top = min(top_blocks, scores.shape[1])
+    rows, num_blocks = scores.shape
+    top = min(top_blocks, num_blocks)
+    if num_blocks <= top_blocks:
+        complete = torch.div(positions + 1, block, rounding_mode="floor").clamp(0, top)
+        indices = (
+            torch.arange(top, dtype=torch.long, device=scores.device)
+            .unsqueeze(0)
+            .expand(rows, -1)
+            .contiguous()
+        )
+        return indices, complete
+    use_triton = (
+        (scores.is_cuda or os.environ.get("TRITON_INTERPRET") == "1")
+        and scores.dtype == torch.float32
+        and scores.is_contiguous()
+        and top > 0
+        and (top & (top - 1)) == 0
+        and top <= _TOPK_CHUNK
+    )
+    if use_triton:
+        out = torch.empty((rows, top), dtype=torch.long, device=scores.device)
+        counts = torch.empty((rows,), dtype=positions.dtype, device=scores.device)
+        cast(Any, _select_topk_kernel)[(rows,)](
+            scores,
+            positions.contiguous(),
+            out,
+            counts,
+            num_blocks,
+            BLOCK=block,
+            TOP=top,
+            CHUNK=_TOPK_CHUNK,
+            num_warps=4,
+        )
+        return out, counts
     complete = torch.div(positions + 1, block, rounding_mode="floor")
-    return torch.topk(scores, top, dim=-1).indices, torch.clamp(complete, max=top)
+    return torch.topk(scores, top, dim=-1).indices, torch.clamp(complete, min=0, max=top)
 
 
 __all__ = [

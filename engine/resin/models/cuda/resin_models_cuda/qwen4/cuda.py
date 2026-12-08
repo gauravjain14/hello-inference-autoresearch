@@ -60,15 +60,18 @@ from resin.backend.cuda.graphs import (
     GraphShape,
     resolve_decode_graph_shapes,
 )
+from resin.backend.cuda.metrics import observe_execution
 from resin.backend.cuda.runner import (
     CudaRunner,
     capture_sampling_inputs,
+    forward_paged,
     graph_sample,
     pad_sampling_inputs,
 )
 from resin.backend.cuda.scoring import format_output, prompt_scores, score_completion
 from resin.backend.cuda.slab import graph_scratch_parent_count
 from resin.backend.cuda.staging import TensorStager
+from resin.backend.cuda.state import execute_state
 from resin.backend.speculative import SpeculativeStats
 from resin_models_cuda.qwen3_5.attention import PagedAttentionRuntime
 from resin_models_cuda.qwen3_5.cuda import Qwen3_5CudaRunner, _Completion, _Feedback
@@ -119,6 +122,9 @@ _QSA_WORKSPACE_BYTES = 128 * 1024**2
 # Crossover for fused per-query QsaSplitPromptRun vs amortized per-row QsaPromptRun.
 _QSA_SPLIT_PROMPT_MAX_PER_ROW = 32
 _QSA_SPLIT_PROMPT_MAX_TOTAL = 256
+# Full-model CUDA graph for short continuation/cache-hit prefills (context > 0).
+_SHORT_PREFILL_MAX_TOKENS = 16
+_SHORT_PREFILL_MAX_BATCH = 2
 SPEC_MAX_BATCH_ENV = "RESIN_QWEN4_SPEC_MAX_BATCH"
 
 
@@ -391,6 +397,33 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._speculation = SpeculativeStats(speculative_draft_tokens)
         self._media_features = {}
         self._drafts, self._draft_hidden = {}, {}
+        # Decode-step QSA attention (and short-tail packed prompt QSA via
+        # QsaSplitPromptRun): FlashInfer or the split-KV kernels of qsa_decode.py.
+        self._qsa_split = qsa_decode_mode() == "split"
+        self._qsa_split_rows = qsa_split_max_rows()
+        self._qsa_pdl = decode_pdl()
+        from resin_models_cuda.qwen4.gdn_fused import fused_decode_enabled
+
+        short_prefill_max_batch = min(_SHORT_PREFILL_MAX_BATCH, max_batch_size)
+        if drafting:
+            assert speculative_max_batch is not None
+            short_prefill_max_batch = min(short_prefill_max_batch, speculative_max_batch)
+        short_prefill_enabled = (
+            self.cuda_graph_prefill != "disabled"
+            and self.cuda_graph_decode != "disabled"
+            and self._qsa_split
+            and (
+                self._qsa_split_rows is None
+                or self._qsa_split_rows
+                >= short_prefill_max_batch * (_SHORT_PREFILL_MAX_TOKENS + 1)
+            )
+            and fused_decode_enabled()
+        )
+        short_prefill_shapes = (
+            tuple((batch, self.max_seq_len) for batch in range(1, short_prefill_max_batch + 1))
+            if short_prefill_enabled
+            else ()
+        )
         # GDN deferred-commit buffers of the verify block (drafting batches only).
         self._pending = (
             torch.empty(
@@ -421,6 +454,35 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if drafting
             else None
         )
+        self._short_prefill_pending = (
+            torch.empty(
+                (
+                    config.linear_layer_count,
+                    short_prefill_max_batch,
+                    _SHORT_PREFILL_MAX_TOKENS - 1,
+                    config.linear_num_value_heads,
+                    config.linear_key_head_dim + config.linear_value_head_dim + 2,
+                ),
+                dtype=torch.float32,
+                device=self.device,
+            )
+            if short_prefill_shapes
+            else None
+        )
+        self._short_prefill_conv_pending = (
+            torch.empty(
+                (
+                    config.linear_layer_count,
+                    short_prefill_max_batch,
+                    _SHORT_PREFILL_MAX_TOKENS,
+                    config.linear_conv_dim,
+                ),
+                dtype=torch.bfloat16,
+                device=self.device,
+            )
+            if short_prefill_shapes
+            else None
+        )
         self._verify_offsets = torch.arange(speculative_draft_tokens + 1, device=self.device)
         self._graph_device_caches: dict[GraphShape, Qwen4DeviceCache] = {}
         self._graph_attention = {}
@@ -434,6 +496,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._spec_logits: dict[GraphShape, torch.Tensor] = {}
         self._spec_next_seed: dict[GraphShape, torch.Tensor] = {}
         self._spec_feedback_inputs: dict[GraphShape, dict[str, object]] = {}
+        self._short_prefill_logits: dict[GraphShape, torch.Tensor] = {}
+        self._short_prefill_complete: dict[GraphShape, torch.Tensor] = {}
+        self._short_prefill_next_seed: dict[GraphShape, torch.Tensor] = {}
         self._graph_rotary = {}
         self._continuation = CudaContinuation()
 
@@ -508,11 +573,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             _QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device
         )
         self._qsa_eager = eager_decode_wrapper(self._qsa_workspace)
-        # Decode-step QSA attention (and short-tail packed prompt QSA via
-        # QsaSplitPromptRun): FlashInfer or the split-KV kernels of qsa_decode.py.
-        self._qsa_split = qsa_decode_mode() == "split"
-        self._qsa_split_rows = qsa_split_max_rows()
-        self._qsa_pdl = decode_pdl()
         _LOG.info(
             "qwen4 QSA decode attention: %s (rows <= %s; PDL %s)",
             "split-KV" if self._qsa_split else "flashinfer",
@@ -555,6 +615,11 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     self._new_speculative_graph_step,
                     self._speculative_graph_capture_inputs,
                 ),
+                "short_prefill": CudaGraphMode(
+                    short_prefill_shapes,
+                    self._new_short_prefill_graph_step,
+                    self._short_prefill_graph_capture_inputs,
+                ),
             }
         )
         # The "prefill" mode (CudaRunner._check_cuda_graphs reads it before every prompt
@@ -579,12 +644,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # Read-back of what this runner serves (the engine log keeps it).
         _LOG.warning(
             "Qwen4 runner: draft_tokens=%d (drafter: %s), drafting decode batches <= %s, "
-            "speculative graph shapes %s, state_block_tokens=%d, "
+            "speculative graph shapes %s, short_prefill graph shapes %s, state_block_tokens=%d, "
             "in_chunk_prefill_checkpoint=%s, private_boundary_block=%s",
             speculative_draft_tokens,
             "checkpoint MTP head" if drafting else "none",
             speculative_max_batch,
             speculative_shapes,
+            short_prefill_shapes,
             self.cache_geometry.state_block_tokens,
             os.environ.get("RESIN_IN_CHUNK_PREFILL_CHECKPOINT", "0"),
             self.cache_geometry.include_mtp,
@@ -693,7 +759,30 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         """Each row's head (queries that keep every block, position <= dense limit)
         joins one ragged dense causal prefill; every later query joins one QSA run
         planned once for the forward (rows whose tail is one query share a
-        decode-style selector, longer tails select per row)."""
+        decode-style selector, longer tails select per row). Short packed prompts
+        under split-KV QSA skip the dense FlashInfer split entirely."""
+        device = self.device
+        if (
+            self._qsa_split
+            and device.type == "cuda"
+            and packing.max_row_len <= _QSA_SPLIT_PROMPT_MAX_PER_ROW
+            and packing.tokens <= _QSA_SPLIT_PROMPT_MAX_TOTAL
+        ):
+            max_pos = max(
+                contexts[row] + (end - start) - 1
+                for row, (start, end) in enumerate(zip(packing.starts, packing.ends, strict=True))
+            )
+            num_blocks = max(1, (max_pos + 1) // self.qsa.block)
+            split_run = QsaSplitPromptRun(
+                cache,
+                self.qsa,
+                packing.token_rows,
+                positions,
+                num_blocks,
+                self._block_rotary(num_blocks),
+                pdl=self._qsa_pdl,
+            )
+            return _PackedAttention(None, None, (None, split_run))
         dense_limit = self.qsa.dense_limit()
         dense, dense_lengths, single, multi = [], [], [], []
         for row, (start, end) in enumerate(zip(packing.starts, packing.ends, strict=True)):
@@ -705,7 +794,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 single.append(row)
             elif end - start > head:
                 multi.append((row, start + head))
-        device = self.device
 
         def long_tensor(values):
             return torch.tensor(values, dtype=torch.long, device=device)
@@ -1493,6 +1581,265 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             phase_timing=None,
             prepare=self._cache.reset_null,
         )
+
+    @observe_execution
+    @execute_state
+    def forward(self, plan: BatchPlan) -> ForwardOutput:
+        self._check_cuda_graphs(plan.phase)
+        self._continuation.drain()
+        rows, cache_plan = self._prepare_batch(plan)
+        if plan.phase == BatchPhase.PREFILL:
+            with self._cuda_failure, torch.inference_mode():
+                graph_output = self._short_prefill_graph_forward(plan, rows, cache_plan)
+            if graph_output is not None:
+                return graph_output
+        return forward_paged(self, plan, rows, cache_plan)
+
+    def _short_prefill_graph_capture_inputs(self, shape: GraphShape) -> dict[str, object]:
+        batch_size, _ = shape
+        t_cap = _SHORT_PREFILL_MAX_TOKENS
+        positions = np.tile(np.arange(1, t_cap + 1, dtype=np.int64), (batch_size, 1))
+        draft_positions = np.tile(np.arange(0, t_cap + 1, dtype=np.int64), (batch_size, 1))
+        inputs: dict[str, object] = {
+            "token_ids": np.zeros((batch_size, t_cap), dtype=np.int64),
+            "positions": positions,
+            "commit_index": np.full(batch_size, t_cap - 1, dtype=np.int64),
+            "draft_positions": draft_positions,
+            **capture_sampling_inputs(batch_size, self.vocab_size, unique_seeds=True),
+        }
+        inputs.update(self._cache.graph_shape_capture_inputs(*shape))
+        return inputs
+
+    def _new_short_prefill_graph_step(self, shape: GraphShape) -> CudaGraphStep:
+        """One CUDA graph for a full short continuation/cache-hit prefill (+ MTP seed)."""
+        batch_size, width = shape
+        t_cap = _SHORT_PREFILL_MAX_TOKENS
+        verify_buffers = self._graph_attention_for(shape, batch_size * t_cap)
+        draft_buffers = (
+            self._graph_attention_for(shape, batch_size * (t_cap + 1))
+            if self.speculative_draft_tokens
+            else None
+        )
+        cache = self._graph_device_caches[shape]
+        rotary = self._graph_rotary[shape]
+        num_blocks = width // self.qsa.block
+        token_ids = torch.empty((batch_size, t_cap), dtype=torch.long, device=self.device)
+        positions = torch.empty((batch_size, t_cap), dtype=torch.long, device=self.device)
+        commit_index = torch.empty(batch_size, dtype=torch.long, device=self.device)
+        draft_positions = torch.empty(
+            (batch_size, t_cap + 1), dtype=torch.long, device=self.device
+        )
+        sampling = self._sampler.empty(batch_size, self.device)
+        output_ids = torch.empty(batch_size, dtype=torch.long, device=self.device)
+        assert self._short_prefill_pending is not None
+        assert self._short_prefill_conv_pending is not None
+        pending = self._short_prefill_pending[:, :batch_size]
+        conv_pending = self._short_prefill_conv_pending[:, :batch_size]
+        hidden_size = self.config.hidden_size
+        hc_hidden_size = self.config.hc_hidden_size
+
+        def launch() -> None:
+            previous = (positions[:, 0] - 1).clamp_min(0)
+            before_slots = cache.state_slots(previous)
+            previous_multi = (
+                cache.target_hidden_states[before_slots].clone()
+                if self.speculative_draft_tokens
+                else None
+            )
+            drafter_complete = (
+                cache.drafter_complete[before_slots][:, 0] != 0
+                if self.speculative_draft_tokens
+                else None
+            )
+            pool = replace(cache.recurrent_pool(previous, positions[:, 0]), pending=pending)
+            verify_attention = self._sparse(
+                cache,
+                positions.reshape(-1),
+                num_blocks,
+                graph=verify_buffers,
+                rotary=rotary,
+                queries_per_row=t_cap,
+            )
+            target_hidden, target_multi, windows, ple = self._model.language_model.verify(
+                token_ids,
+                positions,
+                cache,
+                verify_attention,
+                pool,
+                conv_pending=conv_pending,
+            )
+            state_hidden = target_multi if self.speculative_draft_tokens else target_hidden
+            self._commit_draft_state(
+                cache, pool, positions[:, 0], state_hidden, windows, ple, commit_index, conv_pending
+            )
+            if drafter_complete is not None:
+                slots = cache.state_slots(positions[:, 0] + commit_index)
+                cache.drafter_complete[slots] = drafter_complete.long()[:, None]
+            last_hidden = target_hidden.gather(
+                1, commit_index[:, None, None].expand(-1, 1, hidden_size)
+            ).squeeze(1)
+            logits = self._model.logits(last_hidden)
+            sampled = _graph_sample_unfiltered(self._sampler, logits, sampling, 0)
+            output_ids.copy_(sampled)
+            self._short_prefill_logits[shape] = logits
+            if self.speculative_draft_tokens:
+                assert previous_multi is not None
+                assert drafter_complete is not None
+                assert draft_buffers is not None
+                self._short_prefill_complete[shape] = drafter_complete
+                seed_pos = commit_index + 1
+                draft_ids = torch.cat((token_ids, sampled[:, None]), dim=1)
+                draft_ids = draft_ids.scatter(1, seed_pos[:, None], sampled[:, None])
+                draft_streams = torch.cat((previous_multi[:, None, :], target_multi), dim=1)
+                effective_draft_positions = torch.where(
+                    drafter_complete[:, None], draft_positions, -1
+                )
+                draft_attention = self._sparse(
+                    cache,
+                    effective_draft_positions.reshape(-1),
+                    num_blocks,
+                    graph=draft_buffers,
+                    rotary=rotary,
+                    queries_per_row=t_cap + 1,
+                )
+                draft_hidden, draft_multi_out = self._draft_forward(
+                    cache,
+                    draft_ids,
+                    draft_streams,
+                    effective_draft_positions,
+                    draft_attention,
+                )
+                seed_idx = seed_pos[:, None, None]
+                self._short_prefill_next_seed[shape] = torch.cat(
+                    (
+                        draft_hidden.gather(1, seed_idx.expand(-1, 1, hidden_size)).squeeze(1),
+                        draft_multi_out.gather(
+                            1, seed_idx.expand(-1, 1, hc_hidden_size)
+                        ).squeeze(1),
+                    ),
+                    dim=-1,
+                )
+
+        inputs = {
+            "token_ids": token_ids,
+            "positions": positions,
+            "commit_index": commit_index,
+            "draft_positions": draft_positions,
+        }
+        inputs.update(self._cache.graph_device_inputs(cache))
+        inputs.update(self._sampler.graph_inputs(sampling))
+        return CudaGraphStep(
+            inputs=inputs,
+            output=output_ids,
+            launch=launch,
+            phase_timing=None,
+            prepare=self._cache.reset_null,
+        )
+
+    @staticmethod
+    def _has_interior_checkpoint(
+        plan, rows: tuple[tuple[int, int], ...], context_list: list[int]
+    ) -> bool:
+        groups = getattr(plan, "cache_groups", None)
+        if not groups or len(groups) <= STATE_GROUP:
+            return False
+        state = getattr(groups[STATE_GROUP], "state", None)
+        slots = getattr(state, "checkpoint_slots", None)
+        if not slots:
+            return False
+        for _, row, prefix_length, _, _ in slots:
+            row_int = int(row)
+            prefix_int = int(prefix_length)
+            context = context_list[row_int]
+            start, end = rows[row_int]
+            if context < prefix_int < context + (end - start):
+                return True
+        return False
+
+    def _short_prefill_graph_forward(
+        self, plan: BatchPlan, rows: tuple[tuple[int, int], ...], cache_plan
+    ) -> ForwardOutput | None:
+        if plan.phase != BatchPhase.PREFILL or plan.needs_prompt_logprobs:
+            return None
+        if not self._cuda_graph_mode_enabled("short_prefill"):
+            return None
+        batch_size = plan.num_sequences
+        if self.speculative_draft_tokens and (
+            self.speculative_max_batch is None or batch_size > self.speculative_max_batch
+        ):
+            return None
+        context_list = [int(context) for context in plan.context_lengths]
+        if any(context <= 0 for context in context_list):
+            return None
+        lengths = [end - start for start, end in rows]
+        if any(length <= 0 or length > _SHORT_PREFILL_MAX_TOKENS for length in lengths):
+            return None
+        if self._has_interior_checkpoint(plan, rows, context_list):
+            return None
+        sampling_raw = pad_sampling_inputs(self._sampler, plan, self.vocab_size, 0)
+        if _has_sampling_filter(sampling_raw, self.vocab_size):
+            self._cuda_graph_fallback("short_prefill", "filtered_sampling")
+            return None
+        history_pages = int(np.diff(cache_plan.groups[TARGET_GROUP].block_indptr).max())
+        required_length = max(
+            context + length for context, length in zip(context_list, lengths, strict=True)
+        )
+        shape = self._select_cuda_graph(
+            "short_prefill",
+            match=lambda candidate: (
+                candidate[0] >= batch_size
+                and candidate[1] >= required_length
+                and (candidate[1] + PAGE_TOKENS - 1) // PAGE_TOKENS >= history_pages
+            ),
+        )
+        if shape is None:
+            return None
+        batch_cap = shape[0]
+        t_cap = _SHORT_PREFILL_MAX_TOKENS
+        padding = batch_cap - batch_size
+        token_ids = np.zeros((batch_cap, t_cap), dtype=np.int64)
+        positions = np.full((batch_cap, t_cap), -1, dtype=np.int64)
+        commit_index = np.zeros(batch_cap, dtype=np.int64)
+        draft_positions = np.full((batch_cap, t_cap + 1), -1, dtype=np.int64)
+        plan_tokens = np.asarray(plan.token_ids, dtype=np.int64)
+        for row, ((start, end), context) in enumerate(zip(rows, context_list, strict=True)):
+            length = end - start
+            token_ids[row, :length] = plan_tokens[start:end]
+            positions[row, :length] = np.arange(context, context + length, dtype=np.int64)
+            commit_index[row] = length - 1
+            draft_positions[row, : length + 1] = np.arange(
+                context - 1, context + length, dtype=np.int64
+            )
+        for row in range(batch_size, batch_cap):
+            positions[row, 0] = 1
+            commit_index[row] = 0
+        inputs: dict[str, object] = {
+            "token_ids": token_ids,
+            "positions": positions,
+            "commit_index": commit_index,
+            "draft_positions": draft_positions,
+        }
+        inputs.update(
+            self._cache.graph_plan_inputs(self._graph_device_caches[shape], cache_plan)
+        )
+        inputs.update(
+            sampling_raw
+            if padding == 0
+            else pad_sampling_inputs(self._sampler, plan, self.vocab_size, padding)
+        )
+        self._prefill_checkpoint_done = None
+        sampled = self._run_cuda_graph("short_prefill", shape, inputs)
+        logits = self._short_prefill_logits[shape][:batch_size]
+        output = format_output(logits, sampled[:batch_size], plan)
+        if self.speculative_draft_tokens:
+            sequences = [int(sequence) for sequence in plan.sequence_ids]
+            flags = self._short_prefill_complete[shape][:batch_size].tolist()
+            self._admit_drafting(sequences, flags)
+            next_seed = self._short_prefill_next_seed[shape]
+            for row, (sequence, flag) in enumerate(zip(sequences, flags, strict=True)):
+                if flag:
+                    self._draft_hidden[sequence] = next_seed[row].clone()
+        return output
 
     def _graph_forward(self, plan, cache_plan, *, enqueue=False, feedback=None):
         batch_size = plan.num_sequences

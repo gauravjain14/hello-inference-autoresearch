@@ -187,7 +187,8 @@ def _qsa_merge_kernel(
     partial = tl.load(
         part_out + (program * SPLITS + splits)[:, None] * DIM + dims[None, :], mask=live[:, None], other=0.0
     )
-    acc = tl.sum(weight[:, None] * partial, axis=0) / tl.sum(weight, axis=0)
+    denom = tl.sum(weight, axis=0)
+    acc = tl.where(denom > 0.0, tl.sum(weight[:, None] * partial, axis=0) / denom, 0.0)
     raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims)
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()

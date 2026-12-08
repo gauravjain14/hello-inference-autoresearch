@@ -1,731 +1,572 @@
-"""H200 diagnostic for Qwen4 short cache-hit prefill (T=10, context=2048) and decode-step bottlenecks.
-
-Measures on real H200 hardware at Qwen4-35B-A3B-FP8 exact geometry:
-1. Full 40-layer short-prefill (T=10, context=2048) wall time vs GPU time breakdown:
-   - 30x GDN (in_proj, StateLayout.causal_conv, gdn_varlen_recurrent, output)
-   - 10x QSA (proj+norm+rope, kv/index write, block_scores, select_from_scores, qsa_decode, o_proj)
-   - 40x breakable prefill layer graph regions (bucket=16: copy+zero + graph.replay)
-   - 1x full-step CUDA-graphed T=16 short prefill (floor if all 40 layers are graphed!)
-2. HC weight-reuse prototype (_down_kernel & _mix_up_kernel at rows=16, 24, 48).
-3. QSA select_from_scores (torch.topk over 10240 cols vs fast complete-bounded top-512 at complete=512..576).
-4. MoE decode at rows=16, 24, 32, 48 (for k=1 vs k=2 comparison at b=8 and b=16).
+"""H200 verification & tuning benchmark for:
+1. Exact Triton top-512 (select_from_scores) across all complete regimes, ties, negatives, graph parity, and 12L latency.
+2. Short-prefill full-model CUDA graph components (GDN T=16 verify+commit parity for T=1,4,10,16; QSA padded -1 zero-NaN parity; 40L+MTP single-graph latency at B=1 and B=2).
+3. MoE decode (>16 rows) per-kernel breakdown (router / w13 / w2) and (warps, stages, bn) sweep at 24 and 48 rows.
 """
 
 from __future__ import annotations
 
-import argparse
-import importlib.util
 import json
-import math
-import statistics
+import os
 import sys
 import time
-import traceback
-import types
 from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("RESIN_QWEN4_GDN_FUSED", "1")
+os.environ.setdefault("RESIN_QWEN4_DECODE_PDL", "1")
+os.environ.setdefault("RESIN_QWEN4_GDN_PDL", "1")
+os.environ.setdefault("RESIN_QWEN4_MOE_DECODE", "fused")
+os.environ.setdefault("RESIN_QWEN4_QSA_DECODE", "split")
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "engine" / "resin"))
+sys.path.insert(0, str(REPO / "engine" / "resin" / "models" / "cuda"))
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import triton
-import triton.language as tl
 
-ROOT = Path(__file__).resolve().parents[2]
-QWEN4 = ROOT / "engine/resin/models/cuda/resin_models_cuda/qwen4"
-
-
-def load_mod(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-# Stub package hierarchy so qwen4 modules import cleanly without native resin build.
-for pkg in ("resin_models_cuda", "resin_models_cuda.qwen4", "resin_models_cuda.qwen3_5"):
-    if pkg not in sys.modules:
-        m = types.ModuleType(pkg)
-        m.__path__ = [str(QWEN4)] if pkg.endswith("qwen4") else []
-        sys.modules[pkg] = m
-
-pdl_mod = load_mod(QWEN4 / "pdl.py", "resin_models_cuda.qwen4.pdl")
-norms_mod = load_mod(QWEN4 / "norms.py", "resin_models_cuda.qwen4.norms")
-hyper_mod = load_mod(QWEN4 / "hyper.py", "resin_models_cuda.qwen4.hyper")
-moe_mod = load_mod(QWEN4 / "moe.py", "resin_models_cuda.qwen4.moe")
-moe_decode_mod = load_mod(QWEN4 / "moe_decode.py", "resin_models_cuda.qwen4.moe_decode")
-gdn_prefill_mod = load_mod(QWEN4 / "gdn_prefill.py", "resin_models_cuda.qwen4.gdn_prefill")
-qsa_scores_mod = load_mod(QWEN4 / "qsa_scores.py", "resin_models_cuda.qwen4.qsa_scores")
-qsa_decode_mod = load_mod(QWEN4 / "qsa_decode.py", "resin_models_cuda.qwen4.qsa_decode")
-packing_mod = load_mod(QWEN4 / "packing.py", "resin_models_cuda.qwen4.packing")
+from resin_models_cuda.qwen4.gdn_fused import gdn_fused_verify, gdn_verify_commit
+from resin_models_cuda.qwen4.gdn_prefill import gdn_varlen_recurrent
+from resin_models_cuda.qwen4.hyper import hyper_decode, counters_for as hyper_counters_for, pad_projection
+from resin_models_cuda.qwen4.moe_decode import (
+    EXPERTS,
+    GROUP,
+    HIDDEN,
+    INTER,
+    M_BLOCK,
+    ROUTER_BK,
+    ROUTER_BN,
+    ROUTER_KSPLIT,
+    ROUTER_TILES,
+    ROUTER_WARPS,
+    SHARED_BN,
+    TOPK,
+    _router_kernel,
+    _w13_kernel,
+    _w2_kernel,
+    counters_for as moe_counters_for,
+    moe_decode,
+)
+from resin_models_cuda.qwen4.packing import PackedRows
+from resin_models_cuda.qwen4.qsa_decode import qsa_decode
+from resin_models_cuda.qwen4.qsa_scores import block_scores, select_from_scores
 
 
-def run_safe(name, fn):
-    try:
-        return {"name": name, **fn()}
-    except Exception as exc:
-        return {"name": name, "error": f"{type(exc).__name__}: {exc}", "trace": traceback.format_exc()[-2500:]}
-
-
-def time_cuda(fn, *, warmup: int = 5, reps: int = 20):
+def bench_ms(fn, warmup=10, iters=50) -> float:
     for _ in range(warmup):
         fn()
     torch.cuda.synchronize()
-    s = torch.cuda.Event(enable_timing=True)
-    e = torch.cuda.Event(enable_timing=True)
-    gpu_ms = []
-    wall_ms = []
-    for _ in range(reps):
-        t0 = time.perf_counter()
-        s.record()
+    start = torch.cuda.Event(enable_timing=True)
+    end = torch.cuda.Event(enable_timing=True)
+    start.record()
+    for _ in range(iters):
         fn()
-        e.record()
-        torch.cuda.synchronize()
-        t1 = time.perf_counter()
-        gpu_ms.append(s.elapsed_time(e))
-        wall_ms.append((t1 - t0) * 1000.0)
-    return {
-        "gpu_median_ms": round(statistics.median(gpu_ms), 4),
-        "wall_median_ms": round(statistics.median(wall_ms), 4),
-    }
-
-
-def time_graph(fn, *, reps: int = 20, rounds: int = 3):
-    stream = torch.cuda.Stream()
-    stream.wait_stream(torch.cuda.current_stream())
-    graph = torch.cuda.CUDAGraph()
-    with torch.cuda.stream(stream):
-        fn()
-        with torch.cuda.graph(graph, stream=stream):
-            fn()
-    torch.cuda.current_stream().wait_stream(stream)
+    end.record()
     torch.cuda.synchronize()
-    times = []
-    for _ in range(rounds):
-        graph.replay()
-        for _ in range(reps):
-            s = torch.cuda.Event(enable_timing=True)
-            e = torch.cuda.Event(enable_timing=True)
-            s.record()
-            graph.replay()
-            e.record()
-            torch.cuda.synchronize()
-            times.append(s.elapsed_time(e))
-    return round(statistics.median(times), 4)
+    return start.elapsed_time(end) / iters
 
 
-# ---------------------------------------------------------------------------
-# 1. Full 40-layer short-prefill (T=10, context=2048) breakdown
-# ---------------------------------------------------------------------------
-def bench_short_prefill():
-    device = torch.device("cuda")
-    torch.manual_seed(0)
+def verify_and_bench_topk(device: torch.device) -> dict:
+    """Verify select_from_scores across all regimes, ties, negatives, graph parity, and 12L timing."""
+    results: dict = {"parity": [], "graph_parity_0ulp": False, "timing_12L_ms": {}}
+    num_blocks = 10240
+    top_blocks = 512
+    block = 4
 
-    # Exact Qwen4-35B-A3B-FP8 geometry
-    T = 10
-    bucket = 16
-    context = 2048
-    H = 2048
-    HC = 4
-    HC_H = HC * H
-    LOWRANK = 256
-    L_TOTAL = 40
-    L_GDN = 30
-    L_QSA = 10
+    # 1. Exact parity across complete regimes (0, 1, 16, 512, 513, 576, 1024, 1025, 1500, 2500, 4096) + pos=-1
+    test_completes = [0, 1, 16, 512, 513, 576, 1024, 1025, 1500, 2500, 4096]
+    positions_list = [-1] + [c * block - 1 if c > 0 else 2 for c in test_completes]
+    rows = len(positions_list)
+    positions = torch.tensor(positions_list, dtype=torch.long, device=device)
 
-    # GDN geometry
-    HK, HV, K_DIM, V_DIM = 16, 32, 128, 128
-    CONV_DIM = 2 * HK * K_DIM + HV * V_DIM  # 8192
-    CONV_K = 4
+    # Normal positive scores (with -inf past complete)
+    torch.manual_seed(42)
+    scores = torch.rand((rows, num_blocks), dtype=torch.float32, device=device) * 20.0
+    comp = torch.div(positions + 1, block, rounding_mode="floor").clamp_min(0)
+    valid_mask = torch.arange(num_blocks, device=device)[None, :] < comp[:, None]
+    scores = torch.where(valid_mask, scores, float("-inf"))
 
-    # QSA geometry
-    N_HEADS, N_KV_HEADS, HEAD_DIM = 16, 2, 256
-    IDX_HEADS, IDX_DIM, ROTARY = 4, 128, 64
-    BLOCK, TOP_BLOCKS = 4, 512
-    NUM_BLOCKS = (context + T) // BLOCK  # 514
-    PAGES = (NUM_BLOCKS * BLOCK + 127) // 128  # 17
+    # Add negative scores on one sparse row and exact ties at threshold on another
+    scores[5, :576] -= 10.0  # negative & positive mix at complete=576
+    scores[6, :1024] = torch.randint(0, 16, (1024,), device=device, dtype=torch.float32)  # heavy ties at complete=1024
+    scores[9, :2500] = torch.randint(-5, 5, (2500,), device=device, dtype=torch.float32)  # heavy ties + negatives at complete=2500
 
-    # MoE geometry (use 4 distinct layer weight sets cycling to exceed L2 while keeping memory fast)
-    N_SETS = 4
-    E, INTER, SHARED_INTER = 256, 512, 512
-    moe_sets = []
-    for _ in range(N_SETS):
-        gate_w = torch.randn((E, H), dtype=torch.bfloat16, device=device) * 0.02
-        w13 = (torch.randn((E, 2 * INTER, H), dtype=torch.float32, device=device) * 0.05).to(torch.float8_e4m3fn)
-        w13_s = torch.ones((E, 2 * INTER // 128, H // 128), dtype=torch.float32, device=device)
-        w2 = (torch.randn((E, H, INTER), dtype=torch.float32, device=device) * 0.05).to(torch.float8_e4m3fn)
-        w2_s = torch.ones((E, H // 128, INTER // 128), dtype=torch.float32, device=device)
-        sg = torch.randn((SHARED_INTER, H), dtype=torch.bfloat16, device=device) * 0.02
-        su = torch.randn((SHARED_INTER, H), dtype=torch.bfloat16, device=device) * 0.02
-        sd = torch.randn((H, SHARED_INTER), dtype=torch.bfloat16, device=device) * 0.02
-        sgate = torch.randn((1, H), dtype=torch.bfloat16, device=device) * 0.02
-        moe_sets.append((gate_w, sgate, sg, su, sd, w13, w13_s, w2, w2_s))
-    moe_counters = moe_decode_mod.counters_for(device)
+    got_idx, got_cnt = select_from_scores(scores, positions, block, top_blocks)
+    ref_vals, ref_idx = torch.topk(scores, top_blocks, dim=-1)
+    ref_cnt = comp.clamp(0, top_blocks)
+    assert torch.equal(got_cnt, ref_cnt), f"counts mismatch: {got_cnt} vs {ref_cnt}"
 
-    # HC weights (4 sets)
-    hc_sets = []
-    for _ in range(N_SETS):
-        nw = torch.randn(HC_H, dtype=torch.bfloat16, device=device) * 0.02
-        down_proj = torch.randn((LOWRANK + HC, HC_H), dtype=torch.bfloat16, device=device) * 0.02
-        up_w = torch.randn((HC_H, LOWRANK), dtype=torch.bfloat16, device=device) * 0.02
-        hc_sets.append((nw, down_proj, up_w))
-    hc_counters = hyper_mod.counters_for(device)
+    for r in range(rows):
+        c = int(ref_cnt[r].item())
+        g_list = got_idx[r, :c].tolist()
+        r_list = ref_idx[r, :c].tolist()
+        # Check uniqueness and valid range
+        assert len(set(g_list)) == c, f"row {r} duplicate indices!"
+        if c > 0:
+            assert min(g_list) >= 0 and max(g_list) < int(comp[r].item()), f"row {r} out of range!"
+        # Check exact multiset of selected scores (accounts for ties cleanly!)
+        g_scores = sorted(scores[r, got_idx[r, :c]].tolist(), reverse=True)
+        r_scores = sorted(scores[r, ref_idx[r, :c]].tolist(), reverse=True)
+        exact_scores = g_scores == r_scores
+        exact_set = set(g_list) == set(r_list)
+        results["parity"].append({
+            "row": r,
+            "pos": int(positions_list[r]),
+            "complete": int(comp[r].item()),
+            "exact_scores": exact_scores,
+            "exact_set": exact_set,
+        })
+        assert exact_scores, f"row {r} score multiset mismatch!"
 
-    # GDN weights (4 sets)
-    gdn_sets = []
-    for _ in range(N_SETS):
-        in_qkv = torch.randn((CONV_DIM, H), dtype=torch.bfloat16, device=device) * 0.02
-        in_z = torch.randn((HV * V_DIM, H), dtype=torch.bfloat16, device=device) * 0.02
-        in_a = torch.randn((HV, H), dtype=torch.bfloat16, device=device) * 0.02
-        in_b = torch.randn((HV, H), dtype=torch.bfloat16, device=device) * 0.02
-        conv1d = nn.Conv1d(CONV_DIM, CONV_DIM, CONV_K, groups=CONV_DIM, bias=False, device=device, dtype=torch.bfloat16)
-        a_log = torch.zeros(HV, dtype=torch.float32, device=device)
-        dt_bias = torch.ones(HV, dtype=torch.float32, device=device)
-        norm_w = torch.ones(V_DIM, dtype=torch.bfloat16, device=device)
-        out_w = torch.randn((H, HV * V_DIM), dtype=torch.bfloat16, device=device) * 0.02
-        gdn_sets.append((in_qkv, in_z, in_a, in_b, conv1d, a_log, dt_bias, norm_w, out_w))
-
-    # QSA weights + fake paged KV/index cache
-    q_proj = torch.randn((N_HEADS * HEAD_DIM * 2, H), dtype=torch.bfloat16, device=device) * 0.02
-    k_proj = torch.randn((N_KV_HEADS * HEAD_DIM, H), dtype=torch.bfloat16, device=device) * 0.02
-    v_proj = torch.randn((N_KV_HEADS * HEAD_DIM, H), dtype=torch.bfloat16, device=device) * 0.02
-    o_proj = torch.randn((H, N_HEADS * HEAD_DIM), dtype=torch.bfloat16, device=device) * 0.02
-    idx_proj = torch.randn(((IDX_HEADS + 1) * IDX_DIM, H), dtype=torch.bfloat16, device=device) * 0.02
-    q_nw = torch.ones(HEAD_DIM, dtype=torch.bfloat16, device=device)
-    k_nw = torch.ones(HEAD_DIM, dtype=torch.bfloat16, device=device)
-    iq_nw = torch.ones(IDX_DIM, dtype=torch.bfloat16, device=device)
-    ik_nw = torch.ones(IDX_DIM, dtype=torch.bfloat16, device=device)
-
-    total_pages = PAGES * 12
-    kv_keys = torch.randn((total_pages, 128, N_KV_HEADS, HEAD_DIM), dtype=torch.bfloat16, device=device) * 0.02
-    kv_vals = torch.randn((total_pages, 128, N_KV_HEADS, HEAD_DIM), dtype=torch.bfloat16, device=device) * 0.02
-    index_rows = torch.randn((total_pages * 128, IDX_DIM), dtype=torch.bfloat16, device=device) * 0.02
-    page_rows = (torch.arange(PAGES, dtype=torch.long, device=device) * 128).unsqueeze(0).expand(T, -1).contiguous()
-    units = torch.arange(PAGES, dtype=torch.int32, device=device).unsqueeze(0).expand(T, -1).contiguous()
-
-    positions = torch.arange(context, context + T, dtype=torch.long, device=device)
-    cos = torch.ones((1, T, ROTARY), dtype=torch.bfloat16, device=device)
-    sin = torch.zeros((1, T, ROTARY), dtype=torch.bfloat16, device=device)
-    b_cos = torch.ones((NUM_BLOCKS, ROTARY), dtype=torch.bfloat16, device=device)
-    b_sin = torch.zeros((NUM_BLOCKS, ROTARY), dtype=torch.bfloat16, device=device)
-
-    packing = packing_mod.PackedRows([(0, T)], device)
-    rec_init = torch.zeros((1, HV, K_DIM, V_DIM), dtype=torch.float32, device=device)
-    conv_init = torch.zeros((1, CONV_DIM, CONV_K - 1), dtype=torch.bfloat16, device=device)
-
-    # Capture 40 breakable prefill layer regions at bucket=16 (matching PrefillLayerGraphs!)
-    buf_hyper = (
-        torch.zeros((bucket, HC_H), dtype=torch.bfloat16, device=device),
-        torch.zeros((bucket, HC_H), dtype=torch.bfloat16, device=device),
-    )
-    buf_attn_out = torch.zeros((bucket, H), dtype=torch.bfloat16, device=device)
-    buf_attn_log = torch.zeros((bucket, HC), dtype=torch.bfloat16, device=device)
-    buf_block = torch.zeros((bucket, H), dtype=torch.bfloat16, device=device)
-    buf_log = torch.zeros((bucket, HC), dtype=torch.bfloat16, device=device)
-
-    def hc_step(hyp_in, pending_out, pending_log, nw, dp, up, hyp_out=None):
-        pending = None if pending_out is None else (pending_out, pending_log)
-        h, nrm = hyper_mod.inject_norm(hyp_in, pending, nw, 1e-6, HC, pdl=True, hyper_out=hyp_out)
-        proj = hyper_mod.down_projection(nrm, dp, counters=hc_counters, pdl=True)
-        mixed = hyper_mod.mix_up(proj[:, :LOWRANK], up, nrm, HC, pdl=True)
-        return h, mixed, proj[:, LOWRANK:]
-
-    def region_fn(layer_idx, hyp_in, attn_out, attn_log, hyp_out):
-        s = layer_idx % N_SETS
-        nw, dp, up = hc_sets[s]
-        h1, mixed, m_log = hc_step(hyp_in, attn_out, attn_log, nw, dp, up)
-        moe_out = moe_decode_mod.moe_decode(mixed, *moe_sets[s], counters=moe_counters, pdl=True)
-        h2, next_mixed, next_log = hc_step(h1, moe_out, m_log, nw, dp, up, hyp_out=hyp_out)
-        return h2, next_mixed, next_log
-
-    region_graphs = []
-    cap_stream = torch.cuda.Stream()
-    cap_stream.wait_stream(torch.cuda.current_stream())
-    with torch.cuda.stream(cap_stream), torch.inference_mode():
-        for layer_idx in range(L_TOTAL):
-            hi = buf_hyper[layer_idx % 2]
-            ho = buf_hyper[(layer_idx + 1) % 2]
-            for _ in range(2):
-                _, b, l = region_fn(layer_idx, hi, buf_attn_out, buf_attn_log, ho)
-                buf_block.copy_(b)
-                buf_log.copy_(l)
-            g = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(g, stream=cap_stream):
-                _, b, l = region_fn(layer_idx, hi, buf_attn_out, buf_attn_log, ho)
-                buf_block.copy_(b)
-                buf_log.copy_(l)
-            region_graphs.append(g)
-    torch.cuda.current_stream().wait_stream(cap_stream)
+    # 2. CUDA graph 0-ULP parity
+    eager_idx, eager_cnt = select_from_scores(scores, positions, block, top_blocks)
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g):
+        g_idx, g_cnt = select_from_scores(scores, positions, block, top_blocks)
+    g_idx.fill_(-99)
+    g_cnt.fill_(-99)
+    g.replay()
     torch.cuda.synchronize()
+    results["graph_parity_0ulp"] = bool(torch.equal(g_idx, eager_idx) and torch.equal(g_cnt, eager_cnt))
+    assert results["graph_parity_0ulp"], "select_from_scores graph parity failed!"
 
-    # Exact helpers for GDN eager prefill and QSA eager prefill
-    def run_gdn_layer(layer_idx, mixed_2d):
-        in_qkv, in_z, in_a, in_b, conv1d, a_log, dt_bias, norm_w, out_w = gdn_sets[layer_idx % N_SETS]
-        hidden = mixed_2d[None]  # [1, T, H]
-        qkv = F.linear(hidden, in_qkv)
-        raw, tail = packing.layout(CONV_K - 1).causal_conv(qkv, conv_init, conv1d)
-        m = F.silu(raw)
-        q, k, v = torch.split(m, [HK * K_DIM, HK * K_DIM, HV * V_DIM], dim=-1)
-        q = q.reshape(1, T, HK, K_DIM)
-        k = k.reshape(1, T, HK, K_DIM)
-        v = v.reshape(1, T, HV, V_DIM)
-        beta = F.linear(hidden, in_b).sigmoid()
-        decay = -a_log.exp() * F.softplus(F.linear(hidden, in_a).float() + dt_bias)
-        core, rec = gdn_prefill_mod.gdn_varlen_recurrent(q, k, v, decay, beta, rec_init, packing.cu_seqlens)
-        gate = F.linear(hidden, in_z).reshape(-1, V_DIM)
-        out = norms_mod.gated_rms_norm(core.reshape(-1, V_DIM), gate, norm_w, 1e-6).reshape(1, T, -1)
-        return F.linear(out, out_w).reshape(T, H), rec, tail
-
-    def run_qsa_layer(layer_idx, mixed_2d):
-        hidden = mixed_2d[None]
-        q, g = F.linear(hidden, q_proj).view(1, T, N_HEADS, 2 * HEAD_DIM).chunk(2, dim=-1)
-        k = F.linear(hidden, k_proj).view(1, T, N_KV_HEADS, HEAD_DIM)
-        v = F.linear(hidden, v_proj).view_as(k)
-        rot = (cos[:, :, None], sin[:, :, None])
-        q = norms_mod.rms_norm_rope(q, q_nw, 1e-6, *rot)
-        k = norms_mod.rms_norm_rope(k, k_nw, 1e-6, *rot)
-        proj = F.linear(hidden, idx_proj)
-        iq = proj[..., : IDX_HEADS * IDX_DIM].reshape(1, T, IDX_HEADS, IDX_DIM)
-        iq = norms_mod.rms_norm_rope(iq, iq_nw, 1e-6, *rot)
-        scores = qsa_scores_mod.block_scores(
-            index_rows, page_rows, 0, iq[0].contiguous(), positions, ik_nw, 1e-6, b_cos, b_sin, BLOCK
-        )
-        selected, _ = qsa_scores_mod.select_from_scores(scores, positions, BLOCK, TOP_BLOCKS)
-        out = qsa_decode_mod.qsa_decode(
-            q[0].contiguous(), g[0].contiguous(), kv_keys, kv_vals, units, 0, selected, positions,
-            scale=HEAD_DIM**-0.5, block=BLOCK, pdl=True,
-        )
-        return F.linear(out, o_proj)
-
-    hyp_init = torch.randn((T, HC_H), dtype=torch.bfloat16, device=device) * 0.02
-
-    def full_short_prefill_breakable():
-        nw, dp, up = hc_sets[0]
-        hyper, mixed, logits = hc_step(hyp_init, None, None, nw, dp, up)
-        buf_hyper[0][:T].copy_(hyper)
-        buf_hyper[0][T:].zero_()
-        for i in range(L_TOTAL):
-            if i % 4 != 3:
-                out, _, _ = run_gdn_layer(i, mixed)
-            else:
-                out = run_qsa_layer(i, mixed)
-            buf_attn_out[:T].copy_(out)
-            buf_attn_out[T:].zero_()
-            buf_attn_log[:T].copy_(logits)
-            buf_attn_log[T:].zero_()
-            region_graphs[i].replay()
-            mixed = buf_block[:T]
-            logits = buf_log[:T]
-        return mixed
-
-    # Warmup & measure full breakable short prefill
-    res_full = time_cuda(full_short_prefill_breakable, warmup=5, reps=15)
-
-    # Measure individual pieces (30x GDN, 10x QSA, 40x region_graph replay)
-    mixed_sample = torch.randn((T, H), dtype=torch.bfloat16, device=device) * 0.02
-    res_gdn_30 = time_cuda(lambda: [run_gdn_layer(i, mixed_sample) for i in range(L_GDN)], warmup=5, reps=15)
-    res_qsa_10 = time_cuda(lambda: [run_qsa_layer(i, mixed_sample) for i in range(L_QSA)], warmup=5, reps=15)
-    res_regions_40 = time_cuda(lambda: [g.replay() for g in region_graphs], warmup=5, reps=15)
-
-    def copy_zero_40():
-        for i in range(L_TOTAL):
-            buf_attn_out[:T].copy_(mixed_sample)
-            buf_attn_out[T:].zero_()
-            buf_attn_log[:T].zero_()
-            buf_attn_log[T:].zero_()
-            region_graphs[i].replay()
-
-    res_regions_cz_40 = time_cuda(copy_zero_40, warmup=5, reps=15)
-
-    # Profile full_short_prefill_breakable with torch.profiler for GPU busy vs wall
-    with torch.profiler.profile(
-        activities=[torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
-    ) as prof:
-        full_short_prefill_breakable()
-        torch.cuda.synchronize()
-    top_kernels = []
-    total_cuda_us = 0.0
-    for evt in sorted(prof.key_averages(), key=lambda x: x.self_device_time_total, reverse=True):
-        if evt.self_device_time_total > 0:
-            total_cuda_us += evt.self_device_time_total
-            if len(top_kernels) < 20:
-                top_kernels.append({
-                    "name": evt.key[:90],
-                    "cuda_ms": round(evt.self_device_time_total / 1000.0, 3),
-                    "calls": evt.count,
-                })
-
-    # Also measure: what if ALL 40 layers of T=10 short prefill are captured in ONE CUDA graph?
-    def full_short_prefill_one_graph():
-        nw, dp, up = hc_sets[0]
-        hyper, mixed, logits = hc_step(hyp_init, None, None, nw, dp, up)
-        for i in range(L_TOTAL):
-            if i % 4 != 3:
-                out, _, _ = run_gdn_layer(i, mixed)
-            else:
-                out = run_qsa_layer(i, mixed)
-            hyper, mixed, logits = region_fn(i, hyper, out, logits, None)
-        return mixed
-
-    one_graph_ms = time_graph(full_short_prefill_one_graph, reps=15, rounds=3)
-
-    return {
-        "T": T,
-        "context": context,
-        "full_breakable": res_full,
-        "gdn_30L": res_gdn_30,
-        "qsa_10L": res_qsa_10,
-        "regions_replay_only_40L": res_regions_40,
-        "regions_copy_zero_replay_40L": res_regions_cz_40,
-        "profiler_cuda_busy_ms": round(total_cuda_us / 1000.0, 3),
-        "one_graph_all_40L_ms": one_graph_ms,
-        "top_kernels": top_kernels,
-    }
-
-
-# ---------------------------------------------------------------------------
-# 2. HC weight-reuse prototype (_down_kernel + _mix_up_kernel) at rows=16, 24, 48
-# ---------------------------------------------------------------------------
-@triton.jit
-def _down_kernel_reuse(
-    normed,
-    projection,
-    partials,
-    counters,
-    projected,
-    rows,
-    outputs,
-    WIDTH: tl.constexpr,
-    SPLIT: tl.constexpr,
-    BLOCK_ROWS: tl.constexpr,
-    NUM_RBLOCKS: tl.constexpr,
-    BLOCK_N: tl.constexpr,
-    USE_PDL: tl.constexpr,
-):
-    block_n = tl.program_id(0)
-    split = tl.program_id(1)
-    BLOCK_K: tl.constexpr = WIDTH // SPLIT
-    cols = block_n * BLOCK_N + tl.arange(0, BLOCK_N)
-    ks = split * BLOCK_K + tl.arange(0, BLOCK_K)
-    col_live = cols < outputs
-    weight = tl.load(projection + cols[:, None] * WIDTH + ks[None, :], mask=col_live[:, None], other=0.0)
-    if USE_PDL:
-        tl.extra.cuda.gdc_wait()
-    w_t = tl.trans(weight)
-    stride = rows * outputs
-    for block_r in tl.static_range(NUM_RBLOCKS):
-        row_ids = block_r * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
-        live = row_ids < rows
-        x = tl.load(normed + row_ids[:, None] * WIDTH + ks[None, :], mask=live[:, None], other=0.0)
-        partial = tl.dot(x, w_t)
-        mask = live[:, None] & col_live[None, :]
-        offsets = row_ids[:, None] * outputs + cols[None, :]
-        tl.store(partials + split * stride + offsets, partial, mask=mask)
-    if USE_PDL:
-        tl.extra.cuda.gdc_launch_dependents()
-    tl.debug_barrier()
-    counter = counters + block_n
-    if tl.atomic_add(counter, 1, sem="acq_rel", scope="gpu") == SPLIT - 1:
-        for block_r in tl.static_range(NUM_RBLOCKS):
-            row_ids = block_r * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
-            live = row_ids < rows
-            mask = live[:, None] & col_live[None, :]
-            offsets = row_ids[:, None] * outputs + cols[None, :]
-            total = tl.zeros([BLOCK_ROWS, BLOCK_N], dtype=tl.float32)
-            for part in tl.static_range(SPLIT):
-                total += tl.load(partials + part * stride + offsets, mask=mask, other=0.0, cache_modifier=".cg")
-            tl.store(projected + offsets, total.to(tl.bfloat16), mask=mask)
-        tl.store(counter, 0)
-
-
-@triton.jit
-def _mix_up_kernel_reuse(
-    projected,
-    projected_stride,
-    up_weight,
-    normed,
-    mixed,
-    rows,
-    HIDDEN: tl.constexpr,
-    LOWRANK: tl.constexpr,
-    STREAMS: tl.constexpr,
-    BLOCK_ROWS: tl.constexpr,
-    NUM_RBLOCKS: tl.constexpr,
-    BLOCK_COLUMNS: tl.constexpr,
-    USE_PDL: tl.constexpr,
-):
-    columns = tl.program_id(0) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
-    lanes = tl.arange(0, STREAMS * BLOCK_COLUMNS)
-    features = (lanes // BLOCK_COLUMNS) * HIDDEN + tl.program_id(0) * BLOCK_COLUMNS + lanes % BLOCK_COLUMNS
-    inner = tl.arange(0, LOWRANK)
-    weight = tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :])
-    if USE_PDL:
-        tl.extra.cuda.gdc_wait()
-    w_t = tl.trans(weight)
-    for block_r in tl.static_range(NUM_RBLOCKS):
-        row_ids = block_r * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
-        live = row_ids < rows
-        raw = tl.load(
-            projected + row_ids[:, None] * projected_stride + inner[None, :],
-            mask=live[:, None],
-            other=0.0,
-        ).to(tl.float32)
-        scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
-        activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
-        up = tl.dot(activated, w_t).to(tl.bfloat16).to(tl.float32)
-        gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
-        values = tl.load(
-            normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
-            mask=live[:, None],
-            other=0.0,
-        ).to(tl.float32)
-        products = (gate * values).to(tl.bfloat16).to(tl.float32)
-        total = tl.sum(tl.reshape(products, [BLOCK_ROWS, STREAMS, BLOCK_COLUMNS]), axis=1)
-        tl.store(
-            mixed + row_ids[:, None] * HIDDEN + columns[None, :],
-            (total / STREAMS).to(tl.bfloat16),
-            mask=live[:, None],
-        )
-    if USE_PDL:
-        tl.extra.cuda.gdc_launch_dependents()
-
-
-def bench_hc_reuse():
-    device = torch.device("cuda")
-    torch.manual_seed(1)
-    H, HC, LOWRANK = 2048, 4, 256
-    HC_H = HC * H
-    N_LAYERS = 16  # > L2 cache (16 * 8.5 MB = 136 MB)
-    weights = [
-        (
-            torch.randn(HC_H, dtype=torch.bfloat16, device=device) * 0.02,
-            torch.randn((LOWRANK + HC, HC_H), dtype=torch.bfloat16, device=device) * 0.02,
-            torch.randn((HC_H, LOWRANK), dtype=torch.bfloat16, device=device) * 0.02,
-        )
-        for _ in range(N_LAYERS)
-    ]
-    counters = hyper_mod.counters_for(device)
-    out = {}
-    for rows in (16, 24, 48):
-        hyp = torch.randn((rows, HC_H), dtype=torch.bfloat16, device=device) * 0.02
-        block = torch.randn((rows, H), dtype=torch.bfloat16, device=device) * 0.02
-        logits = torch.randn((rows, HC), dtype=torch.bfloat16, device=device) * 0.02
-        normed = torch.randn((rows, HC_H), dtype=torch.bfloat16, device=device) * 0.02
-        num_rblocks = triton.cdiv(rows, 16)
-        partials = torch.empty((16, rows, LOWRANK + HC), dtype=torch.float32, device=device)
-        projected = torch.empty((rows, LOWRANK + HC), dtype=torch.bfloat16, device=device)
-        mixed_ref = torch.empty((rows, H), dtype=torch.bfloat16, device=device)
-        mixed_new = torch.empty((rows, H), dtype=torch.bfloat16, device=device)
-
-        # Parity check on layer 0
-        nw, dp, up = weights[0]
-        proj_ref = hyper_mod.down_projection(normed, dp, counters=counters, pdl=True)
-        _down_kernel_reuse[(triton.cdiv(LOWRANK + HC, 16), 16)](
-            normed, dp, partials, counters, projected, rows, LOWRANK + HC,
-            WIDTH=HC_H, SPLIT=16, BLOCK_ROWS=16, NUM_RBLOCKS=num_rblocks, BLOCK_N=16,
-            USE_PDL=True, num_warps=4, launch_pdl=True,
-        )
-        down_err = float((proj_ref.float() - projected.float()).abs().max().item())
-
-        mixed_ref = hyper_mod.mix_up(proj_ref[:, :LOWRANK], up, normed, HC, pdl=True)
-        _mix_up_kernel_reuse[(H // 16,)](
-            projected, projected.stride(0), up, normed, mixed_new, rows,
-            HIDDEN=H, LOWRANK=LOWRANK, STREAMS=HC, BLOCK_ROWS=16, NUM_RBLOCKS=num_rblocks,
-            BLOCK_COLUMNS=16, USE_PDL=True, num_warps=4, launch_pdl=True,
-        )
-        mix_err = float((mixed_ref.float() - mixed_new.float()).abs().max().item())
-
-        def run_old():
-            h, b, l = hyp, block, logits
-            for nw, dp, up in weights:
-                h, nrm = hyper_mod.inject_norm(h, (b, l), nw, 1e-6, HC, pdl=True)
-                p = hyper_mod.down_projection(nrm, dp, counters=counters, pdl=True)
-                b = hyper_mod.mix_up(p[:, :LOWRANK], up, nrm, HC, pdl=True)
-                l = p[:, LOWRANK:]
-            return b
-
-        def run_new():
-            h, b, l = hyp, block, logits
-            for nw, dp, up in weights:
-                h, nrm = hyper_mod.inject_norm(h, (b, l), nw, 1e-6, HC, pdl=True)
-                _down_kernel_reuse[(triton.cdiv(LOWRANK + HC, 16), 16)](
-                    nrm, dp, partials, counters, projected, rows, LOWRANK + HC,
-                    WIDTH=HC_H, SPLIT=16, BLOCK_ROWS=16, NUM_RBLOCKS=num_rblocks, BLOCK_N=16,
-                    USE_PDL=True, num_warps=4, launch_pdl=True,
-                )
-                _mix_up_kernel_reuse[(H // 16,)](
-                    projected, projected.stride(0), up, nrm, mixed_new, rows,
-                    HIDDEN=H, LOWRANK=LOWRANK, STREAMS=HC, BLOCK_ROWS=16, NUM_RBLOCKS=num_rblocks,
-                    BLOCK_COLUMNS=16, USE_PDL=True, num_warps=4, launch_pdl=True,
-                )
-                b = mixed_new
-                l = projected[:, LOWRANK:]
-            return b
-
-        old_ms = time_graph(run_old)
-        new_ms = time_graph(run_new)
-        out[f"rows_{rows}"] = {
-            "down_max_err": down_err,
-            "mix_max_err": mix_err,
-            "old_87L_ms": round(old_ms * 87.0 / N_LAYERS, 3),
-            "new_87L_ms": round(new_ms * 87.0 / N_LAYERS, 3),
-            "saved_87L_ms": round((old_ms - new_ms) * 87.0 / N_LAYERS, 3),
-        }
-    return out
-
-
-# ---------------------------------------------------------------------------
-# 3. QSA select_from_scores fast-path prototype
-# ---------------------------------------------------------------------------
-@triton.jit
-def _fast_topk_le1024_kernel(
-    scores_ptr,
-    positions_ptr,
-    out_ptr,
-    scores_stride,
-    BLOCK: tl.constexpr,
-    TOP: tl.constexpr,
-    MAX_K: tl.constexpr,
-):
-    """Exact top-512 when complete <= 1024 via single-block radix threshold + exact scatter."""
-    row = tl.program_id(0)
-    complete = (tl.load(positions_ptr + row) + 1) // BLOCK
-    # Fast path: complete <= TOP -> emit 0..TOP-1 directly (qsa_decode masks >= complete)
-    if complete <= TOP:
-        idx = tl.arange(0, TOP)
-        tl.store(out_ptr + row * TOP + idx, idx.to(tl.int64))
-        return
-    # General fast path for TOP < complete <= MAX_K (e.g. 512 < complete <= 1024):
-    # Load all MAX_K scores into registers, bitonic/radix sort or exact binary-search threshold.
-    # Binary search on sortable uint32 key in 32 iterations over 1024 regs: 100% exact, 0 shared mem!
-    offs = tl.arange(0, MAX_K)
-    live = offs < complete
-    vals = tl.load(scores_ptr + row * scores_stride + offs, mask=live, other=float("-inf"))
-    # IEEE-754 float -> order-preserving uint32 (valid for finite & -inf, non-NaN)
-    bits = vals.to(tl.uint32, bitcast=True)
-    sign_mask = tl.where((bits & 0x80000000) != 0, 0xFFFFFFFF, 0x80000000).to(tl.uint32)
-    keys = bits ^ sign_mask
-    # Binary search for the TOP-th largest key (32 steps, exact!)
-    lo = tl.full([], 0, dtype=tl.uint64)
-    hi = tl.full([], 0xFFFFFFFF, dtype=tl.uint64)
-    for _ in tl.static_range(32):
-        mid = (lo + hi + 1) >> 1
-        cnt = tl.sum((keys.to(tl.uint64) >= mid).to(tl.int32), axis=0)
-        lo = tl.where(cnt >= TOP, mid, lo)
-        hi = tl.where(cnt >= TOP, hi, mid - 1)
-    thresh = lo.to(tl.uint32)
-    gt = keys > thresh
-    eq = keys == thresh
-    gt_cnt = tl.sum(gt.to(tl.int32), axis=0)
-    # Prefix sum over gt and eq to assign exact output slots 0..TOP-1
-    gt_pos = tl.cumsum(gt.to(tl.int32), axis=0) - 1
-    eq_pos = gt_cnt + tl.cumsum(eq.to(tl.int32), axis=0) - 1
-    keep_eq = eq & (eq_pos < TOP)
-    slot = tl.where(gt, gt_pos, eq_pos)
-    keep = gt | keep_eq
-    tl.store(out_ptr + row * TOP + slot, offs.to(tl.int64), mask=keep)
-
-
-def bench_qsa_topk():
-    device = torch.device("cuda")
-    torch.manual_seed(2)
-    NUM_BLOCKS = 10240
-    TOP = 512
-    BLOCK = 4
-    out = {}
-    for rows in (3, 24, 48):
-        for pos_val in (2047, 2300):
-            positions = torch.full((rows,), pos_val, dtype=torch.long, device=device)
-            complete = (pos_val + 1) // BLOCK
-            scores = torch.full((rows, NUM_BLOCKS), float("-inf"), dtype=torch.float32, device=device)
-            scores[:, :complete] = torch.randn((rows, complete), dtype=torch.float32, device=device)
-            ref_idx = torch.topk(scores, TOP, dim=-1).indices
-            fast_idx = torch.empty((rows, TOP), dtype=torch.int64, device=device)
-            _fast_topk_le1024_kernel[(rows,)](
-                scores, positions, fast_idx, scores.stride(0), BLOCK=BLOCK, TOP=TOP, MAX_K=1024, num_warps=8
-            )
-            # Check set equality of selected blocks (attention is permutation-invariant over selected blocks!)
-            ref_sorted = torch.sort(ref_idx[:, : min(complete, TOP)], dim=-1).values
-            fast_sorted = torch.sort(fast_idx[:, : min(complete, TOP)], dim=-1).values
-            exact_set = bool(torch.equal(ref_sorted, fast_sorted))
-
-            def run_ref():
-                for _ in range(12):
-                    torch.topk(scores, TOP, dim=-1)
-
-            def run_fast():
-                for _ in range(12):
-                    _fast_topk_le1024_kernel[(rows,)](
-                        scores, positions, fast_idx, scores.stride(0), BLOCK=BLOCK, TOP=TOP, MAX_K=1024, num_warps=8
-                    )
-
-            ref_ms = time_graph(run_ref)
-            fast_ms = time_graph(run_fast)
-            out[f"rows_{rows}_pos_{pos_val}"] = {
-                "exact_set_match": exact_set,
-                "torch_topk_12L_ms": ref_ms,
-                "fast_topk_12L_ms": fast_ms,
-                "saved_12L_ms": round(ref_ms - fast_ms, 3),
+    # 3. 12L latency vs torch.topk
+    for r_cnt in (3, 16, 24, 48):
+        for pos_val in (2047, 2300, 4096, 8192):
+            pos_t = torch.full((r_cnt,), pos_val, dtype=torch.long, device=device)
+            sc = torch.rand((r_cnt, num_blocks), dtype=torch.float32, device=device)
+            c_val = (pos_val + 1) // block
+            sc[:, c_val:] = float("-inf")
+            t_ref = bench_ms(lambda: torch.topk(sc, top_blocks, dim=-1), warmup=5, iters=30) * 12
+            t_fast = bench_ms(lambda: select_from_scores(sc, pos_t, block, top_blocks), warmup=5, iters=30) * 12
+            results["timing_12L_ms"][f"r{r_cnt}_p{pos_val}"] = {
+                "torch_topk_ms": round(t_ref, 4),
+                "fast_topk_ms": round(t_fast, 4),
+                "saved_ms": round(t_ref - t_fast, 4),
             }
-    return out
+    return results
 
 
-# ---------------------------------------------------------------------------
-# 4. MoE decode timing at rows=16, 24, 32, 48
-# ---------------------------------------------------------------------------
-def bench_moe_rows():
-    device = torch.device("cuda")
-    torch.manual_seed(3)
-    H, E, INTER, SHARED_INTER = 2048, 256, 512, 512
-    N_SETS = 6
-    sets = []
-    for _ in range(N_SETS):
-        gate_w = torch.randn((E, H), dtype=torch.bfloat16, device=device) * 0.02
-        w13 = (torch.randn((E, 2 * INTER, H), dtype=torch.float32, device=device) * 0.05).to(torch.float8_e4m3fn)
-        w13_s = torch.ones((E, 2 * INTER // 128, H // 128), dtype=torch.float32, device=device)
-        w2 = (torch.randn((E, H, INTER), dtype=torch.float32, device=device) * 0.05).to(torch.float8_e4m3fn)
-        w2_s = torch.ones((E, H // 128, INTER // 128), dtype=torch.float32, device=device)
-        sg = torch.randn((SHARED_INTER, H), dtype=torch.bfloat16, device=device) * 0.02
-        su = torch.randn((SHARED_INTER, H), dtype=torch.bfloat16, device=device) * 0.02
-        sd = torch.randn((H, SHARED_INTER), dtype=torch.bfloat16, device=device) * 0.02
-        sgate = torch.randn((1, H), dtype=torch.bfloat16, device=device) * 0.02
-        sets.append((gate_w, sgate, sg, su, sd, w13, w13_s, w2, w2_s))
-    counters = moe_decode_mod.counters_for(device)
-    out = {}
-    for rows in (16, 24, 32, 48):
-        x = torch.randn((rows, H), dtype=torch.bfloat16, device=device) * 0.02
+def verify_short_prefill_components(device: torch.device) -> dict:
+    """Verify GDN T=16 verify+commit parity (T=1,4,10,16), QSA -1 padding parity, and 40L+MTP single-graph latency."""
+    results: dict = {"gdn_commit_parity": [], "qsa_pad_parity": {}, "short_prefill_40L_ms": {}}
+    hk, hv, kd, vd = 16, 32, 128, 128
+    conv_dim = 2 * hk * kd + hv * vd  # 8192
+    proj_dim = conv_dim + hv * vd + 2 * hv  # 12352
+    t_cap = 16
+    num_layers = 30
 
-        def run():
-            y = x
-            for s in sets:
-                y = moe_decode_mod.moe_decode(y, *s, counters=counters, pdl=True)
-            return y
+    # 1. Verify GDN T=16 verify + commit(accepted=T-1) vs gdn_varlen_recurrent + StateLayout.causal_conv
+    torch.manual_seed(7)
+    conv_w = torch.randn((conv_dim, 1, 4), dtype=torch.bfloat16, device=device) * 0.1
+    conv1d = nn.Conv1d(conv_dim, conv_dim, 4, groups=conv_dim, bias=False).to(device=device, dtype=torch.bfloat16)
+    conv1d.weight.data.copy_(conv_w)
+    A_log = torch.randn((hv,), dtype=torch.bfloat16, device=device) * 0.1
+    dt_bias = torch.randn((hv,), dtype=torch.bfloat16, device=device) * 0.1
+    norm_w = torch.randn((vd,), dtype=torch.bfloat16, device=device) * 0.1
 
-        ms = time_graph(run)
-        out[f"rows_{rows}"] = {
-            "us_per_layer": round(ms * 1000.0 / N_SETS, 2),
-            "ms_41L": round(ms * 41.0 / N_SETS, 3),
-            "ms_42L": round(ms * 42.0 / N_SETS, 3),
-        }
-    return out
+    for T in (1, 4, 10, 16):
+        B = 1
+        proj_full = torch.randn((B, t_cap, proj_dim), dtype=torch.bfloat16, device=device) * 0.2
+        h0 = torch.randn((B, hv, kd, vd), dtype=torch.float32, device=device) * 0.1
+        c0 = torch.randn((B, conv_dim, 3), dtype=torch.bfloat16, device=device) * 0.1
 
+        # Reference on real tokens 0..T-1
+        packing = PackedRows([(0, T)], device)
+        qkv_ref, z_ref, a_ref, b_ref = proj_full[:, :T].split((conv_dim, hv * vd, hv, hv), dim=-1)
+        raw_ref, c_ref = packing.layout(3).causal_conv(qkv_ref, c0, conv1d)
+        mixed_ref = F.silu(raw_ref)
+        q_r, k_r, v_r = mixed_ref.split([hk * kd, hk * kd, hv * vd], dim=-1)
+        q_r = q_r.reshape(1, T, hk, kd)
+        k_r = k_r.reshape(1, T, hk, kd)
+        v_r = v_r.reshape(1, T, hv, vd)
+        beta_r = b_ref.sigmoid()
+        decay_r = -A_log.float().exp() * F.softplus(a_ref.float() + dt_bias)
+        core_ref, h_ref = gdn_varlen_recurrent(q_r, k_r, v_r, decay_r, beta_r, h0, packing.cu_seqlens)
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--out", required=True)
-    args = parser.parse_args()
-    results = {
-        "device": torch.cuda.get_device_name(0),
-        "short_prefill": run_safe("short_prefill", bench_short_prefill),
-        "hc_reuse": run_safe("hc_reuse", bench_hc_reuse),
-        "qsa_topk": run_safe("qsa_topk", bench_qsa_topk),
-        "moe_rows": run_safe("moe_rows", bench_moe_rows),
+        # Fused verify (T_cap=16) + commit (accepted=T-1)
+        states_arena = torch.zeros((2, 1, 1, hv, kd, vd), dtype=torch.float32, device=device)
+        states_arena[1, 0, 0].copy_(h0[0])
+        conv_arena = torch.zeros((2, 1, 1, conv_dim, 3), dtype=torch.bfloat16, device=device)
+        conv_arena[1, 0, 0].copy_(c0[0])
+        rec_stride = states_arena.stride()
+        conv_stride = conv_arena.stride()
+        slot_off = torch.tensor([rec_stride[0]], dtype=torch.long, device=device)
+        c_slot_off = torch.tensor([conv_stride[0]], dtype=torch.long, device=device)
+        pending = torch.empty((1, B, t_cap - 1, hv, kd + vd + 2), dtype=torch.float32, device=device)
+        conv_pending = torch.empty((1, B, t_cap, conv_dim), dtype=torch.bfloat16, device=device)
+        pool = SimpleNamespace(
+            states=states_arena,
+            source=slot_off,
+            destination=slot_off,
+            layer_stride=rec_stride[2],
+            pending=pending,
+            convolution_states=conv_arena,
+            convolution_source=c_slot_off,
+            convolution_destination=c_slot_off,
+            convolution_layer_stride=conv_stride[2],
+            for_layer=lambda layer: (slot_off, slot_off, layer * rec_stride[2]),
+        )
+        out_fused = gdn_fused_verify(
+            proj_full.reshape(B * t_cap, proj_dim),
+            conv_w,
+            A_log,
+            dt_bias,
+            norm_w,
+            1e-6,
+            pool,
+            0,
+            conv_pending[0],
+            batch=B,
+            tokens=t_cap,
+            num_key_heads=hk,
+            num_value_heads=hv,
+            key_dim=kd,
+            value_dim=vd,
+        )
+        accepted = torch.tensor([T - 1], dtype=torch.long, device=device)
+        gdn_verify_commit(
+            pool,
+            conv_pending,
+            1,
+            slot_off,
+            slot_off,
+            c_slot_off,
+            accepted,
+            num_value_heads=hv,
+            key_dim=kd,
+            value_dim=vd,
+            conv_dim=conv_dim,
+            conv_width=4,
+        )
+        h_got = states_arena[1, 0, 0]
+        c_got = conv_arena[1, 0, 0]
+        h_err = (h_got - h_ref[0]).abs().max().item()
+        c_err = (c_got - c_ref[0]).abs().max().item()
+        # Compare gated RMSNorm output on valid tokens 0..T-1
+        core_ref_f = core_ref[0].float()
+        rstd = torch.rsqrt(core_ref_f.square().mean(-1, keepdim=True) + 1e-6)
+        normed_ref = (norm_w * (core_ref_f * rstd).to(torch.bfloat16)).float()
+        out_ref = (normed_ref * torch.sigmoid(z_ref[0].reshape(T, hv, vd).float())).to(torch.bfloat16).reshape(T, hv * vd)
+        o_err = (out_fused[0, :T].float() - out_ref.float()).abs().max().item()
+        results["gdn_commit_parity"].append({
+            "T": T,
+            "h_max_err": h_err,
+            "conv_max_err": c_err,
+            "out_max_err": o_err,
+        })
+        assert h_err < 1e-4, f"T={T} GDN recurrent state err {h_err}"
+        assert c_err == 0.0, f"T={T} GDN conv state err {c_err}"
+        assert o_err < 1e-2, f"T={T} GDN out err {o_err}"
+
+    # 2. Verify QSA decode with padded positions = -1 (0 NaN, exact match on valid tokens)
+    pages = 32
+    keys = torch.randn((pages + 2, 128, 2, 256), dtype=torch.bfloat16, device=device) * 0.1
+    vals = torch.randn((pages + 2, 128, 2, 256), dtype=torch.bfloat16, device=device) * 0.1
+    units_16 = torch.arange(1, pages + 1, dtype=torch.long, device=device).unsqueeze(0).expand(16, -1).contiguous()
+    pos_pad = torch.tensor(list(range(2048, 2058)) + [-1] * 6, dtype=torch.long, device=device)
+    q16 = torch.randn((16, 16, 256), dtype=torch.bfloat16, device=device) * 0.2
+    g16 = torch.randn((16, 16, 256), dtype=torch.bfloat16, device=device) * 0.2
+    sel16 = torch.arange(512, dtype=torch.long, device=device).unsqueeze(0).expand(16, -1).contiguous()
+    out_pad = qsa_decode(q16, g16, keys, vals, units_16, 0, sel16, pos_pad, scale=256**-0.5, block=4, pdl=True)
+    out_valid = qsa_decode(
+        q16[:10].contiguous(),
+        g16[:10].contiguous(),
+        keys,
+        vals,
+        units_16[:10].contiguous(),
+        0,
+        sel16[:10].contiguous(),
+        pos_pad[:10].contiguous(),
+        scale=256**-0.5,
+        block=4,
+        pdl=True,
+    )
+    results["qsa_pad_parity"] = {
+        "pad_all_finite": bool(torch.isfinite(out_pad).all().item()),
+        "pad_rows_zero": bool((out_pad[10:] == 0).all().item()),
+        "valid_max_err": (out_pad[:10].float() - out_valid.float()).abs().max().item(),
     }
-    out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(results, indent=2))
-    print(json.dumps(results, indent=2))
+    assert results["qsa_pad_parity"]["pad_all_finite"]
+    assert results["qsa_pad_parity"]["pad_rows_zero"]
+    assert results["qsa_pad_parity"]["valid_max_err"] < 1e-2
+
+    # 3. Full 40-layer + 1-MTP-layer short_prefill single-graph timing at B=1 (16+17 rows) and B=2 (32+34 rows)
+    hc_counters = hyper_counters_for(device)
+    m_counters = moe_counters_for(device)
+    # 4 weight sets rotating to avoid trivial L1 aliasing
+    n_sets = 4
+    w_sets = []
+    for _ in range(n_sets):
+        hc_proj = pad_projection(torch.randn((260, 8192), dtype=torch.bfloat16, device=device) * 0.02)
+        hc_up = torch.randn((8192, 256), dtype=torch.bfloat16, device=device) * 0.02
+        hc_nw = torch.randn((8192,), dtype=torch.bfloat16, device=device) * 0.02
+        gdn_in = torch.randn((proj_dim, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+        gdn_out = torch.randn((HIDDEN, hv * vd), dtype=torch.bfloat16, device=device) * 0.02
+        qkv_w = torch.randn((16 * 256 * 2 + 2 * 256 * 2, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+        o_w = torch.randn((HIDDEN, 16 * 256), dtype=torch.bfloat16, device=device) * 0.02
+        gate_w = torch.randn((EXPERTS, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+        sh_gate_w = torch.randn((1, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+        sh_g = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+        sh_u = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+        sh_d = torch.randn((HIDDEN, INTER), dtype=torch.bfloat16, device=device) * 0.02
+        w13 = torch.randn((EXPERTS, 2 * INTER, HIDDEN), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
+        w13_s = torch.ones((EXPERTS, 2 * INTER // GROUP, HIDDEN // GROUP), dtype=torch.float32, device=device)
+        w2 = torch.randn((EXPERTS, HIDDEN, INTER), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
+        w2_s = torch.ones((EXPERTS, HIDDEN // GROUP, INTER // GROUP), dtype=torch.float32, device=device)
+        w_sets.append((hc_proj, hc_up, hc_nw, gdn_in, gdn_out, qkv_w, o_w, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s))
+
+    idx_rows = torch.randn(((pages + 2) * 1024, 128), dtype=torch.bfloat16, device=device) * 0.1
+    idx_nw = torch.randn((128,), dtype=torch.bfloat16, device=device) * 0.02
+    cos_b = torch.ones((10240, 64), dtype=torch.bfloat16, device=device)
+    sin_b = torch.zeros((10240, 64), dtype=torch.bfloat16, device=device)
+
+    for B in (1, 2):
+        rows_t = B * t_cap
+        rows_d = B * (t_cap + 1)
+        hyper_in = torch.randn((rows_t, 8192), dtype=torch.bfloat16, device=device) * 0.1
+        hyper_d = torch.randn((rows_d, 8192), dtype=torch.bfloat16, device=device) * 0.1
+        pos_t = torch.tensor(list(range(2048, 2058)) + [-1] * 6, dtype=torch.long, device=device).repeat(B)
+        pos_d = torch.tensor(list(range(2047, 2058)) + [-1] * 6, dtype=torch.long, device=device).repeat(B)
+        units_t = torch.arange(1, pages + 1, dtype=torch.long, device=device).unsqueeze(0).expand(rows_t, -1).contiguous()
+        units_d = torch.arange(1, pages + 1, dtype=torch.long, device=device).unsqueeze(0).expand(rows_d, -1).contiguous()
+        prows_t = (torch.arange(1, pages + 1, dtype=torch.long, device=device) * 1024).unsqueeze(0).expand(rows_t, -1).contiguous()
+        prows_d = (torch.arange(1, pages + 1, dtype=torch.long, device=device) * 1024).unsqueeze(0).expand(rows_d, -1).contiguous()
+        iq_t = torch.randn((rows_t, 4, 128), dtype=torch.bfloat16, device=device) * 0.1
+        iq_d = torch.randn((rows_d, 4, 128), dtype=torch.bfloat16, device=device) * 0.1
+        s_arena = torch.zeros((B + 1, 1, num_layers, hv, kd, vd), dtype=torch.float32, device=device)
+        c_arena = torch.zeros((B + 1, 1, num_layers, conv_dim, 3), dtype=torch.bfloat16, device=device)
+        rs = s_arena.stride()
+        cs = c_arena.stride()
+        soff = torch.arange(1, B + 1, dtype=torch.long, device=device) * rs[0]
+        coff = torch.arange(1, B + 1, dtype=torch.long, device=device) * cs[0]
+        pend = torch.empty((num_layers, B, t_cap - 1, hv, kd + vd + 2), dtype=torch.float32, device=device)
+        cpend = torch.empty((num_layers, B, t_cap, conv_dim), dtype=torch.bfloat16, device=device)
+        pool = SimpleNamespace(
+            states=s_arena, source=soff, destination=soff, layer_stride=rs[2], pending=pend,
+            convolution_states=c_arena, convolution_source=coff, convolution_destination=coff,
+            convolution_layer_stride=cs[2], for_layer=lambda l: (soff, soff, l * rs[2]),
+        )
+        acc_t = torch.full((B,), 9, dtype=torch.long, device=device)
+
+        def run_full_short_prefill():
+            h = hyper_in
+            pending_hc = None
+            lin_idx = 0
+            for layer_i in range(40):
+                hc_proj, hc_up, hc_nw, gdn_in, gdn_out, qkv_w, o_w, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s = w_sets[layer_i % n_sets]
+                h, mixed, lg = hyper_decode(
+                    h, pending_hc, norm_weight=hc_nw, eps=1e-6, streams=4,
+                    projection=hc_proj[:260], up_weight=hc_up, pdl=True,
+                    counters=hc_counters, padded_projection=hc_proj,
+                )
+                if layer_i % 4 != 3:
+                    proj = F.linear(mixed, gdn_in)
+                    core = gdn_fused_verify(
+                        proj, conv_w, A_log, dt_bias, norm_w, 1e-6, pool, lin_idx, cpend[lin_idx],
+                        batch=B, tokens=t_cap, num_key_heads=hk, num_value_heads=hv, key_dim=kd, value_dim=vd,
+                    )
+                    attn_out = F.linear(core.reshape(rows_t, hv * vd), gdn_out)
+                    lin_idx += 1
+                else:
+                    qkv = F.linear(mixed, qkv_w)
+                    q = qkv[:, :4096].reshape(rows_t, 16, 256).contiguous()
+                    gt = qkv[:, 4096:8192].reshape(rows_t, 16, 256).contiguous()
+                    sc = block_scores(idx_rows, prows_t, 0, iq_t, pos_t, idx_nw, 1e-6, cos_b, sin_b, 4)
+                    sel, _ = select_from_scores(sc, pos_t, 4, 512)
+                    att = qsa_decode(q, gt, keys, vals, units_t, 0, sel, pos_t, scale=256**-0.5, block=4, pdl=True)
+                    attn_out = F.linear(att, o_w)
+                h, mixed, lg = hyper_decode(
+                    h, (attn_out, lg), norm_weight=hc_nw, eps=1e-6, streams=4,
+                    projection=hc_proj[:260], up_weight=hc_up, pdl=True,
+                    counters=hc_counters, padded_projection=hc_proj,
+                )
+                mlp_out = moe_decode(
+                    mixed, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s,
+                    counters=m_counters, pdl=True,
+                )
+                pending_hc = (mlp_out, lg)
+            gdn_verify_commit(
+                pool, cpend, num_layers, soff, soff, coff, acc_t,
+                num_value_heads=hv, key_dim=kd, value_dim=vd, conv_dim=conv_dim, conv_width=4,
+            )
+            # 1 MTP layer (rows_d = B * 17)
+            hc_proj, hc_up, hc_nw, _, _, qkv_w, o_w, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s = w_sets[0]
+            hd, mixed_d, lg_d = hyper_decode(
+                hyper_d, None, norm_weight=hc_nw, eps=1e-6, streams=4,
+                projection=hc_proj[:260], up_weight=hc_up, pdl=True,
+                counters=hc_counters, padded_projection=hc_proj,
+            )
+            qkv_d = F.linear(mixed_d, qkv_w)
+            qd = qkv_d[:, :4096].reshape(rows_d, 16, 256).contiguous()
+            gtd = qkv_d[:, 4096:8192].reshape(rows_d, 16, 256).contiguous()
+            sc_d = block_scores(idx_rows, prows_d, 0, iq_d, pos_d, idx_nw, 1e-6, cos_b, sin_b, 4)
+            sel_d, _ = select_from_scores(sc_d, pos_d, 4, 512)
+            att_d = qsa_decode(qd, gtd, keys, vals, units_d, 0, sel_d, pos_d, scale=256**-0.5, block=4, pdl=True)
+            attn_out_d = F.linear(att_d, o_w)
+            hd, mixed_d, lg_d = hyper_decode(
+                hd, (attn_out_d, lg_d), norm_weight=hc_nw, eps=1e-6, streams=4,
+                projection=hc_proj[:260], up_weight=hc_up, pdl=True,
+                counters=hc_counters, padded_projection=hc_proj,
+            )
+            _ = moe_decode(
+                mixed_d, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s,
+                counters=m_counters, pdl=True,
+            )
+
+        # Warmup and capture single CUDA graph
+        for _ in range(3):
+            run_full_short_prefill()
+        torch.cuda.synchronize()
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            run_full_short_prefill()
+        t_graph = bench_ms(lambda: graph.replay(), warmup=5, iters=25)
+        results["short_prefill_40L_ms"][f"B{B}_T16_plus_MTP"] = round(t_graph, 3)
+    return results
+
+
+def bench_moe_breakdown_and_sweep(device: torch.device) -> dict:
+    """Break down moe_decode into router/w13/w2 and sweep (warps, stages, bn) at rows=24 and 48."""
+    results: dict = {}
+    torch.manual_seed(11)
+    gate_w = torch.randn((EXPERTS, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+    sh_gate_w = torch.randn((1, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+    sh_g = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+    sh_u = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
+    sh_d = torch.randn((HIDDEN, INTER), dtype=torch.bfloat16, device=device) * 0.02
+    w13 = torch.randn((EXPERTS, 2 * INTER, HIDDEN), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
+    w13_s = torch.ones((EXPERTS, 2 * INTER // GROUP, HIDDEN // GROUP), dtype=torch.float32, device=device)
+    w2 = torch.randn((EXPERTS, HIDDEN, INTER), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
+    w2_s = torch.ones((EXPERTS, HIDDEN // GROUP, INTER // GROUP), dtype=torch.float32, device=device)
+    counters = moe_counters_for(device)
+
+    for rows in (16, 24, 48):
+        x = torch.randn((rows, HIDDEN), dtype=torch.bfloat16, device=device) * 0.1
+        # Current moe_decode (captured in graph for clean GPU time)
+        for _ in range(3):
+            moe_decode(x, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s, counters=counters, pdl=True)
+        torch.cuda.synchronize()
+        g_cur = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g_cur):
+            moe_decode(x, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s, counters=counters, pdl=True)
+        t_cur_us = bench_ms(lambda: g_cur.replay(), warmup=10, iters=100) * 1000.0
+
+        num_mb = triton.cdiv(rows, M_BLOCK)
+        padded_t = num_mb * M_BLOCK
+        routes = padded_t * TOPK
+        r_pow2 = max(M_BLOCK * TOPK, triton.next_power_of_2(rows * TOPK))
+        max_live = min(rows * TOPK, EXPERTS)
+        large = rows > M_BLOCK
+        logw = ROUTER_TILES * ROUTER_BN
+        router_partial = torch.empty((ROUTER_KSPLIT, padded_t, logw), dtype=torch.float32, device=device)
+        logits = torch.empty((padded_t, logw), dtype=torch.float32, device=device)
+        xq = torch.empty((padded_t, HIDDEN), dtype=torch.float8_e4m3fn, device=device)
+        xs = torch.empty((padded_t, HIDDEN // GROUP), dtype=torch.float32, device=device)
+        topk_w = torch.empty((routes,), dtype=torch.float32, device=device)
+        top_id = torch.empty((routes,), dtype=torch.int32, device=device)
+        slot_expert = torch.empty((max_live,), dtype=torch.int32, device=device)
+        slot_count = torch.empty((max_live,), dtype=torch.int32, device=device)
+        slot_routes = torch.empty((max_live, padded_t), dtype=torch.int32, device=device)
+        num_live = torch.empty((1,), dtype=torch.int32, device=device)
+        scratch = torch.empty((2 * EXPERTS,), dtype=torch.int32, device=device)
+        act_fp8 = torch.empty((routes, INTER), dtype=torch.float8_e4m3fn, device=device)
+        act_bf16 = torch.empty((routes, INTER), dtype=torch.bfloat16, device=device)
+        act_scale = torch.empty((routes, INTER // GROUP), dtype=torch.float32, device=device)
+        shared_act = torch.empty((padded_t, INTER), dtype=torch.bfloat16, device=device)
+        partial = torch.empty((routes, HIDDEN), dtype=torch.bfloat16, device=device)
+        shared_out = torch.empty((padded_t, HIDDEN), dtype=torch.bfloat16, device=device)
+        out = torch.empty((rows, HIDDEN), dtype=torch.bfloat16, device=device)
+
+        def run_router():
+            _router_kernel[(ROUTER_TILES, ROUTER_KSPLIT)](
+                x, gate_w, sh_gate_w, router_partial, logits, xq, xs, topk_w, top_id,
+                slot_expert, slot_count, slot_routes, num_live, scratch, counters[:1], counters[1:1 + ROUTER_TILES], rows,
+                BM=M_BLOCK, NUM_MB=num_mb, PADDED_T=padded_t, R_POW2=r_pow2, ROUTE_STRIDE=padded_t,
+                H=HIDDEN, E=EXPERTS, K_TOP=TOPK, BN=ROUTER_BN, BK=ROUTER_BK, KSPLIT=ROUTER_KSPLIT,
+                LOGW=logw, NUM_TILES=ROUTER_TILES, G=GROUP, USE_PDL=False, num_warps=ROUTER_WARPS, num_stages=3,
+            )
+
+        run_router()
+        torch.cuda.synchronize()
+        live_val = int(num_live.item())
+        t_router_us = bench_ms(run_router, warmup=10, iters=100) * 1000.0
+
+        row_res: dict = {
+            "current_graph_us": round(t_cur_us, 2),
+            "num_live_experts": live_val,
+            "router_us": round(t_router_us, 2),
+            "w13_sweep_us": {},
+            "w2_sweep_us": {},
+        }
+        if large:
+            nt_shared = INTER // SHARED_BN
+            for w13_bn, quant_out, warps, stages in [
+                (128, True, 4, 2),
+                (128, True, 4, 3),
+                (128, True, 8, 2),
+                (128, True, 8, 3),
+                (128, True, 8, 4),
+                (64, False, 4, 3),
+                (64, False, 4, 4),
+            ]:
+                a_buf = act_fp8 if quant_out else act_bf16
+                def run_w13(bn=w13_bn, qo=quant_out, nw=warps, ns=stages, ab=a_buf):
+                    _w13_kernel[(nt_shared + max_live * (INTER // bn),)](
+                        x, xq, xs, w13, w13_s, sh_g, sh_u,
+                        slot_expert, slot_count, slot_routes, num_live, ab, act_scale, shared_act, rows,
+                        BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, K_TOP=TOPK, BN=bn, BK=GROUP,
+                        SBN=SHARED_BN, NT_SHARED=nt_shared, QUANT_OUT=qo, USE_PDL=False, num_warps=nw, num_stages=ns,
+                    )
+                t_us = bench_ms(run_w13, warmup=10, iters=80) * 1000.0
+                row_res["w13_sweep_us"][f"bn{w13_bn}_q{int(quant_out)}_w{warps}_s{stages}"] = round(t_us, 2)
+
+            # Populate act_fp8 with bn=128
+            _w13_kernel[(nt_shared + max_live * (INTER // 128),)](
+                x, xq, xs, w13, w13_s, sh_g, sh_u,
+                slot_expert, slot_count, slot_routes, num_live, act_fp8, act_scale, shared_act, rows,
+                BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, K_TOP=TOPK, BN=128, BK=GROUP,
+                SBN=SHARED_BN, NT_SHARED=nt_shared, QUANT_OUT=True, USE_PDL=False, num_warps=4, num_stages=3,
+            )
+            torch.cuda.synchronize()
+            for w2_bn, warps, stages in [
+                (64, 4, 3),
+                (64, 4, 4),
+                (128, 4, 2),
+                (128, 4, 3),
+                (128, 4, 4),
+                (128, 8, 2),
+                (128, 8, 3),
+                (128, 8, 4),
+            ]:
+                def run_w2(bn=w2_bn, nw=warps, ns=stages):
+                    _w2_kernel[((max_live + 1) * (HIDDEN // bn),)](
+                        act_fp8, act_scale, shared_act, w2, w2_s, sh_d, logits, topk_w,
+                        slot_expert, slot_count, slot_routes, num_live, partial, shared_out, out,
+                        counters[1 + ROUTER_TILES:], rows,
+                        BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK,
+                        BN=bn, BK=GROUP, LOGW=logw, PREQUANT=True, USE_PDL=False, num_warps=nw, num_stages=ns,
+                    )
+                t_us = bench_ms(run_w2, warmup=10, iters=80) * 1000.0
+                row_res["w2_sweep_us"][f"bn{w2_bn}_w{warps}_s{stages}"] = round(t_us, 2)
+        results[f"rows_{rows}"] = row_res
+    return results
+
+
+def main() -> None:
+    device = torch.device("cuda")
+    t0 = time.perf_counter()
+    report = {
+        "gpu": torch.cuda.get_device_name(device),
+        "select_topk": verify_and_bench_topk(device),
+        "short_prefill": verify_short_prefill_components(device),
+        "moe_sweep": bench_moe_breakdown_and_sweep(device),
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
