@@ -26,12 +26,12 @@ from arc import hwprofile
 LOWER_BOUND = "floor 0 (a lower bound)"
 CATS = [  # (category, regex on the kernel name), first match wins
     ("collectives", r"nccl|all_?reduce|allgather|all_gather|reduce_scatter|cross_device|custom_ar|one_shot|two_shot"),
-    ("moe", r"moe|expert|grouped|marlin|mxfp4|topk_gating|routing|permute"),
-    ("attention", r"attn|attention|flash|mla|fmha|paged|sdpa|decode_kernel|splitkv|merge_state|cascade"),
+    ("moe", r"moe|expert|grouped|marlin|mxfp4|topk_gating|routing|permute|w13_kernel|w2_kernel|router_kernel|align_routes|combine_routes"),
+    ("attention", r"attn|attention|flash|mla|fmha|paged|sdpa|decode_kernel|splitkv|merge_state|cascade|qsa_|block_scores|gdn_|gated_delta|deltanet|conv_kernel|causal_conv|ssm_|mamba"),
     ("gemm", r"gemm|matmul|cutlass|cublas|xmma|nvjet|wgmma|sm90_|sm100_|linear|bmm"),
     ("sampling", r"sampl|top_?k|top_?p|argmax|softmax|logit|multinomial|gumbel"),
     ("elementwise", r"norm|rope|rotary|silu|swiglu|gelu|act|add|mul|copy|cat|elementwise|vectorized|reduce|fill|index|"
-                    r"embed|quant|cast|scatter|gather"),
+                    r"embed|quant|cast|scatter|gather|hyper|mix_up|gate_mean|_down_kernel|ple_gate|sinkhorn"),
 ]
 LANE_OF = {  # which lane closes a phase's gap
     "weights (GEMM + MoE)": "kernels", "attention": "kernels", "collectives": "step", "elementwise + norms": "step",

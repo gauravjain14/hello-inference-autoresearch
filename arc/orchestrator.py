@@ -4197,31 +4197,51 @@ class Orchestrator:
                             v["valley"] = vu
                             v["reason"] = f"VALLEY_STAGED ({vu['unlock_kind']}): {vu['unlock_summary']} [raw: {raw_why}]"[:600]
                             fu = vu["followup"]
-                            known_lvs = {r.get("lever") for r in self.read("levers")}
-                            fu_name = fu["lever"]
-                            if fu_name in known_lvs:
-                                fu_name = f"{fu_name} (off {req['commit'][:8]})"
-                            self.rec(
-                                "levers",
-                                "lever_proposed",
-                                lever=fu_name,
-                                lane=fu["lane"],
-                                phase=fu["phase"],
-                                regime=None,
-                                est_gain_pct=fu["est_gain_pct"],
-                                base_commit=req["commit"],
-                                valley_followup=True,
-                                brief_note=fu["brief_note"],
-                                evidence=vu["unlock_summary"],
-                                status="proposed",
-                                source=f"architect:valley:{vu['unlock_kind']}",
-                            )
-                            self.rec(
-                                "decisions",
-                                "decision",
-                                summary=f"Valley-crossing staged {req['commit'][:10]} ({vu['unlock_kind']}) and queued paired Step B '{fu_name[:80]}' on top of it.",
-                            )
-                            self.log(f"valley_staged: {req['request']} ({vu['unlock_kind']}) -> queued {fu['lane']} follow-up off {req['commit'][:10]}")
+                            uk = str(vu["unlock_kind"])
+                            prev_depth = int(st.get("valley_depth") or 0)
+                            # Deduplicate: park any older open valley_followup levers for the same unlock_kind
+                            # so only the latest best commit stays queued and doesn't crowd out other triggers.
+                            for old_lv, old_st in self.lever_states().items():
+                                if (old_st.get("status") == "proposed"
+                                        and old_st.get("source") == f"architect:valley:{uk}"):
+                                    self.set_lever(
+                                        old_lv, "parked",
+                                        evidence=f"superseded by newer staged commit {req['commit'][:10]} ({uk})",
+                                    )
+                            if prev_depth < 2:
+                                known_lvs = {r.get("lever") for r in self.read("levers")}
+                                fu_name = fu["lever"]
+                                if fu_name in known_lvs:
+                                    fu_name = f"{fu_name} (off {req['commit'][:8]})"
+                                self.rec(
+                                    "levers",
+                                    "lever_proposed",
+                                    lever=fu_name,
+                                    lane=fu["lane"],
+                                    phase=fu["phase"],
+                                    regime=None,
+                                    est_gain_pct=fu["est_gain_pct"],
+                                    base_commit=req["commit"],
+                                    valley_followup=True,
+                                    valley_depth=prev_depth + 1,
+                                    brief_note=fu["brief_note"],
+                                    evidence=vu["unlock_summary"],
+                                    status="proposed",
+                                    source=f"architect:valley:{uk}",
+                                )
+                                self.rec(
+                                    "decisions",
+                                    "decision",
+                                    summary=f"Valley-crossing staged {req['commit'][:10]} ({uk}, depth={prev_depth + 1}/2) and queued paired Step B '{fu_name[:80]}' on top of it.",
+                                )
+                                self.log(f"valley_staged: {req['request']} ({uk}, depth={prev_depth + 1}/2) -> queued {fu['lane']} follow-up off {req['commit'][:10]}")
+                            else:
+                                self.rec(
+                                    "decisions",
+                                    "decision",
+                                    summary=f"Valley-crossing depth cap (2/2) reached for {uk} at {req['commit'][:10]}: escalating back to Chief Architect for deeper root-cause redesign instead of repeating Step B.",
+                                )
+                                self.log(f"valley_staged: {req['request']} ({uk}) hit depth cap 2/2 -> escalating to Chief Architect")
             except Halt:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -4858,6 +4878,17 @@ class Orchestrator:
                         ),
                     )
         self._requeue_abandoned_review_blocked(live=live, pending=pending)
+        # Deduplicate any stacked open valley_followup levers per unlock_kind (keep only newest staged commit)
+        by_uk: dict[str, list[tuple[str, str]]] = {}
+        for lv, st in self.lever_states().items():
+            src = str(st.get("source") or "")
+            if st.get("status") == "proposed" and src.startswith("architect:valley:"):
+                by_uk.setdefault(src, []).append((str(st.get("t") or ""), lv))
+        for src, items in by_uk.items():
+            if len(items) > 1:
+                items.sort()
+                for _, old_lv in items[:-1]:
+                    self.set_lever(old_lv, "parked", evidence=f"deduplicated: superseded by newer {src} follow-up")
 
     def _requeue_abandoned_review_blocked(self, live: set[str] | None = None, pending: set[str] | None = None) -> None:
         """Auto-requeue confirmed review_blocked levers whose owner exited without clearing review (bounded to 2

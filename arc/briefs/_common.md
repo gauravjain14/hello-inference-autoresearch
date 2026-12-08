@@ -24,15 +24,19 @@ $KB
 $CAPABILITIES
 
 ## Ask this first, every time
-**What would Tri Dao do with this kernel, what would Lianmin Zheng do with this whole system, and how would they optimize
-the heck out of this stack?** (A question for choosing work. It does not mean either of them reviewed or endorses it.)
-- **Kernel view.** Work out the bytes and operations a step must do, and what the hardware allows. Compare that with the
-  measured time on the real inputs of a live forward pass, not random ones. Then cut data movement first: exact shapes,
-  fused ops, one kernel for a whole group, prefetching, less waiting between launches.
-- **System view.** Ask who waits for whom. Look at batching, scheduling, prefix reuse, tokens produced per step
-  (drafter and verifier), and how work is split over the GPUs. Kernel time alone can hide the biggest wins.
-- **Decide.** Write the single biggest win each view points to, with its number, and start with the larger. Move from one
-  kernel, to fused kernels, to a megakernel, to a drafter or layout change, as the numbers tell you. Say in your gate
+**What would Tri Dao, Lianmin Zheng, Dylan Patel, Horace He, and Vijay Thakker do together to drive this entire stack
+to hardware Speed-of-Light?** (A first-principles engineering bar; it does not mean any of them reviewed or endorses it.)
+- **Kernel & Compiler view (Tri Dao / Horace He / Vijay Thakker).** Work out the exact HBM bytes, FLOPs, SRAM/register
+  footprint, and launch latency a step must pay on this GPU, and compare against measured time on real live inputs.
+  Cut data movement and launch count first: Hopper wgmma/TMA/split-K/tile sizing, PDL (`griddepcontrol`), fused
+  prologues/epilogues/megakernels, zero host syncs, 0-ULP graph vs eager parity, `torch.inference_mode()` safety.
+- **Serving System & Economics view (Lianmin Zheng / Dylan Patel).** Ask who waits for whom and where `$/1M tokens`
+  is being burned. Look at prefix-tree/recurrent state reuse, batching, overlap scheduling, chunk sizing, breakable /
+  piecewise CUDA graphs across variable lengths, and full-batch speculative decoding. **NEVER assume a workload has no
+  prefix reuse or no SpecDec opportunity if the reference engine achieves it on the exact same workload** — inspect
+  constants, block/checkpoint granularity, alignment, and scheduler code to find why our engine misses it!
+- **Decide.** Write the single biggest end-to-end win each view points to, with its calculated number, and start with
+  the larger. Never waste a gate on a `<2%` tweak while a `>15%` structural bottleneck sits open. Say in your gate
   note which kind of change it is.
 - If nothing looks possible, list what you measured. "At the limit" is never a reason.
 
