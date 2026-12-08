@@ -1,0 +1,34 @@
+{
+  "name": "qwen4-short-prefill-diag",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/pdl.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py"
+  ],
+  "workdir": "kar/bench",
+  "command": [
+    "python",
+    "qwen4_short_prefill_diag.py",
+    "--out",
+    "results/diag.json"
+  ],
+  "outputs": [
+    "results/diag.json"
+  ],
+  "gpu": {
+    "type": "H200",
+    "count": 1
+  },
+  "max_seconds": 300,
+  "max_usd": 1.0,
+  "cache": false
+}
