@@ -184,6 +184,12 @@ pub struct PagedKvResources {
     pub(crate) in_chunk_prefill_checkpoints: bool,
 }
 
+fn single_block_demands(group_count: usize, target_group: usize) -> Vec<GroupDemand> {
+    (0..group_count)
+        .map(|index| GroupDemand::new(GroupId::new(index as u32), usize::from(index == target_group)))
+        .collect()
+}
+
 /// Whether a conversation's older turns are evicted before other conversations'
 /// snapshots (`RESIN_STACK_TURN_EVICTION=1`; off: plain recency order).
 fn evicts_older_turns_first() -> bool {
@@ -923,9 +929,10 @@ impl PagedKvResources {
         } else {
             None
         };
+        let group_count = self.layout.groups().len();
         let mut boundary_owners = Vec::with_capacity(self.boundary_groups.len());
         for &group_index in &self.boundary_groups {
-            let demands = self.single_block_demands(group_index);
+            let demands = single_block_demands(group_count, group_index);
             match pool.allocate_request(state.sequence(), &demands) {
                 Ok(owner) => boundary_owners.push((group_index, owner)),
                 Err(CachePoolError::InsufficientCapacity { .. }) => {
@@ -1284,20 +1291,15 @@ impl PagedKvResources {
         self.pool.retire_request(state)
     }
 
-    fn single_block_demands(&self, target_group: usize) -> Vec<GroupDemand> {
-        (0..self.layout.groups().len())
-            .map(|index| GroupDemand::new(GroupId::new(index as u32), usize::from(index == target_group)))
-            .collect()
-    }
-
     fn allocate_boundary_owners(
         &mut self,
         sequence: SequenceId,
     ) -> Result<Option<Vec<(usize, RequestPages)>>, CachePoolError> {
         let mut owners = Vec::with_capacity(self.boundary_groups.len());
+        let group_count = self.layout.groups().len();
         let groups = self.boundary_groups.clone();
         for group_index in groups {
-            let demands = self.single_block_demands(group_index);
+            let demands = single_block_demands(group_count, group_index);
             let mut allocated = None;
             match self.allocate_with_eviction(|pool| {
                 allocated = Some(pool.allocate_request(sequence, &demands)?);
@@ -3826,12 +3828,19 @@ mod tests {
     #[test]
     fn private_boundary_block_isolates_restored_and_chunk_boundary_pages() {
         let layout = KvLayout::new(
-            NonZeroU32::new(16).unwrap(),
+            16,
             vec![
-                KvGroupLayout::new(NonZeroU32::new(2).unwrap(), NonZeroU32::new(2).unwrap())
+                KvGroupLayout::new(2, 2, KvRetention::FullContext)
+                    .unwrap()
                     .with_private_boundary_block(true)
                     .unwrap(),
-                KvGroupLayout::state(NonZeroU32::new(4).unwrap(), NonZeroU32::new(1).unwrap()),
+                KvGroupLayout::new_with_family(
+                    4,
+                    1,
+                    KvRetention::FullContext,
+                    super::super::kv::KvGroupFamily::State,
+                )
+                .unwrap(),
             ],
         )
         .unwrap();

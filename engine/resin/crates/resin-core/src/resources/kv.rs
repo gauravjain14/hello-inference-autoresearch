@@ -417,7 +417,7 @@ impl StatePlan {
 
 /// Copy one shared physical block into a row's private writable destination block
 /// before the step writes boundary entries into it.
-#[derive(Clone, Debug, Eq, PartialEq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct BlockCopy {
     pub row: u32,
     pub source_slab_id: u32,
