@@ -99,7 +99,7 @@ if triton is not None:
                 tl.extra.cuda.gdc_launch_dependents()
             return
 
-        state_base = n.to(tl.int64) * C * 3 + oc * 3
+        state_base = (start * 0 + n) * C * 3 + oc * 3
         s0 = tl.load(state_ptr + state_base + 0, mask=c_ok, other=0.0).to(tl.float32)
         s1 = tl.load(state_ptr + state_base + 1, mask=c_ok, other=0.0).to(tl.float32)
         s2 = tl.load(state_ptr + state_base + 2, mask=c_ok, other=0.0).to(tl.float32)
@@ -111,28 +111,29 @@ if triton is not None:
         x_m3 = tl.where(
             t_m3 < 0,
             tl.where(t_m3 == -3, s0, tl.where(t_m3 == -2, s1, s2)),
-            tl.load(x_ptr + (start + tl.maximum(t_m3, 0)).to(tl.int64) * x_stride_t + oc, mask=c_ok & (t_m3 >= 0), other=0.0).to(tl.float32),
+            tl.load(x_ptr + (start + tl.maximum(t_m3, 0)) * x_stride_t + oc, mask=c_ok & (t_m3 >= 0), other=0.0).to(tl.float32),
         )
         x_m2 = tl.where(
             t_m2 < 0,
             tl.where(t_m2 == -3, s0, tl.where(t_m2 == -2, s1, s2)),
-            tl.load(x_ptr + (start + tl.maximum(t_m2, 0)).to(tl.int64) * x_stride_t + oc, mask=c_ok & (t_m2 >= 0), other=0.0).to(tl.float32),
+            tl.load(x_ptr + (start + tl.maximum(t_m2, 0)) * x_stride_t + oc, mask=c_ok & (t_m2 >= 0), other=0.0).to(tl.float32),
         )
         x_m1 = tl.where(
             t_m1 < 0,
             tl.where(t_m1 == -3, s0, tl.where(t_m1 == -2, s1, s2)),
-            tl.load(x_ptr + (start + tl.maximum(t_m1, 0)).to(tl.int64) * x_stride_t + oc, mask=c_ok & (t_m1 >= 0), other=0.0).to(tl.float32),
+            tl.load(x_ptr + (start + tl.maximum(t_m1, 0)) * x_stride_t + oc, mask=c_ok & (t_m1 >= 0), other=0.0).to(tl.float32),
         )
 
         # Shift register across BT tokens of this tile (1 x load per token!).
         p0, p1, p2 = x_m3, x_m2, x_m1
         t_end = tl.minimum(t0 + BT, seq_len)
         for t in range(t0, t_end):
-            xt = tl.load(x_ptr + (start + t).to(tl.int64) * x_stride_t + oc, mask=c_ok, other=0.0).to(tl.float32)
+            t_abs = start + t
+            xt = tl.load(x_ptr + t_abs * x_stride_t + oc, mask=c_ok, other=0.0).to(tl.float32)
             acc = p0 * w0 + p1 * w1 + p2 * w2 + xt * w3
             acc_bf16 = acc.to(out_ptr.dtype.element_ty).to(tl.float32)
             silu_val = acc_bf16 * tl.sigmoid(acc_bf16)
-            tl.store(out_ptr + (start + t).to(tl.int64) * out_stride_t + oc, silu_val.to(out_ptr.dtype.element_ty), mask=c_ok)
+            tl.store(out_ptr + t_abs * out_stride_t + oc, silu_val.to(out_ptr.dtype.element_ty), mask=c_ok)
             p0, p1, p2 = p1, p2, xt
 
         # Tile 0 also writes the row's final conv tail and optional interior conv checkpoint.
@@ -143,7 +144,7 @@ if triton is not None:
                     idx < 0,
                     tl.where(idx == -3, s0, tl.where(idx == -2, s1, s2)),
                     tl.load(
-                        x_ptr + (start + tl.maximum(idx, 0)).to(tl.int64) * x_stride_t + oc,
+                        x_ptr + (start + tl.maximum(idx, 0)) * x_stride_t + oc,
                         mask=c_ok & (idx >= 0),
                         other=0.0,
                     ).to(tl.float32),
@@ -154,14 +155,14 @@ if triton is not None:
                 c_off = tl.load(ckpt_off_ptr + n)
                 if c_off > 0:
                     c_idx = tl.load(ckpt_map_ptr + n)
-                    c_base = c_idx.to(tl.int64) * C * 3 + oc * 3
+                    c_base = c_idx * C * 3 + oc * 3
                     for k_s in tl.static_range(3):
                         idx = c_off - 3 + k_s
                         val = tl.where(
                             idx < 0,
                             tl.where(idx == -3, s0, tl.where(idx == -2, s1, s2)),
                             tl.load(
-                                x_ptr + (start + tl.maximum(idx, 0)).to(tl.int64) * x_stride_t + oc,
+                                x_ptr + (start + tl.maximum(idx, 0)) * x_stride_t + oc,
                                 mask=c_ok & (idx >= 0),
                                 other=0.0,
                             ).to(tl.float32),
@@ -218,16 +219,18 @@ if triton is not None:
 
         ok = tl.arange(0, K)
         ov = iv * BV + tl.arange(0, BV)
-        state_base = (n * HV + vh).to(tl.int64) * K * V
+        zero64 = start * 0
+        state_base = (zero64 + n * HV + vh) * K * V
         tile = ok[:, None] * V + ov[None, :]
         h = tl.load(h0_ptr + state_base + tile).to(tl.float32)
 
         for t in range(start, end):
-            q_t = tl.load(q_ptr + t.to(tl.int64) * q_stride_t + kh * K + ok).to(tl.float32)
-            k_t = tl.load(k_ptr + t.to(tl.int64) * k_stride_t + kh * K + ok).to(tl.float32)
-            v_t = tl.load(v_ptr + t.to(tl.int64) * v_stride_t + vh * V + ov).to(tl.float32)
-            g_t = tl.load(g_ptr + t.to(tl.int64) * g_stride_t + vh).to(tl.float32)
-            b_t = tl.load(beta_ptr + t.to(tl.int64) * beta_stride_t + vh).to(tl.float32)
+            t64 = zero64 + t
+            q_t = tl.load(q_ptr + t64 * q_stride_t + kh * K + ok).to(tl.float32)
+            k_t = tl.load(k_ptr + t64 * k_stride_t + kh * K + ok).to(tl.float32)
+            v_t = tl.load(v_ptr + t64 * v_stride_t + vh * V + ov).to(tl.float32)
+            g_t = tl.load(g_ptr + t64 * g_stride_t + vh).to(tl.float32)
+            b_t = tl.load(beta_ptr + t64 * beta_stride_t + vh).to(tl.float32)
 
             q_t = q_t / tl.sqrt(tl.sum(q_t * q_t) + 1e-6) * scale
             k_t = k_t / tl.sqrt(tl.sum(k_t * k_t) + 1e-6)
@@ -237,10 +240,10 @@ if triton is not None:
             delta = (v_t - v_pred) * b_t
             h = h + k_t[:, None] * delta[None, :]
             o_t = tl.sum(h * q_t[:, None], axis=0)
-            tl.store(out_ptr + t.to(tl.int64) * out_stride_t + vh * V + ov, o_t.to(out_ptr.dtype.element_ty))
+            tl.store(out_ptr + t64 * out_stride_t + vh * V + ov, o_t.to(out_ptr.dtype.element_ty))
             if HAS_CKPT:
                 if t == ckpt_t:
-                    c_base = (ckpt_idx * HV + vh).to(tl.int64) * K * V
+                    c_base = (ckpt_idx * HV + vh) * K * V
                     tl.store(ckpt_out_ptr + c_base + tile, h)
 
         if USE_PDL:
