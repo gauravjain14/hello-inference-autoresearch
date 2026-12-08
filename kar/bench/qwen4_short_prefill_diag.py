@@ -332,10 +332,12 @@ def verify_short_prefill_components(device: torch.device) -> dict:
         hyper_d = torch.randn((rows_d, 8192), dtype=torch.bfloat16, device=device) * 0.1
         pos_t = torch.tensor(list(range(2048, 2058)) + [-1] * 6, dtype=torch.long, device=device).repeat(B)
         pos_d = torch.tensor(list(range(2047, 2058)) + [-1] * 6, dtype=torch.long, device=device).repeat(B)
-        units_t = torch.arange(1, pages + 1, dtype=torch.long, device=device).unsqueeze(0).expand(rows_t, -1).contiguous()
-        units_d = torch.arange(1, pages + 1, dtype=torch.long, device=device).unsqueeze(0).expand(rows_d, -1).contiguous()
-        prows_t = (torch.arange(1, pages + 1, dtype=torch.long, device=device) * 1024).unsqueeze(0).expand(rows_t, -1).contiguous()
-        prows_d = (torch.arange(1, pages + 1, dtype=torch.long, device=device) * 1024).unsqueeze(0).expand(rows_d, -1).contiguous()
+        graph_pages = 10240 * 4 // 128  # 320 pages covering 40960-token graph width
+        page_ids = (torch.arange(graph_pages, dtype=torch.long, device=device) % pages) + 1
+        units_t = page_ids.unsqueeze(0).expand(rows_t, -1).contiguous()
+        units_d = page_ids.unsqueeze(0).expand(rows_d, -1).contiguous()
+        prows_t = (page_ids * 1024).unsqueeze(0).expand(rows_t, -1).contiguous()
+        prows_d = (page_ids * 1024).unsqueeze(0).expand(rows_d, -1).contiguous()
         iq_t = torch.randn((rows_t, 4, 128), dtype=torch.bfloat16, device=device) * 0.1
         iq_d = torch.randn((rows_d, 4, 128), dtype=torch.bfloat16, device=device) * 0.1
         s_arena = torch.zeros((B + 1, 1, num_layers, hv, kd, vd), dtype=torch.float32, device=device)
