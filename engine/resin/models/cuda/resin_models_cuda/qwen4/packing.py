@@ -161,8 +161,9 @@ class PackedRows:
             raise ValueError("packed rows must be non-empty and laid end to end from 0")
         self.device = device
         self.starts, self.ends = tuple(starts), tuple(ends)
+        self.row_lengths = tuple(end - start for start, end in rows)
         self.count, self.tokens = len(rows), ends[-1]
-        self.max_row_len = max(end - start for start, end in rows)
+        self.max_row_len = max(self.row_lengths)
         # FLA's varlen chunk_gated_delta_rule documents a LongTensor.
         self.cu_seqlens = torch.tensor([0, *ends], dtype=torch.long, device=device)
         lengths = torch.tensor(
@@ -250,7 +251,15 @@ class InteriorCheckpoints:
         self.packing = packing
         self.rows = tuple(rows)
         self.offsets = tuple(offsets)
+        self.row_offset_entries = tuple(zip(rows, offsets, strict=True))
         self.count = len(rows)
+        row_offs_host = [-1] * packing.count
+        row_map_host = [0] * packing.count
+        for idx, (r, off) in enumerate(self.row_offset_entries):
+            row_offs_host[r] = off
+            row_map_host[r] = idx
+        self.row_ckpt_offsets = torch.tensor(row_offs_host, dtype=torch.long, device=device)
+        self.row_ckpt_map = torch.tensor(row_map_host, dtype=torch.long, device=device)
         self.row_indices = torch.tensor(rows, dtype=torch.long, device=device)
         self.dest_slabs = torch.tensor(slabs, dtype=torch.long, device=device)
         self.dest_slots = torch.tensor(slots, dtype=torch.long, device=device)

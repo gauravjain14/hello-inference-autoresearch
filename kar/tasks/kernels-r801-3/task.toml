@@ -1,0 +1,28 @@
+# Qwen4 QSA prefill pipeline: fused block_keys + BF16-TC causal block scoring + top-512 + block-coalesced sparse attention + sigmoid gate.
+name = "qwen4_qsa_prefill"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+good = ["good_fused.py"]
+
+[tolerance]
+atol = 0.03
+rtol = 0.02
+mean_err_ratio = 2.0
+max_err_ratio = 8.0
+
+[bench]
+reps = 16
+copies = 2
+instances = 2
+warmup = 2
+mode = "graph"
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"

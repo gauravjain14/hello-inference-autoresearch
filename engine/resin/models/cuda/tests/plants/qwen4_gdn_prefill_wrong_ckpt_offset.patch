@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
+@@ -214,7 +214,7 @@
+         if HAS_CKPT:
+             c_off = tl.load(ckpt_off_ptr + n)
+             if c_off > 0:
+-                ckpt_t = start + c_off - 1
++                ckpt_t = start + c_off
+                 ckpt_idx = tl.load(ckpt_map_ptr + n)
+ 
+         ok = tl.arange(0, K)

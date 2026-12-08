@@ -98,6 +98,7 @@ from resin_models_cuda.qwen4.checkpoint import (
     load_model,
     resolve_model_path,
 )
+from resin_models_cuda.qwen4.gdn_prefill import prefill_mode as gdn_prefill_mode
 from resin_models_cuda.qwen4.indexing import dense_head_length, state_after
 from resin_models_cuda.qwen4.packing import InteriorCheckpoints, PackedRows, draft_prefill_plan
 from resin_models_cuda.qwen4.pdl import decode_pdl
@@ -108,6 +109,8 @@ from resin_models_cuda.qwen4.prefill_graphs import (
 )
 from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
 from resin_models_cuda.qwen4.qsa_decode import split_max_rows as qsa_split_max_rows
+from resin_models_cuda.qwen4.qsa_prefill import QsaTiledPromptRun
+from resin_models_cuda.qwen4.qsa_prefill import prefill_mode as qsa_prefill_mode
 
 if TYPE_CHECKING:
     from resin import BatchPlan, ForwardOutput
@@ -209,7 +212,9 @@ class _PackedAttention:
         self.dense, self.dense_tokens, self.sparse = dense, dense_tokens, sparse
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
-        if self.sparse is not None and isinstance(self.sparse[1], QsaSplitPromptRun):
+        if self.sparse is not None and isinstance(
+            self.sparse[1], (QsaSplitPromptRun, QsaTiledPromptRun)
+        ):
             tokens, sparse = self.sparse
             if self.dense is None and tokens is None:
                 return sparse.run_gated(
@@ -249,8 +254,10 @@ class _PackedAttention:
             output.index_copy_(0, self.dense_tokens, self.dense.run(selected, layer)[0])
         if self.sparse is not None:
             tokens, sparse = self.sparse
-            if isinstance(sparse, QsaSplitPromptRun):
-                raise TypeError("QsaSplitPromptRun fuses the output gate and requires run_gated")
+            if isinstance(sparse, (QsaSplitPromptRun, QsaTiledPromptRun)):
+                raise TypeError(
+                    f"{type(sparse).__name__} fuses the output gate and requires run_gated"
+                )
             part = sparse.run(
                 layer,
                 query[0] if tokens is None else query[0].index_select(0, tokens),
@@ -460,10 +467,14 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._qsa_split = qsa_decode_mode() == "split"
         self._qsa_split_rows = qsa_split_max_rows()
         self._qsa_pdl = decode_pdl()
+        self._qsa_prefill_fused = qsa_prefill_mode() == "fused"
+        self._gdn_prefill_mode = gdn_prefill_mode()
         _LOG.info(
-            "qwen4 QSA decode attention: %s (rows <= %s; PDL %s)",
+            "qwen4 QSA/GDN modes: qsa_decode=%s (rows <= %s), qsa_prefill=%s, gdn_prefill=%s, PDL=%s",
             "split-KV" if self._qsa_split else "flashinfer",
             "any" if self._qsa_split_rows is None else self._qsa_split_rows,
+            "fused" if self._qsa_prefill_fused else "reference",
+            self._gdn_prefill_mode,
             "on" if self._qsa_pdl else "off",
         )
         decode_graph_shapes = resolve_decode_graph_shapes(
@@ -727,6 +738,35 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     pdl=self._qsa_pdl,
                 )
                 sparse = (sparse_index, split_run)
+            elif self._qsa_prefill_fused and device.type == "cuda":
+                ordered_tokens = []
+                row_spans: list[tuple[int, int, int, int]] = []
+                max_nb = 0
+                for row, tokens in sorted(sparse_groups, key=lambda item: item[0]):
+                    first_idx = len(ordered_tokens)
+                    ordered_tokens.extend(tokens)
+                    row_nb = (position_of(row, tokens[-1]) + 1) // self.qsa.block
+                    row_spans.append((row, first_idx, len(ordered_tokens), row_nb))
+                    if row_nb > max_nb:
+                        max_nb = row_nb
+                identity_order = (
+                    prepared is None and ordered_tokens == list(range(packing.tokens))
+                )
+                sparse_index = None if identity_order else long_tensor(ordered_tokens)
+                sparse_positions = (
+                    positions
+                    if sparse_index is None
+                    else positions.index_select(0, sparse_index)
+                )
+                tiled_run = QsaTiledPromptRun(
+                    cache,
+                    self.qsa,
+                    row_spans,
+                    sparse_positions,
+                    self._block_rotary(max_nb),
+                    pdl=self._qsa_pdl,
+                )
+                sparse = (sparse_index, tiled_run)
             else:
                 if single:
                     tokens = [packing.ends[row] - 1 for row in single]

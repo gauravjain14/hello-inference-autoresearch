@@ -1,0 +1,16 @@
+{
+  "name": "qwen4-qsa-prefill-opt2",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "kar/tasks/kernels-r801-3"
+  ],
+  "workdir": "kar/bench",
+  "command": ["python", "qwen4_qsa_prefill_opt2.py", "--out", "results/opt2.json"],
+  "outputs": ["results/*.json"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 600,
+  "max_usd": 2.0,
+  "cache": true
+}
