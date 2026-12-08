@@ -191,10 +191,20 @@ def extract_engine_signals(
     if pre_prof and isinstance(pre_prof.get("kernels"), list):
         prefill_launches = sum(float(k.get("calls") or 0.0) for k in pre_prof["kernels"])
 
-    # Points analysis across concurrencies (throughput, TTFT, cache hit, SpecDec acceptance length)
-    pts_by_c = {int(p["conc"]): p for p in (points or []) if p.get("conc") and p.get("tput_per_gpu")}
-    ref_by_c = {int(p["conc"]): p for p in (ref_points or []) if p.get("conc") and p.get("tput_per_gpu")}
-    max_c = max(pts_by_c) if pts_by_c else None
+    # Points analysis across concurrencies (throughput, TTFT, cache hit, SpecDec acceptance length).
+    # Prefer valid points and compare at the highest shared concurrency so a failed/overran top point never blanks ref comparison.
+    pts_by_c = {
+        int(p["conc"]): p for p in (points or [])
+        if p.get("conc") and p.get("tput_per_gpu") and p.get("valid") is not False
+    }
+    if not pts_by_c:
+        pts_by_c = {int(p["conc"]): p for p in (points or []) if p.get("conc") and p.get("tput_per_gpu")}
+    ref_by_c = {
+        int(p["conc"]): p for p in (ref_points or [])
+        if p.get("conc") and p.get("tput_per_gpu") and p.get("valid") is not False
+    }
+    shared_cs = sorted(set(pts_by_c) & set(ref_by_c))
+    max_c = shared_cs[-1] if shared_cs else (max(pts_by_c) if pts_by_c else None)
     hi_pt = pts_by_c.get(max_c) if max_c is not None else None
     c1_pt = pts_by_c.get(1)
 

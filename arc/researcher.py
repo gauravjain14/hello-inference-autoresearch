@@ -282,7 +282,7 @@ def research_bottleneck(
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=max(timeout_s, 240),
+                        timeout=max(timeout_s, 360),
                     )
                     if proc.returncode == 0:
                         raw_out = agents.extract_agy_response(proc.stdout) if backend == "agy" else proc.stdout

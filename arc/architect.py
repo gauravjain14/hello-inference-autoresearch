@@ -242,7 +242,8 @@ to **absolute hardware Speed-of-Light** (crushing the reference engine is ONLY a
 4. **Root-cause every prior miss:** read the lane diagnostic reports above carefully — if a previous attempt missed because of a specific constant, host sync, missing device continuation, or secondary bottleneck, explicitly fix THAT exact mechanism!
 5. **Think in compound campaigns when an optimization crosses a valley:** if Step A unlocks a major counter (`cache_hit_rate`, `high_c_acceptance_length`, `prefill_graph_coverage`) while temporarily exposing a secondary bottleneck, declare `allow_valley_dip: true` and specify the exact paired Step B.
 6. **Production-grade, general engineering only:** context-length-independent CUDA graphs, zero silent fallbacks, 0-ULP graph vs eager parity, `torch.inference_mode()` safety, planted-bug negative controls, clean full-size verification.
-7. Output strictly a ```json``` block:
+7. **Be surgical with your read budget:** inspect the 5–8 highest-leverage source files directly tied to the measured bottleneck, then emit your final ```json``` proposal promptly without exhaustive repo browsing.
+8. Output strictly a ```json``` block:
 ```json
 {{
   "macro_diagnosis": "Concise 2-4 sentence first-principles root cause analysis citing exact files/lines inspected",
@@ -504,8 +505,15 @@ def plan_round(
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=max(timeout_s, 360),
+                        timeout=max(timeout_s, 900),
                     )
+                    if backend == "agy" and proc.stdout:
+                        try:
+                            art = ledger.ROOT / "runs" / rid / "artifacts"
+                            art.mkdir(parents=True, exist_ok=True)
+                            (art / "architect_stream.jsonl").write_text(proc.stdout, encoding="utf-8")
+                        except OSError:
+                            pass
                 if proc.returncode == 0:
                     raw_out = agents.extract_agy_response(proc.stdout) if backend == "agy" else proc.stdout
                     parsed = _extract_json_block(raw_out)
