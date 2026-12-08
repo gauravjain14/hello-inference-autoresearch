@@ -134,6 +134,25 @@ def active_backend() -> str:
     return "claude"
 
 
+def gemini_api_key() -> str | None:
+    """Return GEMINI_API_KEY from environment or ~/.gemini/antigravity-cli/gemini_api_key.env when set."""
+    if os.environ.get("ARC_AGY_USE_API_KEY", "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    val = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if val:
+        return val
+    env_p = Path.home() / ".gemini" / "antigravity-cli" / "gemini_api_key.env"
+    if env_p.is_file():
+        try:
+            for ln in env_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = re.match(r'^\s*(?:export\s+)?GEMINI_API_KEY\s*=\s*["\']?([^"\'#\s]+)["\']?', ln)
+                if m and m.group(1).strip():
+                    return m.group(1).strip()
+        except OSError:
+            pass
+    return None
+
+
 def agy_settings_file(path: Path, *, read_only: bool, clone: Path | None = None,
                       spool: Path | None = None) -> Path:
     """Write a read-only session settings JSON for headless `agy` (Neon) workers."""
@@ -154,7 +173,9 @@ def agy_settings_file(path: Path, *, read_only: bool, clone: Path | None = None,
         deny.append(f"write_file({clone}/.git/**)")
     if read_only:
         deny += ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
-    data = {"permissions": {"deny": deny}}
+    data: dict = {"permissions": {"deny": deny}}
+    if gemini_api_key():
+        data["modelProvider"] = "gemini"
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         path.chmod(0o644)
@@ -516,6 +537,9 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
             "ARC_AGENT": agent,
             **AGENT_ENV,
         })
+        gkey = gemini_api_key()
+        if gkey:
+            agy_env["GEMINI_API_KEY"] = gkey
         with open(stream, "ab") as out, open(d / "stderr.log", "ab") as err:
             p = subprocess.Popen(cmd, cwd=str(cwd), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
                                  env=agy_env, start_new_session=True)
@@ -646,6 +670,14 @@ def outcome(rid: str, agent: str) -> dict:
         elif ev == "result" and isinstance(e.get("result"), dict):
             r = e["result"]
             status = str(r.get("status") or "").lower()
+            usage = r.get("usage") if isinstance(r.get("usage"), dict) else None
+            if usage:
+                res["usage"] = {
+                    "input_tokens": int(usage.get("input_tokens") or 0),
+                    "output_tokens": int(usage.get("output_tokens") or 0),
+                    "thinking_tokens": int(usage.get("thinking_tokens") or 0),
+                    "cache_read_tokens": int(usage.get("cache_read_tokens") or 0),
+                }
             res.update(
                 subtype="success" if status in ("success", "ok", "done") else (status or "error"),
                 result=str(r.get("response") or r.get("error") or "")[:2000],

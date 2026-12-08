@@ -464,13 +464,19 @@ def plan_round(
             }
             env["DISABLE_AUTOUPDATER"] = "1"
             env["DISABLE_TELEMETRY"] = "1"
+            gkey = agents.gemini_api_key()
+            if gkey:
+                env["GEMINI_API_KEY"] = gkey
             try:
                 with tempfile.TemporaryDirectory(prefix="arc_arch_") as tmpdir:
                     if backend == "agy":
                         settings_p = Path(tmpdir) / "arch_settings.json"
-                        settings_p.write_text(json.dumps({
+                        arch_cfg: dict[str, Any] = {
                             "permissions": {"deny": ["write_file(*)", "command(*)", "mcp(*)"]}
-                        }))
+                        }
+                        if gkey:
+                            arch_cfg["modelProvider"] = "gemini"
+                        settings_p.write_text(json.dumps(arch_cfg))
                         cmd = [
                             str(bin_path.resolve()),
                             "--dangerously-skip-permissions",

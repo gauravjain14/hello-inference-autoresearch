@@ -3653,16 +3653,36 @@ class Orchestrator:
 
     @staticmethod
     def _quota_reset_seconds(text: str) -> int | None:
-        """Detect transient 429/RESOURCE_EXHAUSTED quota errors and parse reset wait seconds."""
+        """Detect 429 / RESOURCE_EXHAUSTED / Gemini API quota exhaustion and parse reset wait seconds."""
         low = (text or "").lower()
-        if not any(k in low for k in ("resource_exhausted", "individual quota reached", "code 429")):
+        if not any(k in low for k in (
+            "resource_exhausted", "individual quota reached", "code 429", "error 429",
+            "exceeded your current quota", "quota exceeded", "billing details",
+        )):
             return None
-        m = re.search(r"resets?\s+in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?", low)
+        m = re.search(r"(?:resets?|retry)\s+in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+(?:\.\d+)?)\s*s)?", low)
         if m and any(m.groups()):
-            secs = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
+            secs = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(float(m.group(3) or 0))
             if secs > 0:
                 return max(60, min(5400, secs + 30))
         return 900
+
+    def _record_quota_alert(self, wait_s: int, why: str, detail: str = "") -> None:
+        """Persist a visible quota alert sentinel + ledger alert so operators know immediately when credits finish."""
+        info = {
+            "t": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "rid": self.rid,
+            "wait_s": int(wait_s),
+            "why": why,
+            "detail": (detail or "")[:600],
+        }
+        try:
+            (self.dir / "QUOTA_ALERT.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        self.rec("alerts", "quota_exhausted", scope="quota", level="critical", app=None,
+                 title="Model API quota / credits exhausted",
+                 summary=f"Quota exhausted ({why}, backoff {wait_s}s): {(detail or '')[:240]}")
 
     def _sleep_quota_backoff(self, wait_s: int, why: str) -> None:
         """Sleep through a transient API/CLI quota window while honoring stop/pause checks."""
@@ -3671,6 +3691,7 @@ class Orchestrator:
         rem = int(max(0.0, until - time.time()))
         if rem <= 0:
             return
+        self._record_quota_alert(rem, why)
         self.log(f"quota backoff ({why}): sleeping {rem}s until quota reset")
         while time.time() < until:
             self.check()
@@ -3701,6 +3722,7 @@ class Orchestrator:
             wait_s = self._quota_reset_seconds(err_txt) if out.get("subtype") == "error" else None
             if wait_s is not None:
                 self._quota_backoff_until = max(getattr(self, "_quota_backoff_until", 0.0), time.time() + wait_s)
+                self._record_quota_alert(wait_s, f"agent {agent}", err_txt)
                 self.set_lever(lever, "proposed", owner=agent,
                                evidence=f"transient 429 quota exhaustion ({wait_s}s backoff); returned to proposed")
                 return
@@ -5353,7 +5375,8 @@ class Orchestrator:
                 if h.kind == "stopped":
                     raise  # a user stop leaves the loop open: resume continues it
                 return self.finish(self.stop_verdict(gaps, ranked, inflight, halt=h))
-            k = max(1, self.spec.lanes.max_concurrent)
+            mc_env = os.environ.get("ARC_MAX_CONCURRENT", "").strip()
+            k = max(1, int(mc_env)) if mc_env.isdigit() else max(1, self.spec.lanes.max_concurrent)
             if not self.dry:  # never staff more gates than the budget can pay for
                 k = max(1, min(k, int((self.spec.budget_usd - self.spent()) / max(0.01, self.job_cost("resin")))))
             # `levers-r<n>`: the owner may reorder or veto; with every pick vetoed the round only integrates what
