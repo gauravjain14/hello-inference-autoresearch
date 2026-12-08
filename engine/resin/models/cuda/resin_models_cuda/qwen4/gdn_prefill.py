@@ -316,7 +316,7 @@ if triton is not None:
         kb = k_norm * b_raw[:, None]
 
         strict = ot[:, None] > ot[None, :]
-        dots = tl.dot(kb, tl.trans(k_norm), input_precision="ieee")
+        dots = tl.dot(kb, tl.trans(k_norm), input_precision="tf32")
         a_mat = tl.where(strict, dots * tl.exp(tl.where(strict, g_cum[:, None] - g_cum[None, :], 0.0)), 0.0)
 
         a_base = (c.to(tl.int64) * HV + hv) * (BT * BT)
