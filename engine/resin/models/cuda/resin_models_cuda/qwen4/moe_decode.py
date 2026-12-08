@@ -82,7 +82,7 @@ def block_operands(block: Any) -> tuple[Tensor, ...]:
     )
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("T",))
 def _router_kernel(
     x_ptr, gate_w_ptr, shared_gate_w_ptr, partial_ptr, logits_ptr, xq_ptr, xs_ptr, topk_w_ptr,
     slot_expert_ptr, slot_count_ptr, slot_routes_ptr, num_live_ptr, scratch_ptr, counter_ptr, tile_counter_ptr, T,
@@ -183,7 +183,7 @@ def _router_kernel(
         tl.store(counter_ptr, 0)
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("T",))
 def _w13_kernel(
     x_ptr, xq_ptr, xs_ptr, w13_ptr, w13_scale_ptr, shared_gate_ptr, shared_up_ptr,
     slot_expert_ptr, slot_count_ptr, slot_routes_ptr, num_live_ptr, a_ptr, shared_a_ptr, T,
@@ -257,7 +257,7 @@ def _quant_dot(a, w, w_scale):
     return tl.dot(q, w) * scale[:, None] * w_scale
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("T",))
 def _w2_kernel(
     a_ptr, shared_a_ptr, w2_ptr, w2_scale_ptr, shared_down_ptr, logits_ptr, topk_w_ptr,
     slot_expert_ptr, slot_count_ptr, slot_routes_ptr, num_live_ptr, partial_ptr, shared_out_ptr, out_ptr,
