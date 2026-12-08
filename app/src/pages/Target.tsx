@@ -132,12 +132,21 @@ export function TargetPage({ tkey }: { tkey: string }) {
                   {busyAction ? 'Working…' : isRunning ? 'Pause climb' : 'Resume climb'}
                 </button>
               )}
-              {t.gitBranch && (
-                <span className="chip mono" style={{ fontSize: 12 }} title="Independent compiled static build git branch">
-                  branch: {t.gitBranch}
-                </span>
-              )}
             </div>
+            {(t.gitBranch || t.gitNightlyBranch) && (
+              <div className="row wrap gap-8" style={{ marginTop: 10 }}>
+                {t.gitBranch && (
+                  <span className="chip mono" style={{ fontSize: 11.5 }} title="Stable (Merged) production build branch">
+                    <b>stable:</b> {t.gitBranch}
+                  </span>
+                )}
+                {t.gitNightlyBranch && (
+                  <span className="chip mono" style={{ fontSize: 11.5 }} title="Nightly (Pending merge) preview build branch">
+                    <b>nightly:</b> {t.gitNightlyBranch}
+                  </span>
+                )}
+              </div>
+            )}
             {actionMsg && <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px' }}>{actionMsg}</div>}
           </div>
           <div className="stack gap-8" style={{ textAlign: 'right', minWidth: 230, paddingTop: 6 }}>
@@ -241,9 +250,8 @@ export function useBuildColors(builds: Build[]) {
     const ms = ['var(--arc)', 'var(--violet)', 'var(--amber)']
     let mi = 0
     for (const b of builds) {
-      if (b.kind === 'compiled') map[b.id] = 'var(--violet)'
-      else if (b.kind === 'engine') map[b.id] = 'var(--arc)'
-      else if (b.kind === 'best') map[b.id] = b.status === 'held' ? 'var(--amber)' : 'var(--arc-ink)'
+      if (b.kind === 'engine') map[b.id] = 'var(--arc)'
+      else if (b.kind === 'best') map[b.id] = b.status === 'held' ? 'var(--amber)' : 'var(--violet)'
       else map[b.id] = ms[mi++ % ms.length]
     }
     return map

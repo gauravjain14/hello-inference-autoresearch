@@ -27,16 +27,14 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 
 #### 2. Qwen4-35B-A3B-FP8 · `1× H200` · `2K` Fixed Prompts (`Release Ready`)
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k/)
-- **Static build branches:**
-  - `builds/qwen4-35b-a3b-h200x1-2k-autonomous` — 100% autonomous Neon valley-crossing winner (`g-step-r802-1-8`, `bf3d3a39a2`)
-  - `builds/qwen4-35b-a3b-h200x1-2k-integration` — clean merged autonomous engine (`integration-r801`, `9e89a14035`)
-  - `builds/qwen4-35b-a3b-h200x1-2k-turbo-v5` — compiled blueprint (`turbo-v5`, `ad92cec`)
+- **Release channels (100% autonomous Neon climb):**
+  - **Stable (Merged):** `builds/qwen4-35b-a3b-h200x1-2k-integration` (`integration-r801`, `9e89a14035`)
+  - **Nightly (Pending merge):** `builds/qwen4-35b-a3b-h200x1-2k-autonomous` (`g-step-r802-1-8`, `bf3d3a39a2`)
 
-| Build (`1× H200`, `ISL=2048/OSL=256`) | `c=1` Tput / p90 | `c=8` Tput / p90 | `c=16` Tput / p90 | Decode `b=1` | Prefill `ms/1K tok` | GSM8K (1,319 Q) | Errors |
+| Channel (`1× H200`, `ISL=2048/OSL=256`) | `c=1` Tput / p90 | `c=8` Tput / p90 | `c=16` Tput / p90 | Decode `b=1` | Prefill `ms/1K tok` | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Arc · Neon Autonomous (`g-step-r802-1-8`)** | **`3,090.7 / 359.0`** | **`13,168.2 / 152.4`** | **`17,243.1 / 96.3`** (`137.1 p50`) | **`5.35 ms`** (`-31%`) | **`26.7 ms`** (`-49%`) | **`97.27%`** | **`0`** |
-| **Arc · Neon `turbo-v5`** | **`2,990.9 / 339.4`** | **`12,864.3 / 160.8`** | **`17,612.8 / 114.5`** | `5.77 ms` | — | **`97.04%`** | **`0`** |
-| Arc · Neon Merged (`integration-r801`) | `2,199.1 / 260.2` | `8,241.6 / 127.2` | `13,505.4 / 104.1` | `7.69 ms` | `26.8 ms` | `96.82%` | `0` |
+| **Stable · Merged (`integration-r801`)** | `2,199.1 / 260.2` | `8,241.6 / 127.2` | **`13,505.4 / 104.1`** | `7.69 ms` | `26.8 ms` | **`96.82%`** | **`0`** |
+| **Nightly · Pending merge (`g-step-r802-1-8`)** | **`3,090.7 / 359.0`** | **`13,168.2 / 152.4`** | **`17,243.1 / 96.3`** (`137.1 p50`) | **`5.35 ms`** (`-31%`) | **`26.7 ms`** (`-49%`) | **`97.27%`** | **`0`** |
 | *Ref · vLLM* | *2,769 / 330.0* | *9,841 / 135.0* | *12,864 / 86.3* | — | — | *96.97%* | *0* |
 
 ### Preview · Actively Improving

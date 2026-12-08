@@ -163,16 +163,14 @@ export const PLAIN_SPECS: {
     plain: 'Speculative decoding runs batched for 1 to 16 concurrent requests, with wider MoE decode tiles and zero-JIT attention/MoE paths (49.1K tok/s preview).' },
   { re: /Independent static build decoupled/i, area: 'Deploy', title: 'Takes over when traffic changes', discoveredIn: 'Governor', chapterId: 'r5_start',
     plain: 'Kept completely separate from the short-context build and loaded automatically when live traffic shifts to long, multi-turn sessions.' },
-  { re: /Coupled GDN \+ Causal Conv1d/i, area: 'Cache', title: 'A prompt cache that works for a hybrid model', figure: '88.9%', figureLabel: 'cache hits at 16 users', discoveredIn: 'Auto · r801', chapterId: 'r801',
-    plain: 'Qwen4 mixes attention with recurrent (GDN) layers whose state is normally uncacheable. This build checkpoints that state alongside the KV cache, with zero evictions.' },
-  { re: /CUDA-graphed dense prefill chunks/i, area: 'Prefill', title: 'Prompts replay as captured GPU graphs', figure: '3.1×', figureLabel: 'faster 2,048-token chunks', discoveredIn: 'Compiled · turbo-v5', chapterId: 'turbo_v5',
-    plain: 'Prompt work replays pre-captured CUDA graphs instead of launching kernels one by one: 2,048-token chunks take 64.85 ms, short tails 8.74 ms, and 99.5% of prompt work at 16 users runs graphed.' },
-  { re: /Fused 4-in-1 attention input projection/i, area: 'Attention', title: 'Four times fewer matrix multiplies in attention', figure: '48 → 12', figureLabel: 'GEMMs per pass', discoveredIn: 'Auto · r801', chapterId: 'r801',
+  { re: /Coupled GDN \+ Causal Conv1d/i, area: 'Cache', title: 'A prompt cache that works for a hybrid model', figure: '86.2%', figureLabel: 'cache hit rate at 8u (81.3% at 16u)', discoveredIn: 'Stable · r801', chapterId: 'r801',
+    plain: 'Qwen4 mixes attention with recurrent (GDN) layers whose state is normally uncacheable. Arc autonomously checkpointed that recurrent state alongside the KV cache.' },
+  { re: /CUDA-graphed prefill/i, area: 'Prefill & Speculation', title: 'Graphed prefills + batched speculation at every load', figure: '2.09', figureLabel: 'tokens accepted/step (Nightly · +28% vs Stable)', discoveredIn: 'Nightly · r802-1-8', chapterId: 'r802_1_8',
+    plain: 'CUDA-graphed prefill & short tails paired with batched MTP k=2 speculative decoding across c=1..16 lift throughput from 13,505 → 17,243 tok/s (c=16) and 359 p90 tok/s/u at c=1.' },
+  { re: /Fused 4-in-1 attention input projection/i, area: 'Attention', title: 'Four times fewer matrix multiplies in attention', figure: '48 → 12', figureLabel: 'GEMMs per pass', discoveredIn: 'Stable · r801', chapterId: 'r801',
     plain: 'The attention input projections are fused into one, and decode attention is split across the KV cache with overlapped kernel launches (PDL).' },
-  { re: /BV=32 fused GDN verify/i, area: 'Recurrent layers', title: 'Faster recurrent-layer updates', figure: '30.6 µs', figureLabel: 'state commit at 1 request', discoveredIn: 'Auto · r802-1-8', chapterId: 'r802_1_8',
-    plain: 'The recurrent (GDN) layers verify draft tokens in one fused kernel and commit their state in a single launch.' },
-  { re: /SPEC_MAX_BATCH=16\)/i, area: 'Speculation', title: 'Speculation at every load', discoveredIn: 'Auto · r7-2-15 / r802', chapterId: 'r7_2_15',
-    plain: 'Speculative decoding with 2 draft tokens runs batched for 1 to 16 users, with an FP8 MoE decode kernel bucketed by 64 rows and fused hyper-connections.' },
+  { re: /BV=32 fused GDN verify/i, area: 'Recurrent & MoE', title: 'Fused recurrent verify + bucketed FP8 MoE decode', figure: '5.6×', figureLabel: 'total climb gain vs starting engine', discoveredIn: 'Nightly · r802-1-8', chapterId: 'r802_1_8',
+    plain: 'Recurrent (GDN) layers verify draft tokens in a single BV=32 PDL kernel and commit state in one batched 3D launch, alongside 64-row bucketed FP8 MoE decode.' },
 ]
 export function plainSpec(text: string) {
   const hit = PLAIN_SPECS.find((p) => p.re.test(text))

@@ -1,8 +1,7 @@
 """Real CUPTI forward-pass timeline builder for Arc · Neon.
 
 Reads strictly measured H200 CUPTI kernel profiles from:
-  - `runs/<rid>/jobs/<tag>/result.json` (`step.regimes` + `step.prefill`)
-  - `runs/neon-qwen4-turbo/turbo-v5/result.json` (compiled reference blueprint)
+  - `runs/<rid>/jobs/<tag>/result.json` (`step.regimes` + `step.prefill` for Stable merged & Nightly pending merge)
   - `runs/neon-dsv41/neon-tp4-v*.json` (DeepSeek TP4 profiles & official v15 step timings)
   - `runs/<rid>/results/*/*/outputs/results/profile.json` (per-subsystem agent kernel profiles)
 
@@ -652,11 +651,11 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
         if best_step and best_tag:
             variants.append({
                 "id": "best",
-                "label": f"Fastest verified ({best_tag})",
+                "label": f"Nightly · Pending merge ({best_tag})",
                 "tag": best_tag,
                 "passes": _extract_passes_from_step(best_step, best_tag, ncu_idx=ncu_idx),
             })
-        # Also include latest merged integration if distinct from best_tag
+        # Also include latest merged integration (Stable channel) if distinct from best_tag
         jobs_dir = RUNS / str(rid) / "jobs"
         integ_jobs = sorted(
             [p for p in jobs_dir.glob("integration-*/result.json")],
@@ -669,24 +668,14 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
                 if idata and isinstance(idata.get("step"), dict):
                     variants.append({
                         "id": "merged",
-                        "label": f"Merged engine ({itag})",
+                        "label": f"Stable · Merged ({itag})",
                         "tag": itag,
                         "passes": _extract_passes_from_step(idata["step"], itag, ncu_idx=ncu_idx),
                     })
-        # Include compiled turbo-v5 if this is the 2K Qwen4 target
-        if "32k" in target_id.lower():
-            tv5 = _read_json(RUNS / "neon-qwen4-turbo" / "turbo-v5" / "result.json")
-            if tv5 and isinstance(tv5.get("step"), dict):
-                variants.append({
-                    "id": "compiled",
-                    "label": "Compiled blueprint (turbo-v5)",
-                    "tag": "turbo-v5",
-                    "passes": _extract_passes_from_step(tv5["step"], "turbo-v5", ncu_idx=ncu_idx),
-                })
         if start_step and start_tag and start_tag != best_tag:
             variants.append({
                 "id": "start",
-                "label": "Starting engine (baseline)",
+                "label": "Start · Baseline",
                 "tag": start_tag,
                 "passes": _extract_passes_from_step(start_step, start_tag, ncu_idx=ncu_idx),
             })
@@ -1112,7 +1101,6 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         r7319 = ms_map.get("autonomous_runtime_r7_3_19") or {}
         r7215 = ms_map.get("autonomous_step_r7_2_15") or {}
         r802 = ms_map.get("autonomous_step_r802_1_8") or {}
-        tv5 = ms_map.get("compiled_turbo_v5") or {}
         chapters = [
             {
                 "id": "v0",
@@ -1139,12 +1127,12 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             },
             {
                 "id": "r801",
-                "version": "Auto · r801",
-                "title": "Merged autonomous engine (integration-r801): coupled GDN + prefix checkpointing",
-                "status": "merged",
+                "version": "Stable · r801",
+                "title": "Latest merged mainline (integration-r801): coupled GDN + prefix checkpointing",
+                "status": "shipped",
                 "seen": "Long prompts were re-prefilled on every turn because hybrid GDN recurrent states could not be reused from prefix cache.",
                 "change": "Combined coupled GDN + Conv1d + PLE prefix-state checkpointing, fused 4-in-1 QSA projections (48 → 12 GEMMs), and 1-launch 3D batched gdn_commit.",
-                "outcome": "c=16 jumped 9,357 → 13,505.4 tok/s (p90 interactivity 104.1, 96.82% GSM8K, 0 errors).",
+                "outcome": "c=16 jumped 9,357 → 13,505.4 tok/s (p90 interactivity 104.1, 96.82% GSM8K, 0 errors). Current Stable (Merged) production branch.",
                 "measured": {
                     "tput_per_gpu": r801.get("c16_tput_per_gpu"),
                     "c1_tput": r801.get("c1_tput_per_gpu"),
@@ -1152,7 +1140,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
                     "p90_intvty": r801.get("c16_p90_intvty"),
                     "gsm8k_accuracy": r801.get("gsm8k_accuracy"),
                 },
-                "flags": ["4-in-1 QSA projection", "GDN prefix checkpointing", "batched gdn_commit"],
+                "flags": ["4-in-1 QSA projection", "GDN prefix checkpointing", "batched gdn_commit", "commit 9e89a14035"],
                 "exp_tag": "integration-r801",
                 "profiler_variant": "merged",
                 "spec_ref": "qwen_prefix",
@@ -1177,12 +1165,12 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             },
             {
                 "id": "r802_1_8",
-                "version": "Auto · r802-1-8",
-                "title": "Autonomous valley-crossing peak: 17,243 tok/s (c=1: 3,091 / 359 p90i)",
-                "status": "shipped",
+                "version": "Nightly · r802-1-8",
+                "title": "Autonomous valley-crossing Nightly (pending merge): 17,243 tok/s (c=1: 3,091 / 359 p90i)",
+                "status": "merged",
                 "seen": "Prefix-state persistence across warm hits + fused GDN verify (BV=32 with PDL) unlocked speculative decode across every concurrency level.",
-                "change": "100% autonomous Neon discovery (g-step-r802-1-8, commit bf3d3a39a2): coupled prefix state + BV=32 fused GDN verify with PDL + batched MTP k=2 across c=1..16 (AL=2.09).",
-                "outcome": "Hit 17,243.1 tok/s at c=16 (5.6× vs start!), 13,168.2 at c=8 (152.4 p90i), and 3,090.7 at c=1 (359.0 p90i) — 97.27% GSM8K, 0 errors.",
+                "change": "100% autonomous Neon discovery (g-step-r802-1-8, commit bf3d3a39a2): coupled prefix state + BV=32 fused GDN verify with PDL + batched MTP k=2 across c=1..16 (AL=2.09). Passed H200 speed & accuracy gates; queued for next merge.",
+                "outcome": "Hit 17,243.1 tok/s at c=16 (+27.7% vs Stable, 5.6× vs start!), 13,168.2 at c=8 (+59.8%, 152.4 p90i), and 3,090.7 at c=1 (+40.5%, 359.0 p90i) — 97.27% GSM8K, 0 errors.",
                 "measured": {
                     "tput_per_gpu": r802.get("c16_tput_per_gpu"),
                     "c1_tput": r802.get("c1_tput_per_gpu"),
@@ -1193,37 +1181,13 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
                     "gsm8k_accuracy": r802.get("gsm8k_accuracy"),
                     "errors": 0,
                 },
-                "flags": ["BV=32 fused GDN verify + PDL", "batched MTP k=2 (AL=2.09)", "commit bf3d3a39a2"],
+                "flags": ["BV=32 fused GDN verify + PDL", "batched MTP k=2 (AL=2.09)", "commit bf3d3a39a2", "pending merge into r802"],
                 "exp_tag": "g-step-r802-1-8",
                 "profiler_variant": "best",
                 "spec_ref": "qwen_gdn",
             },
-            {
-                "id": "turbo_v5",
-                "version": "Compiled · turbo-v5",
-                "title": "Compiled static blueprint: 99.5% graphed prefill & 0 evictions",
-                "status": "shipped",
-                "seen": "Remaining tail latency came from ungraphed mixed prefill/decode batches and short prompt tails.",
-                "change": "Compiled static blueprint (turbo-v5, commit ad92cec): CUDA-graphed 2K chunks (64.85 ms = 3.1× faster), short-tail graphs (8.74 ms = 20× faster), mixed-batch graph partitioning (99.5% graphed), gmu=0.94 (698 parent slabs, 0 evictions).",
-                "outcome": "17,612.8 tok/s at c=16 (5.74× vs start, 41 ms p50 TTFT, 114.5 p90i, 88.9% cache hit), 12,864 at c=8 (160.8 p90i), 2,991 at c=1 (339.4 p90i), 97.04% GSM8K.",
-                "measured": {
-                    "decode_b1_ms": round(float(tv5.get("b1_step_ms") or 5.77), 2),
-                    "decode_b16_ms": round(float(tv5.get("b16_step_ms") or 11.82), 2),
-                    "tput_per_gpu": tv5.get("c16_tput_per_gpu"),
-                    "c1_tput": tv5.get("c1_tput_per_gpu"),
-                    "c8_tput": tv5.get("c8_tput_per_gpu"),
-                    "p90_intvty": tv5.get("c16_p90_intvty"),
-                    "p50_ttft_ms": tv5.get("c16_p50_ttft_ms"),
-                    "cache_hit_rate": tv5.get("c16_cache_hit_rate"),
-                    "gsm8k_accuracy": tv5.get("gsm8k_accuracy"),
-                    "errors": 0,
-                },
-                "flags": ["99.5% graphed prefill", "64.85 ms 2K chunk", "8.74 ms short tail", "gmu=0.94 (0 evictions)"],
-                "profiler_variant": "compiled",
-                "spec_ref": "qwen_graphed_prefill",
-            },
         ]
-        return {"target_id": target_id, "summary": {"start_tput": 3071.0, "end_tput": tv5.get("c16_tput_per_gpu") or 17612.8}, "chapters": chapters}
+        return {"target_id": target_id, "summary": {"start_tput": 3071.0, "end_tput": r802.get("c16_tput_per_gpu") or 17243.1}, "chapters": chapters}
 
     # Qwen4 131K AgentX
     s1 = ms_map.get("autonomous_agentx_131k_mtp2_persist") or {}

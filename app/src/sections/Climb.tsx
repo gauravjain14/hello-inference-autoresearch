@@ -35,9 +35,6 @@ export function ClimbSection() {
   const refs: RefLine[] = []
   const vref = val(t.vllm[conc], k)
   if (showRef && vref !== undefined) refs.push({ label: 'Ref · vLLM', value: vref, tone: 'ref' })
-  const comp = d.builds.find((b) => b.kind === 'compiled')
-  const cv = comp ? val(comp.pts[conc], k) : undefined
-  if (cv !== undefined) refs.push({ label: `Compiled ${comp!.label}`, value: cv, tone: 'violet' })
 
   const runs = useMemo(() => {
     const ids = [...new Set(exps.map((e) => e.run))]

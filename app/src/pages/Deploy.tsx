@@ -345,19 +345,36 @@ function Family({ ts }: { ts: Target[] }) {
         <div className="faint" style={{ fontSize: 11.5, textAlign: 'right' }}>context length, tokens (log scale)</div>
       </div>
 
-      <div className="stack gap-8" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+      <div className="stack gap-10" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
         {ts.map((t) => (
           <div key={t.id} className="row between wrap" style={{ gap: 12, fontSize: 13 }}>
             <div className="row gap-8 wrap">
               <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
-                {t.releaseStatus === 'ready' ? 'Release ready' : 'Preview'}
+                {t.releaseStatus === 'ready' ? 'Stable ready' : 'Preview'}
               </span>
               <a href={`#/m/${encodeURIComponent(t.key)}`} style={{ fontWeight: 600 }}>{ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX' : 'Fixed prompts'}</a>
-              {t.gitBranch && <span className="mono faint" style={{ fontSize: 12 }}>{t.gitBranch}</span>}
+              {t.gitBranch && <span className="mono muted" style={{ fontSize: 12 }}>stable: {t.gitBranch}</span>}
+              {t.gitNightlyBranch && <span className="mono muted" style={{ fontSize: 12 }}>· nightly: {t.gitNightlyBranch}</span>}
             </div>
-            <button className="btn ghost" style={{ height: 28, fontSize: 12 }} onClick={() => copyCmd(t)}>
-              {copied === t.id ? 'Copied checkout command' : 'Copy deploy command'}
-            </button>
+            <div className="row gap-8">
+              <button className="btn ghost" style={{ height: 28, fontSize: 12 }} onClick={() => copyCmd(t)}>
+                {copied === t.id ? 'Copied Stable cmd' : 'Copy Stable'}
+              </button>
+              {t.gitNightlyBranch && (
+                <button
+                  className="btn ghost"
+                  style={{ height: 28, fontSize: 12, color: 'var(--arc-ink)' }}
+                  onClick={() => {
+                    const cmd = `git checkout ${t.gitNightlyBranch} && ./scripts/launch.sh`
+                    navigator.clipboard?.writeText(cmd).catch(() => {})
+                    setCopied(`${t.id}-nightly`)
+                    setTimeout(() => setCopied(null), 2000)
+                  }}
+                >
+                  {copied === `${t.id}-nightly` ? 'Copied Nightly cmd' : 'Copy Nightly'}
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>

@@ -16,13 +16,20 @@ export function NowSection() {
   // Running batch comes from the engine's own step log, recorded when a merged engine is measured.
   const snap = build?.kind === 'engine' ? d.history.find((h) => h.tag === build.label) : undefined
   const mix = snap?.signals?.step_mix_by_conc?.[conc]
+  const stableBuild = d.builds.find((b) => b.kind === 'engine')
   return (
     <section className="section" id="now" style={{ marginTop: 40 }}>
-      <SectionHead n="01" title="How it stands now" lede="Pick a build to see its measured serving numbers at the load chosen above. Anything not measured says so." />
+      <SectionHead
+        n="01"
+        title="How it stands now"
+        lede="Deploy Stable (last merged mainline) for guaranteed production performance, or inspect Nightly (pending merge) for the latest verified autonomous gains."
+      />
 
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, d.builds.length)}, 1fr)`, gap: 12 }}>
         {d.builds.map((b) => {
           const tp = val(b.pts[conc], 'tput')
+          const stableTp = b.kind === 'best' && stableBuild ? val(stableBuild.pts[conc], 'tput') : undefined
+          const vsStablePct = tp !== undefined && stableTp !== undefined && stableTp > 0 ? ((tp - stableTp) / stableTp) * 100 : undefined
           const rawPt = b.pts[conc]
           const invalidAtConc = tp === undefined && rawPt?.valid === false
           const fallbackConc = tp === undefined ? [...d.concs].reverse().find((cc) => val(b.pts[cc], 'tput') !== undefined) : undefined
@@ -31,13 +38,18 @@ export function NowSection() {
           const on = b.id === build?.id
           return (
             <button key={b.id} onClick={() => setBuild(b.id)} className="card clickable" style={{ textAlign: 'left', cursor: 'pointer', padding: 20, borderColor: on ? colors[b.id] : undefined, boxShadow: on ? `0 0 0 1px ${colors[b.id]}, var(--shadow)` : undefined }}>
-              <div className="row between">
-                <div className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: colors[b.id] }} /><span style={{ fontWeight: 600 }}>{b.title}</span></div>
-                {b.status && b.status !== 'engine' && <StatusPill status={b.status} small />}
+              <div className="row between wrap" style={{ gap: 8 }}>
+                <div className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: colors[b.id] }} /><span style={{ fontWeight: 620 }}>{b.title}</span></div>
+                <div className="row gap-6">
+                  {vsStablePct !== undefined && vsStablePct > 0.5 && (
+                    <span className="delta up" style={{ fontSize: 11.5 }}>+{vsStablePct.toFixed(1)}% vs Stable</span>
+                  )}
+                  {b.status && b.status !== 'engine' && <StatusPill status={b.status} small />}
+                </div>
               </div>
               <div className="faint mono" style={{ fontSize: 11.5, marginTop: 4 }}>{b.label}</div>
               <div className="row gap-8" style={{ marginTop: 14, alignItems: 'baseline' }}>
-                <span style={{ fontSize: 34, fontWeight: 560, letterSpacing: '-0.03em' }}>{tp !== undefined ? num(tp) : '—'}</span>
+                <span style={{ fontSize: 34, fontWeight: 580, letterSpacing: '-0.03em' }}>{tp !== undefined ? num(tp) : '—'}</span>
                 <span className="muted" style={{ fontSize: 13 }}>
                   {tp !== undefined
                     ? `tok/s per GPU at ${conc} ${conc === 1 ? 'user' : 'users'}`
@@ -47,11 +59,11 @@ export function NowSection() {
                 </span>
               </div>
               {fallbackTp !== undefined && (
-                <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>
-                  Measured at {fallbackConc} {fallbackConc === 1 ? 'user' : 'users'}: {num(fallbackTp)} tok/s/GPU
+                <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                  Measured at {fallbackConc} {fallbackConc === 1 ? 'user' : 'users'}: <b>{num(fallbackTp)} tok/s/GPU</b>
                 </div>
               )}
-              {r !== undefined && <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM {num(val(v, 'tput'))} · {r.toFixed(2)}×</div>}
+              {r !== undefined && <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM {num(val(v, 'tput'))} · <b>{r.toFixed(2)}×</b></div>}
               <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>{b.about}</div>
             </button>
           )
@@ -71,7 +83,7 @@ export function NowSection() {
           )
         })}
         {t.runId && <Tile k="batch" label="Running batch (p50)" about="Requests decoded together in one step, median across the run, from the engine’s step log."
-          value={isNum(mix?.decode_batch_p50) ? <>{mix.decode_batch_p50}<small>requests</small></> : <NotMeasured text={build?.kind === 'engine' ? 'not logged' : 'merged engines only'} />}
+          value={isNum(mix?.decode_batch_p50) ? <>{mix.decode_batch_p50}<small>requests</small></> : <NotMeasured text={build?.kind === 'engine' ? 'not logged' : 'Stable builds only'} />}
           foot={isNum(mix?.decode_step_ms_p50) ? <span>decode step p50 {mix.decode_step_ms_p50.toFixed(1)} ms</span> : undefined} />}
         <Tile k="acc" label="Accuracy · GSM8K" about="1,319 grade-school maths questions. A change may not drop more than 1 point below vLLM."
           value={isNum(build?.gsm8k) ? <>{build!.gsm8k!.toFixed(2)}<small>%</small></> : <NotMeasured />}
@@ -171,7 +183,7 @@ export function ConfigSection() {
               <div style={{ marginTop: 24 }}>
                 <Disclosure summary={<span className="muted">Engine flags ({Object.keys({ ...flags, ...env }).length})</span>}>
                   <div className="code">{Object.entries({ ...flags, ...env }).map(([k, v]) => `${k}=${v}`).join('\n')}</div>
-                  {env && <div className="note" style={{ marginTop: 8 }}>Flags of Arc’s merged engine in the running climb. The compiled build’s settings are the ones above.</div>}
+                  {env && <div className="note" style={{ marginTop: 8 }}>Runtime environment flags of Arc’s Stable (Merged) autonomous engine.</div>}
                 </Disclosure>
               </div>
             )}

@@ -19,19 +19,16 @@
     },
     "max_context": 40960
   },
-  "discovery_mode": "autonomous_plus_compiled_blueprint",
-  "compiled_tag": "turbo-v5",
-  "git_build_branch": "builds/qwen4-35b-a3b-h200x1-2k-autonomous",
-  "git_integration_branch": "builds/qwen4-35b-a3b-h200x1-2k-integration",
-  "git_turbo_branch": "builds/qwen4-35b-a3b-h200x1-2k-turbo-v5",
+  "discovery_mode": "autonomous_neon_sol",
+  "git_build_branch": "builds/qwen4-35b-a3b-h200x1-2k-integration",
+  "git_nightly_branch": "builds/qwen4-35b-a3b-h200x1-2k-autonomous",
   "run_id": "qwen4-35b-a3b-fp8-h200x1-1207-125529",
   "base_template": "engine/resin",
   "specializations": [
-    "Coupled GDN + Causal Conv1d + PLE + MTP prefix-state checkpointing (RESIN_QWEN4_STATE_BLOCK_TOKENS=2048, gmu=0.94 → 698 parent slabs, 0 evictions, 88.9% c=16 hit rate vs vLLM 46.6%)",
-    "CUDA-graphed dense prefill chunks (B in {1,2,3,4} × 2048 via SDPA+FLA, 64.85 ms = 3.1x faster), CUDA-graphed short tails (B in {1,2,4,8,16} × T<=16, 8.74 ms = 20x faster), and mixed-batch partitioned graph dispatch (99.5% graphed prefills at c=16)",
-    "Fused 4-in-1 attention input projection (Q+Gate+K+V+Indexer: 48→12 GEMMs) + width=2560 compact QSA graph buckets + split-KV QSA decode with PDL",
-    "BV=32 fused GDN verify with PDL + exact libdevice IEEE sigmoid + 1-launch 3D batched gdn_commit (30.6 us at b=1)",
-    "Batched MTP k=2 speculative decoding across c=1..16 (RESIN_QWEN4_SPEC_MAX_BATCH=16) + 64-row bucketed FP8 MoE decode + fused prefill/decode hyper-connections"
+    "Coupled GDN + Causal Conv1d + PLE + MTP prefix-state checkpointing (RESIN_QWEN4_STATE_BLOCK_TOKENS=2048 → 86.2% c=8 / 81.3% c=16 cache hit rate on warm turns vs vLLM 46.6%)",
+    "CUDA-graphed prefill & short-tail graphs with batched MTP k=2 speculative decoding across c=1..16 (AL=2.09 → 17,243 tok/s @ c=16, 13,168 @ c=8, 3,091 / 359 p90 @ c=1 in Nightly g-step-r802-1-8)",
+    "Fused 4-in-1 attention input projection (Q+Gate+K+V+Indexer: 48→12 GEMMs) + compact QSA graph buckets + split-KV QSA decode with PDL",
+    "BV=32 fused GDN verify with PDL + exact libdevice IEEE sigmoid + 1-launch 3D batched gdn_commit + 64-row bucketed FP8 MoE decode"
   ],
   "baselines": {
     "v0_baseline_c16_tput_per_gpu": 3071.0,

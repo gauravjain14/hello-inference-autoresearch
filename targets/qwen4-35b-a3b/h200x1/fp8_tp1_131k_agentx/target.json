@@ -21,9 +21,8 @@
     "workload": "agentx_semianalysis_cc_traces"
   },
   "discovery_mode": "autonomous_neon_sol",
-  "compiled_tag": "agentx-131k-live",
   "git_build_branch": "builds/qwen4-35b-a3b-h200x1-131k-agentx",
-  "git_batched_branch": "builds/qwen4-35b-a3b-h200x1-131k-agentx-batched",
+  "git_nightly_branch": "builds/qwen4-35b-a3b-h200x1-131k-agentx-batched",
   "run_id": "qwen4-35b-a3b-fp8-h200x1-1207-234851",
   "base_template": "engine/resin",
   "specializations": [

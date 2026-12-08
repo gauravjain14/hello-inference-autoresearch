@@ -98,7 +98,9 @@ function Big({ k, v, dot }: { k: string; v: React.ReactNode; dot?: boolean }) {
 function TargetCard({ t }: { t: Target }) {
   const d = useTarget(t)
   const now = useNow(10000)
-  const head = d.builds[0]
+  const stableB = d.builds.find((b) => b.kind === 'engine') ?? d.builds[0]
+  const nightlyB = d.builds.find((b) => b.kind === 'best')
+  const head = stableB
   const spark = useMemo(() => {
     const top = d.concs[d.concs.length - 1]
     const ex = d.exps ?? []
@@ -176,9 +178,26 @@ function TargetCard({ t }: { t: Target }) {
           <div className="muted" style={{ fontSize: 13 }}>Step profile loading…</div>
         )}
         {head && top !== undefined && val(head.pts[top], 'tput') !== undefined && (
-          <div className="faint" style={{ fontSize: 12.5, marginTop: 14 }}>
-            <b style={{ color: 'var(--ink)' }}>{num(val(head.pts[top], 'tput'))} tok/s/GPU</b> at {top} users · {head.title.toLowerCase()}
-            {head.gsm8k ? ` · GSM8K ${head.gsm8k.toFixed(2)}%` : ''}
+          <div className="stack gap-4" style={{ fontSize: 12.5, marginTop: 14 }}>
+            <div className="muted">
+              <b style={{ color: 'var(--ink)' }}>Stable: {num(val(head.pts[top], 'tput'))} tok/s/GPU</b> at {top} users
+              {head.gsm8k ? ` · GSM8K ${head.gsm8k.toFixed(2)}%` : ''}
+            </div>
+            {nightlyB && (() => {
+              const nc = [...d.concs].reverse().find((c) => val(nightlyB.pts[c], 'tput') !== undefined)
+              const ntp = nc !== undefined ? val(nightlyB.pts[nc], 'tput') : undefined
+              const stp = nc !== undefined ? val(head.pts[nc], 'tput') : undefined
+              const gain = ntp !== undefined && stp !== undefined && stp > 0 ? ((ntp - stp) / stp) * 100 : undefined
+              if (ntp === undefined) return null
+              return (
+                <div className="muted">
+                  <b style={{ color: 'var(--arc-ink)' }}>Nightly: {num(ntp)} tok/s/GPU</b> at {nc} users
+                  {gain !== undefined && gain > 0.5 ? <span className="good" style={{ fontWeight: 600 }}> (+{gain.toFixed(0)}%)</span> : ''}
+                  {nightlyB.gsm8k ? ` · GSM8K ${nightlyB.gsm8k.toFixed(2)}%` : ''}
+                  {' · pending merge'}
+                </div>
+              )
+            })()}
           </div>
         )}
       </div>
@@ -189,8 +208,8 @@ function TargetCard({ t }: { t: Target }) {
             <div className="label">Throughput climb · {spark.top} users</div>
             <Spark engine={spark.engine} best={spark.best} refv={val(t.vllm[spark.top], 'tput')} width={280} height={70} />
             <div className="row gap-12" style={{ fontSize: 12, color: 'var(--ink-3)' }}>
-              <span><span style={{ color: 'var(--arc)' }}>━</span> merged</span>
-              <span><span style={{ color: 'var(--amber)' }}>━</span> fastest tried</span>
+              <span><span style={{ color: 'var(--arc)' }}>━</span> stable (merged)</span>
+              <span><span style={{ color: 'var(--amber)' }}>━</span> nightly</span>
               <span><span style={{ color: 'var(--ref)' }}>┅</span> vLLM ref</span>
             </div>
             {lastGate && (

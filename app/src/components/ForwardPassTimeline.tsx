@@ -89,7 +89,7 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
               onChange={setVarId}
               options={variants.map((v) => ({
                 value: v.id,
-                label: v.id === 'best' ? 'Fastest' : v.id === 'merged' ? 'Merged' : v.id === 'compiled' ? 'Compiled' : v.id === 'start' ? 'Start' : v.label,
+                label: v.id === 'best' ? 'Nightly' : v.id === 'merged' ? 'Stable' : v.id === 'start' ? 'Start' : v.label,
               }))}
             />
           )}
