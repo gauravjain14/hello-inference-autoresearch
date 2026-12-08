@@ -229,7 +229,7 @@ def _model_meta(spec: RunSpec, rid: str, resin_src: str | None = None) -> dict:
         ctx = f.get("max_position_embeddings")
     if rr.get("revision") and not spec.revision and not spec.weights.path:  # a folder's revision is its own hash
         rev = rr["revision"]
-    ctx = rr.get("context_length") or ctx or 131072
+    ctx = getattr(spec.workload, "max_context", None) or rr.get("context_length") or ctx or 131072
     return {"repo": spec.model, "revision": rev, "resin": rr, "context": int(ctx)}
 
 

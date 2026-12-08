@@ -188,10 +188,11 @@ class Workload(BaseModel):
     # timestamps: the largest KS distance between the trace's and the replay's arrival times (infra/launcher/points.py,
     # arrival) at which the replay still counts as the trace's traffic
     arrival_tolerance: float = Field(0.01, gt=0, le=1)
+    max_context: int | None = Field(None, ge=1024)  # optional context window override (e.g., 131072 for long-ctx AgentX)
 
     # Fields added after calibration keys were first recorded: left out of the key at their defaults (arc/reuse.py)
     _LATER: ClassVar[tuple[str, ...]] = ("isl_std", "osl_std", "lengths", "arrival", "rates", "pattern", "burstiness",
-                                          "max_in_flight", "arrival_tolerance", "turns")
+                                          "max_in_flight", "arrival_tolerance", "turns", "max_context")
 
     @model_validator(mode="after")
     def _check(self) -> "Workload":
