@@ -1,0 +1,12 @@
+diff --git a/engine/resin/resin/backend/cuda/state.py b/engine/resin/resin/backend/cuda/state.py
+--- a/engine/resin/resin/backend/cuda/state.py
++++ b/engine/resin/resin/backend/cuda/state.py
+@@ -122,7 +122,7 @@ class _StateExecution:
+                 torch.int64,
+             )
+             copy_state(self.arena.state_blocks[group.group_index], addresses)
+-        for group in self.block_copy_groups:
++        for group in ():
+             addresses = self.staging.device(
+                 f"block.{group.group_index}.restore",
+                 [

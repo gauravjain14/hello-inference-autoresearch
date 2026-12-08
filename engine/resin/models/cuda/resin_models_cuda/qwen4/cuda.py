@@ -249,13 +249,17 @@ class _PackedAttention:
             output.index_copy_(0, self.dense_tokens, self.dense.run(selected, layer)[0])
         if self.sparse is not None:
             tokens, sparse = self.sparse
+            if isinstance(sparse, QsaSplitPromptRun):
+                raise TypeError("QsaSplitPromptRun fuses the output gate and requires run_gated")
             part = sparse.run(
                 layer,
-                query[0].index_select(0, tokens),
-                index_query[0].index_select(0, tokens),
+                query[0] if tokens is None else query[0].index_select(0, tokens),
+                index_query[0] if tokens is None else index_query[0].index_select(0, tokens),
                 norm_weight,
                 eps,
             )
+            if tokens is None:
+                return part[None]
             output.index_copy_(0, tokens, part)
         return output[None]
 
@@ -333,7 +337,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # Per-slot mask of interior prefill checkpoints materialized directly during
         # the current forward, consumed by execute_state after _prefill.
         self._prefill_checkpoint_done: list[bool] | None = None
-        self._prefill_synced: bool = False
         self.fp8_weights = None
         self.weight_quantization = "checkpoint-fp8-routed-experts"
         self.nvfp4_backend = None
@@ -452,8 +455,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             _QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device
         )
         self._qsa_eager = eager_decode_wrapper(self._qsa_workspace)
-        # Decode-step QSA attention (every query is one per cache row there): FlashInfer
-        # or the split-KV kernels of qsa_decode.py; prompt steps always take FlashInfer.
+        # Decode-step QSA attention (and short-tail packed prompt QSA via
+        # QsaSplitPromptRun): FlashInfer or the split-KV kernels of qsa_decode.py.
         self._qsa_split = qsa_decode_mode() == "split"
         self._qsa_split_rows = qsa_split_max_rows()
         self._qsa_pdl = decode_pdl()
@@ -788,15 +791,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             return None, None
         return InteriorCheckpoints(packing, entries), done
 
-    def _consume_certified_checkpoints(self) -> tuple[bool, ...] | None:
-        """Return pre-synchronized interior checkpoint flags so execute_state can skip
-        staging and stream synchronization after ``_prefill_draft``."""
-        done = self._prefill_checkpoint_done
-        if done is not None and self._prefill_synced and all(done):
-            self._prefill_checkpoint_done = None
-            return tuple(done)
-        return None
-
     def _copy_state_checkpoints(self, storage, addresses, *, candidates, ends):
         """Certify interior checkpoints materialized during ``_prefill`` without copying,
         and delegate endpoint or decode checkpoints to ``copy_state``."""
@@ -827,7 +821,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
     def _prefill(self, plan, rows, cache, token_ids, positions) -> ForwardOutput:
         """Every prompt row in one forward over the packed ``[1, T]`` tokens."""
         self._prefill_checkpoint_done = None
-        self._prefill_synced = False
         packing = PackedRows(rows, self.device)
         context_list = [int(context) for context in plan.context_lengths]
         if len(context_list) != packing.count:
@@ -901,7 +894,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # The first token reaches the host before the drafter's prompt pass is
         # enqueued, so that pass stays off the time to first token.
         output = format_output(logits, sampled, plan, prompt_logprobs=scores)
-        self._prefill_synced = bool(np.any(getattr(plan, "sampling_mask", ())))
         flags: list[bool] = []
         if complete is not None:
             if previous_multi is None:

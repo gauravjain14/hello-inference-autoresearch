@@ -15,6 +15,7 @@ state, and output rounded to ``value.dtype``.
 
 from __future__ import annotations
 
+import os
 from typing import Any, cast
 
 import torch
@@ -145,7 +146,7 @@ def gdn_varlen_recurrent(
     cu_seqlens: Tensor,
 ) -> tuple[Tensor, Tensor]:
     """Packed varlen Gated DeltaNet scan: returns ``(output [1, T, Hv, V], final_state [N, Hv, K, V])``."""
-    if not query.is_cuda:
+    if not query.is_cuda and os.environ.get("TRITON_INTERPRET") != "1":
         return gdn_varlen_recurrent_reference(
             query, key, value, decay, beta, initial_state, cu_seqlens
         )

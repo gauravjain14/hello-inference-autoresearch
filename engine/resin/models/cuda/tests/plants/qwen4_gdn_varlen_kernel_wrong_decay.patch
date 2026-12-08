@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
+@@ -84,7 +84,7 @@ if triton is not None:
+             q_t = q_t / tl.sqrt(tl.sum(q_t * q_t) + 1e-6) * scale
+             k_t = k_t / tl.sqrt(tl.sum(k_t * k_t) + 1e-6)
+ 
+-            h = h * tl.exp(g_t)
++            h = h * tl.exp(-g_t)
+             v_pred = tl.sum(h * k_t[:, None], axis=0)
+             delta = (v_t - v_pred) * b_t
+             h = h + k_t[:, None] * delta[None, :]

@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py b/engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py
+@@ -402,7 +402,7 @@ class QsaSplitPromptRun:
+         )
+         self.units = (
+             unit_rows(cache, rows, num_blocks, geometry.block)
+-            .index_select(0, query_rows)
++            .index_select(0, torch.zeros_like(query_rows))
+             .contiguous()
+         )
+ 

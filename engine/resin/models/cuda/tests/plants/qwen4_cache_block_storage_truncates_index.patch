@@ -1,0 +1,14 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py b/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
+@@ -353,7 +353,9 @@ class Qwen4CacheArena(GraphPageTableArena):
+         target_view = state_view_factory(
+             self.storage, geometry.target_blocks_per_slab, geometry.block_bytes
+         )
+-        self.block_storage = {TARGET_GROUP: target_view(torch.uint8, geometry.block_bytes)}
++        self.block_storage = {
++            TARGET_GROUP: target_view(torch.uint8, geometry.full_layers * geometry.unit_bytes)
++        }
+         kv = self.storage.view(torch.bfloat16)
+         page_elements = PAGE_TOKENS * geometry.kv_heads * geometry.head_dim
+         page_shape = (

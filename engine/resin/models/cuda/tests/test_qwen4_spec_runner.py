@@ -1015,9 +1015,7 @@ def test_prefix_hit_with_divergent_suffix_rewrites_private_boundary_page(runner_
     session = Session(runner_module, 3, 1, mode)
     cached = 4
     session.prefill({0: PROMPTS[0]}, checkpoint_slots=[(77, 0, cached, 3, cached - 1)])
-    # Sampling prefill with all interior checkpoints materialized certifies without sync.
-    assert session.runner._consume_certified_checkpoints() == (True,)
-    assert session.runner._consume_certified_checkpoints() is None
+    assert session.runner._prefill_checkpoint_done == [True]
 
     seq0_boundary_before = float(session.cache.draft_kv[0, cached - 1])
     divergent_prompt = PROMPTS[0][:cached] + ((PROMPTS[0][cached] + 1) % V, 2, 5, 1, 7)

@@ -968,7 +968,7 @@ impl PagedKvResources {
             }
             return Err(error);
         }
-        if let Some(mut restore) = private {
+        let mut restore_owner = if let Some(mut restore) = private {
             if let Err(error) =
                 pool.exchange_state_restore_pages(state, &mut restore, &self.state_groups)
             {
@@ -981,20 +981,29 @@ impl PagedKvResources {
                 }
                 return Err(error);
             }
-            self.state_resources
-                .insert(state.sequence().get(), StateResources::new(Some(restore)));
-        }
+            Some(restore)
+        } else {
+            None
+        };
         if !boundary_owners.is_empty() {
             let mut restores: Vec<BoundaryRestore> = Vec::with_capacity(boundary_owners.len());
-            for (group_index, mut owner) in boundary_owners {
+            let mut iter = boundary_owners.into_iter();
+            while let Some((group_index, mut owner)) = iter.next() {
                 let block_tokens = self.layout.groups()[group_index].block_tokens().get();
                 let page_index = ((length - 1) / block_tokens) as usize;
                 if let Err(error) =
                     pool.exchange_boundary_restore_page(state, &mut owner, group_index, page_index)
                 {
+                    let _ = pool.clear_request(state);
+                    if let Some(restore) = restore_owner.take() {
+                        let _ = pool.retire_request(restore);
+                    }
                     let _ = pool.retire_request(owner);
                     for entry in restores {
                         let _ = pool.retire_request(entry.owner);
+                    }
+                    for (_, remaining) in iter {
+                        let _ = pool.retire_request(remaining);
                     }
                     return Err(error);
                 }
@@ -1009,6 +1018,10 @@ impl PagedKvResources {
                 .entry(state.sequence().get())
                 .or_default()
                 .extend(restores);
+        }
+        if let Some(restore) = restore_owner {
+            self.state_resources
+                .insert(state.sequence().get(), StateResources::new(Some(restore)));
         }
         // The matched immutable snapshot also holds STATE before its private
         // restore. Optional backup failure must not reject a successful hit.
@@ -1332,7 +1345,8 @@ impl PagedKvResources {
         owners: Vec<(usize, RequestPages)>,
     ) -> Result<(), CachePoolError> {
         let mut restores: Vec<BoundaryRestore> = Vec::with_capacity(owners.len());
-        for (group_index, mut owner) in owners {
+        let mut iter = owners.into_iter();
+        while let Some((group_index, mut owner)) = iter.next() {
             let block_tokens = self.layout.groups()[group_index].block_tokens().get();
             let page_index = ((prefix_length - 1) / block_tokens) as usize;
             if let Err(error) = self
@@ -1340,8 +1354,17 @@ impl PagedKvResources {
                 .exchange_boundary_restore_page(state, &mut owner, group_index, page_index)
             {
                 let _ = self.pool.retire_request(owner);
-                for entry in restores {
+                for mut entry in restores {
+                    let _ = self.pool.exchange_boundary_restore_page(
+                        state,
+                        &mut entry.owner,
+                        entry.group_index,
+                        entry.page_index,
+                    );
                     let _ = self.pool.retire_request(entry.owner);
+                }
+                for (_, remaining) in iter {
+                    let _ = self.pool.retire_request(remaining);
                 }
                 return Err(error);
             }
@@ -1624,7 +1647,7 @@ impl PagedKvResources {
                 return Err(error);
             }
         };
-        let snapshot = self
+        let Some(snapshot) = self
             .state_resources
             .get_mut(&state.sequence().get())
             .and_then(|state| {
@@ -1633,15 +1656,45 @@ impl PagedKvResources {
                     .iter_mut()
                     .find(|slot| slot.id == reservation_id && slot.ready)
             })
-            .ok_or(CachePoolError::StaleHandle)?;
-        let copied = self
+        else {
+            for (_, owner) in boundary_owners {
+                let _ = self.pool.retire_request(owner);
+            }
+            return Err(CachePoolError::StaleHandle);
+        };
+        let copied = match self
             .pool
-            .share_request_prefix(&mut snapshot.owner, &self.state_demands)?;
-        let pages = self
+            .share_request_prefix(&mut snapshot.owner, &self.state_demands)
+        {
+            Ok(copied) => copied,
+            Err(error) => {
+                for (_, owner) in boundary_owners {
+                    let _ = self.pool.retire_request(owner);
+                }
+                return Err(error);
+            }
+        };
+        let pages = match self
             .pool
-            .combine_state_snapshots(history, copied, &self.state_groups)?;
+            .combine_state_snapshots(history, copied, &self.state_groups)
+        {
+            Ok(pages) => pages,
+            Err(error) => {
+                for (_, owner) in boundary_owners {
+                    let _ = self.pool.retire_request(owner);
+                }
+                return Err(error);
+            }
+        };
         snapshot.ready = false;
-        self.cache_prefix(state.sequence().get(), pages, key, false, prompt_interior)?;
+        if let Err(error) =
+            self.cache_prefix(state.sequence().get(), pages, key, false, prompt_interior)
+        {
+            for (_, owner) in boundary_owners {
+                let _ = self.pool.retire_request(owner);
+            }
+            return Err(error);
+        }
         if !boundary_owners.is_empty() {
             self.attach_boundary_restores(state, prefix_length, boundary_owners)?;
         }
