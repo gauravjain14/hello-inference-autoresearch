@@ -244,8 +244,9 @@ class _MiniCache:
         self.slab_units = block_units
         total_slabs = 1 + rows * num_pages
         total_units = total_slabs * self.slab_units
-        self.keys = torch.zeros((total_units, 128, config.num_key_value_heads, config.head_dim), dtype=torch.bfloat16, device=device)
-        self.values = torch.zeros_like(self.keys)
+        self._kv = torch.zeros((total_units, 2, 128, config.num_key_value_heads, config.head_dim), dtype=torch.bfloat16, device=device)
+        self.keys = self._kv[:, 0]
+        self.values = self._kv[:, 1]
         rows_per_unit = unit_elements // config.indexer_head_dim
         self.index_rows = torch.zeros((total_units * rows_per_unit, config.indexer_head_dim), dtype=torch.bfloat16, device=device)
 
@@ -285,8 +286,9 @@ class _MiniCache:
         c.page_tokens = self.page_tokens
         c.geometry = self.geometry
         c.slab_units = self.slab_units
-        c.keys = self.keys.clone()
-        c.values = self.values.clone()
+        c._kv = self._kv.clone()
+        c.keys = c._kv[:, 0]
+        c.values = c._kv[:, 1]
         c.index_rows = self.index_rows.clone()
         c.recurrent_states = self.recurrent_states.clone()
         c.convolution_states = self.convolution_states.clone()
