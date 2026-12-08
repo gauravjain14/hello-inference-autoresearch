@@ -299,6 +299,7 @@ def inject_norm(
     eps: float,
     streams: int,
     pdl: bool = False,
+    hyper_out: Tensor | None = None,
 ) -> tuple[Tensor, Tensor]:
     """Apply a pending gated residual add, then the per-stream RMSNorm.
 
@@ -306,9 +307,21 @@ def inject_norm(
     logits [rows, streams])`` of the previous block, with ``logits`` the raw
     ``block_inject_weight`` projection. Returns the new hyper state and its norm.
     ``pdl`` launches the kernel with programmatic dependent launch (qwen4/pdl.py).
+    ``hyper_out`` (only with ``pending``): a contiguous buffer, not ``hyper``, that
+    receives the new hyper state and is returned (a prompt graph region's static output).
     """
+    if hyper_out is not None:
+        if pending is None:
+            raise ValueError("hyper_out needs a pending inject (without one the state is unchanged)")
+        if hyper_out.shape != hyper.shape or hyper_out.dtype != hyper.dtype or not hyper_out.is_contiguous():
+            raise ValueError("hyper_out must be a contiguous tensor of hyper's shape and dtype")
+        if hyper_out.data_ptr() == hyper.data_ptr():
+            raise ValueError("hyper_out must not alias hyper")
     if not hyper.is_cuda:
-        return inject_norm_reference(hyper, pending, norm_weight, eps, streams)
+        hyper, normed = inject_norm_reference(hyper, pending, norm_weight, eps, streams)
+        if hyper_out is None:
+            return hyper, normed
+        return hyper_out.copy_(hyper), normed
     rows, width = hyper.shape
     hidden = width // streams
     _check(hyper, "hyper", (rows, width))
@@ -325,7 +338,9 @@ def inject_norm(
         _check(logits, "inject logits", (rows, streams))
         if not output.is_contiguous() or logits.stride(-1) != 1:
             raise ValueError("block output must be contiguous and logits unit-strided")
-        hyper_out, stride = torch.empty_like(hyper), logits.stride(0)
+        stride = logits.stride(0)
+        if hyper_out is None:
+            hyper_out = torch.empty_like(hyper)
     _inject_norm_kernel[(rows, streams)](
         hyper,
         output,
@@ -515,6 +530,7 @@ def hyper_decode(
     pdl: bool = False,
     counters: Tensor | None = None,
     padded_projection: Tensor | None = None,
+    hyper_out: Tensor | None = None,
 ) -> tuple[Tensor, Tensor, Tensor | None]:
     """One hyper-connection on [rows, streams * hidden] with ``pending`` folded in.
 
@@ -522,12 +538,13 @@ def hyper_decode(
     weight ([lowrank, width]) for the final mixer. Returns the injected hyper state,
     the block input [rows, hidden] and the raw inject logits [rows, streams] (None
     without an inject projection). ``pdl``: the three Triton kernels use PDL
-    (qwen4/pdl.py); ``counters`` and ``padded_projection`` as in ``down_projection``.
+    (qwen4/pdl.py); ``counters`` and ``padded_projection`` as in ``down_projection``;
+    ``hyper_out`` as in ``inject_norm``.
     """
     lowrank = up_weight.shape[1]
     if projection.shape[0] not in (lowrank, lowrank + streams):
         raise ValueError(f"projection has {projection.shape[0]} rows for lowrank {lowrank}")
-    hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl)
+    hyper, normed = inject_norm(hyper, pending, norm_weight, eps, streams, pdl, hyper_out)
     projected = down_projection(normed, projection, counters, pdl, padded=padded_projection)
     mixed = mix_up(projected[:, :lowrank], up_weight, normed, streams, pdl)
     logits = projected[:, lowrank:] if projection.shape[0] > lowrank else None

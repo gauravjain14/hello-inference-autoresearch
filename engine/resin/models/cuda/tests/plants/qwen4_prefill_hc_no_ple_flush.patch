@@ -1,13 +1,12 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/model.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/model.py
-@@ -842,10 +842,7 @@
-         linear_index = 0
-         for layer in self.layers:
-             if layer.ple is not None:
--                if pending is not None:
--                    hyper = apply_pending(hyper, pending, config.hc_count)
--                    pending = None
-                 context, conv_state = ple_states
-                 added, context, conv_state = layer.ple(
-                     hyper[None], token_ids, context, conv_state, packing
-                 )
+@@ -864,9 +864,6 @@
+         for index, layer in enumerate(self.layers):
+             if mixed is None:
+                 if layer.ple is not None:
+-                    if pending is not None:
+-                        hyper = apply_pending(hyper, pending, config.hc_count)
+-                        pending = None
+                     context, conv_state = ple_states
+                     added, context, conv_state = layer.ple(
+                         hyper[None], token_ids, context, conv_state, packing

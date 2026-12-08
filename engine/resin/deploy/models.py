@@ -1134,9 +1134,11 @@ def create_runner(
         if groups is not None:
             raise ValueError("the Qwen4 runner executes on one GPU")
         from resin_models_cuda.qwen4.cuda import Qwen4CudaRunner, speculative_max_batch_from_env
+        from resin_models_cuda.qwen4.prefill_graphs import policy_from_env
 
         # draft_tokens > 0 drafts with the checkpoint's bundled MTP head, in decode
-        # batches of at most RESIN_QWEN4_SPEC_MAX_BATCH rows.
+        # batches of at most RESIN_QWEN4_SPEC_MAX_BATCH rows. Prompt graphs are opt-in
+        # (RESIN_QWEN4_PREFILL_GRAPH=breakable); a disabled prefill_graph keeps them off.
         return Qwen4CudaRunner(
             checkpoint,
             max_seq_len=context_length,
@@ -1146,7 +1148,7 @@ def create_runner(
             speculative_max_batch=speculative_max_batch_from_env(draft_tokens),
             gpu_memory_utilization=memory,
             device=device,
-            cuda_graph_prefill="disabled",
+            cuda_graph_prefill=policy_from_env() if prefill_graph == "breakable" else "disabled",
             cuda_graph_decode=decode_graph,
             cuda_graph_decode_shapes=common["cuda_graph_decode_shapes"],
         )
