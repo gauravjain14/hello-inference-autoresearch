@@ -37,10 +37,13 @@ import types
 import torch
 import torch.nn.functional as F
 
-# Stub cache module type-only import so attention.py loads without native resin._resin in cuda-torch image.
+# Stub cache module type-only imports so attention.py/gdn_decode.py load without native resin._resin in cuda-torch image.
 _cache_stub = types.ModuleType("resin_models_cuda.qwen4.cache")
 _cache_stub.Qwen4DeviceCache = object  # type: ignore[attr-defined]
 sys.modules.setdefault("resin_models_cuda.qwen4.cache", _cache_stub)
+_q35_cache_stub = types.ModuleType("resin_models_cuda.qwen3_5.cache")
+_q35_cache_stub.RecurrentStatePool = object  # type: ignore[attr-defined]
+sys.modules.setdefault("resin_models_cuda.qwen3_5.cache", _q35_cache_stub)
 
 from resin_models_cuda.qwen4.attention import QsaSparseRun, QsaSplitPromptRun, split_only_graph_buffers
 from resin_models_cuda.qwen4.config import Qwen4Config
