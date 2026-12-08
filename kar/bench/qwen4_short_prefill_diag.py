@@ -58,6 +58,16 @@ from resin_models_cuda.qwen4.moe_decode import (
 from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan, packed_slab_locations
 from resin_models_cuda.qwen4.qsa_scores import block_scores, select_from_scores
 
+# Stub pytest so test_qwen4_moe_decode's reference() helper imports cleanly in cuda-torch image.
+if "pytest" not in sys.modules:
+    _pytest_stub = types.ModuleType("pytest")
+    _pytest_stub.mark = SimpleNamespace(  # type: ignore[attr-defined]
+        parametrize=lambda *a, **k: (lambda fn: fn),
+        skipif=lambda *a, **k: (lambda fn: fn),
+    )
+    _pytest_stub.importorskip = lambda *a, **k: None  # type: ignore[attr-defined]
+    sys.modules["pytest"] = _pytest_stub
+
 # Load reference MoE from test_qwen4_moe_decode.py
 _test_moe_path = REPO / "engine" / "resin" / "models" / "cuda" / "tests" / "test_qwen4_moe_decode.py"
 _spec = importlib.util.spec_from_file_location("test_qwen4_moe_decode", _test_moe_path)
