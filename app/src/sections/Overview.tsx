@@ -1,0 +1,211 @@
+import { useState } from 'react'
+import { Delta, Disclosure, Info, NotMeasured, SectionHead, StatusPill } from '../components/ui'
+import { useCtx, useBuildColors } from '../pages/Target'
+import { fmtM, goodRatio } from '../lib/metric'
+import { isNum, num, pct } from '../lib/format'
+import { metric, PARAMS, plainSpec, type MetricKey } from '../lib/vocab'
+import { ctxLabel, val } from '../lib/model'
+
+const TILES: MetricKey[] = ['tput', 'p90i', 'p50i', 'p50ttft', 'p90ttft', 'p50itl', 'p90itl', 'hit', 'al']
+
+export function NowSection() {
+  const { t, d, conc, build, setBuild } = useCtx()
+  const colors = useBuildColors(d.builds)
+  const m = build?.pts[conc]
+  const v = t.vllm[conc]
+  // Running batch comes from the engine's own step log, recorded when a merged engine is measured.
+  const snap = build?.kind === 'engine' ? d.history.find((h) => h.tag === build.label) : undefined
+  const mix = snap?.signals?.step_mix_by_conc?.[conc]
+  return (
+    <section className="section" id="now" style={{ marginTop: 40 }}>
+      <SectionHead n="01" title="How it stands now" lede="Pick a build to see its measured serving numbers at the load chosen above. Anything not measured says so." />
+
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, d.builds.length)}, 1fr)`, gap: 12 }}>
+        {d.builds.map((b) => {
+          const tp = val(b.pts[conc], 'tput')
+          const r = goodRatio('tput', tp, val(v, 'tput'))
+          const on = b.id === build?.id
+          return (
+            <button key={b.id} onClick={() => setBuild(b.id)} className="card clickable" style={{ textAlign: 'left', cursor: 'pointer', padding: 20, borderColor: on ? colors[b.id] : undefined, boxShadow: on ? `0 0 0 1px ${colors[b.id]}, var(--shadow)` : undefined }}>
+              <div className="row between">
+                <div className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: colors[b.id] }} /><span style={{ fontWeight: 600 }}>{b.title}</span></div>
+                {b.status && b.status !== 'engine' && <StatusPill status={b.status} small />}
+              </div>
+              <div className="faint mono" style={{ fontSize: 11.5, marginTop: 4 }}>{b.label}</div>
+              <div className="row gap-8" style={{ marginTop: 14, alignItems: 'baseline' }}>
+                <span style={{ fontSize: 34, fontWeight: 560, letterSpacing: '-0.03em' }}>{tp !== undefined ? num(tp) : '—'}</span>
+                <span className="muted" style={{ fontSize: 13 }}>{tp !== undefined ? `tok/s per GPU at ${conc} ${conc === 1 ? 'user' : 'users'}` : 'not measured at this load'}</span>
+              </div>
+              {r !== undefined && <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM {num(val(v, 'tput'))} · {r.toFixed(2)}×</div>}
+              <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>{b.about}</div>
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', marginTop: 16 }}>
+        {TILES.map((k) => {
+          const def = metric(k)
+          const ours = val(m, k)
+          const ref = val(v, k)
+          if (k === 'al' && ours === undefined) return <Tile key={k} k={k} label="Speculative decoding" value={<NotMeasured text="off or not measured" />} />
+          return (
+            <Tile key={k} k={k} label={def.label}
+              value={ours === undefined ? <NotMeasured /> : <>{fmtM(k, ours)}{def.kind === 'num' && <small>{def.unit}</small>}</>}
+              foot={ref !== undefined ? <><span>Ref · vLLM {fmtM(k, ref)}</span><Delta a={ours} b={ref} better={def.better} /></> : <span>No reference at this load</span>} />
+          )
+        })}
+        {t.runId && <Tile k="batch" label="Running batch (p50)" about="Requests decoded together in one step, median across the run, from the engine’s step log."
+          value={isNum(mix?.decode_batch_p50) ? <>{mix.decode_batch_p50}<small>requests</small></> : <NotMeasured text={build?.kind === 'engine' ? 'not logged' : 'merged engines only'} />}
+          foot={isNum(mix?.decode_step_ms_p50) ? <span>decode step p50 {mix.decode_step_ms_p50.toFixed(1)} ms</span> : undefined} />}
+        <Tile k="acc" label="Accuracy · GSM8K" about="1,319 grade-school maths questions. A change may not drop more than 1 point below vLLM."
+          value={isNum(build?.gsm8k) ? <>{build!.gsm8k!.toFixed(2)}<small>%</small></> : <NotMeasured />}
+          foot={isNum(t.vllmGsm8k) ? <><span>vLLM {t.vllmGsm8k.toFixed(2)}%</span>{isNum(build?.gsm8k) && <span className={`delta ${build!.gsm8k! >= t.vllmGsm8k - 1 ? 'up' : 'down'}`}>{build!.gsm8k! - t.vllmGsm8k >= 0 ? '+' : '−'}{Math.abs(build!.gsm8k! - t.vllmGsm8k).toFixed(2)} pts</span>}</> : undefined} />
+        <Tile k="req" label="Requests in this measurement" about="Requests completed during the benchmark at this load, and how many failed."
+          value={isNum(m?.req) ? <>{num(m!.req)}<small>{m?.err ? `${m.err} errors` : '0 errors'}</small></> : <NotMeasured />}
+          foot={m?.mode ? <span>{m.mode === 'official' ? 'official' : 'fast'} mode{isNum(m.dur) ? ` · ${m.dur} s` : ''}</span> : undefined} />
+      </div>
+    </section>
+  )
+}
+
+function Tile({ k, label, value, foot, about }: { k: string; label: string; value: React.ReactNode; foot?: React.ReactNode; about?: string }) {
+  const def = (['tput', 'p90i', 'p50i', 'p50ttft', 'p90ttft', 'p50itl', 'p90itl', 'hit', 'al', 'otput'] as string[]).includes(k) ? metric(k as MetricKey) : undefined
+  return (
+    <div className="card stat" style={{ padding: 20 }}>
+      <div className="k">{label}<Info text={about ?? def?.about ?? ''} /></div>
+      <div className="v">{value}</div>
+      {foot && <div className="ref">{foot}</div>}
+    </div>
+  )
+}
+
+// ── Deployment configuration + what makes this build special ─────────
+
+export function ConfigSection() {
+  const { t, d } = useCtx()
+  const [open, setOpen] = useState(false)
+  const p = { ...t.params } as Record<string, unknown>
+  const le = t.raw.launcher_config?.engine
+  if (le) {
+    p.max_batch ??= le.max_batch
+    p.draft_tokens ??= le.draft_tokens
+    p.max_context ??= le.context
+  }
+  p.max_context ??= t.context
+  const f = d.run?.feasibility
+  const chips: [string, React.ReactNode][] = [
+    ['Context', `${ctxLabel(Number(p.max_context))} tokens`],
+    ['Parallelism', `${t.parLabel}${t.par.world > 1 ? ` on ${t.par.world} GPUs` : ''}`],
+    ['Max running', p.max_batch !== undefined ? `${p.max_batch} requests` : '—'],
+    ['Prefill chunk', p.chunk_prefill_tokens ?? p.prefill_chunk_tokens ? `${Number(p.chunk_prefill_tokens ?? p.prefill_chunk_tokens).toLocaleString()} tokens` : '—'],
+    ['Speculation', p.draft_tokens !== undefined ? `${p.draft_tokens} draft tokens` : 'off'],
+    ['Precision', t.precision],
+  ]
+  const groups = new Map<string, [string, string, string | undefined][]>()
+  for (const [k, v] of Object.entries(p)) {
+    if (k === 'attn_tp' || k === 'ep' || k === 'cp') continue
+    const def = PARAMS[k]
+    const g = def?.group ?? 'Other'
+    const shown = def?.fmt ? def.fmt(v) : typeof v === 'boolean' ? (v ? 'on' : 'off') : Array.isArray(v) ? v.join(', ') : String(v)
+    if (!groups.has(g)) groups.set(g, [])
+    groups.get(g)!.push([def?.name ?? k.replace(/_/g, ' '), shown, def?.about])
+  }
+  const order = ['Model', 'Batching', 'Speculative decoding', 'Cache', 'Scheduling', 'Kernels', 'Other']
+  const env = d.run?.engine?.engine_config?.env as Record<string, string> | undefined
+  const flags = t.raw.launcher_config?.host_tier_flags as Record<string, string> | undefined
+
+  return (
+    <section className="section" id="config">
+      <SectionHead n="02" title="Deployment configuration" lede="How this build is set up to serve. The summary is enough for most people; open it for every setting." />
+      <div className="card" style={{ padding: 0 }}>
+        <div className="row between" style={{ padding: '20px 24px', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
+          <div className="grid" style={{ gridTemplateColumns: `repeat(${chips.length}, auto)`, gap: 32, flex: 1 }}>
+            {chips.map(([k, v]) => (
+              <div key={k}><div className="label">{k}</div><div style={{ fontWeight: 560, fontSize: 15, marginTop: 2 }}>{v}</div></div>
+            ))}
+          </div>
+          <button className="btn ghost">{open ? 'Hide' : 'All settings'} <svg width="10" height="10" viewBox="0 0 10 10" style={{ transform: open ? 'rotate(180deg)' : '', transition: 'transform .2s' }}><path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>
+        </div>
+        {open && (
+          <div className="fadein" style={{ borderTop: '1px solid var(--line)', padding: 24 }}>
+            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 28 }}>
+              <div>
+                <h4>Hardware + memory</h4>
+                <dl className="kv" style={{ marginTop: 10 }}>
+                  <dt>GPUs</dt><dd>{t.gpus}× {t.gpu}{t.hbm ? ` · ${t.hbm} GB each` : ''}</dd>
+                  {t.raw.hardware?.interconnect && <><dt>Interconnect</dt><dd>{t.raw.hardware.interconnect}</dd></>}
+                  {isNum(f?.weights_gb) && <><dt>Weights</dt><dd>{f.weights_gb.toFixed(1)} GB per GPU</dd></>}
+                  {isNum(f?.kv_gb_per_gpu) && <><dt>Left for KV cache</dt><dd>{f.kv_gb_per_gpu.toFixed(1)} GB · ≈{(f.max_tokens_kv / 1e6).toFixed(2)}M tokens</dd></>}
+                  {f?.active_params_note && <><dt>Model</dt><dd>{f.active_params_note}</dd></>}
+                  <dt>Parallelism</dt><dd>attention TP {t.par.tp} · DP {t.par.dp} · expert parallel {t.par.ep} · context parallel {t.par.cp}</dd>
+                </dl>
+              </div>
+              {order.filter((g) => groups.has(g)).map((g) => (
+                <div key={g}>
+                  <h4>{g}</h4>
+                  <dl className="kv" style={{ marginTop: 10 }}>
+                    {groups.get(g)!.map(([k, v, about]) => (
+                      <FragmentKV key={k} k={k} v={v} about={about} />
+                    ))}
+                  </dl>
+                </div>
+              ))}
+            </div>
+            {(flags || env) && (
+              <div style={{ marginTop: 24 }}>
+                <Disclosure summary={<span className="muted">Engine flags ({Object.keys({ ...flags, ...env }).length})</span>}>
+                  <div className="code">{Object.entries({ ...flags, ...env }).map(([k, v]) => `${k}=${v}`).join('\n')}</div>
+                  {env && <div className="note" style={{ marginTop: 8 }}>Flags of Arc’s merged engine in the running climb. The compiled build’s settings are the ones above.</div>}
+                </Disclosure>
+              </div>
+            )}
+            <div className="note" style={{ marginTop: 16 }}>
+              Source: the build’s policy, checked by Arc ({t.raw.policy_validation?.valid ? 'valid' : 'not validated'}) · <span className="mono">{t.raw.path}</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {t.specs.length > 0 && (
+        <>
+          <h3 style={{ marginTop: 40 }}>What makes this build fast</h3>
+          <p className="muted" style={{ margin: '6px 0 16px' }}>Each change Arc compiled into this build, in plain words. Open one for the exact technical description.</p>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))' }}>
+            {t.specs.map((s, i) => {
+              const ps = plainSpec(s)
+              return (
+                <div key={i} className="card" style={{ padding: 22 }}>
+                  <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>{ps.area}</div>
+                  <h3 style={{ marginTop: 6, fontSize: 18 }}>{ps.title}</h3>
+                  {ps.figure && (
+                    <div className="row gap-8" style={{ alignItems: 'baseline', marginTop: 10 }}>
+                      <span style={{ fontSize: 30, fontWeight: 580, letterSpacing: '-0.025em', color: 'var(--arc-ink)' }}>{ps.figure}</span>
+                      <span className="muted" style={{ fontSize: 13 }}>{ps.figureLabel}</span>
+                    </div>
+                  )}
+                  {ps.plain && <p className="muted" style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.55 }}>{ps.plain}</p>}
+                  <div style={{ marginTop: 12 }}>
+                    <Disclosure summary={<span className="faint" style={{ fontSize: 12.5 }}>Technical detail</span>}>
+                      <div className="mono" style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.6 }}>{s}</div>
+                    </Disclosure>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function FragmentKV({ k, v, about }: { k: string; v: string; about?: string }) {
+  return (
+    <>
+      <dt className="row gap-4">{k}{about && <Info text={about} />}</dt>
+      <dd>{v}</dd>
+    </>
+  )
+}
+export { pct }

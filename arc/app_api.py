@@ -1511,6 +1511,78 @@ def targets_view() -> dict:
     return targets_api.targets_payload()
 
 
+@app.get("/app/targets/{target_id:path}/forward-pass")
+def target_forward_pass(target_id: str) -> dict:
+    """Nsight-style CUPTI forward-pass operator timeline (Decode b=1/b=16 + Prefill) for a compiled target."""
+    from arc import step_profiles
+    tid = target_id.replace("~", "/")
+    try:
+        return step_profiles.forward_pass_for_target(tid)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/app/runs/{rid}/kernel-profiles")
+def run_kernel_profiles_view(rid: str) -> dict:
+    """Agent-written per-subsystem kernel profiles (`runs/<rid>/results/*/*/outputs/results/profile.json`)."""
+    if not re.fullmatch(r"[\w.\-]+", rid):
+        raise HTTPException(400, "invalid run id")
+    from arc import step_profiles
+    return step_profiles.run_kernel_profiles(rid)
+
+
+_TRAFFIC_POLICY_DEFAULT = {
+    "window_minutes": 30,
+    "hysteresis_windows": 3,
+    "shape_shift_ratio": 1.5,
+    "canary_max_share_pct": 10,
+    "auto_switch_existing_build": False,
+    "auto_compile_new_regime": False,
+    "require_human_approval": True,
+    "accuracy_guard_pts": 0.5,
+}
+
+
+@app.get("/app/traffic-policy")
+def get_traffic_policy() -> dict:
+    """Read persisted traffic-drift observation window X and static-build switching policy."""
+    p = ROOT / "state" / "traffic_policy.json"
+    out = dict(_TRAFFIC_POLICY_DEFAULT)
+    if p.is_file():
+        try:
+            saved = json.loads(p.read_text())
+            if isinstance(saved, dict):
+                out.update(saved)
+        except (OSError, json.JSONDecodeError):
+            pass
+    return out
+
+
+@app.post("/app/traffic-policy")
+async def save_traffic_policy(req: Request) -> dict:
+    """Persist user-configured traffic window X and regime build switching rules."""
+    body = await req.json()
+    cur = get_traffic_policy()
+    if "window_minutes" in body:
+        cur["window_minutes"] = max(5, min(1440, int(body["window_minutes"])))
+    if "hysteresis_windows" in body:
+        cur["hysteresis_windows"] = max(1, min(24, int(body["hysteresis_windows"])))
+    if "shape_shift_ratio" in body:
+        cur["shape_shift_ratio"] = round(max(1.1, min(10.0, float(body["shape_shift_ratio"]))), 2)
+    if "canary_max_share_pct" in body:
+        cur["canary_max_share_pct"] = max(1, min(50, int(body["canary_max_share_pct"])))
+    for bkey in ("auto_switch_existing_build", "auto_compile_new_regime", "require_human_approval"):
+        if bkey in body:
+            cur[bkey] = bool(body[bkey])
+    if "accuracy_guard_pts" in body:
+        cur["accuracy_guard_pts"] = round(max(0.1, min(2.0, float(body["accuracy_guard_pts"]))), 2)
+    cur["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    p = ROOT / "state" / "traffic_policy.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cur, indent=2) + "\n")
+    return cur
+
+
 @app.post("/app/forge/run-cycle")
 async def forge_run_cycle(req: Request) -> dict:
     """Launch an autonomous ForgeMegakernel coding-agent cycle in an isolated git worktree."""

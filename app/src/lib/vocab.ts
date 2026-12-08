@@ -1,0 +1,207 @@
+// Plain words for Arc's internal names. Standard inference terms (TTFT, ITL, throughput…)
+// stay as they are; everything else gets a clear engineering explanation.
+
+export const LANES: Record<string, { name: string; about: string }> = {
+  runtime: { name: 'Runtime', about: 'How the engine runs the model: CUDA graphs, launches, memory.' },
+  sched: { name: 'Scheduling', about: 'Which requests run together, and how prompts are chunked and cached.' },
+  step: { name: 'Decode step', about: 'Fusing and trimming the kernels that run for every generated token.' },
+  kernels: { name: 'Kernels', about: 'Rewriting individual CUDA / Triton GPU kernels.' },
+  specdec: { name: 'Speculative decoding', about: 'Drafting multiple tokens and verifying them in one step.' },
+  arith: { name: 'Arithmetic', about: 'Removing redundant conversions, casts, and memory copies.' },
+  quant: { name: 'Precision', about: 'Lower-precision weights or KV cache.' },
+  integration: { name: 'Merge', about: 'Accepted changes merged into the engine and re-measured together.' },
+  port: { name: 'Bring-up', about: 'Bringing a new model onto the engine.' },
+  winner: { name: 'Settings', about: 'Engine settings search.' },
+}
+export const laneName = (l?: string) => (l ? LANES[l]?.name ?? l : '—')
+
+export type Status = 'engine' | 'kept' | 'held' | 'staged' | 'rejected' | 'neutral' | 'failed' | 'pending' | 'reference'
+export const STATUS: Record<Status, { name: string; short: string; tone: string; about: string }> = {
+  engine: {
+    name: 'Merged engine',
+    short: 'Merged',
+    tone: 'arc',
+    about: 'Live baseline: every accepted change merged together and re-verified on H200.',
+  },
+  kept: {
+    name: 'Ready to merge',
+    short: 'Ready to merge',
+    tone: 'arc',
+    about: 'Passed H200 speed, GSM8K accuracy, planted-bug tests, and independent code review. Queued for the next merge.',
+  },
+  held: {
+    name: 'Needs review fix',
+    short: 'Review fix',
+    tone: 'amber',
+    about: 'Passed H200 speed and GSM8K accuracy, but independent code review flagged an engineering or test fix required before merging.',
+  },
+  staged: {
+    name: 'Valley step',
+    short: 'Valley step',
+    tone: 'violet',
+    about: 'Deliberately staged intermediate unlock (temporarily slower alone) so a follow-up fusion step can leap past a local optimum.',
+  },
+  rejected: {
+    name: 'Rejected',
+    short: 'Rejected',
+    tone: 'rose',
+    about: 'Slower than baseline, or violated latency, fidelity, or accuracy guardrails.',
+  },
+  neutral: {
+    name: 'No change',
+    short: 'No change',
+    tone: '',
+    about: 'Within ±3% measurement noise — not merged.',
+  },
+  failed: {
+    name: 'Build failed',
+    short: 'Failed',
+    tone: 'rose',
+    about: 'Failed to compile or crashed during GPU verification.',
+  },
+  pending: {
+    name: 'Measuring',
+    short: 'Measuring',
+    tone: '',
+    about: 'Benchmarking on GPU right now.',
+  },
+  reference: {
+    name: 'Reference · vLLM',
+    short: 'vLLM ref',
+    tone: '',
+    about: 'Familiar reference engine on the same GPUs and prompts. Shown for orientation — the actual goal is the hardware speed of light.',
+  },
+}
+
+export const PIPELINE_STAGES: { step: number; status: Status; title: string; summary: string }[] = [
+  { step: 1, status: 'rejected', title: 'GPU Speed & Accuracy Gate', summary: 'Every idea is timed on real GPUs + 1,319-Q GSM8K + top-K KL fidelity. Regressions are rejected.' },
+  { step: 2, status: 'staged', title: 'Valley-Crossing (Optional)', summary: 'Structural unlocks (like batched SpecDec) are staged even if slower alone so step-2 fusion leaps past the plateau.' },
+  { step: 3, status: 'held', title: 'Independent Code Review', summary: 'Faster, accurate builds are audited + tested against planted bugs. Blocking findings hold the merge until fixed.' },
+  { step: 4, status: 'engine', title: 'Merged Engine', summary: 'Cleared changes merge into the engine, get re-benchmarked together, and become the new floor for every future worker.' },
+]
+
+export type MetricKey = 'tput' | 'otput' | 'p90i' | 'p50i' | 'p50ttft' | 'p90ttft' | 'p50itl' | 'p90itl' | 'hit' | 'al'
+export interface MetricDef {
+  key: MetricKey
+  label: string
+  short: string
+  unit: string
+  better: 'up' | 'down'
+  about: string
+  kind: 'num' | 'ms' | 'pct' | 'x'
+}
+export const METRICS: MetricDef[] = [
+  { key: 'tput', label: 'Throughput', short: 'Throughput', unit: 'tok/s per GPU', better: 'up', kind: 'num', about: 'Input + output tokens processed per second, per GPU.' },
+  { key: 'p90i', label: 'Interactivity (p90)', short: 'p90 speed', unit: 'tok/s per user', better: 'up', kind: 'num', about: 'Output tokens per second each user sees. p90 is the slower tail: 90% of requests are at least this fast.' },
+  { key: 'p50i', label: 'Interactivity (p50)', short: 'p50 speed', unit: 'tok/s per user', better: 'up', kind: 'num', about: 'Output tokens per second the typical (median) user sees.' },
+  { key: 'p50ttft', label: 'TTFT (p50)', short: 'TTFT p50', unit: 'time to first token', better: 'down', kind: 'ms', about: 'Time to first token for the median request.' },
+  { key: 'p90ttft', label: 'TTFT (p90)', short: 'TTFT p90', unit: 'time to first token', better: 'down', kind: 'ms', about: 'Time to first token for the slower 10% of requests.' },
+  { key: 'p50itl', label: 'ITL (p50)', short: 'ITL p50', unit: 'between tokens', better: 'down', kind: 'ms', about: 'Inter-token latency: time between consecutive output tokens (median).' },
+  { key: 'p90itl', label: 'ITL (p90)', short: 'ITL p90', unit: 'between tokens', better: 'down', kind: 'ms', about: 'Inter-token latency for the slower 10%.' },
+  { key: 'hit', label: 'Prefix cache hit', short: 'Cache hit', unit: 'of prompt tokens', better: 'up', kind: 'pct', about: 'Share of prompt tokens served from the prefix cache instead of recomputed.' },
+  { key: 'al', label: 'Acceptance length', short: 'Accept. length', unit: 'tokens per step', better: 'up', kind: 'x', about: 'Speculative decoding: tokens accepted per verify step. 1.0 means no speculation.' },
+  { key: 'otput', label: 'Output throughput', short: 'Output tok/s', unit: 'tok/s per GPU', better: 'up', kind: 'num', about: 'Output tokens generated per second, per GPU.' },
+]
+export const metric = (k: MetricKey) => METRICS.find((m) => m.key === k)!
+
+export const PHASES: Record<string, { name: string; about: string }> = {
+  'weights (GEMM + MoE)': { name: 'Weights · GEMM + MoE', about: 'Matrix multiplies and mixture-of-experts layers reading model weights from HBM.' },
+  attention: { name: 'Attention', about: 'Reading the KV cache, scoring sparse blocks, and computing attention.' },
+  collectives: { name: 'GPU-to-GPU', about: 'NVLink communication between GPUs. Zero on one GPU.' },
+  'elementwise + norms': { name: 'Elementwise + norms', about: 'Small kernels between big ones: norms, activations, hyper-connections. Floor is 0 once fused away.' },
+  sampling: { name: 'Sampling', about: 'Turning logits into the next token.' },
+  'other kernels': { name: 'Other kernels', about: 'Everything else running on the GPU during the step.' },
+  'host gap': { name: 'CPU gaps', about: 'Time the GPU sits idle waiting on the host CPU between kernel launches.' },
+  prefill: { name: 'Prefill', about: 'Processing prompt tokens before the first output token.' },
+  step: { name: 'Whole step', about: 'One decode step, end to end.' },
+}
+export const phaseName = (p: string) => PHASES[p]?.name ?? p
+
+export function regimeName(r: string) {
+  const d = r.match(/^decode b(\d+) @(\w+)/)
+  if (d) return `Decode · ${d[1]} ${+d[1] === 1 ? 'request' : 'requests'} · ${d[2]} context`
+  const p = r.match(/^prefill (\d+) tok/)
+  if (p) return `Prefill · ${(+p[1]).toLocaleString()}-token prompt`
+  return r
+}
+
+export const SUBSYSTEMS: { id: string; name: string; about: string; re: RegExp }[] = [
+  { id: 'moe', name: 'MoE experts', about: 'Routing each token to active experts and running their matrix multiplies.', re: /\bmoe\b|expert|grouped.?gemm|w13|\bw2\b/i },
+  { id: 'gdn', name: 'Recurrent layers (GDN)', about: 'Gated DeltaNet linear-attention layers and their running state.', re: /\bgdn\b|recurrent|conv1d|linear.?attn/i },
+  { id: 'attn', name: 'Attention (QSA / MLA)', about: 'Full-attention layers: projections, block scoring, top-k, and KV reads.', re: /\bqsa\b|attention|qkvi|rope|kv.?store|split-?kv/i },
+  { id: 'hc', name: 'Hyper-connections + norms', about: 'Residual mixing and normalisation around every layer.', re: /\bhc\b|hyper|norm|elementwise|\bple\b/i },
+  { id: 'sample', name: 'LM head + sampling', about: 'Final projection to the vocabulary and picking the next token.', re: /sampl|lm.?head|logprob|top-?k sampler/i },
+  { id: 'spec', name: 'Speculative decoding', about: 'The draft head (MTP) and verifying its tokens.', re: /spec|mtp|draft|verify/i },
+  { id: 'prefill', name: 'Prefill + cache', about: 'Prompt processing, chunking, and prefix-cache reuse.', re: /prefill|chunk|admission|prefix|checkpoint/i },
+]
+
+export const PLAIN_SPECS: { re: RegExp; title: string; plain: string; figure?: string; figureLabel?: string; area: string }[] = [
+  { re: /Window-only SWA KV publish/i, area: 'Memory', title: 'Fits 6.2× more context in GPU memory', figure: '6.2×', figureLabel: 'KV cache capacity',
+    plain: 'Sliding-window layers keep only the window they read instead of full history rings. Cached context on the GPUs grows from 5.68M to 35.23M tokens with zero evictions.' },
+  { re: /prompt-end snapshot retention/i, area: 'Cache', title: 'More of every prompt comes from cache', figure: '96.7%', figureLabel: 'cache hit rate',
+    plain: 'A clean snapshot is kept at the end of each prompt, so the next turn reuses it instead of recomputing it.' },
+  { re: /Continuation tail overlap/i, area: 'Scheduling', title: 'Less idle time between turns',
+    plain: 'The end of one turn overlaps the start of the next, the four GPUs launch their CUDA graphs with a faster control path, and metrics sync every 5 s.' },
+  { re: /8,192-token prefill chunks/i, area: 'Prefill', title: 'Bigger prompt chunks, plus a CPU-memory cache', figure: '173 ms', figureLabel: 'per 8K-token chunk',
+    plain: 'Prompts are processed 8,192 tokens at a time. An optional 100 GiB cache in CPU memory, copied to all four GPUs over NVLink, holds context that does not fit on the GPUs.' },
+  { re: /K1 pipelined decode/i, area: 'Decode', title: 'Faster token-by-token generation', figure: '18.3 ms', figureLabel: '16-user decode step',
+    plain: 'Pipelined attention, automatic expert placement, an ordered stream-K MoE kernel, and a sharded indexer shrink a 16-request decode step to 18.31 ms.' },
+  { re: /Full 131,072-token context static build/i, area: 'Build', title: 'Built for long agent sessions', figure: '131K', figureLabel: 'token context',
+    plain: 'A dedicated static build sized for the full 131,072-token context and tuned on real multi-turn coding-agent traces (AgentX).' },
+  { re: /prefix-state persistence unlocking bundled MTP/i, area: 'Speculation', title: 'Speculation keeps working on cached prompts', figure: '2.04', figureLabel: 'tokens accepted per step',
+    plain: 'The draft head’s state is saved with the prompt cache, so speculative decoding (2 draft tokens) stays active on warm hits (90–92% cache hit rate).' },
+  { re: /SPEC_MAX_BATCH=8\.\.16/i, area: 'Speculation', title: 'Speculation for up to 16 users at once',
+    plain: 'Speculative decoding runs batched for 1 to 16 concurrent requests, with wider MoE decode tiles and zero-JIT attention/MoE paths.' },
+  { re: /Independent static build decoupled/i, area: 'Deploy', title: 'Takes over when traffic changes',
+    plain: 'Kept completely separate from the short-context build and loaded automatically when live traffic shifts to long, multi-turn sessions.' },
+  { re: /Coupled GDN \+ Causal Conv1d/i, area: 'Cache', title: 'A prompt cache that works for a hybrid model', figure: '88.9%', figureLabel: 'cache hits at 16 users',
+    plain: 'Qwen4 mixes attention with recurrent layers whose state is normally uncacheable. This build checkpoints that state alongside the KV cache, with zero evictions.' },
+  { re: /CUDA-graphed dense prefill chunks/i, area: 'Prefill', title: 'Prompts replay as captured GPU graphs', figure: '3.1×', figureLabel: 'faster 2,048-token chunks',
+    plain: 'Prompt work replays pre-captured CUDA graphs instead of launching kernels one by one: 2,048-token chunks take 64.85 ms, short tails 8.74 ms, and 99.5% of prompt work at 16 users runs graphed.' },
+  { re: /Fused 4-in-1 attention input projection/i, area: 'Attention', title: 'Four times fewer matrix multiplies in attention', figure: '48 → 12', figureLabel: 'GEMMs per pass',
+    plain: 'The attention input projections are fused into one, and decode attention is split across the KV cache with overlapped kernel launches (PDL).' },
+  { re: /BV=32 fused GDN verify/i, area: 'Recurrent layers', title: 'Faster recurrent-layer updates', figure: '30.6 µs', figureLabel: 'state commit at 1 request',
+    plain: 'The recurrent (GDN) layers verify draft tokens in one fused kernel and commit their state in a single launch.' },
+  { re: /SPEC_MAX_BATCH=16\)/i, area: 'Speculation', title: 'Speculation at every load',
+    plain: 'Speculative decoding with 2 draft tokens runs batched for 1 to 16 users, with an FP8 MoE decode kernel bucketed by 64 rows and fused hyper-connections.' },
+]
+export function plainSpec(text: string) {
+  const hit = PLAIN_SPECS.find((p) => p.re.test(text))
+  if (hit) return hit
+  const title = text.split(/[(:]/)[0].trim()
+  return { re: /./, area: 'Change', title: title.length > 70 ? title.slice(0, 68) + '…' : title, plain: '', figure: undefined, figureLabel: undefined }
+}
+
+export const PARAMS: Record<string, { name: string; group: string; about?: string; fmt?: (v: unknown) => string }> = {
+  max_context: { name: 'Context length', group: 'Model', fmt: (v) => `${Number(v).toLocaleString()} tokens` },
+  gpu_hbm_gb: { name: 'GPU memory', group: 'Model', fmt: (v) => `${v} GB per GPU` },
+  gmu: { name: 'Memory reserved by the engine', group: 'Model', about: 'Fraction of GPU memory reserved for weights + KV cache.', fmt: (v) => `${Math.round(Number(v) * 100)}%` },
+  attn_tp: { name: 'Attention tensor-parallel', group: 'Parallelism' },
+  ep: { name: 'Expert parallel', group: 'Parallelism' },
+  cp: { name: 'Context parallel', group: 'Parallelism' },
+  max_batch: { name: 'Max running requests', group: 'Batching', about: 'Most requests decoded together in one step.' },
+  max_batch_tokens: { name: 'Max tokens per step', group: 'Batching' },
+  chunk_prefill_tokens: { name: 'Prefill chunk', group: 'Batching', about: 'Prompts are processed in chunks of this many tokens.', fmt: (v) => `${Number(v).toLocaleString()} tokens` },
+  prefill_chunk_tokens: { name: 'Prefill chunk', group: 'Batching', fmt: (v) => `${Number(v).toLocaleString()} tokens` },
+  prefill_budget_while_decoding: { name: 'Prefill tokens while decoding', group: 'Batching', fmt: (v) => `${Number(v).toLocaleString()} tokens` },
+  chunk_prefill_batches: { name: 'Graphed prefill batches', group: 'Batching', fmt: (v) => (Array.isArray(v) ? v.join(', ') : String(v)) },
+  short_prefill_max_tokens: { name: 'Short-prompt graph length', group: 'Batching', fmt: (v) => `≤ ${v} tokens` },
+  short_prefill_batches: { name: 'Short-prompt graph batches', group: 'Batching', fmt: (v) => (Array.isArray(v) ? v.join(', ') : String(v)) },
+  mixed_batch_graph_partition: { name: 'Mixed prefill + decode graphs', group: 'Batching' },
+  decode_turns: { name: 'Decode turns', group: 'Batching', fmt: (v) => (Array.isArray(v) ? v.join(', ') : String(v)) },
+  draft_tokens: { name: 'Draft tokens', group: 'Speculative decoding', about: 'Tokens the draft head proposes per step.' },
+  spec_max_batch: { name: 'Speculation up to', group: 'Speculative decoding', fmt: (v) => `${v} requests` },
+  mtp_prefix_persist: { name: 'Draft state cached with prompts', group: 'Speculative decoding' },
+  state_block_tokens: { name: 'Recurrent-state checkpoint every', group: 'Cache', fmt: (v) => `${Number(v).toLocaleString()} tokens` },
+  window_publish: { name: 'Window-only KV snapshots', group: 'Cache' },
+  host_tier_pinned_gb: { name: 'CPU-memory KV cache', group: 'Cache', fmt: (v) => `${v} GiB` },
+  broadcast_chunk_bytes: { name: 'KV broadcast chunk', group: 'Cache', fmt: (v) => `${Math.round(Number(v) / 2 ** 20)} MiB` },
+  continuation_tail_overlap: { name: 'Overlap turn tails', group: 'Scheduling' },
+  fast_tp_control: { name: 'Fast multi-GPU graph control', group: 'Scheduling' },
+  metrics_interval_secs: { name: 'Metrics interval', group: 'Scheduling', fmt: (v) => `${v} s` },
+  moe_decode_mode: { name: 'MoE decode kernel', group: 'Kernels' },
+  qsa_decode_mode: { name: 'Attention decode kernel', group: 'Kernels' },
+  decode_pdl: { name: 'Overlapped kernel launch (PDL)', group: 'Kernels' },
+  gdn_fused_verify: { name: 'Fused recurrent verify', group: 'Kernels' },
+  gdn_verify_pdl: { name: 'PDL on recurrent verify', group: 'Kernels' },
+}

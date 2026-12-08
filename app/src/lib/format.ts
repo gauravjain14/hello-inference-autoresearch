@@ -1,0 +1,82 @@
+export const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** Smart number: big numbers grouped, small numbers with enough precision to be useful. */
+export function num(v: number | null | undefined, digits?: number): string {
+  if (!isNum(v)) return '—'
+  const a = Math.abs(v)
+  const d = digits ?? (Number.isInteger(v) || a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3)
+  return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
+}
+export function compact(v: number | null | undefined): string {
+  if (!isNum(v)) return '—'
+  const a = Math.abs(v)
+  if (a >= 1e6) return (v / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M'
+  if (a >= 1e3) return (v / 1e3).toFixed(a >= 1e4 ? 1 : 1).replace(/\.0$/, '') + 'k'
+  return num(v)
+}
+export function ms(v: number | null | undefined): string {
+  if (!isNum(v)) return '—'
+  if (v >= 1000) return `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} s`
+  if (v >= 100) return `${v.toFixed(0)} ms`
+  if (v >= 10) return `${v.toFixed(1)} ms`
+  return `${v.toFixed(2)} ms`
+}
+export function pct(v: number | null | undefined, d = 1): string {
+  if (!isNum(v)) return '—'
+  return `${(v * 100).toFixed(d).replace(/\.0$/, '')}%`
+}
+export function ratio(a?: number | null, b?: number | null, d = 2): string {
+  if (!isNum(a) || !isNum(b) || b === 0) return '—'
+  return `${(a / b).toFixed(d)}×`
+}
+export function signedPct(v: number | null | undefined, d = 1): string {
+  if (!isNum(v)) return '—'
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}%`
+}
+export function gb(bytes?: number | null) {
+  if (!isNum(bytes)) return '—'
+  return `${(bytes / 1024 ** 3).toFixed(0)} GiB`
+}
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export function toMs(t: unknown): number | undefined {
+  if (isNum(t)) return t < 1e12 ? t * 1000 : t
+  if (typeof t === 'string') {
+    const v = Date.parse(t)
+    return Number.isNaN(v) ? undefined : v
+  }
+  return undefined
+}
+export function clock(t?: number) {
+  if (!isNum(t)) return '—'
+  const d = new Date(t)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+export function day(t?: number) {
+  if (!isNum(t)) return '—'
+  const d = new Date(t)
+  return `${MON[d.getMonth()]} ${d.getDate()}`
+}
+export function when(t?: number) {
+  if (!isNum(t)) return '—'
+  return `${day(t)}, ${clock(t)}`
+}
+export function ago(t?: number, now = Date.now()) {
+  if (!isNum(t)) return '—'
+  const s = Math.max(0, Math.round((now - t) / 1000))
+  if (s < 60) return `${s}s ago`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} min ago`
+  const h = Math.floor(m / 60)
+  if (h < 48) return `${h} h ${m % 60} min ago`
+  return `${Math.round(h / 24)} days ago`
+}
+export function duration(msv?: number) {
+  if (!isNum(msv)) return '—'
+  const m = Math.round(msv / 60000)
+  if (m < 60) return `${m} min`
+  const h = Math.floor(m / 60)
+  return `${h} h ${m % 60} min`
+}
+export const short = (s: string | undefined | null, n = 80) => (!s ? '' : s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
+export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)

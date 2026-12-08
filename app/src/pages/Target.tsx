@@ -1,0 +1,230 @@
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { Drawer, RunPill, Seg, Skeleton } from '../components/ui'
+import { apiPost, reload, URLS, useNow } from '../lib/api'
+import { ago, num, when } from '../lib/format'
+import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
+import { SolCard } from '../components/Sol'
+import { useTarget, useTargets, type TargetData } from '../lib/useTarget'
+import { NowSection, ConfigSection } from '../sections/Overview'
+import { CompareSection } from '../sections/CompareSection'
+import { ClimbSection, ExpBody, ExpHead } from '../sections/Climb'
+import { TrafficSection } from '../sections/Traffic'
+import { TimeSection } from '../sections/TimeSection'
+import { TrustSection } from '../sections/Trust'
+
+export interface Ctx {
+  t: Target
+  d: TargetData
+  conc: number
+  setConc: (c: number) => void
+  build?: Build
+  setBuild: (id: string) => void
+  openExp: (tag: string) => void
+  regime: string
+  setRegime: (r: string) => void
+}
+const C = createContext<Ctx | null>(null)
+export const useCtx = () => useContext(C)!
+
+const SECTIONS = [
+  { id: 'now', label: 'Now' },
+  { id: 'config', label: 'Config' },
+  { id: 'climb', label: 'Climb' },
+  { id: 'time', label: 'Profiler & SoL' },
+  { id: 'traffic', label: 'Traffic' },
+  { id: 'compare', label: 'Ref check' },
+  { id: 'trust', label: 'Trust' },
+]
+
+export function TargetPage({ tkey }: { tkey: string }) {
+  const { targets, loading } = useTargets()
+  const t = targets.find((x) => x.key === tkey)
+  const d = useTarget(t)
+  const [conc, setConc] = useState<number>(0)
+  const [buildId, setBuild] = useState<string>('')
+  const [sel, setSel] = useState<string | undefined>()
+  const [regime, setRegime] = useState('')
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [actionMsg, setActionMsg] = useState<string | null>(null)
+  const now = useNow(10000)
+  const active = useActiveSection()
+
+  useEffect(() => {
+    if (!conc && d.concs.length) setConc(d.concs[d.concs.length - 1])
+  }, [d.concs, conc])
+  const build = d.builds.find((b) => b.id === buildId) ?? d.builds[0]
+
+  if (!t) return <main className="page">{loading ? <Skeleton h={400} /> : <div className="empty">No such build.</div>}</main>
+  const c = conc || d.concs[d.concs.length - 1] || 16
+  const ctx: Ctx = { t, d, conc: c, setConc, build, setBuild, openExp: setSel, regime, setRegime }
+  const sols = solOf(latestSnap(d.history))
+  const selExp = d.exps?.find((e) => e.id === sel)
+  const isRunning = d.runMeta?.status === 'running'
+
+  const runAction = async (kind: 'resume' | 'stop') => {
+    if (!t.runId) return
+    setBusyAction(kind)
+    setActionMsg(null)
+    try {
+      await apiPost(kind === 'resume' ? URLS.resumeRun(t.runId) : URLS.stopRun(t.runId), {})
+      await Promise.all([reload(URLS.runs), reload(URLS.run(t.runId))])
+      setActionMsg(kind === 'resume' ? 'Climb resumed — agents are climbing toward speed of light.' : 'Pause requested — orchestrator stopping cleanly.')
+    } catch (err) {
+      setActionMsg(`Action failed: ${(err as Error).message}`)
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  return (
+    <C.Provider value={ctx}>
+      <main className="page fadein">
+        <div className="crumbs"><a href="#/">Models</a><span>/</span><span style={{ color: 'var(--ink-2)' }}>{t.name}</span></div>
+        <div className="row between wrap" style={{ alignItems: 'flex-start', gap: 28 }}>
+          <div style={{ flex: 1, minWidth: 320 }}>
+            <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
+              {t.releaseStatus === 'ready' ? (
+                <span className="pill arc">Release ready</span>
+              ) : (
+                <span className="pill amber">Improving · Preview</span>
+              )}
+              <RunPill run={d.runMeta} />
+              <span className="pill outline">{t.gpus}× {t.gpu}</span>
+              <span className="pill outline">{t.precision}</span>
+              <span className="pill outline">{t.parLabel}</span>
+              <span className="pill outline">{ctxLabel(t.context)} context</span>
+            </div>
+            <h1>{t.name}</h1>
+            <p className="lede" style={{ marginTop: 12 }}>
+              {sols.length
+                ? <>Climbing toward the <b style={{ color: 'var(--ink)' }}>hardware speed of light</b>: the physical floor set by {t.gpu} memory bandwidth and tensor compute. vLLM is tracked solely as a reference check.</>
+                : <>Independent static build tuned for <b style={{ color: 'var(--ink)' }}>{t.gpus}× {t.gpu}</b> and <b style={{ color: 'var(--ink)' }}>{ctxLabel(t.context)}</b> context, optimized directly toward the hardware speed of light.</>}
+            </p>
+            <div className="row wrap gap-8" style={{ marginTop: 16 }}>
+              <a href={`#/deploy?target=${encodeURIComponent(t.key)}`} className="btn" style={{ background: 'var(--ink)', color: 'var(--bg)', borderColor: 'transparent' }}>
+                Deploy this static build
+              </a>
+              {t.runId && (
+                <button
+                  className="btn"
+                  disabled={!!busyAction}
+                  onClick={() => runAction(isRunning ? 'stop' : 'resume')}
+                >
+                  {busyAction ? 'Working…' : isRunning ? 'Pause climb' : 'Resume climb'}
+                </button>
+              )}
+              {t.gitBranch && (
+                <span className="chip mono" style={{ fontSize: 12 }} title="Independent compiled static build git branch">
+                  branch: {t.gitBranch}
+                </span>
+              )}
+            </div>
+            {actionMsg && <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px' }}>{actionMsg}</div>}
+          </div>
+          <div className="stack gap-8" style={{ textAlign: 'right', minWidth: 230, paddingTop: 6 }}>
+            <div className="label">Workload</div>
+            <div style={{ fontWeight: 540 }}>{workloadLabel(d.run?.spec, t)}</div>
+            <div className="faint" style={{ fontSize: 12.5 }}>{modeLabel(d.run?.spec, t)}</div>
+            {d.runMeta && <div className="faint" style={{ fontSize: 12.5 }}>Run spend ${num(d.runMeta.spend?.total_usd, 0)} · {num(d.runMeta.gpus?.gpu_hours, 1)} GPU-h · started {ago((d.runMeta.created ?? 0) * 1000, now)}</div>}
+          </div>
+        </div>
+
+        {sols.length > 0 && (
+          <div className="grid fadein" style={{ gridTemplateColumns: `repeat(${Math.min(3, sols.length)}, minmax(0, 1fr))`, gap: 14, marginTop: 28 }}>
+            {sols.slice(0, 3).map((s) => (
+              <SolCard key={s.regime} s={s} history={d.history} selected={regime === s.regime}
+                onClick={() => { setRegime(s.regime); document.getElementById('time')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
+            ))}
+          </div>
+        )}
+        {sols.length > 0 && (() => {
+          const snap = latestSnap(d.history)!
+          return (
+            <div className="note" style={{ marginTop: 10 }}>
+              Speed-of-light gauges on Arc’s merged engine ({snap.tag === 'engine' ? 'starting engine' : snap.tag.replace('integration-r', 'round ')}, {when(snap.at)}). Click any gauge for the Nsight forward-pass timeline and phase floors.
+            </div>
+          )
+        })()}
+
+        <SubNav active={active} ctx={ctx} />
+
+        <NowSection />
+        <ConfigSection />
+        <ClimbSection />
+        <TimeSection />
+        <TrafficSection />
+        <CompareSection />
+        <TrustSection />
+        <Drawer open={!!selExp} onClose={() => setSel(undefined)} head={selExp && <ExpHead e={selExp} />}>
+          {selExp && <ExpBody e={selExp} />}
+        </Drawer>
+      </main>
+    </C.Provider>
+  )
+}
+
+function SubNav({ active, ctx }: { active: string; ctx: Ctx }) {
+  const [stuck, setStuck] = useState(false)
+  useEffect(() => {
+    const f = () => setStuck(window.scrollY > 220)
+    window.addEventListener('scroll', f, { passive: true })
+    return () => window.removeEventListener('scroll', f)
+  }, [])
+  const { d, conc, setConc, build, setBuild } = ctx
+  return (
+    <div className={`subnav ${stuck ? 'stuck' : ''}`}>
+      <div className="links">
+        {SECTIONS.map((s) => (
+          <a key={s.id} href={`#/m/${encodeURIComponent(ctx.t.key)}?s=${s.id}`} className={active === s.id ? 'on' : ''}
+            onClick={(e) => {
+              e.preventDefault()
+              document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }}>{s.label}</a>
+        ))}
+      </div>
+      <div className="row gap-12">
+        {d.builds.length > 1 && (
+          <select className="select" value={build?.id} onChange={(e) => setBuild(e.target.value)} title="Which build the numbers describe">
+            {d.builds.map((b) => <option key={b.id} value={b.id}>{b.title} · {b.label}</option>)}
+          </select>
+        )}
+        {d.concs.length > 0 && (
+          <Seg value={conc} onChange={setConc} options={d.concs.map((c) => ({ value: c, label: `${c} ${c === 1 ? 'user' : 'users'}` }))} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function useActiveSection() {
+  const [active, setActive] = useState('now')
+  useEffect(() => {
+    const f = () => {
+      let cur = 'now'
+      for (const s of SECTIONS) {
+        const el = document.getElementById(s.id)
+        if (el && el.getBoundingClientRect().top < 200) cur = s.id
+      }
+      setActive(cur)
+    }
+    window.addEventListener('scroll', f, { passive: true })
+    f()
+    return () => window.removeEventListener('scroll', f)
+  }, [])
+  return active
+}
+
+export function useBuildColors(builds: Build[]) {
+  return useMemo(() => {
+    const map: Record<string, string> = {}
+    const ms = ['var(--arc)', 'var(--violet)', 'var(--amber)']
+    let mi = 0
+    for (const b of builds) {
+      if (b.kind === 'compiled') map[b.id] = 'var(--violet)'
+      else if (b.kind === 'engine') map[b.id] = 'var(--arc)'
+      else if (b.kind === 'best') map[b.id] = b.status === 'held' ? 'var(--amber)' : 'var(--arc-ink)'
+      else map[b.id] = ms[mi++ % ms.length]
+    }
+    return map
+  }, [builds])
+}

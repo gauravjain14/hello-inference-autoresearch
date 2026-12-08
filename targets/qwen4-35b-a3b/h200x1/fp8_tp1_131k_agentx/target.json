@@ -1,5 +1,7 @@
 {
   "target_id": "qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx",
+  "release_status": "improving",
+  "display_order": 3,
   "model": "Qwen/Qwen4-35B-A3B-FP8",
   "hardware": {
     "gpu": "H200",

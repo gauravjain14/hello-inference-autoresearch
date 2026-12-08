@@ -1,64 +1,66 @@
-// Linear and log scales with clean ticks.
-export interface Scale {
-  (v: number): number;
-  log: boolean;
-  domain: [number, number];
-  ticks: number[];
+import { useEffect, useRef, useState } from 'react'
+
+export function linear(d0: number, d1: number, r0: number, r1: number) {
+  const k = d1 === d0 ? 0 : (r1 - r0) / (d1 - d0)
+  const f = (v: number) => r0 + (v - d0) * k
+  f.invert = (p: number) => (k === 0 ? d0 : d0 + (p - r0) / k)
+  return f
+}
+export function log(d0: number, d1: number, r0: number, r1: number) {
+  const l0 = Math.log10(d0)
+  const l1 = Math.log10(d1)
+  return (v: number) => r0 + ((Math.log10(v) - l0) / (l1 - l0 || 1)) * (r1 - r0)
 }
 
-function niceStep(span: number, count: number): number {
-  const raw = span / Math.max(1, count);
-  const p = 10 ** Math.floor(Math.log10(raw));
-  const m = raw / p;
-  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
+export function niceTicks(min: number, max: number, count = 5): number[] {
+  if (!(max > min)) return [min]
+  const span = max - min
+  const step0 = span / count
+  const mag = Math.pow(10, Math.floor(Math.log10(step0)))
+  const err = step0 / mag
+  const step = (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1) * mag
+  const start = Math.ceil(min / step) * step
+  const out: number[] = []
+  for (let v = start; v <= max + step * 1e-9; v += step) out.push(+v.toFixed(10))
+  return out
+}
+export function niceDomain(min: number, max: number, pad = 0.08, zero = false): [number, number] {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1]
+  if (min === max) return [min * 0.9, max * 1.1 || 1]
+  const span = max - min
+  let lo = min - span * pad
+  let hi = max + span * pad
+  if (zero || lo < 0 && min >= 0) lo = Math.max(0, zero ? 0 : lo)
+  const t = niceTicks(lo, hi, 5)
+  const step = t.length > 1 ? t[1] - t[0] : span
+  lo = Math.floor(lo / step) * step
+  hi = Math.ceil(hi / step) * step
+  if (zero) lo = 0
+  return [lo, hi]
 }
 
-export function linear(min: number, max: number, r0: number, r1: number, count = 5, fromZero = true): Scale {
-  let lo = fromZero ? Math.min(0, min) : min;
-  let hi = max <= lo ? lo + 1 : max;
-  const step = niceStep(hi - lo, count);
-  lo = Math.floor(lo / step) * step;
-  hi = Math.ceil((hi * 1.04) / step) * step;
-  const ticks: number[] = [];
-  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(+v.toPrecision(12));
-  const f = ((v: number) => r0 + ((v - lo) / (hi - lo)) * (r1 - r0)) as Scale;
-  f.log = false;
-  f.domain = [lo, hi];
-  f.ticks = ticks;
-  return f;
+export function useWidth<T extends HTMLElement>(initial = 800) {
+  const ref = useRef<T>(null)
+  const [w, setW] = useState(initial)
+  useEffect(() => {
+    if (!ref.current) return
+    const ro = new ResizeObserver((e) => {
+      const cw = e[0].contentRect.width
+      if (cw > 0) setW(Math.round(cw))
+    })
+    ro.observe(ref.current)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, w] as const
 }
 
-export function log(min: number, max: number, r0: number, r1: number): Scale {
-  const steps = [1, 2, 5];
-  const below = (v: number) => {
-    const e = Math.floor(Math.log10(v));
-    const c = [...steps].reverse().map((s) => s * 10 ** e).find((x) => x <= v * 1.0000001);
-    return c ?? 10 ** e;
-  };
-  const above = (v: number) => {
-    const e = Math.floor(Math.log10(v));
-    const c = steps.map((s) => s * 10 ** e).find((x) => x >= v * 0.9999999);
-    return c ?? 10 ** (e + 1);
-  };
-  const lo = below(min / 1.15);
-  const hi = above(max * 1.15);
-  const l0 = Math.log10(lo);
-  const l1 = Math.log10(hi);
-  const f = ((v: number) => r0 + ((Math.log10(Math.max(v, 1e-12)) - l0) / (l1 - l0)) * (r1 - r0)) as Scale;
-  f.log = true;
-  f.domain = [lo, hi];
-  let ticks: number[] = [];
-  for (let e = Math.floor(l0); e <= Math.ceil(l1); e++) for (const s of steps) {
-    const v = s * 10 ** e;
-    if (v >= lo * 0.999 && v <= hi * 1.001) ticks.push(+v.toPrecision(6));
-  }
-  if (ticks.length > 9) ticks = ticks.filter((v) => /^1|^5/.test(v.toExponential()) );
-  if (ticks.length > 9) ticks = ticks.filter((v) => v.toExponential().startsWith('1'));
-  f.ticks = ticks;
-  return f;
+export function stepPath(pts: { x: number; y: number }[], xEnd?: number) {
+  if (!pts.length) return ''
+  let d = `M${pts[0].x},${pts[0].y}`
+  for (let i = 1; i < pts.length; i++) d += `H${pts[i].x}V${pts[i].y}`
+  if (xEnd !== undefined && xEnd > pts[pts.length - 1].x) d += `H${xEnd}`
+  return d
 }
-
-/** A log axis when the data spans more than `ratio` times, else linear from zero. */
-export function auto(min: number, max: number, r0: number, r1: number, ratio = 8): Scale {
-  return min > 0 && max / min > ratio ? log(min, max, r0, r1) : linear(min, max, r0, r1);
+export function linePath(pts: { x: number; y: number }[]) {
+  return pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('')
 }

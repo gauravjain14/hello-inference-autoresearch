@@ -1,0 +1,205 @@
+import { useEffect, useState } from 'react'
+import { Ring } from '../charts/Small'
+import { Info, SectionHead, Seg } from '../components/ui'
+import { useCtx } from '../pages/Target'
+import { isNum, ms, num, pct, when } from '../lib/format'
+
+const CAUSE: Record<string, { title: string; body: (t: any) => string }> = {
+  interference: {
+    title: 'Slow first tokens come from prefill interference',
+    body: (t) => `For the slowest 10% of first tokens, ${pct(t.tail_prefill_step_share, 0)} of the engine steps during their wait were also processing other requests’ prompts, and ${t.tail_waiting_at_arrival_mean ? `on average ${num(t.tail_waiting_at_arrival_mean, 1)} requests were queued` : 'nothing was queued'} when they arrived.`,
+  },
+  queue: {
+    title: 'Slow first tokens come from queueing',
+    body: (t) => `The slowest 10% of requests arrived to find on average ${num(t.tail_waiting_at_arrival_mean, 1)} requests already waiting for a slot.`,
+  },
+  prefill: {
+    title: 'Slow first tokens come from long prompts',
+    body: (t) => `${pct(t.tail_long_prompt_frac, 0)} of the slowest 10% of requests carried the longest prompts.`,
+  },
+}
+
+export function TrafficSection() {
+  const { d, conc, t } = useCtx()
+  const snaps = d.history.filter((h) => h.signals)
+  const [tag, setTag] = useState<string>('')
+  useEffect(() => {
+    if (!tag && snaps.length) setTag(snaps[snaps.length - 1].tag)
+  }, [snaps.length])
+  const snap = snaps.find((s) => s.tag === tag) ?? snaps[snaps.length - 1]
+  const live = d.run?.signals
+  const s = snap?.signals ?? live?.signals
+  const regime = snap?.regime
+  const w = d.run?.spec?.workload
+
+  if (!t.runId) {
+    return (
+      <section className="section" id="traffic">
+        <SectionHead n="05" title="The traffic it serves" lede="No run is attached to this build, so no step-level traffic log is available here." />
+      </section>
+    )
+  }
+  const mixC = s?.step_mix_by_conc ?? {}
+  const concs = Object.keys(mixC).map(Number).sort((a, b) => a - b)
+  const kv = s?.kv ?? {}
+  const tt = s?.ttft ?? {}
+  const sp = s?.spec_acceptance
+  const steps = tt.breakdown?.steps ?? {}
+  const cause = CAUSE[tt.tail_cause]
+  const notes = (d.run?.signals?.advisor_notes ?? []) as any[]
+
+  return (
+    <section className="section" id="traffic">
+      <SectionHead n="05" title="The traffic it serves"
+        lede="What the engine actually saw during its last full measurement: how busy it was, how much came from cache, and what made requests wait."
+        right={snaps.length > 1 && (
+          <div className="stack gap-4" style={{ alignItems: 'flex-end' }}>
+            <span className="label">Measured with</span>
+            <Seg size="sm" value={snap?.tag ?? ''} onChange={setTag} options={snaps.map((x) => ({ value: x.tag, label: x.tag === 'engine' ? 'start' : x.tag.replace('integration-r', 'round ') }))} />
+          </div>
+        )} />
+
+      <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr 1fr', gap: 16 }}>
+        <div className="card">
+          <div className="label">Workload</div>
+          <div style={{ fontSize: 20, fontWeight: 560, marginTop: 4 }}>
+            {w?.kind === 'fixed' ? <>{num(w.isl)} → {num(w.osl)} tokens per request</> : <>AgentX multi-turn coding sessions</>}
+          </div>
+          <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+            {w?.conc?.join(', ')} users at a time · {w?.duration_s} s per load · {w?.mode} mode{w?.max_context ? ` · up to ${num(w.max_context)} tokens of context` : ''}
+          </div>
+          <div className="row gap-24" style={{ marginTop: 18 }}>
+            <Mini k="Requests" v={num(s?.requests)} />
+            <Mini k="Engine steps" v={num(steps.n ?? s?.step_mix?.steps)} />
+            <Mini k="Steps per second" v={num(steps.per_s, 1)} />
+            <Mini k="GPU busy (p50)" v={isNum(s?.gpu_util_p50) ? `${s.gpu_util_p50}%` : '—'} />
+          </div>
+          {regime?.bound && <div className="note" style={{ marginTop: 14 }}>{regime.bound === 'decode' ? 'Decode-bound' : regime.bound === 'prefill' ? 'Prefill-bound' : `Bound by ${regime.bound}`}: prompts take {pct(regime.prefill_share, 0)} of the engine’s step time.</div>}
+        </div>
+
+        <div className="card row gap-16" style={{ alignItems: 'center' }}>
+          <Ring value={s?.prefix_hit_rate} size={96} />
+          <div>
+            <div style={{ fontWeight: 600 }}>Prefix cache hits <Info text="Share of prompt tokens served from cache instead of recomputed." /></div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{isNum(s?.prefix_hit_rate) ? `${pct(s.prefix_hit_rate, 0)} of prompt tokens were reused.` : 'Not measured.'}</div>
+          </div>
+        </div>
+
+        <div className="card row gap-16" style={{ alignItems: 'center' }}>
+          <Ring value={kv.live_max} size={96} color={kv.live_max >= 0.9 ? 'var(--amber)' : 'var(--arc)'} />
+          <div>
+            <div style={{ fontWeight: 600 }}>KV memory at peak <Info text="Highest share of the KV cache held by running requests. Above 90%, the engine starts evicting cached prompts." /></div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              {num(kv.evictions)} cached prompts evicted{isNum(kv.thrash_onset_s) ? `; thrashing began ${Math.round(kv.thrash_onset_s)} s in` : '; no thrashing'}.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr', gap: 16, marginTop: 16 }}>
+        <div className="card">
+          <div className="row between">
+            <h3>Where the GPU’s time went</h3>
+            <span className="faint" style={{ fontSize: 12.5 }}>share of engine step time</span>
+          </div>
+          <div className="stack gap-16" style={{ marginTop: 18 }}>
+            {concs.map((c) => {
+              const m = mixC[c]
+              const pre = m.time_ms?.mixed_prefill ?? 0
+              const dec = (m.time_ms?.decode ?? 0) + Math.max(0, (m.time_ms?.mixed ?? 0) - pre)
+              const tot = pre + dec || 1
+              return (
+                <div key={c}>
+                  <div className="row between" style={{ fontSize: 13, marginBottom: 6 }}>
+                    <span style={{ fontWeight: c === conc ? 600 : 500 }}>{c} {c === 1 ? 'user' : 'users'}</span>
+                    <span className="faint">decode step {ms(m.decode_step_ms_p50)} · {m.decode_batch_p50} running · prefill step {ms(m.prefill_step_ms_p50)}</span>
+                  </div>
+                  <div className="row" style={{ height: 22, borderRadius: 7, overflow: 'hidden', gap: 2 }}>
+                    <div style={{ width: `${(dec / tot) * 100}%`, height: '100%', background: 'var(--arc)', display: 'flex', alignItems: 'center', paddingLeft: 8, color: '#fff', fontSize: 11.5, fontWeight: 600 }}>{dec / tot > 0.14 ? `Decode ${pct(dec / tot, 0)}` : ''}</div>
+                    <div style={{ width: `${(pre / tot) * 100}%`, minWidth: pre > 0 ? 3 : 0, height: '100%', background: 'var(--violet)', display: 'flex', alignItems: 'center', paddingLeft: 8, color: '#fff', fontSize: 11.5, fontWeight: 600 }}>{pre / tot > 0.14 ? `Prefill ${pct(pre / tot, 0)}` : ''}</div>
+                  </div>
+                  {pre / tot <= 0.14 && <div className="faint" style={{ fontSize: 11.5, marginTop: 3 }}>Prefill {pct(pre / tot, 0)}</div>}
+                </div>
+              )
+            })}
+          </div>
+          <div className="row gap-24" style={{ marginTop: 18, fontSize: 12.5 }}>
+            <span className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--arc)' }} />Decode: generating tokens</span>
+            <span className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--violet)' }} />Prefill: reading prompts</span>
+          </div>
+        </div>
+
+        <div className="card">
+          <h3>First-token wait</h3>
+          <div className="row gap-24" style={{ marginTop: 14 }}>
+            <Mini k="p50" v={ms(isNum(tt.p50) ? tt.p50 * 1000 : undefined)} />
+            <Mini k="p90" v={ms(isNum(tt.p90) ? tt.p90 * 1000 : undefined)} />
+            <Mini k="p99" v={ms(isNum(tt.p99) ? tt.p99 * 1000 : undefined)} />
+            <Mini k="Max waiting" v={num(steps.max_waiting)} />
+          </div>
+          {cause && (
+            <div className="callout" style={{ marginTop: 16 }}>
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>{cause.title}</div>
+                <div style={{ marginTop: 4 }}>{cause.body(tt)}</div>
+              </div>
+            </div>
+          )}
+          {sp && (
+            <div style={{ marginTop: 16 }}>
+              <div className="label">Speculative decoding</div>
+              <div style={{ fontSize: 13.5, marginTop: 4 }}>
+                {num(sp.accepted_tokens)} of {num(sp.draft_tokens)} drafted tokens accepted ({pct(sp.accept_rate, 0)}) · <b>{num(sp.mean_accept_len, 2)}</b> tokens per step
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {(notes.length > 0 || snaps.length > 1) && (
+        <div className="grid" style={{ gridTemplateColumns: snaps.length > 1 ? '1.3fr 1fr' : '1fr', gap: 16, marginTop: 16 }}>
+          {snaps.length > 1 && (
+            <div className="card">
+              <h3>How the traffic picture changed</h3>
+              <table className="tbl" style={{ marginTop: 10 }}>
+                <thead><tr><th>Measured with</th><th>Cache hits</th><th>KV peak</th><th>Evictions</th><th>Decode step p50</th><th>TTFT p90</th></tr></thead>
+                <tbody>
+                  {snaps.map((x) => (
+                    <tr key={x.tag} style={x.tag === snap?.tag ? { background: 'var(--panel-2)' } : undefined}>
+                      <td>{x.tag === 'engine' ? 'Starting engine' : x.tag.replace('integration-r', 'Round ')} <span className="faint" style={{ fontSize: 11.5 }}>{when(x.at)}</span></td>
+                      <td>{pct(x.signals?.prefix_hit_rate, 0)}</td>
+                      <td>{pct(x.signals?.kv?.live_max, 0)}</td>
+                      <td>{num(x.signals?.kv?.evictions)}</td>
+                      <td>{ms(x.signals?.step_mix?.decode_step_ms_p50)}</td>
+                      <td>{ms(isNum(x.signals?.ttft?.p90) ? x.signals.ttft.p90 * 1000 : undefined)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {notes.length > 0 && (
+            <div className="card">
+              <h3>Advisor notes</h3>
+              {notes.map((n, i) => (
+                <div key={i} style={{ marginTop: 12 }}>
+                  <div style={{ fontWeight: 560 }}>{n.title}</div>
+                  <div className="muted" style={{ fontSize: 13 }}>{n.body}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Mini({ k, v }: { k: string; v: React.ReactNode }) {
+  return (
+    <div>
+      <div className="label">{k}</div>
+      <div style={{ fontSize: 19, fontWeight: 560, letterSpacing: '-0.015em' }}>{v}</div>
+    </div>
+  )
+}

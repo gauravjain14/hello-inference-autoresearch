@@ -526,6 +526,8 @@ def targets_payload() -> dict[str, Any]:
             entry["live_telemetry"] = _qwen4_live_telemetry(rid, str(item.get("target_id", "")))
         enriched.append(entry)
 
+    enriched.sort(key=lambda t: (int(t.get("display_order") or 99), str(t.get("target_id") or "")))
+
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "architecture": {
