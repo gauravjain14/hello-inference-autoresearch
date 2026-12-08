@@ -20,9 +20,12 @@ toy model with exact integer state:
   position: a wrong seed (``next_seed`` gather), a stale drafter KV (rewrite pass) or
   a wrong stored stream (``target_hidden_states``) changes acceptance, which lossless
   verification would otherwise hide from the tokens.
-* Drafting policy: a decode batch over ``speculative_max_batch`` rows, or with a row
-  that ever took an ordinary step or skipped the drafter's prompt pass, never drafts
-  (counted at ``_draft_step``), and its tokens still match.
+* Drafting policy & prefix-cache persistence: every prompt and ordinary decode
+  step maintains shifted ``MTP_GROUP`` KV (physical slot ``p + 1``, never
+  writing shared read-only prefix slots ``< context`` or past the step's lease)
+  and ``target_hidden_states``, so prefix-cache hits and sequences that
+  temporarily shared a batch over ``speculative_max_batch`` draft cleanly once
+  their decode batch fits the limit.
 
 The toy target's next token depends on a recurrent state (committed by a stand-in
 for ``gdn_commit`` with the kernel's contract: apply the first ``accepted`` pending
@@ -137,14 +140,30 @@ class ToyCache:
         self.ngram_context = torch.zeros(slots, NGRAM, dtype=torch.long)
         self.ple_conv_states = torch.zeros(slots, 1, 1, PLE, dtype=torch.float64)
         self.target_hidden_states = torch.zeros(slots, MULTI, dtype=torch.bfloat16)
-        self.draft_kv = torch.full((SEQUENCES, LENGTH), -1.0, dtype=torch.float64)
+        # Shifted MTP_GROUP storage: logical position p lives at physical slot p + 1.
+        self.draft_kv = torch.full((SEQUENCES, LENGTH + 2), -1.0, dtype=torch.float64)
+        self.readonly_prefix = [0] * SEQUENCES  # shared read-only prefix slots [0 .. n-1]
+        self.lease_end = [LENGTH + 2] * SEQUENCES  # exclusive upper bound on writable physical slot
         self.sequences = torch.arange(ROWS_MAX)
 
-    def bind(self, sequences, rows):
+    def bind(self, sequences, rows, *, lease_ends: dict[int, int] | None = None):
         """Rows 0..len(sequences)-1 are these sequences; padding rows up to ``rows``
         get scratch sequences (as graph padding gets scratch slabs)."""
         padding = list(range(ROWS_MAX, ROWS_MAX + rows - len(sequences)))
         self.sequences = torch.tensor(list(sequences) + padding)
+        if lease_ends is not None:
+            for sequence, limit in lease_ends.items():
+                self.lease_end[sequence] = limit
+        for pad in padding:
+            self.readonly_prefix[pad] = 0
+            self.lease_end[pad] = LENGTH + 2
+
+    def select(self, rows: torch.Tensor) -> ToyCache:
+        """A view over a subset of bound rows (mirrors ``qwen4.cache.select_rows``)."""
+        view = object.__new__(ToyCache)
+        view.__dict__.update(self.__dict__)
+        view.sequences = self.sequences.index_select(0, rows)
+        return view
 
     def state_slots(self, positions):
         if positions.ndim != 1 or len(positions) > len(self.sequences):
@@ -248,6 +267,7 @@ class ToyLanguageModel:
             cache.convolution_states[write[row], 0, 0] = torch.tensor(conv, dtype=torch.float64)
             cache.ngram_context[write[row]] = torch.tensor(history)
             cache.ple_conv_states[write[row], 0, 0] = torch.tensor(window, dtype=torch.float64)
+            cache.target_hidden_states[write[row]] = _row(encode(state))
             hidden[row, 0] = _row([next_token(state), SHARP])
         return hidden
 
@@ -282,10 +302,11 @@ class ToyLanguageModel:
 
 
 class ToyMTP:
-    """The drafter: the pass at p takes token p + 1 and the stream at p (encoded
-    state S_p) and returns S_{p+1} and its guess for token p + 2. Its KV at p holds
-    S_{p+1}'s recurrent part; a pass whose KV at p - 1 disagrees with its input
-    stream (a stale drafter KV) guesses wrong."""
+    """The drafter: the pass at logical p takes token p + 1 and the stream at p
+    (encoded state S_p), writes shifted MTP_GROUP physical slot p + 1 (asserting
+    it never overwrites shared read-only prefix slots or writes past the step's
+    lease), and returns S_{p+1} and its guess for token p + 2. A pass whose
+    previous shifted KV slot p disagrees with its input stream guesses wrong."""
 
     def __call__(self, embeddings, multi, positions, cos, sin, cache, attention):
         rows, tokens = positions.shape
@@ -301,13 +322,23 @@ class ToyMTP:
         for row, column in entries:  # the block's KV is written before it is read
             given[row, column] = decode(multi[row, column])
             made[row, column] = advance(given[row, column], embeddings[row, column, 0].round())
-            store.draft_kv[kv_rows[row, column], positions[row, column]] = made[row, column][0]
+            seq = int(kv_rows[row, column])
+            physical = int(positions[row, column]) + 1
+            assert physical >= store.readonly_prefix[seq], (
+                f"MTP overwrote shared read-only prefix slot {physical} < {store.readonly_prefix[seq]} for seq {seq}"
+            )
+            assert physical < store.lease_end[seq], (
+                f"MTP wrote physical slot {physical} >= lease {store.lease_end[seq]} for seq {seq}"
+            )
+            store.draft_kv[seq, physical] = made[row, column][0]
         hidden = torch.zeros(rows, tokens, H, dtype=torch.bfloat16)
         multi_out = torch.zeros(rows, tokens, MULTI, dtype=torch.bfloat16)
         for row, column in entries:
             position = int(positions[row, column])
+            seq = int(kv_rows[row, column])
+            # Logical position p - 1 lives at physical slot p.
             stale = position > 0 and (
-                float(store.draft_kv[kv_rows[row, column], position - 1]) != given[row, column][0]
+                float(store.draft_kv[seq, position]) != given[row, column][0]
             )
             token = drafter_token(made[row, column], position + 2)
             if stale:
@@ -427,13 +458,14 @@ def runner_module(monkeypatch):
         "resin_models_cuda.qwen3_5.gdn_decode": _module("g", gdn_commit=toy_gdn_commit),
         "resin_models_cuda.qwen4.attention": _module(
             "a", QsaGeometry=_unused, QsaPromptPart=_unused, QsaPromptRun=_unused,
+            QsaShiftedPromptRun=type("QsaShiftedPromptRun", (), {}),
             QsaSparseRun=_unused, eager_decode_wrapper=_unused, sigmoid_gate=_unused,
             graph_buffers=lambda queries, blocks, geometry, workspace: None,
         ),
         "resin_models_cuda.qwen4.cache": _module(
-            "c", PAGE_TOKENS=128, TARGET_GROUP=0, Qwen4CacheArena=_unused,
+            "c", MTP_GROUP=2, PAGE_TOKENS=128, TARGET_GROUP=0, Qwen4CacheArena=_unused,
             Qwen4CacheGeometry=_unused, Qwen4DeviceCache=object, packed_cache=PackedView,
-            select_rows=_unused,
+            select_rows=lambda cache, rows: cache.select(rows),
         ),
         "resin_models_cuda.qwen4.checkpoint": _module(
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
@@ -472,15 +504,15 @@ class Session:
             linear_num_value_heads=1, linear_key_head_dim=1, linear_value_head_dim=1,
         )
         runner.cache_geometry = SimpleNamespace(
-            conv_state_length=CONV, ngram_context=NGRAM, ple_state_length=PLE
+            conv_state_length=CONV, ngram_context=NGRAM, ple_state_length=PLE,
+            include_mtp=bool(k),
         )
-        runner.cache_layout = SimpleNamespace(decode_write_extra_tokens=0)
+        runner.cache_layout = SimpleNamespace(decode_write_extra_tokens=int(bool(k)))
         runner._model = SimpleNamespace(
             language_model=ToyLanguageModel(), mtp=ToyMTP() if k else None, logits=toy_logits
         )
         runner.speculative_draft_tokens = k
         runner.speculative_max_batch = max_batch if k else None
-        runner._drafting = set()
         runner._seed_width = H + MULTI
         runner._pending = torch.zeros(1, max_batch, k, dtype=torch.float64) if k else None
         runner._verify_offsets = torch.arange(k + 1)
@@ -512,7 +544,7 @@ class Session:
         runner._sample = lambda logits, plan, step=0: logits.argmax(-1)
         runner._sparse = lambda *args, **kwargs: None
         runner._block_rotary = lambda num_blocks: None
-        runner._packed_attention = lambda *args: None
+        runner._packed_attention = lambda *args, **kwargs: None
         # The deployment's catalogs: ordinary graphs up to the batch limit, drafting
         # graphs up to the drafting limit.
         self.shapes = {
@@ -589,7 +621,11 @@ class Session:
                 num_sequences=len(sequences),
             )
             self.batch = sequences
-            self.cache.bind(sequences, len(sequences))
+            self.cache.bind(
+                sequences,
+                len(sequences),
+                lease_ends={s: contexts[s] + len(chunk[s]) for s in sequences},
+            )
             sampled = self.runner._eager_forward(
                 plan, spans, self.cache, torch.tensor(ids), torch.tensor(positions)
             )
@@ -612,7 +648,12 @@ class Session:
             needs_logprobs=False,
         )
         self.batch = sequences
-        self.cache.bind(sequences, len(sequences))  # eager reads, and a graph step's reseed
+        extra = self.runner.cache_layout.decode_write_extra_tokens
+        self.cache.bind(
+            sequences,
+            len(sequences),
+            lease_ends={s: self.position[s] + 1 + self.k + extra for s in sequences},
+        )  # eager reads, and a graph step's reseed
         if self.mode == "graph":
             cache_plan = SimpleNamespace(
                 groups=[SimpleNamespace(block_indptr=np.arange(len(sequences) + 1))]
@@ -632,6 +673,21 @@ class Session:
             self.position[sequence] += len(emitted[row])
             self.anchor[sequence] = emitted[row][-1]
         return drafted
+
+    def restore_prefix(self, source_seq: int, target_seq: int, cached: int) -> None:
+        """Simulate a prefix-cache hit of length ``cached`` from ``source_seq`` to ``target_seq``:
+        copies the state atom at ``cached - 1`` (including ``target_hidden_states``) and shares
+        shifted ``MTP_GROUP`` physical slots ``0 .. cached - 1`` as read-only."""
+        cache = self.cache
+        src_slot = source_seq * LENGTH + (cached - 1)
+        dst_slot = target_seq * LENGTH + (cached - 1)
+        for states in (
+            cache.recurrent_states, cache.convolution_states, cache.ngram_context,
+            cache.ple_conv_states, cache.target_hidden_states,
+        ):
+            states[dst_slot] = states[src_slot]
+        cache.draft_kv[target_seq, :cached] = cache.draft_kv[source_seq, :cached]
+        cache.readonly_prefix[target_seq] = cached
 
     def release(self, sequences):
         self.runner.release(sequences)
@@ -732,32 +788,33 @@ def test_a_sequence_without_a_seed_reseeds_from_its_stored_stream(runner_module,
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_batch_over_the_limit_never_drafts_again(runner_module, mode):
-    """Three rows over a limit of 2 skip the drafter's prompt pass and decode
-    ordinarily; after one leaves, the two left (within the limit) still never
-    draft: their drafter KV has holes. Tokens match plain decode throughout."""
+def test_a_batch_over_the_limit_maintains_mtp_and_resumes_drafting(runner_module, mode):
+    """Three rows over a limit of 2 maintain shifted MTP KV and target_hidden_states
+    during prefill and ordinary decode; once one leaves, the remaining two fit the
+    limit and resume drafting with exact acceptance."""
     session = Session(runner_module, 2, 2, mode)
-    passes = []
-    prefill_draft = session.runner._prefill_draft
-    session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
     session.prefill(PROMPTS, FIRST_CHUNK)
-    assert not passes and session.runner._draft_hidden == {}
     for _ in range(3):
         assert not session.decode([0, 1, 2])
+    assert session.drafting_steps == 0
     session.release([2])
     _run(session, [0, 1])
-    assert session.drafting_steps == 0
+    assert session.drafting_steps > 0
     for sequence in (0, 1):
         assert session.output[sequence][:GENERATE] == _reference(sequence)
-    assert session.runner._drafting == set()
+    truth = {s: _true_sequence(PROMPTS[s], LENGTH) for s in (0, 1)}
+    drafted_log = [(s, anchor, kept) for s, anchor, kept, drafted in session.log if drafted]
+    assert drafted_log == [
+        (s, anchor, _expected_accepted(*truth[s], anchor, 2)) for s, anchor, _ in drafted_log
+    ]
 
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode):
+def test_a_drafting_row_resumes_after_sharing_an_ordinary_step(runner_module, mode):
     """Limit 1: sequence 0 drafts alone; once sequence 1 joins (two rows), both
-    decode ordinarily, and after sequence 1 leaves, sequence 0 stays ordinary.
-    A new sequence prompted alone afterwards drafts. Tokens match throughout."""
+    decode ordinarily while maintaining MTP KV and target_hidden_states; after
+    sequence 1 leaves, sequence 0 resumes drafting with exact acceptance."""
     session = Session(runner_module, 3, 1, mode)
     session.prefill({0: PROMPTS[0]})
     for _ in range(3):
@@ -766,41 +823,85 @@ def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode
     for _ in range(2):
         assert not session.decode([0, 1])
     session.release([1])
-    assert session.runner._drafting == set()
     for _ in range(3):
-        assert not session.decode([0])
-    session.prefill({2: PROMPTS[2]})
-    assert session.decode([2])
-    _run(session, [2])
+        assert session.decode([0])
+    _run(session, [0])
+    truth0 = _true_sequence(PROMPTS[0], LENGTH)
+    drafted_log = [(s, anchor, kept) for s, anchor, kept, drafted in session.log if drafted]
+    assert drafted_log == [
+        (s, anchor, _expected_accepted(*truth0, anchor, 3)) for s, anchor, _ in drafted_log
+    ]
     for sequence, generated in session.output.items():
         count = len(generated)
         assert generated == _reference(sequence, count), sequence
 
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
+@pytest.mark.parametrize("cached", [4, 8])
 @torch.inference_mode()
-def test_a_prompt_starting_on_a_prefix_hit_never_drafts(runner_module, mode):
-    """Sequence 3 starts on a prefix-cache hit: its first prompt step has context
-    4, the target state there copied from sequence 0 (which drafted its own
-    prompt). The drafter never wrote sequence 3's KV before position 4, so
-    sequence 3 skips the drafter's prompt pass and decodes ordinarily, alone and
-    within the limit. Tokens match plain decode."""
+def test_a_prompt_starting_on_a_prefix_hit_drafts_with_exact_acceptance(
+    runner_module, mode, cached
+):
+    """Sequence 3 starts on a prefix-cache hit (including a 1-token uncached suffix
+    when cached == 8 on a 9-token prompt): shifted MTP KV and target_hidden_states
+    are restored from sequence 0's checkpoint, the suffix writes only physical slots
+    >= cached (never touching shared read-only prefix slots), and sequence 3 drafts
+    with exact acceptance and tokens matching plain decode."""
     session = Session(runner_module, 3, 1, mode)
-    session.prefill({0: PROMPTS[0]}, first_chunk={0: 4})
-    passes = []
-    prefill_draft = session.runner._prefill_draft
-    session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
-    cache, cached = session.cache, 4
-    source = torch.arange(cached)  # sequence 0's slots, then sequence 3's
-    target = 3 * LENGTH + source
-    for states in (
-        cache.recurrent_states, cache.convolution_states, cache.ngram_context,
-        cache.ple_conv_states, cache.target_hidden_states,
-    ):
-        states[target] = states[source]
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: cached})
+    session.restore_prefix(0, 3, cached)
     session.prefill({3: PROMPTS[0]}, cached={3: cached})
-    assert not passes and 3 not in session.runner._draft_hidden
+    before = session.drafting_steps
     _run(session, [3])
-    assert session.drafting_steps == 0
+    assert session.drafting_steps > before
     assert session.output[3][:GENERATE] == _reference(0)
-    assert session.runner._drafting == {0}
+    truth0 = _true_sequence(PROMPTS[0], LENGTH)
+    seq3_log = [(anchor, kept, drafted) for s, anchor, kept, drafted in session.log if s == 3]
+    assert seq3_log == [
+        (anchor, _expected_accepted(*truth0, anchor, 3), True) for anchor, _, _ in seq3_log
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_prefix_hit_from_ordinary_decode_checkpoint_drafts_with_exact_acceptance(
+    runner_module, mode
+):
+    """A prefix checkpoint formed after an over-limit prefill and ordinary decode
+    steps still holds complete shifted MTP KV and target_hidden_states, so a
+    follow-up request resuming at that decode boundary drafts with exact acceptance."""
+    session = Session(runner_module, 2, 1, mode)
+    session.prefill({0: PROMPTS[0], 1: PROMPTS[1]})
+    for _ in range(3):
+        assert not session.decode([0, 1])
+    # Sequence 0 has processed len(PROMPTS[0]) + 3 tokens through ordinary decode.
+    cached = session.position[0]
+    prefix_tokens = PROMPTS[0] + tuple(session.output[0][:3])
+    followup = prefix_tokens + (4, 1)
+    session.restore_prefix(0, 3, cached)
+    session.prefill({3: followup}, cached={3: cached})
+    before = session.drafting_steps
+    _run(session, [3])
+    assert session.drafting_steps > before
+    truth = _true_sequence(followup, LENGTH)
+    assert session.output[3][:GENERATE] == truth[0][len(followup) : len(followup) + GENERATE]
+    seq3_log = [(anchor, kept, drafted) for s, anchor, kept, drafted in session.log if s == 3]
+    assert seq3_log == [
+        (anchor, _expected_accepted(*truth, anchor, 2), True) for anchor, _, _ in seq3_log
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_single_token_fresh_prompt_drafts_cleanly(runner_module, mode):
+    """A 1-token fresh prompt skips _prefill_draft (no pair exists yet) and seeds
+    logical position 0 at physical slot 1 on its first decode step via _initialize_drafts."""
+    session = Session(runner_module, 2, 1, mode)
+    prompt = (7,)
+    session.prefill({0: prompt})
+    _run(session, [0])
+    assert session.drafting_steps > 0
+    truth = _true_sequence(prompt, LENGTH)
+    assert session.output[0][:GENERATE] == truth[0][1 : 1 + GENERATE]
+    log = [(anchor, kept, drafted) for s, anchor, kept, drafted in session.log if s == 0]
+    assert log == [(anchor, _expected_accepted(*truth, anchor, 2), True) for anchor, _, _ in log]

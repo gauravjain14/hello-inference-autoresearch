@@ -20,13 +20,13 @@ accepted prefix's state, and one MTP pass over the verified block that rewrites 
 drafter's KV with the target's streams and seeds the next step. The host reads the
 committed count through the device continuation, one step behind.
 
-Draft length per load: a decode batch drafts only while it has at most
-``speculative_max_batch`` rows and every row has drafted since its prompt began at
-position 0 (its drafter KV, stored streams and seed are complete). Any other decode
-batch takes the ordinary one-token graphs, and its rows never draft again; a prompt
-whose first step starts past position 0 (a prefix-cache hit) never drafts. So the
-drafter never reads a KV entry it did not write. Larger batches verify k + 1 rows
-per sequence through MoE and attention that are not faster per row.
+Draft length per load: a decode batch drafts whenever it has at most
+``speculative_max_batch`` rows. Every prompt step (at any batch size or prefix-hit
+context) and every ordinary decode step maintains ``MTP_GROUP`` KV (logical position
+``p`` stored at physical ``p + 1``, so prefix checkpoints of length ``L`` share
+logical ``0 .. L - 2`` immutably) and ``target_hidden_states`` in ``STATE_GROUP``.
+Prefix-cache hits and sequences that temporarily shared a larger decode batch
+therefore resume drafting cleanly once their batch fits ``speculative_max_batch``.
 
 Attention: every prompt query that keeps every block (position <=
 ``(budget/4 + 1) * 4 - 2``) joins one ragged FlashInfer dense causal paged prefill
@@ -71,12 +71,14 @@ from resin_models_cuda.qwen4.attention import (
     QsaGeometry,
     QsaPromptPart,
     QsaPromptRun,
+    QsaShiftedPromptRun,
     QsaSparseRun,
     eager_decode_wrapper,
     graph_buffers,
     sigmoid_gate,
 )
 from resin_models_cuda.qwen4.cache import (
+    MTP_GROUP,
     PAGE_TOKENS,
     TARGET_GROUP,
     Qwen4CacheArena,
@@ -150,10 +152,12 @@ class _Attention:
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
         """``attention(query) * sigmoid(gate)`` as [B, T, H * D]: the split-KV kernels
-        (RESIN_QWEN4_QSA_DECODE=split, up to RESIN_QWEN4_QSA_SPLIT_MAX_ROWS query rows) or
-        FlashInfer then the PyTorch gate."""
+        (always for shifted MTP storage, and for target when RESIN_QWEN4_QSA_DECODE=split
+        up to RESIN_QWEN4_QSA_SPLIT_MAX_ROWS query rows) or FlashInfer then the PyTorch gate."""
         batch, tokens, heads, dim = query.shape
-        if not self.split or (self.split_rows is not None and batch * tokens > self.split_rows):
+        if self.sparse.shift == 0 and (
+            not self.split or (self.split_rows is not None and batch * tokens > self.split_rows)
+        ):
             return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
         output = self.sparse.decode_gated(
             layer,
@@ -198,6 +202,30 @@ class _PackedAttention:
         self.dense, self.dense_tokens, self.sparse = dense, dense_tokens, sparse
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
+        if self.sparse is not None and isinstance(self.sparse[1], QsaShiftedPromptRun):
+            tokens, sparse = self.sparse
+            if self.dense is None:
+                return sparse.run_gated(
+                    layer, query[0], gate[0], index_query[0], norm_weight, eps
+                )[None]
+            output = query.new_empty((query.shape[1], query.shape[2] * query.shape[3]))
+            selected_q = query[0].index_select(0, self.dense_tokens)[None]
+            selected_g = gate[0].index_select(0, self.dense_tokens)[None]
+            output.index_copy_(
+                0,
+                self.dense_tokens,
+                sigmoid_gate(self.dense.run(selected_q, layer), selected_g)[0],
+            )
+            part = sparse.run_gated(
+                layer,
+                query[0].index_select(0, tokens),
+                gate[0].index_select(0, tokens),
+                index_query[0].index_select(0, tokens),
+                norm_weight,
+                eps,
+            )
+            output.index_copy_(0, tokens, part)
+            return output[None]
         return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
 
     def run(self, layer, query, index_query, norm_weight, eps):
@@ -284,13 +312,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self.speculative_max_batch = speculative_max_batch
         # Per-sequence drafter seed: MTP mixed hidden [H] then multi stream [hc * H].
         self._seed_width = config.hidden_size + config.hc_hidden_size
-        # Sequences whose drafter KV and stored target streams cover every position
-        # so far: their first prompt step started at position 0 and every step since
-        # drafted. A sequence that takes a step without the drafter (an ordinary
-        # decode step, a prompt step without the drafter pass) or whose first prompt
-        # step starts past position 0 (a prefix-cache hit on pages the drafter may
-        # never have written) is not in it, and never drafts.
-        self._drafting: set[int] = set()
         self.fp8_weights = None
         self.weight_quantization = "checkpoint-fp8-routed-experts"
         self.nvfp4_backend = None
@@ -438,7 +459,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if drafting and self.cuda_graph_decode != "disabled"
             else ()
         )
-        if any(shape[1] <= speculative_draft_tokens + 1 for shape in speculative_shapes):
+        if any(
+            shape[1] <= speculative_draft_tokens + 1 + int(drafting)
+            for shape in speculative_shapes
+        ):
             raise ValueError("Qwen4 CUDA graph sequence capacity is too small to verify")
         self._configure_cuda_graphs(
             {
@@ -509,16 +533,27 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         return self._model.language_model.rotary(starts, torch.bfloat16)
 
     def _sparse(
-        self, cache, positions, num_blocks, *, graph=None, rotary=None, queries_per_row=None
+        self,
+        cache,
+        positions,
+        num_blocks,
+        *,
+        graph=None,
+        rotary=None,
+        queries_per_row=None,
+        group: int = TARGET_GROUP,
+        shift: int = 0,
     ):
         run = QsaSparseRun(
             cache,
             self.qsa,
             positions,
             num_blocks,
-            eager_wrapper=None if graph is not None else self._qsa_eager,
-            graph=graph,
+            eager_wrapper=None if (graph is not None or shift != 0) else self._qsa_eager,
+            graph=graph if shift == 0 else None,
             queries_per_row=queries_per_row,
+            group=group,
+            shift=shift,
         )
         return _Attention(
             sparse=run,
@@ -558,14 +593,31 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         cache.ngram_context[index] = context
         cache.ple_conv_states[index] = conv_state[:, None]
 
-    def _qsa_part(self, cache, positions, host_positions, last) -> QsaPromptPart:
-        num_blocks = (last + 1) // self.qsa.block
+    def _qsa_part(
+        self, cache, positions, host_positions, last, *, group: int = TARGET_GROUP, shift: int = 0
+    ) -> QsaPromptPart:
+        num_blocks = max(1, (last + 1) // self.qsa.block)
         run = QsaSparseRun(
-            cache, self.qsa, positions, num_blocks, eager_wrapper=self._qsa_eager
+            cache,
+            self.qsa,
+            positions,
+            num_blocks,
+            eager_wrapper=self._qsa_eager if shift == 0 else None,
+            group=group,
+            shift=shift,
         )
         return QsaPromptPart(run, tuple(host_positions), self._block_rotary(num_blocks))
 
-    def _packed_attention(self, cache, packing: PackedRows, contexts, positions):
+    def _packed_attention(
+        self,
+        cache,
+        packing: PackedRows,
+        contexts,
+        positions,
+        *,
+        group: int = TARGET_GROUP,
+        shift: int = 0,
+    ):
         """Each row's head (queries that keep every block, position <= dense limit)
         joins one ragged dense causal prefill; every later query joins one QSA run
         planned once for the forward (rows whose tail is one query share a
@@ -589,12 +641,20 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         prepared = dense_tokens = None
         if dense:
             lengths = tuple(dense_lengths)
+            layer_count = (
+                self.cache_geometry.block_units
+                if group == TARGET_GROUP
+                else self.cache_geometry.mtp_block_units
+            )
             prepared = self._attention.prepare(
                 cache if len(dense) == packing.count else select_rows(cache, long_tensor(dense)),
-                group_index=TARGET_GROUP,
-                layer_count=self.cache_geometry.block_units,
+                group_index=group,
+                layer_count=layer_count,
                 sequence_lengths=long_tensor(
-                    [contexts[row] + length for row, length in zip(dense, lengths, strict=True)]
+                    [
+                        contexts[row] + length + shift
+                        for row, length in zip(dense, lengths, strict=True)
+                    ]
                 ),
                 tokens=sum(lengths),
                 softmax_scale=self.softmax_scale,
@@ -622,6 +682,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     positions.index_select(0, long_tensor(tokens)),
                     host,
                     max(host),
+                    group=group,
+                    shift=shift,
                 )
             )
             sparse_tokens.extend(tokens)
@@ -634,12 +696,19 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     positions.index_select(0, long_tensor(tokens)),
                     host,
                     host[-1],
+                    group=group,
+                    shift=shift,
                 )
             )
             sparse_tokens.extend(tokens)
         sparse = None
         if parts:
-            sparse = (long_tensor(sparse_tokens), QsaPromptRun(parts, self.qsa, self._qsa_eager))
+            prompt_run = (
+                QsaPromptRun(parts, self.qsa, self._qsa_eager)
+                if shift == 0
+                else QsaShiftedPromptRun(parts)
+            )
+            sparse = (long_tensor(sparse_tokens), prompt_run)
         return _PackedAttention(prepared, dense_tokens, sparse)
 
     # ------------------------------------------------------------------ eager
@@ -651,12 +720,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
         contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
         recurrent, convolution, ple = self._initial_state(cache, contexts)
-        drafting = self._may_draft(plan)
+        persist_mtp = bool(self.speculative_draft_tokens)
         # Each row's target stream before its chunk (the drafter's first pair);
         # read before this forward stores the rows' new states.
         previous_multi = (
             cache.target_hidden_states[cache.state_slots((contexts - 1).clamp_min(0))]
-            if drafting
+            if persist_mtp
             else None
         )
         attention = self._packed_attention(cache, packing, context_list, positions)
@@ -680,7 +749,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             else None
         )
         last_positions = positions.index_select(0, packing.last_tokens)
-        if previous_multi is not None:
+        if persist_mtp:
             assert multi is not None
             cache.target_hidden_states[cache.state_slots(last_positions)] = multi[0].index_select(
                 0, packing.last_tokens
@@ -690,85 +759,75 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # The first token reaches the host before the drafter's prompt pass is
         # enqueued, so that pass stays off the time to first token.
         output = format_output(logits, sampled, plan, prompt_logprobs=scores)
-        if previous_multi is not None:
-            assert multi is not None
+        if persist_mtp:
+            assert multi is not None and previous_multi is not None
             self._prefill_draft(
-                plan, cache, packing, context_list, token_ids, positions, attention,
-                sampled, multi[0], previous_multi,
+                cache, packing, context_list, token_ids, multi[0], previous_multi
             )
+            for sequence in plan.sequence_ids:
+                self._draft_hidden.pop(int(sequence), None)
         return output
 
     def _may_draft(self, plan) -> bool:
-        """Whether this step's rows draft: at most ``speculative_max_batch`` rows, each
-        covered by the drafter from position 0 (a decode row, or a prompt row with
-        context > 0, must be in ``_drafting``; a prompt row at context 0 starts
-        fresh). A decode step that does not draft takes the ordinary graphs, and a
-        prompt step that does not skips the drafter's prompt pass (a prompt step of
-        more rows leaves at least that many rows decoding); either way its rows leave
-        ``_drafting`` for good, so no drafter KV entry is read before it is written."""
+        """Whether this decode step drafts: at most ``speculative_max_batch`` rows.
+
+        Every prompt and ordinary decode step maintains ``MTP_GROUP`` KV and
+        ``target_hidden_states``, so rows arriving on a prefix-cache hit or
+        returning from a larger batch draft cleanly once the decode batch fits
+        ``speculative_max_batch``. Ordinary decode steps drop cached seeds so the
+        next drafting step reseeds from ``target_hidden_states``."""
         if not self.speculative_draft_tokens:
             return False
-        sequences = [int(sequence) for sequence in plan.sequence_ids]
         assert self.speculative_max_batch is not None
-        if plan.phase == BatchPhase.PREFILL:
-            covered = all(
-                int(context) == 0 or sequence in self._drafting
-                for sequence, context in zip(sequences, plan.context_lengths, strict=True)
-            )
-        else:
-            covered = self._drafting.issuperset(sequences)
-        if covered and len(sequences) <= self.speculative_max_batch:
-            self._drafting.update(sequences)
+        if plan.num_sequences <= self.speculative_max_batch:
             return True
-        for sequence in sequences:
-            self._drafting.discard(sequence)
-            self._draft_hidden.pop(sequence, None)
+        for sequence in plan.sequence_ids:
+            self._draft_hidden.pop(int(sequence), None)
         return False
 
     def _prefill_draft(
-        self, plan, cache, packing, contexts, token_ids, positions, attention, anchors, multi,
-        previous_multi,
+        self, cache, packing, contexts, token_ids, multi, previous_multi
     ) -> None:
-        """Write the MTP drafter's KV over every packed prompt row and seed each
-        row's first draft: the pass at position p pairs the target's multi stream at
-        p with token p + 1, the last one with the token sampled after the chunk
-        (``packing.draft_prefill_plan``; a continuing row's first pass takes the
-        stream stored before its chunk). A fresh row's passes sit at its tokens'
-        positions, so they reuse the target forward's attention plan. A non-final
-        chunk's anchor is not the next prompt token; the next chunk's first pass
-        rewrites that KV entry and its seed is replaced there."""
+        """Write the MTP drafter's shifted KV over every packed prompt row.
+
+        The pass at logical position p pairs the target's multi stream at p with
+        token p + 1 and writes ``MTP_GROUP`` physical slot p + 1 (always inside
+        the row's writable prefill lease ``context .. context + len - 1``, never
+        touching shared read-only prefix pages ``< context``). The anchor pass at
+        ``end - 1`` runs on the first decode step (``_initialize_drafts``) at
+        physical slot ``end`` inside the decode lease."""
         draft = draft_prefill_plan(packing.starts, packing.ends, contexts)
+        if not draft.rows:
+            return
         device = self.device
 
         def long_tensor(values):
             return torch.tensor(values, dtype=torch.long, device=device)
 
-        ids = torch.cat((token_ids, anchors.to(token_ids.dtype))).index_select(
-            0, long_tensor(draft.ids)
-        )
+        ids = token_ids.index_select(0, long_tensor(draft.ids))
         streams = torch.cat((previous_multi, multi)).index_select(0, long_tensor(draft.streams))
-        if all(context == 0 for context in contexts):
-            # Same rows, spans and positions as the target forward.
-            draft_positions, draft_packing = positions, packing
-        else:
-            draft_positions = long_tensor(draft.positions)
-            draft_packing = PackedRows(draft.spans, device)
-            attention = self._packed_attention(
-                cache, draft_packing, list(draft.firsts), draft_positions
-            )
-        hidden, draft_multi = self._draft_forward(
-            packed_cache(cache, draft_packing.token_rows),
+        draft_positions = long_tensor(draft.positions)
+        draft_packing = PackedRows(draft.spans, device)
+        draft_cache = (
+            cache
+            if len(draft.rows) == packing.count
+            else select_rows(cache, long_tensor(draft.rows))
+        )
+        attention = self._packed_attention(
+            draft_cache,
+            draft_packing,
+            list(draft.firsts),
+            draft_positions,
+            group=MTP_GROUP,
+            shift=1,
+        )
+        self._draft_forward(
+            packed_cache(draft_cache, draft_packing.token_rows),
             ids[None],
             streams[None],
             draft_positions[None],
             attention,
         )
-        seeds = long_tensor(draft.seeds)
-        seed = torch.cat(
-            (hidden[0].index_select(0, seeds), draft_multi[0].index_select(0, seeds)), dim=-1
-        )
-        for row, sequence in enumerate(plan.sequence_ids):
-            self._draft_hidden[int(sequence)] = seed[row]
 
     def _decode_hidden(self, cache, token_ids, positions, attention):
         previous = (positions - 1).clamp_min(0)
@@ -782,9 +841,23 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         return hidden[:, -1]
 
     def _ordinary_decode(self, plan, cache, anchors, positions) -> ForwardOutput:
+        previous = (positions - 1).clamp_min(0)
+        previous_multi = (
+            cache.target_hidden_states[cache.state_slots(previous)]
+            if self.speculative_draft_tokens
+            else None
+        )
         num_blocks = max(1, (int(positions.max()) + 1) // self.qsa.block)
         attention = self._sparse(cache, positions, num_blocks)
         logits = self._model.logits(self._decode_hidden(cache, anchors, positions, attention))
+        if previous_multi is not None:
+            mtp_blocks = max(1, (int(previous.max()) + 1) // self.qsa.block)
+            mtp_attention = self._sparse(
+                cache, previous, mtp_blocks, group=MTP_GROUP, shift=1
+            )
+            self._draft_forward(
+                cache, anchors[:, None], previous_multi[:, None], previous[:, None], mtp_attention
+            )
         return format_output(logits, self._sample(logits, plan), plan)
 
     def _eager_forward(self, plan, rows, cache, token_ids, positions):
@@ -799,23 +872,33 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
     @torch.inference_mode()
     def _initialize_drafts(self, plan, cache, anchors, positions):
         """Seed drafting sequences that have none: the MTP head on (anchor, target
-        multi stream at P - 1) at P - 1. A prompt step's drafter pass seeds its rows;
-        this covers a row whose seed was never harvested (its last prompt chunk)."""
+        multi stream at P - 1) at logical P - 1 (physical P inside the decode lease)."""
         sequence_ids = tuple(map(int, plan.sequence_ids))
         missing = [row for row, sequence in enumerate(sequence_ids) if sequence not in self._draft_hidden]
         if not missing:
             return
-        previous = (positions - 1).clamp_min(0)
-        multi = cache.target_hidden_states[cache.state_slots(previous)]
+        if len(missing) == len(sequence_ids):
+            sub_cache, sub_anchors, sub_positions = cache, anchors, positions
+        else:
+            index = torch.tensor(missing, dtype=torch.long, device=self.device)
+            sub_cache = select_rows(cache, index)
+            sub_anchors = anchors.index_select(0, index)
+            sub_positions = positions.index_select(0, index)
+        previous = (sub_positions - 1).clamp_min(0)
+        multi = sub_cache.target_hidden_states[sub_cache.state_slots(previous)]
         attention = self._sparse(
-            cache, previous, max(1, (int(previous.max()) + 1) // self.qsa.block)
+            sub_cache,
+            previous,
+            max(1, (int(previous.max()) + 1) // self.qsa.block),
+            group=MTP_GROUP,
+            shift=1,
         )
         hidden, multi = self._draft_forward(
-            cache, anchors[:, None], multi[:, None], previous[:, None], attention
+            sub_cache, sub_anchors[:, None], multi[:, None], previous[:, None], attention
         )
         seed = torch.cat((hidden[:, 0], multi[:, 0]), dim=-1)
-        for row in missing:
-            self._draft_hidden[sequence_ids[row]] = seed[row].clone()
+        for slot, row in enumerate(missing):
+            self._draft_hidden[sequence_ids[row]] = seed[slot].clone()
 
     def _persistent_draft_hidden(self, sequence_ids, capacity):
         seed = torch.zeros(
@@ -895,11 +978,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         acceptance = DeviceAcceptance.from_samples(drafts, targets, positions)
         accepted = acceptance.accepted_drafts
         self._commit_draft_state(cache, pool, positions, target_multi, windows, ple, accepted)
-        # Rewrite the drafter's KV over the block from the target's streams; the
-        # output at the last accepted token seeds the next step. Columns past it
+        # Rewrite the drafter's shifted KV over the block from the target's streams;
+        # the output at the last accepted token seeds the next step. Columns past it
         # are rewritten by a later step before anything reads them.
+        repair_attention = attention("repair", verify_positions.reshape(-1))
         repaired, repaired_multi = self._draft_forward(
-            cache, acceptance.tokens, target_multi, verify_positions, verify_attention
+            cache, acceptance.tokens, target_multi, verify_positions, repair_attention
         )
         index = accepted[:, None, None]
         next_seed = torch.cat(
@@ -920,12 +1004,22 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         rotary = self._block_rotary(num_blocks)
 
         def attention(kind, query_positions):
+            if kind == "verify":
+                return self._sparse(
+                    cache,
+                    query_positions,
+                    num_blocks,
+                    rotary=rotary,
+                    queries_per_row=k + 1,
+                )
             return self._sparse(
                 cache,
                 query_positions,
                 num_blocks,
                 rotary=rotary,
-                queries_per_row=k + 1 if kind == "verify" else None,
+                queries_per_row=k + 1 if kind == "repair" else None,
+                group=MTP_GROUP,
+                shift=1,
             )
 
         result = self._draft_step(
@@ -995,7 +1089,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         batch_size, width = shape
         k = self.speculative_draft_tokens
         verify_buffers = self._graph_attention_for(shape, batch_size * (k + 1))
-        draft_buffers = self._graph_attention_for(shape)
         cache = self._graph_device_caches[shape]
         rotary = self._graph_rotary[shape]
         num_blocks = width // self.qsa.block
@@ -1014,7 +1107,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     graph=verify_buffers, rotary=rotary, queries_per_row=k + 1,
                 )
             return self._sparse(
-                cache, query_positions, num_blocks, graph=draft_buffers, rotary=rotary
+                cache,
+                query_positions,
+                num_blocks,
+                rotary=rotary,
+                queries_per_row=k + 1 if kind == "repair" else None,
+                group=MTP_GROUP,
+                shift=1,
             )
 
         def sample(logits, step):
@@ -1054,12 +1153,29 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         output_ids = torch.empty((batch_size, 1), dtype=torch.long, device=self.device)
 
         def launch() -> None:
+            previous = (positions - 1).clamp_min(0)
+            previous_multi = (
+                cache.target_hidden_states[cache.state_slots(previous)]
+                if self.speculative_draft_tokens
+                else None
+            )
             attention = self._sparse(
                 cache, positions, num_blocks, graph=buffers, rotary=rotary
             )
             logits = self._model.logits(
                 self._decode_hidden(cache, token_ids, positions, attention)
             )
+            if previous_multi is not None:
+                mtp_attention = self._sparse(
+                    cache, previous, num_blocks, rotary=rotary, group=MTP_GROUP, shift=1
+                )
+                self._draft_forward(
+                    cache,
+                    token_ids[:, None],
+                    previous_multi[:, None],
+                    previous[:, None],
+                    mtp_attention,
+                )
             self._graph_logits[shape] = logits
             output_ids[:, 0].copy_(graph_sample(self._sampler, logits, sampling, 0))
             self._graph_acceptance[shape] = DeviceAcceptance.from_samples(
@@ -1081,8 +1197,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
     def _graph_forward(self, plan, cache_plan, *, enqueue=False, feedback=None):
         batch_size = plan.num_sequences
         speculative = self._may_draft(plan)
-        history_pages = int(np.diff(cache_plan.groups[TARGET_GROUP].block_indptr).max())
-        required_length = int(np.max(plan.positions)) + 1
+        history_pages = max(int(np.diff(group.block_indptr).max()) for group in cache_plan.groups)
+        required_length = (
+            int(np.max(plan.positions)) + 1 + self.cache_layout.decode_write_extra_tokens
+        )
         if speculative:
             required_length += self.speculative_draft_tokens
         shape = self._select_cuda_graph(
@@ -1189,7 +1307,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def release(self, sequence_ids: list[int]) -> None:
         super().release(sequence_ids)
-        self._drafting.difference_update(sequence_ids)
 
 
 __all__ = ["Qwen4CudaRunner"]

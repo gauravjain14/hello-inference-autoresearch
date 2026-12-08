@@ -167,17 +167,21 @@ class PackedRows:
 class DraftPrefillPlan:
     """The MTP drafter's passes after one packed prompt forward (host lists).
 
-    The drafter at position p reads the target's multi stream at p and the token at
-    p + 1. Row r (packed tokens ``starts[r]:ends[r]`` at positions ``contexts[r]``
-    on) gets one pass per position from ``firsts[r]`` (its chunk's first position
-    minus one, or 0 for a fresh prompt) through its last token's position; the last
-    pass reads the token sampled after the chunk (its anchor) and its output seeds
-    the row's next draft. Passes are laid end to end by row (``spans``).
+    The drafter at logical position p reads the target's multi stream at p and the
+    token at p + 1, writing shifted ``MTP_GROUP`` physical slot p + 1. Row r (packed
+    tokens ``starts[r]:ends[r]`` at positions ``contexts[r]`` on) gets one pass per
+    logical position from ``context - 1`` (or 0 when ``context == 0``) through
+    ``context + len - 2``, so every write lands in physical slots
+    ``context .. context + len - 1`` (inside the row's writable prefill lease and
+    never inside shared read-only prefix pages ``< context``). A 1-token fresh row
+    (``context == 0, len == 1``) has no prefill pass and is omitted from ``rows``;
+    the anchor pass at ``end - 1`` runs on the first decode step (``_initialize_drafts``)
+    at physical slot ``end`` inside the decode lease.
 
-    ``ids`` index ``cat(token_ids [T], anchors [N])``; ``streams`` index
-    ``cat(previous [N], multi [T])`` (row r's stream before its chunk is ``r``,
-    packed token i's is ``N + i``); ``positions`` are the passes' positions and
-    ``seeds`` each row's anchor pass.
+    ``ids`` index ``token_ids [T]``; ``streams`` index ``cat(previous [N], multi [T])``
+    (row r's stream before its chunk is ``r``, packed token i's is ``N + i``);
+    ``positions`` are the passes' logical positions, laid end to end over ``rows``
+    (``spans``), starting at ``firsts``.
     """
 
     ids: tuple[int, ...]
@@ -185,7 +189,7 @@ class DraftPrefillPlan:
     positions: tuple[int, ...]
     spans: tuple[tuple[int, int], ...]
     firsts: tuple[int, ...]
-    seeds: tuple[int, ...]
+    rows: tuple[int, ...]
 
 
 def draft_prefill_plan(
@@ -196,25 +200,23 @@ def draft_prefill_plan(
     count = len(starts)
     if not (len(ends) == len(contexts) == count) or not count:
         raise ValueError("draft prefill plan needs one start, end and context per row")
-    tokens = ends[-1]
-    ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
+    ids, streams, positions, spans, firsts, rows = [], [], [], [], [], []
     for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
-        # Pass at the position before token i reads token i and the stream before it.
+        # Pass at the logical position before token i reads token i and the stream before it.
         first = start if context > 0 else start + 1
+        if first >= end:
+            continue
         span_start = len(ids)
         for token in range(first, end):
             ids.append(token)
             streams.append(row if token == start else count + token - 1)
-        # The anchor pass: the sampled token after the chunk, the last token's stream.
-        seeds.append(len(ids))
-        ids.append(tokens + row)
-        streams.append(count + end - 1)
         first_position = context + first - start - 1
         positions.extend(range(first_position, first_position + len(ids) - span_start))
         spans.append((span_start, len(ids)))
         firsts.append(first_position)
+        rows.append(row)
     return DraftPrefillPlan(
-        tuple(ids), tuple(streams), tuple(positions), tuple(spans), tuple(firsts), tuple(seeds)
+        tuple(ids), tuple(streams), tuple(positions), tuple(spans), tuple(firsts), tuple(rows)
     )
 
 

@@ -99,6 +99,7 @@ def _qsa_split_kernel(
     QUERY_ROWS: tl.constexpr,
     STAGES: tl.constexpr,
     USE_PDL: tl.constexpr,
+    SHIFT: tl.constexpr,
 ):
     row = tl.program_id(0)
     kv_head = tl.program_id(1)
@@ -131,7 +132,7 @@ def _qsa_split_kernel(
         block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
         block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
         valid = (entry < stop) & (chosen | (offset < tail))
-        token = block * BLOCK + offset
+        token = block * BLOCK + offset + SHIFT
         unit = tl.load(units + row * units_stride + token // PAGE, mask=valid, other=0) + layer
         address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + kv_head * DIM
         k = tl.load(keys + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
@@ -211,12 +212,18 @@ def launch_config(rows: int) -> tuple[int, int]:
     return SMALL_BATCH_CONFIG if rows <= SMALL_BATCH else LARGE_BATCH_CONFIG
 
 
-def unit_rows(cache, rows: int, num_blocks: int, block: int) -> Tensor:
+def unit_rows(
+    cache, rows: int, num_blocks: int, block: int, *, group: int = 0, shift: int = 0
+) -> Tensor:
     """[rows, pages] layer 0's KV unit of each 128-token page, covering the tail block after ``num_blocks``
     complete blocks (columns past a row's page table resolve to unit 0 and are never read)."""
-    pages = triton.cdiv((num_blocks + 1) * block, PAGE_TOKENS)
+    if shift < 0:
+        raise ValueError(f"unit_rows shift must be non-negative, got {shift}")
+    pages = triton.cdiv((num_blocks + 1) * block + shift, PAGE_TOKENS)
     starts = torch.arange(pages, device=cache.keys.device) * PAGE_TOKENS
-    return cache.kv_unit_pages(starts.expand(rows, -1), 0).contiguous()
+    if group == 0:
+        return cache.kv_unit_pages(starts.expand(rows, -1), 0).contiguous()
+    return cache.kv_unit_pages(starts.expand(rows, -1), 0, group=group).contiguous()
 
 
 def qsa_decode(
@@ -232,14 +239,18 @@ def qsa_decode(
     scale: float,
     block: int,
     pdl: bool,
+    shift: int = 0,
 ) -> Tensor:
     """Gated QSA decode attention: [rows, heads * dim] = attention(query) * sigmoid(gate), in query's dtype.
 
     query [rows, heads, dim] (normed, rotated); gate [rows, heads, dim] (unit stride on dim); keys / values
-    [units, PAGE, kv_heads, dim] views of the KV arena with equal strides; units [rows, pages] layer 0's unit per
-    page (``unit_rows``); selected [rows, top] block ids, best first, of which the first min(complete, top) are
-    read; positions [rows] each query's position.
+    [units, PAGE, kv_heads, dim] views of the KV arena with equal strides; units [rows, pages] or [1, pages]
+    layer 0's unit per page (``unit_rows``); selected [rows, top] block ids, best first, of which the first
+    min(complete, top) are read; positions [rows] each query's position; ``shift`` is the physical token-offset
+    shift in the cache (1 for MTP_GROUP).
     """
+    if shift < 0:
+        raise ValueError(f"qsa_decode shift must be non-negative, got {shift}")
     rows, heads, dim = query.shape
     _, page, kv_heads, key_dim = keys.shape
     if key_dim != dim or dim & (dim - 1) or dim < MERGE_SLICE or heads % kv_heads or heads // kv_heads > QUERY_ROWS:
@@ -254,8 +265,8 @@ def qsa_decode(
         raise ValueError("query must be contiguous and gate [rows, heads, dim] with unit dim stride")
     if query.dtype != keys.dtype or gate.dtype != query.dtype or values.dtype != keys.dtype:
         raise ValueError("query, gate, keys and values must share one dtype")
-    if units.shape[0] != rows or units.stride(1) != 1 or selected.shape[0] != rows or selected.stride(1) != 1:
-        raise ValueError("units and selected must be [rows, ...] with unit column stride")
+    if units.shape[0] not in (1, rows) or units.stride(1) != 1 or selected.shape[0] != rows or selected.stride(1) != 1:
+        raise ValueError("units and selected must be [rows, ...] (or [1, ...] for units) with unit column stride")
     if positions.shape != (rows,):
         raise ValueError("one position per query row")
     top = selected.shape[1]
@@ -265,12 +276,13 @@ def qsa_decode(
     part_lse = torch.empty((rows, heads, splits), dtype=torch.float32, device=query.device)
     out = torch.empty((rows, heads * dim), dtype=query.dtype, device=query.device)
     launch = {"launch_pdl": True} if pdl else {}
+    units_stride = 0 if units.shape[0] == 1 else units.stride(0)
     _qsa_split_kernel[(rows, kv_heads, splits)](
         query,
         keys,
         values,
         units,
-        units.stride(0),
+        units_stride,
         selected,
         selected.stride(0),
         positions,
@@ -292,6 +304,7 @@ def qsa_decode(
         QUERY_ROWS=QUERY_ROWS,
         STAGES=stages,
         USE_PDL=pdl,
+        SHIFT=shift,
         num_warps=warps,
         **launch,
     )

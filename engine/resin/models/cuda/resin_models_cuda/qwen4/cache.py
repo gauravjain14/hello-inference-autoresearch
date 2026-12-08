@@ -7,8 +7,18 @@ index keys live, move, and are prefix-shared with the KV page that owns them.
 
 State group: one atom per sequence (and per prefix-cache snapshot) holding everything
 that is not a function of the KV pages: GDN recurrent (FP32) and convolution (BF16)
-state, the last hidden state, the PLE dilated-convolution history (BF16) and the
-n-gram token context (int64). Snapshots copy the whole atom.
+state, the last hidden state (pre-mixer multi stream when MTP is enabled), the PLE
+dilated-convolution history (BF16) and the n-gram token context (int64). Snapshots
+copy the whole atom.
+
+MTP group (optional, when ``include_mtp``): 128-token pages holding the single MTP
+full-attention layer's KV unit followed by its raw QSA index-key unit. Logical MTP
+position ``p`` (pairing target multi stream at ``p`` with token ``p + 1``) is stored
+at physical position ``p + 1`` (slot 0 unused), so a prefix checkpoint of length
+``L`` shares physical slots ``0 .. L - 1`` (logical ``0 .. L - 2``, determined solely
+by the prefix tokens ``0 .. L - 1``), and resuming at ``context = L`` writes logical
+``L - 1`` into physical slot ``L`` on the first writable page without touching shared
+read-only prefix pages.
 """
 
 from __future__ import annotations
@@ -40,6 +50,7 @@ PAGE_TOKENS = 128
 STATE_BLOCK_TOKENS = 4096
 TARGET_GROUP = 0
 STATE_GROUP = 1
+MTP_GROUP = 2
 
 BF16_BYTES = 2
 FP32_BYTES = 4
@@ -68,16 +79,24 @@ class Qwen4CacheGeometry:
     target_blocks_per_slab: int
     state_blocks_per_slab: int
     include_mtp: bool = False
+    mtp_index_units: int = 0
+    mtp_blocks_per_slab: int = 0
 
     @classmethod
     def from_config(cls, config: Qwen4Config, *, include_mtp: bool = False) -> Qwen4CacheGeometry:
-        """With ``include_mtp`` the MTP drafter's attention layer is one more full layer
-        (KV and index keys, the last of each), and the state atom's hidden field holds
-        the target's pre-mixer multi stream (hc * H) that seeds the drafter."""
-        full_layers = config.full_layer_count + int(include_mtp)
+        """With ``include_mtp`` the MTP drafter's attention layer gets its own shifted
+        page group (``MTP_GROUP``: 1 KV unit + ``mtp_index_units`` raw index-key units),
+        and the state atom's hidden field holds the target's pre-mixer multi stream
+        (``hc * H``) that seeds the drafter."""
+        full_layers = config.full_layer_count
         unit_elements = 2 * PAGE_TOKENS * config.num_key_value_heads * config.head_dim
         index_elements = full_layers * PAGE_TOKENS * config.indexer_head_dim
         index_units = math.ceil(index_elements / unit_elements)
+        mtp_index_units = (
+            math.ceil(PAGE_TOKENS * config.indexer_head_dim / unit_elements)
+            if include_mtp
+            else 0
+        )
         geometry = cls(
             full_layers=full_layers,
             index_units=index_units,
@@ -99,21 +118,31 @@ class Qwen4CacheGeometry:
             target_blocks_per_slab=0,
             state_blocks_per_slab=0,
             include_mtp=include_mtp,
+            mtp_index_units=mtp_index_units,
+            mtp_blocks_per_slab=0,
         )
         block_bytes = geometry.block_units * geometry.unit_bytes
-        slab_bytes = math.ceil(geometry.state_bytes / block_bytes) * block_bytes
+        min_bytes = max(geometry.state_bytes, geometry.mtp_block_units * geometry.unit_bytes)
+        slab_bytes = math.ceil(min_bytes / block_bytes) * block_bytes
         slab_units = slab_bytes // geometry.unit_bytes
+        mtp_blocks_per_slab = slab_units // geometry.mtp_block_units if include_mtp else 0
         return replace(
             geometry,
             slab_units=slab_units,
             target_blocks_per_slab=slab_units // geometry.block_units,
             state_blocks_per_slab=slab_bytes // geometry.state_bytes,
+            mtp_blocks_per_slab=mtp_blocks_per_slab,
         )
 
     @property
     def block_units(self) -> int:
-        """Units per 128-token page block: KV for each full layer, then index keys."""
+        """Units per 128-token target page block: KV for each full layer, then index keys."""
         return self.full_layers + self.index_units
+
+    @property
+    def mtp_block_units(self) -> int:
+        """Units per 128-token MTP page block: 1 KV unit, then MTP index keys (0 when off)."""
+        return 1 + self.mtp_index_units if self.include_mtp else 0
 
     @property
     def kv_element_bytes(self) -> int:
@@ -175,20 +204,29 @@ class Qwen4CacheGeometry:
 
     @property
     def packings(self) -> tuple[int, ...]:
-        return (self.target_blocks_per_slab, self.state_blocks_per_slab)
+        return (
+            self.target_blocks_per_slab,
+            self.state_blocks_per_slab,
+            *((self.mtp_blocks_per_slab,) if self.include_mtp else ()),
+        )
 
     def layout(self, slab_capacity: int) -> CacheLayout:
+        groups = [
+            CacheGroupLayout(PAGE_TOKENS, blocks_per_slab=self.target_blocks_per_slab),
+            CacheGroupLayout(
+                STATE_BLOCK_TOKENS,
+                blocks_per_slab=self.state_blocks_per_slab,
+                family=CacheGroupFamily.STATE,
+            ),
+        ]
+        if self.include_mtp:
+            groups.append(
+                CacheGroupLayout(PAGE_TOKENS, blocks_per_slab=self.mtp_blocks_per_slab)
+            )
         return CacheLayout(
             parent_capacity=slab_capacity,
-            groups=[
-                CacheGroupLayout(PAGE_TOKENS, blocks_per_slab=self.target_blocks_per_slab),
-                CacheGroupLayout(
-                    STATE_BLOCK_TOKENS,
-                    blocks_per_slab=self.state_blocks_per_slab,
-                    family=CacheGroupFamily.STATE,
-                ),
-            ],
-            decode_write_extra_tokens=0,
+            groups=groups,
+            decode_write_extra_tokens=int(self.include_mtp),
         )
 
 
@@ -207,19 +245,40 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
         )
         return slabs[:, 0].long(), slots[:, 0].long()
 
-    def index_key_rows(self, layer: int, positions: Tensor) -> Tensor:
+    def index_key_rows(
+        self, layer: int, positions: Tensor, *, group: int = TARGET_GROUP
+    ) -> Tensor:
         """Rows of ``index_rows`` holding full layer ``layer``'s keys at ``positions``."""
         geometry = self.geometry
-        pages, offsets = self.page_locations(
-            TARGET_GROUP, geometry.full_layers, geometry.block_units, positions
-        )
         rows_per_unit = geometry.unit_elements // geometry.index_dim
-        return pages * rows_per_unit + layer * PAGE_TOKENS + offsets
+        if group == TARGET_GROUP:
+            pages, offsets = self.page_locations(
+                TARGET_GROUP, geometry.full_layers, geometry.block_units, positions
+            )
+            return pages * rows_per_unit + layer * PAGE_TOKENS + offsets
+        if group == MTP_GROUP:
+            if not geometry.include_mtp:
+                raise ValueError("MTP_GROUP requested on a cache without MTP")
+            if layer != 0:
+                raise ValueError(f"MTP_GROUP has only layer 0, got {layer}")
+            pages, offsets = self.page_locations(
+                MTP_GROUP, 1, geometry.mtp_block_units, positions
+            )
+            return pages * rows_per_unit + offsets
+        raise ValueError(f"unsupported Qwen4 index cache group {group}")
 
-    def kv_unit_pages(self, positions: Tensor, layer: int) -> Tensor:
-        pages, _ = self.page_locations(
-            TARGET_GROUP, layer, self.geometry.block_units, positions
-        )
+    def kv_unit_pages(
+        self, positions: Tensor, layer: int, *, group: int = TARGET_GROUP
+    ) -> Tensor:
+        if group == TARGET_GROUP:
+            layer_count = self.geometry.block_units
+        elif group == MTP_GROUP:
+            if not self.geometry.include_mtp:
+                raise ValueError("MTP_GROUP requested on a cache without MTP")
+            layer_count = self.geometry.mtp_block_units
+        else:
+            raise ValueError(f"unsupported Qwen4 KV cache group {group}")
+        pages, _ = self.page_locations(group, layer, layer_count, positions)
         return pages
 
 
@@ -342,11 +401,16 @@ class Qwen4CacheArena(GraphPageTableArena):
         )
 
     def cache_storage_buffers(self, groups, *, prefix_length):
+        page_layers = (
+            (self.geometry.block_units, None, self.geometry.mtp_block_units)
+            if self.geometry.include_mtp
+            else (self.geometry.block_units, None)
+        )
         return layered_cache_buffers(
             self,
             groups,
             page_fields=("keys", "values"),
-            page_layers=(self.geometry.block_units, None),
+            page_layers=page_layers,
             state_fields=(
                 "recurrent_states",
                 "ngram_context",
@@ -388,6 +452,7 @@ class Qwen4CacheArena(GraphPageTableArena):
 
 
 __all__ = [
+    "MTP_GROUP",
     "PAGE_TOKENS",
     "STATE_BLOCK_TOKENS",
     "STATE_GROUP",

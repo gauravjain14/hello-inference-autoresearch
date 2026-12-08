@@ -1,0 +1,27 @@
+{
+  "name": "qwen4-mtp-prefix-tests",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "engine/resin/models/cuda/resin_models_cuda/qwen4",
+    "engine/resin/models/cuda/tests",
+    "kar/bench/qwen4_mtp_prefix_tests.py"
+  ],
+  "workdir": "kar/bench",
+  "command": [
+    "python",
+    "qwen4_mtp_prefix_tests.py",
+    "--out",
+    "results/tests.json"
+  ],
+  "outputs": [
+    "results/tests.json"
+  ],
+  "gpu": {
+    "type": "H200",
+    "count": 1
+  },
+  "max_seconds": 300,
+  "max_usd": 1.0,
+  "cache": true
+}
