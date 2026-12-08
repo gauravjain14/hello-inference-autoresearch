@@ -6473,7 +6473,11 @@ class Orchestrator:
                 lv = (self.result("loop") or {}).get("verdict")
                 reopen_tl = lv == "timeline" and self.elapsed_h() < self.timeline_h()
                 reopen_bg = lv == "budget" and self.spent() < self.spec.budget_usd and self.api_spent() < self._run_api_cap()
-                reopen_quota = lv == "no_open_levers" and self._has_quota_failed_levers()
+                reopen_quota = lv == "no_open_levers" and (
+                    self._has_quota_failed_levers()
+                    or any(st.get("status") in ("proposed", "staffed", "testing", "confirmed", "review_blocked")
+                           for st in self.lever_states().values())
+                )
                 if not (name == "loop" and (lv in ("stopped", "review_blocked")
                                             or reopen_tl or reopen_bg or reopen_quota
                                             or self.tamper_cleared() or retrace or void
