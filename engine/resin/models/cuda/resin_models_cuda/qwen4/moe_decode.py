@@ -34,7 +34,8 @@ import triton.language as tl
 from torch import Tensor
 
 HIDDEN, EXPERTS, INTER, TOPK, GROUP = 2048, 256, 512, 8, 128
-# Launch shapes (chosen by H200 measurement: kar/bench/qwen4_moe_decode_check.py, lane kernels-r7-2).
+# Launch shapes (chosen by H200 measurement: kar/bench/qwen4_decode_pdl_check.py).
+M_TILE = 16             # MMA row tile height (tl.dot minimum); larger batches loop over M_TILE chunks
 ROUTER_BN = 16          # router rows per program; one extra tile carries the shared-expert gate row
 ROUTER_KSPLIT = 8       # K slices per router tile: 17 x 8 programs of one 256-wide step each
 ROUTER_BK = 256
@@ -49,10 +50,9 @@ W2_BN = 64              # ... and above
 W2_FEW_ROWS = 2
 W2_WARPS = 4
 W2_STAGES = 3
-# The largest row count the GPU tests check against the engine reference (1/3/8/16 rows, and the PDL graph chain at
-# 1/8/16). Every block of 1..16 rows runs one configuration (16-row tiles, 128 routes); larger blocks take the
-# reference path.
-MAX_DECODE_ROWS = 16
+# Largest row count served by the 3-kernel decode path (covers decode 1..16 and batched speculative verify
+# B * (k + 1) up to 64 rows); larger blocks take the reference path.
+MAX_DECODE_ROWS = 64
 MODE_ENV = "RESIN_QWEN4_MOE_DECODE"
 MODES = ("reference", "fused")
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
@@ -87,17 +87,15 @@ def block_operands(block: Any) -> tuple[Tensor, ...]:
 def _router_kernel(
     x_ptr, gate_w_ptr, shared_gate_w_ptr, partial_ptr, logits_ptr, xq_ptr, xs_ptr, topk_w_ptr,
     slot_expert_ptr, slot_count_ptr, slot_routes_ptr, num_live_ptr, scratch_ptr, counter_ptr, tile_counter_ptr, T,
-    MAX_T: tl.constexpr, H: tl.constexpr, E: tl.constexpr, K_TOP: tl.constexpr, BN: tl.constexpr,
-    BK: tl.constexpr, KSPLIT: tl.constexpr, LOGW: tl.constexpr, NUM_TILES: tl.constexpr, G: tl.constexpr,
-    USE_PDL: tl.constexpr,
+    MAX_T: tl.constexpr, M_TILE: tl.constexpr, H: tl.constexpr, E: tl.constexpr, K_TOP: tl.constexpr,
+    BN: tl.constexpr, BK: tl.constexpr, KSPLIT: tl.constexpr, LOGW: tl.constexpr, NUM_TILES: tl.constexpr,
+    G: tl.constexpr, USE_PDL: tl.constexpr,
 ):
     # Program (tile, split): BN router rows over one BK-wide K slice (H == KSPLIT * BK). The last split of a tile to
     # finish sums the tile's KSPLIT partials in split order (deterministic) into BF16-rounded logits; the last tile to
-    # finish routes.
+    # finish routes. Rows are processed in M_TILE chunks so register pressure stays constant up to MAX_DECODE_ROWS.
     pid = tl.program_id(0)
     split = tl.program_id(1)
-    rows = tl.arange(0, MAX_T)
-    tmask = rows < T
     offs_n = pid * BN + tl.arange(0, BN)
     # Tiles 0 .. NUM_TILES-2 are router rows; the last tile's first row is the shared-expert gate (logit column E).
     if pid == NUM_TILES - 1:
@@ -112,58 +110,72 @@ def _router_kernel(
     w = tl.load(w_rows + tl.arange(0, BN)[None, :] * H + offs_k[:, None], mask=row_ok[None, :], other=0.0)
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
-    xt = tl.load(x_ptr + rows[:, None] * H + offs_k[None, :], mask=tmask[:, None], other=0.0)
-    acc = tl.dot(xt, w)
+    for m0 in tl.static_range(0, MAX_T, M_TILE):
+        rows = m0 + tl.arange(0, M_TILE)
+        tmask = rows < T
+        xt = tl.load(x_ptr + rows[:, None] * H + offs_k[None, :], mask=tmask[:, None], other=0.0)
+        acc = tl.dot(xt, w)
+        tile = rows[:, None] * LOGW + offs_n[None, :]
+        tl.store(partial_ptr + split * (MAX_T * LOGW) + tile, acc)
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
-    tile = rows[:, None] * LOGW + offs_n[None, :]
-    tl.store(partial_ptr + split * (MAX_T * LOGW) + tile, acc)
 
     if split == 0 and pid < H // G:
         cols = pid * G + tl.arange(0, G)
-        xg = tl.load(x_ptr + rows[:, None] * H + cols[None, :], mask=tmask[:, None], other=0.0).to(tl.float32)
-        scale = tl.maximum(tl.max(tl.abs(xg), 1), 1e-10) / 448.0
-        xq = tl.clamp(xg / scale[:, None], -448.0, 448.0)
-        tl.store(xq_ptr + rows[:, None] * H + cols[None, :], xq.to(xq_ptr.dtype.element_ty), mask=tmask[:, None])
-        tl.store(xs_ptr + rows * (H // G) + pid, scale, mask=tmask)
+        for m0 in tl.static_range(0, MAX_T, M_TILE):
+            rows = m0 + tl.arange(0, M_TILE)
+            tmask = rows < T
+            xg = tl.load(x_ptr + rows[:, None] * H + cols[None, :], mask=tmask[:, None], other=0.0).to(tl.float32)
+            scale = tl.maximum(tl.max(tl.abs(xg), 1), 1e-10) / 448.0
+            xq = tl.clamp(xg / scale[:, None], -448.0, 448.0)
+            tl.store(xq_ptr + rows[:, None] * H + cols[None, :], xq.to(xq_ptr.dtype.element_ty), mask=tmask[:, None])
+            tl.store(xs_ptr + rows * (H // G) + pid, scale, mask=tmask)
 
     tl.debug_barrier()
     done = tl.full([], -1, tl.int32)
     if tl.atomic_add(tile_counter_ptr + pid, 1, sem="acq_rel", scope="gpu") == KSPLIT - 1:
-        total = tl.zeros((MAX_T, BN), dtype=tl.float32)
-        for s in tl.static_range(KSPLIT):
-            total += tl.load(partial_ptr + s * (MAX_T * LOGW) + tile, cache_modifier=".cg")
-        # The engine's router is a BF16 linear: FP32 accumulation, BF16 logits.
-        tl.store(logits_ptr + tile, total.to(tl.bfloat16).to(tl.float32))
+        for m0 in tl.static_range(0, MAX_T, M_TILE):
+            rows = m0 + tl.arange(0, M_TILE)
+            tile = rows[:, None] * LOGW + offs_n[None, :]
+            total = tl.zeros((M_TILE, BN), dtype=tl.float32)
+            for s in tl.static_range(KSPLIT):
+                total += tl.load(partial_ptr + s * (MAX_T * LOGW) + tile, cache_modifier=".cg")
+            # The engine's router is a BF16 linear: FP32 accumulation, BF16 logits.
+            tl.store(logits_ptr + tile, total.to(tl.bfloat16).to(tl.float32))
         tl.store(tile_counter_ptr + pid, 0)
         tl.debug_barrier()
         done = tl.atomic_add(counter_ptr, 1, sem="acq_rel", scope="gpu")
     if done == NUM_TILES - 1:
         experts = tl.arange(0, E)
-        lg = tl.load(logits_ptr + rows[:, None] * LOGW + experts[None, :], cache_modifier=".cg")
-        peak = tl.max(lg, 1)
-        p = tl.exp(lg - peak[:, None])
-        p = p / tl.sum(p, 1)[:, None]
         slots = tl.arange(0, K_TOP)
-        top_w = tl.zeros((MAX_T, K_TOP), dtype=tl.float32)
-        top_id = tl.zeros((MAX_T, K_TOP), dtype=tl.int32)
-        for i in tl.static_range(K_TOP):
-            best = tl.max(p, 1)
-            pick = tl.min(tl.where(p == best[:, None], experts[None, :], E), 1)
-            top_w = tl.where(slots[None, :] == i, best[:, None], top_w)
-            top_id = tl.where(slots[None, :] == i, pick[:, None], top_id)
-            p = tl.where(experts[None, :] == pick[:, None], -1.0, p)
-        top_w = top_w / tl.sum(top_w, 1)[:, None]
-        tl.store(topk_w_ptr + rows[:, None] * K_TOP + slots[None, :], top_w, mask=tmask[:, None])
+        R: tl.constexpr = MAX_T * K_TOP
+        for m0 in tl.static_range(0, MAX_T, M_TILE):
+            rows = m0 + tl.arange(0, M_TILE)
+            tmask = rows < T
+            lg = tl.load(logits_ptr + rows[:, None] * LOGW + experts[None, :], cache_modifier=".cg")
+            peak = tl.max(lg, 1)
+            p = tl.exp(lg - peak[:, None])
+            p = p / tl.sum(p, 1)[:, None]
+            top_w = tl.zeros((M_TILE, K_TOP), dtype=tl.float32)
+            top_id = tl.zeros((M_TILE, K_TOP), dtype=tl.int32)
+            for i in tl.static_range(K_TOP):
+                best = tl.max(p, 1)
+                pick = tl.min(tl.where(p == best[:, None], experts[None, :], E), 1)
+                top_w = tl.where(slots[None, :] == i, best[:, None], top_w)
+                top_id = tl.where(slots[None, :] == i, pick[:, None], top_id)
+                p = tl.where(experts[None, :] == pick[:, None], -1.0, p)
+            top_w = top_w / tl.sum(top_w, 1)[:, None]
+            tl.store(topk_w_ptr + rows[:, None] * K_TOP + slots[None, :], top_w, mask=tmask[:, None])
+            tl.store(scratch_ptr + 2 * E + rows[:, None] * K_TOP + slots[None, :], top_id)
 
         # Route bucketing: a histogram over the experts gives each live expert its slot (live experts in id order);
         # sorting the (expert, route) keys puts each expert's routes together in route order, so a route's rank in
         # its expert is its sorted position minus the expert's first position. Two per-expert tables go through
         # scratch memory to be gathered by expert id.
-        R: tl.constexpr = MAX_T * K_TOP
+        tl.debug_barrier()
         route = tl.arange(0, R)
         route_ok = route < T * K_TOP
-        route_e = tl.where(route_ok, tl.reshape(top_id, (R,)), 0)
+        route_e = tl.where(route_ok, tl.load(scratch_ptr + 2 * E + route), 0)
         count = tl.histogram(route_e, E) - tl.where(experts == 0, R - T * K_TOP, 0)
         live = count > 0
         position = tl.cumsum(live.to(tl.int32), 0) - 1
@@ -188,18 +200,21 @@ def _router_kernel(
 def _w13_kernel(
     x_ptr, xq_ptr, xs_ptr, w13_ptr, w13_scale_ptr, shared_gate_ptr, shared_up_ptr,
     slot_expert_ptr, slot_count_ptr, slot_routes_ptr, num_live_ptr, a_ptr, shared_a_ptr, T,
-    MAX_T: tl.constexpr, H: tl.constexpr, I: tl.constexpr, K_TOP: tl.constexpr, BN: tl.constexpr,
-    BK: tl.constexpr, SBN: tl.constexpr, NT_SHARED: tl.constexpr, USE_PDL: tl.constexpr,
+    MAX_T: tl.constexpr, M_TILE: tl.constexpr, H: tl.constexpr, I: tl.constexpr, K_TOP: tl.constexpr,
+    BN: tl.constexpr, BK: tl.constexpr, SBN: tl.constexpr, NT_SHARED: tl.constexpr, USE_PDL: tl.constexpr,
 ):
     pid = tl.program_id(0)
-    rows = tl.arange(0, MAX_T)
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     if pid < NT_SHARED:
+        N_TILES_SHARED: tl.constexpr = I // SBN
+        m_tile = pid // N_TILES_SHARED
+        n_tile = pid % N_TILES_SHARED
+        rows = m_tile * M_TILE + tl.arange(0, M_TILE)
         tmask = rows < T
-        offs_n = pid * SBN + tl.arange(0, SBN)
-        acc_g = tl.zeros((MAX_T, SBN), dtype=tl.float32)
-        acc_u = tl.zeros((MAX_T, SBN), dtype=tl.float32)
+        offs_n = n_tile * SBN + tl.arange(0, SBN)
+        acc_g = tl.zeros((M_TILE, SBN), dtype=tl.float32)
+        acc_u = tl.zeros((M_TILE, SBN), dtype=tl.float32)
         for k0 in range(0, H, BK):
             offs_k = k0 + tl.arange(0, BK)
             xt = tl.load(x_ptr + rows[:, None] * H + offs_k[None, :], mask=tmask[:, None], other=0.0)
@@ -221,32 +236,35 @@ def _w13_kernel(
         n = q % NT
         if slot < tl.load(num_live_ptr):
             e = tl.load(slot_expert_ptr + slot).to(tl.int64)
-            rmask = rows < tl.load(slot_count_ptr + slot)
-            route = tl.load(slot_routes_ptr + slot * MAX_T + rows, mask=rmask, other=0)
-            token = route // K_TOP
+            count = tl.load(slot_count_ptr + slot)
             offs_n = n * BN + tl.arange(0, BN)
             w_base = w13_ptr + e * (2 * I * H)
             s_base = w13_scale_ptr + e * ((2 * I // BK) * (H // BK))
             gate_scale_row = (n * BN) // BK
             up_scale_row = (I + n * BN) // BK
-            acc_g = tl.zeros((MAX_T, BN), dtype=tl.float32)
-            acc_u = tl.zeros((MAX_T, BN), dtype=tl.float32)
-            for kb in range(0, H // BK):
-                offs_k = kb * BK + tl.arange(0, BK)
-                xt = tl.load(xq_ptr + token[:, None] * H + offs_k[None, :], mask=rmask[:, None], other=0.0)
-                xs = tl.load(xs_ptr + token * (H // BK) + kb, mask=rmask, other=0.0)
-                wg = tl.load(w_base + offs_n[None, :] * H + offs_k[:, None])
-                wu = tl.load(w_base + (I + offs_n)[None, :] * H + offs_k[:, None])
-                sg = tl.load(s_base + gate_scale_row * (H // BK) + kb)
-                su = tl.load(s_base + up_scale_row * (H // BK) + kb)
-                acc_g += tl.dot(xt, wg) * xs[:, None] * sg
-                acc_u += tl.dot(xt, wu) * xs[:, None] * su
-            if USE_PDL:
-                tl.extra.cuda.gdc_launch_dependents()
-            g = acc_g.to(tl.bfloat16).to(tl.float32)
-            u = acc_u.to(tl.bfloat16).to(tl.float32)
-            act = (g / (1.0 + tl.exp(-g)) * u).to(tl.bfloat16)
-            tl.store(a_ptr + route[:, None] * I + offs_n[None, :], act, mask=rmask[:, None])
+            for m0 in range(0, count, M_TILE):
+                r_idx = m0 + tl.arange(0, M_TILE)
+                rmask = r_idx < count
+                route = tl.load(slot_routes_ptr + slot * MAX_T + r_idx, mask=rmask, other=0)
+                token = route // K_TOP
+                acc_g = tl.zeros((M_TILE, BN), dtype=tl.float32)
+                acc_u = tl.zeros((M_TILE, BN), dtype=tl.float32)
+                for kb in range(0, H // BK):
+                    offs_k = kb * BK + tl.arange(0, BK)
+                    xt = tl.load(xq_ptr + token[:, None] * H + offs_k[None, :], mask=rmask[:, None], other=0.0)
+                    xs = tl.load(xs_ptr + token * (H // BK) + kb, mask=rmask, other=0.0)
+                    wg = tl.load(w_base + offs_n[None, :] * H + offs_k[:, None])
+                    wu = tl.load(w_base + (I + offs_n)[None, :] * H + offs_k[:, None])
+                    sg = tl.load(s_base + gate_scale_row * (H // BK) + kb)
+                    su = tl.load(s_base + up_scale_row * (H // BK) + kb)
+                    acc_g += tl.dot(xt, wg) * xs[:, None] * sg
+                    acc_u += tl.dot(xt, wu) * xs[:, None] * su
+                if USE_PDL and m0 + M_TILE >= count:
+                    tl.extra.cuda.gdc_launch_dependents()
+                g = acc_g.to(tl.bfloat16).to(tl.float32)
+                u = acc_u.to(tl.bfloat16).to(tl.float32)
+                act = (g / (1.0 + tl.exp(-g)) * u).to(tl.bfloat16)
+                tl.store(a_ptr + route[:, None] * I + offs_n[None, :], act, mask=rmask[:, None])
 
 
 @triton.jit
@@ -263,13 +281,11 @@ def _w2_kernel(
     a_ptr, shared_a_ptr, w2_ptr, w2_scale_ptr, shared_down_ptr, logits_ptr, topk_w_ptr,
     slot_expert_ptr, slot_count_ptr, slot_routes_ptr, num_live_ptr, partial_ptr, shared_out_ptr, out_ptr,
     counter_ptr, T,
-    MAX_T: tl.constexpr, H: tl.constexpr, I: tl.constexpr, E: tl.constexpr, K_TOP: tl.constexpr,
-    BN: tl.constexpr, BK: tl.constexpr, LOGW: tl.constexpr, USE_PDL: tl.constexpr,
+    MAX_T: tl.constexpr, M_TILE: tl.constexpr, H: tl.constexpr, I: tl.constexpr, E: tl.constexpr,
+    K_TOP: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, LOGW: tl.constexpr, USE_PDL: tl.constexpr,
 ):
     pid = tl.program_id(0)
     NT: tl.constexpr = H // BN
-    rows = tl.arange(0, MAX_T)
-    tmask = rows < T
     n = pid % NT
     slot = pid // NT - 1                      # -1: the shared expert's down projection
     offs_n = n * BN + tl.arange(0, BN)
@@ -278,48 +294,58 @@ def _w2_kernel(
     num_live = tl.load(num_live_ptr)
     if slot < num_live:
         if slot < 0:
-            acc = tl.zeros((MAX_T, BN), dtype=tl.float32)
-            for k0 in range(0, I, BK):
-                offs_k = k0 + tl.arange(0, BK)
-                at = tl.load(shared_a_ptr + rows[:, None] * I + offs_k[None, :], mask=tmask[:, None], other=0.0)
-                wd = tl.load(shared_down_ptr + offs_n[None, :] * I + offs_k[:, None])
-                acc += tl.dot(at, wd)
-            if USE_PDL:
-                tl.extra.cuda.gdc_launch_dependents()
-            down = acc.to(tl.bfloat16).to(tl.float32)
-            gate_logit = tl.load(logits_ptr + rows * LOGW + E)
-            gate = (1.0 / (1.0 + tl.exp(-gate_logit))).to(tl.bfloat16).to(tl.float32)
-            tl.store(shared_out_ptr + rows[:, None] * H + offs_n[None, :], (gate[:, None] * down).to(tl.bfloat16),
-                     mask=tmask[:, None])
+            for m0 in range(0, T, M_TILE):
+                rows = m0 + tl.arange(0, M_TILE)
+                tmask = rows < T
+                acc = tl.zeros((M_TILE, BN), dtype=tl.float32)
+                for k0 in range(0, I, BK):
+                    offs_k = k0 + tl.arange(0, BK)
+                    at = tl.load(shared_a_ptr + rows[:, None] * I + offs_k[None, :], mask=tmask[:, None], other=0.0)
+                    wd = tl.load(shared_down_ptr + offs_n[None, :] * I + offs_k[:, None])
+                    acc += tl.dot(at, wd)
+                if USE_PDL and m0 + M_TILE >= T:
+                    tl.extra.cuda.gdc_launch_dependents()
+                down = acc.to(tl.bfloat16).to(tl.float32)
+                gate_logit = tl.load(logits_ptr + rows * LOGW + E, mask=tmask, other=0.0)
+                gate = (1.0 / (1.0 + tl.exp(-gate_logit))).to(tl.bfloat16).to(tl.float32)
+                tl.store(shared_out_ptr + rows[:, None] * H + offs_n[None, :], (gate[:, None] * down).to(tl.bfloat16),
+                         mask=tmask[:, None])
         else:
             e = tl.load(slot_expert_ptr + slot).to(tl.int64)
-            rmask = rows < tl.load(slot_count_ptr + slot)
-            route = tl.load(slot_routes_ptr + slot * MAX_T + rows, mask=rmask, other=0)
+            count = tl.load(slot_count_ptr + slot)
             w_ptrs = w2_ptr + e * (H * I) + offs_n[None, :] * I + tl.arange(0, BK)[:, None]
             s_ptr = w2_scale_ptr + e * ((H // BK) * (I // BK)) + ((n * BN) // BK) * (I // BK)
-            a_ptrs = a_ptr + route[:, None] * I + tl.arange(0, BK)[None, :]
-            acc = tl.zeros((MAX_T, BN), dtype=tl.float32)
-            for kb in range(0, I // BK):
-                at = tl.load(a_ptrs + kb * BK, mask=rmask[:, None], other=0.0)
-                acc += _quant_dot(at, tl.load(w_ptrs + kb * BK), tl.load(s_ptr + kb))
-            if USE_PDL:
-                tl.extra.cuda.gdc_launch_dependents()
-            weight = tl.load(topk_w_ptr + route, mask=rmask, other=0.0)
-            tl.store(partial_ptr + route[:, None] * H + offs_n[None, :], (acc * weight[:, None]).to(tl.bfloat16),
-                     mask=rmask[:, None])
+            for m0 in range(0, count, M_TILE):
+                r_idx = m0 + tl.arange(0, M_TILE)
+                rmask = r_idx < count
+                route = tl.load(slot_routes_ptr + slot * MAX_T + r_idx, mask=rmask, other=0)
+                a_ptrs = a_ptr + route[:, None] * I + tl.arange(0, BK)[None, :]
+                acc = tl.zeros((M_TILE, BN), dtype=tl.float32)
+                for kb in range(0, I // BK):
+                    at = tl.load(a_ptrs + kb * BK, mask=rmask[:, None], other=0.0)
+                    acc += _quant_dot(at, tl.load(w_ptrs + kb * BK), tl.load(s_ptr + kb))
+                if USE_PDL and m0 + M_TILE >= count:
+                    tl.extra.cuda.gdc_launch_dependents()
+                weight = tl.load(topk_w_ptr + route, mask=rmask, other=0.0)
+                tl.store(partial_ptr + route[:, None] * H + offs_n[None, :], (acc * weight[:, None]).to(tl.bfloat16),
+                         mask=rmask[:, None])
         tl.debug_barrier()
         done = tl.atomic_add(counter_ptr + n, 1, sem="acq_rel", scope="gpu")
         if done == num_live:                  # num_live expert programs + 1 shared program per tile
-            R: tl.constexpr = MAX_T * K_TOP
-            route_all = tl.arange(0, R)
-            part = tl.load(partial_ptr + route_all[:, None] * H + offs_n[None, :],
-                           mask=(route_all < T * K_TOP)[:, None], other=0.0, cache_modifier=".cg")
-            routed = tl.sum(tl.reshape(part.to(tl.float32), (MAX_T, K_TOP, BN)), 1)
-            routed = routed.to(tl.bfloat16).to(tl.float32)
-            shared = tl.load(shared_out_ptr + rows[:, None] * H + offs_n[None, :], mask=tmask[:, None],
-                             other=0.0, cache_modifier=".cg").to(tl.float32)
-            tl.store(out_ptr + rows[:, None] * H + offs_n[None, :], (routed + shared).to(tl.bfloat16),
-                     mask=tmask[:, None])
+            for m0 in tl.static_range(0, MAX_T, M_TILE):
+                rows = m0 + tl.arange(0, M_TILE)
+                tmask = rows < T
+                routed = tl.zeros((M_TILE, BN), dtype=tl.float32)
+                for k in tl.static_range(K_TOP):
+                    routed += tl.load(
+                        partial_ptr + (rows * K_TOP + k)[:, None] * H + offs_n[None, :],
+                        mask=tmask[:, None], other=0.0, cache_modifier=".cg",
+                    ).to(tl.float32)
+                routed = routed.to(tl.bfloat16).to(tl.float32)
+                shared = tl.load(shared_out_ptr + rows[:, None] * H + offs_n[None, :], mask=tmask[:, None],
+                                 other=0.0, cache_modifier=".cg").to(tl.float32)
+                tl.store(out_ptr + rows[:, None] * H + offs_n[None, :], (routed + shared).to(tl.bfloat16),
+                         mask=tmask[:, None])
             tl.store(counter_ptr + n, 0)
 
 
@@ -382,7 +408,7 @@ def moe_decode(
         counters = counters_for(device)
     _check("counters", counters, (_counter_count(),), torch.int32)
 
-    max_t = MAX_DECODE_ROWS  # one tile height for every row count (tl.dot needs >= 16 rows)
+    max_t = max(M_TILE, triton.next_power_of_2(rows))
     routes = max_t * TOPK
     max_live = min(rows * TOPK, EXPERTS)
     w2_bn = W2_BN_FEW if rows <= W2_FEW_ROWS else W2_BN
@@ -404,7 +430,7 @@ def moe_decode(
     slot_count = torch.empty((max_live,), dtype=i32, device=device)
     slot_routes = torch.empty((max_live, max_t), dtype=i32, device=device)
     num_live = torch.empty((1,), dtype=i32, device=device)
-    scratch = torch.empty((2 * EXPERTS,), dtype=i32, device=device)
+    scratch = torch.empty((2 * EXPERTS + routes,), dtype=i32, device=device)
     act = torch.empty((routes, INTER), dtype=bf16, device=device)
     shared_act = torch.empty((max_t, INTER), dtype=bf16, device=device)
     partial = torch.empty((routes, HIDDEN), dtype=bf16, device=device)
@@ -415,21 +441,21 @@ def moe_decode(
     cast(Any, _router_kernel)[(router_tiles, ROUTER_KSPLIT)](
         hidden, gate_w, shared_gate_w, router_partial, logits, xq, xs, topk_w,
         slot_expert, slot_count, slot_routes, num_live, scratch, counters[:1], counters[1:1 + router_tiles], rows,
-        MAX_T=max_t, H=HIDDEN, E=EXPERTS, K_TOP=TOPK, BN=ROUTER_BN, BK=ROUTER_BK, KSPLIT=ROUTER_KSPLIT,
-        LOGW=logw, NUM_TILES=router_tiles, G=GROUP, USE_PDL=pdl, num_warps=ROUTER_WARPS,
+        MAX_T=max_t, M_TILE=M_TILE, H=HIDDEN, E=EXPERTS, K_TOP=TOPK, BN=ROUTER_BN, BK=ROUTER_BK,
+        KSPLIT=ROUTER_KSPLIT, LOGW=logw, NUM_TILES=router_tiles, G=GROUP, USE_PDL=pdl, num_warps=ROUTER_WARPS,
         num_stages=3, **extra,
     )
-    nt_shared = INTER // SHARED_BN
+    nt_shared = triton.cdiv(rows, M_TILE) * (INTER // SHARED_BN)
     cast(Any, _w13_kernel)[(nt_shared + max_live * (INTER // W13_BN),)](
         hidden, xq, xs, w13, w13_scale, sh_gate_w, sh_up_w,
         slot_expert, slot_count, slot_routes, num_live, act, shared_act, rows,
-        MAX_T=max_t, H=HIDDEN, I=INTER, K_TOP=TOPK, BN=W13_BN, BK=GROUP, SBN=SHARED_BN,
+        MAX_T=max_t, M_TILE=M_TILE, H=HIDDEN, I=INTER, K_TOP=TOPK, BN=W13_BN, BK=GROUP, SBN=SHARED_BN,
         NT_SHARED=nt_shared, USE_PDL=pdl, num_warps=W13_WARPS, num_stages=W13_STAGES, **extra,
     )
     cast(Any, _w2_kernel)[((max_live + 1) * (HIDDEN // w2_bn),)](
         act, shared_act, w2, w2_scale, sh_down_w, logits, topk_w,
         slot_expert, slot_count, slot_routes, num_live, partial, shared_out, out, counters[1 + router_tiles:], rows,
-        MAX_T=max_t, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK, BN=w2_bn, BK=GROUP, LOGW=logw,
+        MAX_T=max_t, M_TILE=M_TILE, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK, BN=w2_bn, BK=GROUP, LOGW=logw,
         USE_PDL=pdl, num_warps=W2_WARPS, num_stages=W2_STAGES, **extra,
     )
     return out

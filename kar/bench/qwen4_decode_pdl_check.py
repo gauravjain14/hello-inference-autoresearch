@@ -65,12 +65,17 @@ def run(name, fn):
 
 def checks():
     rows_out = []
-    for rows in (1, 3, 8, 16):
+    for rows in (1, 3, 8, 16, 24, 32, 48, 64):
         def one(rows=rows):
             test.test_matches_engine_reference_on_gpu(rows)
             return {"rows": rows, "pass": True}
         rows_out.append(run(f"reference_match_{rows}", one))
-    for rows in (1, 8, 16):
+    for rows in (24, 48, 64):
+        def hot(rows=rows):
+            test.test_hot_expert_collision_over_m_tile_on_gpu(rows)
+            return {"rows": rows, "pass": True}
+        rows_out.append(run(f"hot_expert_{rows}", hot))
+    for rows in (1, 8, 16, 24, 32, 48, 64):
         def chain(rows=rows):
             problems = test.chain_mismatches(test.moe_decode_ops, rows)
             return {"rows": rows, "problems": problems, "pass": not problems}
@@ -170,7 +175,7 @@ def main():
     result["checks"] = checks()
     print(json.dumps(result["checks"]), flush=True)
     result["timing"] = {}
-    for rows in (1, 8, 16):
+    for rows in (1, 8, 16, 24, 32, 48, 64):
         result["timing"][str(rows)] = run(f"timing_{rows}", lambda rows=rows: timing(
             rows, args.layers, args.reps, args.rounds))
         print(rows, json.dumps(result["timing"][str(rows)]), flush=True)

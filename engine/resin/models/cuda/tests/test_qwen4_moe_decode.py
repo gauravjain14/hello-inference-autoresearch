@@ -143,7 +143,7 @@ def test_block_operands_follow_the_kernel_signature():
         assert got is want, f"operand {index} is not the block's tensor for that argument"
 
 
-def _operands(rows: int, device: str = "cpu", seed: int = 0):
+def _operands(rows: int, device: str = "cpu", seed: int = 0, *, collide: bool = False):
     g = torch.Generator(device=device).manual_seed(seed)
 
     def randn(*shape, std=1.0):
@@ -158,7 +158,11 @@ def _operands(rows: int, device: str = "cpu", seed: int = 0):
     # Orthonormal router rows and hidden rows built along them: the logits are the planted values (up to BF16
     # rounding), with a >= 1.5 gap below each row's 8 chosen experts, so no route can flip on accumulation order.
     q, _ = torch.linalg.qr(randn(2048, 256).double())
-    chosen = torch.rand(rows, 256, generator=g, device=device).argsort(-1)[:, :8]
+    if collide:
+        # All rows route to the same 8 experts (stress-tests count > M_TILE, e.g. padded CUDA graph rows).
+        chosen = torch.rand(1, 256, generator=g, device=device).argsort(-1)[:, :8].expand(rows, 8)
+    else:
+        chosen = torch.rand(rows, 256, generator=g, device=device).argsort(-1)[:, :8]
     logits = (randn(rows, 256, std=0.3) - 1.0).clamp(max=-0.5).double()
     logits.scatter_(1, chosen, 1.0 + torch.rand(rows, 8, generator=g, device=device).double())
     noise = randn(rows, 2048).double()
@@ -213,7 +217,7 @@ _GPU = pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels 
 
 
 @_GPU
-@pytest.mark.parametrize("rows", [1, 3, 8, 16])
+@pytest.mark.parametrize("rows", [1, 3, 8, 16, 24, 32, 48, 64])
 def test_matches_engine_reference_on_gpu(rows):
     operands = _operands(rows, "cuda", seed=rows)
     counters = moe_decode_ops.counters_for("cuda")
@@ -222,7 +226,20 @@ def test_matches_engine_reference_on_gpu(rows):
     reference = _engine_reference(*operands)
     assert torch.equal(fused, again), "not deterministic"
     assert int(counters.abs().sum()) == 0, "counters not reset"
-    # Same roundings as the reference; differences are last-bit reorderings (H200: <= 5e-4 at |out| ~ 0.3).
+    # Same roundings as the reference; differences are last-bit reorderings.
+    assert (fused.float() - reference.float()).abs().max().item() < 4e-3
+
+
+@_GPU
+@pytest.mark.parametrize("rows", [24, 48, 64])
+def test_hot_expert_collision_over_m_tile_on_gpu(rows):
+    operands = _operands(rows, "cuda", seed=1000 + rows, collide=True)
+    counters = moe_decode_ops.counters_for("cuda")
+    fused = moe_decode_ops.moe_decode(*operands, counters=counters)
+    again = moe_decode_ops.moe_decode(*operands, counters=counters)
+    reference = _engine_reference(*operands)
+    assert torch.equal(fused, again), "not deterministic"
+    assert int(counters.abs().sum()) == 0, "counters not reset"
     assert (fused.float() - reference.float()).abs().max().item() < 4e-3
 
 
@@ -294,6 +311,6 @@ def chain_mismatches(moe_ops, rows: int, layers: int = 3, replays: int = 3) -> l
 
 
 @_GPU
-@pytest.mark.parametrize("rows", [1, 8, 16])
+@pytest.mark.parametrize("rows", [1, 8, 16, 24, 32, 48, 64])
 def test_decode_chain_graph_with_pdl_matches_eager(rows):
     assert chain_mismatches(moe_decode_ops, rows) == []
