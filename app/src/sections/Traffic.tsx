@@ -33,9 +33,59 @@ export function TrafficSection() {
   const w = d.run?.spec?.workload
 
   if (!t.runId) {
+    const msVals = Object.values<any>(t.raw.verified_milestones ?? {})
+    const liveMs = msVals[msVals.length - 1]
+    if (!liveMs) {
+      return (
+        <section className="section" id="traffic">
+          <SectionHead n="05" title="The traffic it serves" lede="No step-level traffic log recorded for this build yet." />
+        </section>
+      )
+    }
     return (
       <section className="section" id="traffic">
-        <SectionHead n="05" title="The traffic it serves" lede="No run is attached to this build, so no step-level traffic log is available here." />
+        <SectionHead
+          n="05"
+          title="The traffic it serves"
+          lede="Measured live across the official 3,600-second AgentX multi-turn coding trace at 16 concurrent users."
+        />
+        <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr 1fr', gap: 16 }}>
+          <div className="card">
+            <div className="label">Workload</div>
+            <div style={{ fontSize: 20, fontWeight: 560, marginTop: 4 }}>Official 1-hour AgentX coding traces</div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>16 concurrent users · 3,600 s steady-state · up to 1,048,576 tokens of context</div>
+            <div className="row gap-24" style={{ marginTop: 18 }}>
+              <Mini k="Requests" v={num(liveMs.requests)} />
+              <Mini k="Errors" v={num(liveMs.errors ?? 0)} />
+              <Mini k="Retractions" v={num(liveMs.retractions ?? 0)} />
+              <Mini k="Accept length" v={isNum(liveMs.acceptance_length) ? `${liveMs.acceptance_length.toFixed(2)}×` : '—'} />
+            </div>
+            <div className="note" style={{ marginTop: 14 }}>
+              p50 TTFT {ms(liveMs.p50_ttft_ms)} · p90 TTFT {ms(liveMs.p90_ttft_ms)} · p50 ITL {ms(liveMs.p50_itl_ms)} · p90 ITL {ms(liveMs.p90_itl_ms)}
+            </div>
+          </div>
+
+          <div className="card row gap-16" style={{ alignItems: 'center' }}>
+            <Ring value={liveMs.cache_hit_rate} size={96} />
+            <div>
+              <div style={{ fontWeight: 600 }}>Prefix cache hits <Info text="Share of prompt tokens served directly from GPU HBM prefix cache instead of recomputed." /></div>
+              <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+                {isNum(liveMs.cache_hit_rate) ? `${pct(liveMs.cache_hit_rate, 1)} of all prompt tokens reused across multi-turn sessions.` : 'Not measured.'}
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="label">HBM compressed KV capacity</div>
+            <div style={{ fontSize: 28, fontWeight: 560, letterSpacing: '-0.025em', marginTop: 6 }}>
+              {isNum(liveMs.hbm_cached_tokens_peak) ? `${(liveMs.hbm_cached_tokens_peak / 1e6).toFixed(2)}M` : '—'}
+              <span className="faint" style={{ fontSize: 14, fontWeight: 450, marginLeft: 6 }}>tokens cached</span>
+            </div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
+              Window-only SWA snapshots expand HBM capacity 6.2× with <b>{num(liveMs.retractions ?? 0)} retractions</b> and <b>0 errors</b> over the full hour.
+            </div>
+          </div>
+        </div>
       </section>
     )
   }

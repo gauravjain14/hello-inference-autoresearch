@@ -57,6 +57,16 @@ export function Deploy() {
     }
   }
 
+  useEffect(() => {
+    const q = location.hash.split('?')[1] ?? ''
+    const params = new URLSearchParams(q)
+    if (params.get('new') === '1') {
+      setTimeout(() => document.getElementById('new-climb')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+    } else if (params.get('target')) {
+      setTimeout(() => document.getElementById('static-builds')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+    }
+  }, [targets.length])
+
   const families = useMemo(() => {
     const m = new Map<string, Target[]>()
     for (const t of targets) {
@@ -108,7 +118,7 @@ export function Deploy() {
       </div>
 
       {/* 2. Static Compiled Builds Map */}
-      <h2 style={{ marginTop: 56 }}>Compiled static builds by traffic regime</h2>
+      <h2 id="static-builds" style={{ marginTop: 56, scrollMarginTop: 90 }}>Compiled static builds by traffic regime</h2>
       <p className="muted" style={{ marginTop: 6, maxWidth: 740 }}>
         Each bar is a self-contained compiled target directory (<span className="mono">targets/&lt;model&gt;/&lt;gpu&gt;/&lt;regime&gt;/</span>) with its own git build branch and deployment command.
       </p>

@@ -29,8 +29,8 @@ export const useCtx = () => useContext(C)!
 const SECTIONS = [
   { id: 'now', label: 'Now' },
   { id: 'config', label: 'Config' },
-  { id: 'climb', label: 'Climb' },
   { id: 'time', label: 'Profiler & SoL' },
+  { id: 'climb', label: 'Climb' },
   { id: 'traffic', label: 'Traffic' },
   { id: 'compare', label: 'Ref check' },
   { id: 'trust', label: 'Trust' },
@@ -58,6 +58,8 @@ export function TargetPage({ tkey }: { tkey: string }) {
   const c = conc || d.concs[d.concs.length - 1] || 16
   const ctx: Ctx = { t, d, conc: c, setConc, build, setBuild, openExp: setSel, regime, setRegime }
   const sols = solOf(latestSnap(d.history))
+  const heroSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])
+  const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
   const selExp = d.exps?.find((e) => e.id === sel)
   const isRunning = d.runMeta?.status === 'running'
 
@@ -88,7 +90,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
               ) : (
                 <span className="pill amber">Improving · Preview</span>
               )}
-              <RunPill run={d.runMeta} />
+              <RunPill run={d.runMeta} merges={mergeCount} />
               <span className="pill outline">{t.gpus}× {t.gpu}</span>
               <span className="pill outline">{t.precision}</span>
               <span className="pill outline">{t.parLabel}</span>
@@ -129,19 +131,21 @@ export function TargetPage({ tkey }: { tkey: string }) {
           </div>
         </div>
 
-        {sols.length > 0 && (
-          <div className="grid fadein" style={{ gridTemplateColumns: `repeat(${Math.min(3, sols.length)}, minmax(0, 1fr))`, gap: 14, marginTop: 28 }}>
-            {sols.slice(0, 3).map((s) => (
+        {heroSols.length > 0 && (
+          <div className="grid fadein" style={{ gridTemplateColumns: `repeat(${Math.min(3, heroSols.length)}, minmax(0, 1fr))`, gap: 14, marginTop: 28 }}>
+            {heroSols.slice(0, 3).map((s) => (
               <SolCard key={s.regime} s={s} history={d.history} selected={regime === s.regime}
                 onClick={() => { setRegime(s.regime); document.getElementById('time')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
             ))}
           </div>
         )}
-        {sols.length > 0 && (() => {
-          const snap = latestSnap(d.history)!
+        {heroSols.length > 0 && (() => {
+          const snap = latestSnap(d.history)
           return (
             <div className="note" style={{ marginTop: 10 }}>
-              Speed-of-light gauges on Arc’s merged engine ({snap.tag === 'engine' ? 'starting engine' : snap.tag.replace('integration-r', 'round ')}, {when(snap.at)}). Click any gauge for the Nsight forward-pass timeline and phase floors.
+              {snap
+                ? <>Speed-of-light gauges on Arc’s merged engine ({snap.tag === 'engine' ? 'starting engine' : snap.tag.replace('integration-r', 'round ')}, {when(snap.at)}). Click any gauge for the Nsight forward-pass timeline and phase floors.</>
+                : <>Speed-of-light gauges against {t.gpus}× {t.gpu} hardware roofline floors ({heroSols[0].basis ?? 'measured HBM bandwidth and NVLink latency'}). Click any gauge for the Nsight forward-pass timeline.</>}
             </div>
           )
         })()}
@@ -150,8 +154,8 @@ export function TargetPage({ tkey }: { tkey: string }) {
 
         <NowSection />
         <ConfigSection />
-        <ClimbSection />
         <TimeSection />
+        <ClimbSection />
         <TrafficSection />
         <CompareSection />
         <TrustSection />

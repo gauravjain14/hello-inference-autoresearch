@@ -23,6 +23,10 @@ export function NowSection() {
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, d.builds.length)}, 1fr)`, gap: 12 }}>
         {d.builds.map((b) => {
           const tp = val(b.pts[conc], 'tput')
+          const rawPt = b.pts[conc]
+          const invalidAtConc = tp === undefined && rawPt?.valid === false
+          const fallbackConc = tp === undefined ? [...d.concs].reverse().find((cc) => val(b.pts[cc], 'tput') !== undefined) : undefined
+          const fallbackTp = fallbackConc !== undefined ? val(b.pts[fallbackConc], 'tput') : undefined
           const r = goodRatio('tput', tp, val(v, 'tput'))
           const on = b.id === build?.id
           return (
@@ -34,8 +38,19 @@ export function NowSection() {
               <div className="faint mono" style={{ fontSize: 11.5, marginTop: 4 }}>{b.label}</div>
               <div className="row gap-8" style={{ marginTop: 14, alignItems: 'baseline' }}>
                 <span style={{ fontSize: 34, fontWeight: 560, letterSpacing: '-0.03em' }}>{tp !== undefined ? num(tp) : '—'}</span>
-                <span className="muted" style={{ fontSize: 13 }}>{tp !== undefined ? `tok/s per GPU at ${conc} ${conc === 1 ? 'user' : 'users'}` : 'not measured at this load'}</span>
+                <span className="muted" style={{ fontSize: 13 }}>
+                  {tp !== undefined
+                    ? `tok/s per GPU at ${conc} ${conc === 1 ? 'user' : 'users'}`
+                    : invalidAtConc
+                      ? `invalid at ${conc} users (${rawPt?.err ?? 0} errors)`
+                      : 'not measured at this load'}
+                </span>
               </div>
+              {fallbackTp !== undefined && (
+                <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>
+                  Measured at {fallbackConc} {fallbackConc === 1 ? 'user' : 'users'}: {num(fallbackTp)} tok/s/GPU
+                </div>
+              )}
               {r !== undefined && <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM {num(val(v, 'tput'))} · {r.toFixed(2)}×</div>}
               <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>{b.about}</div>
             </button>

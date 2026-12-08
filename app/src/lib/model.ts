@@ -141,6 +141,7 @@ export interface ForwardPassData {
   run_id?: string | null
   categories: { id: string; name: string; short: string; color: string; about: string }[]
   variants: ForwardPassVariant[]
+  sol_gauges?: Sol[]
 }
 
 export function targetKey(id: string) {
@@ -354,9 +355,16 @@ export function buildsFor(t: Target, exps?: Exp[]): Build[] {
     const live = out.find((b) => ls && b.label.replace(/_/g, '-').startsWith(ls))
     if (live) {
       live.title = `${live.title} · live`
+      live.label = ls ?? live.label
       live.about = 'The build this target runs now (its launcher setting), measured on the official one-hour benchmark.'
       out.splice(out.indexOf(live), 1)
       out.unshift(live)
+    }
+    for (const b of out) {
+      if (b.kind === 'milestone' && b.label.length > 26) {
+        const vm = b.label.match(/v(\d+)/)
+        if (vm) b.label = `neon-tp4-v${vm[1]}`
+      }
     }
   }
   return out

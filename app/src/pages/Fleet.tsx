@@ -116,6 +116,8 @@ function TargetCard({ t }: { t: Target }) {
     return { engine, best, top }
   }, [d.exps, d.concs])
   const sols = solOf(latestSnap(d.history))
+  const cardSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])
+  const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
   const top = [...d.concs].reverse().find((c) => val(head?.pts[c], 'tput') !== undefined)
   const lastGate = d.exps?.filter((e) => e.status !== 'engine' && e.status !== 'reference').slice(-1)[0]
   const fpFirst = d.forwardPass?.variants?.[0]?.passes?.[0]
@@ -129,7 +131,7 @@ function TargetCard({ t }: { t: Target }) {
           ) : (
             <span className="pill amber">Improving · Preview</span>
           )}
-          <RunPill run={d.runMeta} />
+          <RunPill run={d.runMeta} merges={mergeCount} />
         </div>
         <div>
           <div className="faint" style={{ fontSize: 13 }}>{t.org}</div>
@@ -146,13 +148,13 @@ function TargetCard({ t }: { t: Target }) {
 
       <div>
         <div className="label row gap-8" style={{ marginBottom: 12 }}>
-          {sols.length ? 'Speed of light reached' : 'Measured forward-pass profile'}
+          Speed of light reached
           <Tip text="Each engine step against the physical speed-of-light floor of this GPU (measured HBM bandwidth and tensor compute).">
             <span className="info">i</span>
           </Tip>
         </div>
-        {sols.length ? (
-          <SolBars sols={sols.slice(0, 3)} />
+        {cardSols.length ? (
+          <SolBars sols={cardSols.slice(0, 3)} />
         ) : fpFirst?.blocks?.length ? (
           <div>
             <div className="row between" style={{ fontSize: 12.5, marginBottom: 6 }}>

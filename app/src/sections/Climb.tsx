@@ -56,7 +56,7 @@ export function ClimbSection() {
   if (!t.runId) {
     return (
       <section className="section" id="climb">
-        <SectionHead n="03" title="How Arc made it faster" lede="Progression across verified builds of this target toward the hardware speed of light." />
+        <SectionHead n="04" title="How Arc made it faster" lede="Progression across verified builds of this target toward the hardware speed of light." />
         <MilestoneClimb />
       </section>
     )
@@ -65,7 +65,7 @@ export function ClimbSection() {
   return (
     <section className="section" id="climb">
       <SectionHead
-        n="03"
+        n="04"
         title="How Arc made it faster"
         lede={<>The green step line tracks the <b style={{ color: 'var(--ink)' }}>merged engine</b> over time — every accepted optimization combined and re-verified on H200. Toggle any experiment layer below to inspect individual trials.</>}
       />

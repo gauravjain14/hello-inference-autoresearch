@@ -43,7 +43,7 @@ export function TimeSection() {
   return (
     <section className="section" id="time">
       <SectionHead
-        n="04"
+        n="03"
         title="Forward pass & distance to speed of light"
         lede={<>Start with the high-level <b style={{ color: 'var(--ink)' }}>Decode and Prefill operator timeline</b> from H200 CUPTI traces, then inspect each phase against its <b style={{ color: 'var(--ink)' }}>hardware speed-of-light floor</b> (measured memory bandwidth and tensor compute).</>}
         right={regimes.length > 0 && <Seg size="sm" value={regime} onChange={setRegime} options={regimes.map((r) => ({ value: r, label: regimeName(r).replace('Decode · ', '').replace('Prefill · ', 'Prefill ') }))} />}
@@ -207,7 +207,8 @@ function Subsystems() {
           <Seg size="sm" value={id} onChange={setId} options={SUBSYSTEMS.map((s) => ({ value: s.id, label: s.name.replace(/ \(.*\)/, '') }))} />
         </div>
 
-        <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 28, marginTop: 20 }}>
+        <div className="grid" style={{ gridTemplateColumns: d.profiles.length ? 'minmax(0, 1fr) minmax(0, 1fr)' : '1fr', gap: 28, marginTop: 20 }}>
+          {d.profiles.length > 0 && (
           <div>
             <div className="row gap-8"><h4 style={{ color: 'var(--ink)' }}>{sub.name}</h4><Info text={sub.about} /></div>
             {p?.shares?.length ? (
@@ -252,6 +253,7 @@ function Subsystems() {
               </div>
             ) : null}
           </div>
+          )}
 
           <div>
             <h4>Experiments on this subsystem <span className="faint" style={{ fontWeight: 450 }}>· {work.length}</span></h4>
