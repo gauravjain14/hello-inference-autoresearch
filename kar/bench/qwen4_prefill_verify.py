@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "engine" / "resin" / "models" / "cuda"))
 
 from resin_models_cuda.qwen4 import gdn_prefill, qsa_prefill
 from resin_models_cuda.qwen4.indexing import PAGE_TOKENS, QsaGeometry
-from resin_models_cuda.qwen4.norms import one_centered_rms_norm
+from resin_models_cuda.qwen4.norms import rms_norm_one_centered
 from resin_models_cuda.qwen4.qsa_decode import unit_rows
 from resin_models_cuda.qwen4.qsa_scores import index_page_rows
 
@@ -49,14 +49,14 @@ class _FakeCache:
             torch.randn((total_pages * self.layers * PAGE_TOKENS, idx_dim), generator=g, device=device) * 0.35
         ).bfloat16()
 
-    def kv_unit_pages(self, starts: Tensor, layer: int) -> Tensor:
+    def kv_unit_pages(self, starts: torch.Tensor, layer: int) -> torch.Tensor:
         pages = starts // PAGE_TOKENS
         slab = self.groups[0].slab_ids
         clamped = pages.clamp(max=slab.shape[1] - 1)
         sids = torch.where(pages < slab.shape[1], slab.gather(1, clamped), torch.zeros_like(pages, dtype=torch.int32))
         return sids * self.layers + layer
 
-    def index_key_rows(self, layer: int, positions: Tensor) -> Tensor:
+    def index_key_rows(self, layer: int, positions: torch.Tensor) -> torch.Tensor:
         pages = positions // PAGE_TOKENS
         in_page = positions % PAGE_TOKENS
         slab = self.groups[0].slab_ids
@@ -84,7 +84,7 @@ def _ref_qsa_gated(cache: _FakeCache, geom: QsaGeometry, row_spans, positions, q
         idx_r = cache.index_key_rows(layer, pos_b.unsqueeze(0)).squeeze(0)
         raw = cache.index_rows[idx_r].reshape(row_nb, geom.block, -1)
         pooled = raw.float().mean(dim=1).to(raw.dtype)
-        normed = one_centered_rms_norm(pooled, nw, eps)
+        normed = rms_norm_one_centered(pooled, nw, eps)
         rdim = cos.shape[-1]
         half = rdim // 2
         rot = normed[:, :rdim]
