@@ -80,8 +80,8 @@ if triton is not None:
             g_t = tl.load(g_ptr + t * g_stride_t + vh).to(tl.float32)
             b_t = tl.load(beta_ptr + t * beta_stride_t + vh).to(tl.float32)
 
-            q_t = q_t / tl.sqrt(tl.sum(q_t * q_t) + _QK_L2_EPS) * scale
-            k_t = k_t / tl.sqrt(tl.sum(k_t * k_t) + _QK_L2_EPS)
+            q_t = q_t / tl.sqrt(tl.sum(q_t * q_t) + 1e-6) * scale
+            k_t = k_t / tl.sqrt(tl.sum(k_t * k_t) + 1e-6)
 
             h = h * tl.exp(g_t)
             v_pred = tl.sum(h * k_t[:, None], axis=0)
