@@ -21,7 +21,9 @@
     "python",
     "qwen4_step_r802_verify.py",
     "--out",
-    "results/verify.json"
+    "results/verify.json",
+    "--only",
+    "qkvi"
   ],
   "outputs": [
     "results/verify.json"

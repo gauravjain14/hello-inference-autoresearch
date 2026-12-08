@@ -234,23 +234,34 @@ def verify_qkvi():
             k_nw = torch.randn(HD, device="cuda", dtype=torch.bfloat16) * 0.1
             iq_nw = torch.randn(ID, device="cuda", dtype=torch.bfloat16) * 0.1
             x = torch.randn(1, r, H, device="cuda", dtype=torch.bfloat16) * 0.2
-            cos = torch.randn(1, r, ROT, device="cuda", dtype=torch.bfloat16)
-            sin = torch.randn(1, r, ROT, device="cuda", dtype=torch.bfloat16)
+            ang = torch.randn(1, r, ROT // 2, device="cuda")
+            ang = torch.cat((ang, ang), dim=-1)
+            cos = ang.cos().to(torch.bfloat16)
+            sin = ang.sin().to(torch.bfloat16)
             base_pages = ((torch.arange(r, device="cuda", dtype=torch.long) // PAGE_TOK) * BLOCK_UNITS).view(1, r)
             offsets = (torch.arange(r, device="cuda", dtype=torch.long) % PAGE_TOK).view(1, r)
 
-            # Unfused reference
+            # Unfused reference from SAME fused proj (tests kernel 100% isolated from cuBLAS order)
+            proj_same = F.linear(x, w_all)
+            q_raw_s, g_ref_s = proj_same[..., :W_Q].view(1, r, QH, 2 * HD).chunk(2, dim=-1)
+            k_raw_s = proj_same[..., W_Q:W_Q + W_K].view(1, r, KVH, HD)
+            v_raw_s = proj_same[..., W_Q + W_K:W_Q + W_K + W_V].view(1, r, KVH, HD)
+            q_ref_s = norms_mod.rms_norm_rope(q_raw_s, q_nw, 1e-6, cos[:, :, None], sin[:, :, None])
+            k_norm_s = norms_mod.rms_norm_rope(k_raw_s, k_nw, 1e-6, cos[:, :, None], sin[:, :, None])
+            iq_ref_s = norms_mod.rms_norm_rope(
+                proj_same[..., W_Q + W_K + W_V:W_Q + W_K + W_V + IH * ID].reshape(1, r, IH, ID),
+                iq_nw, 1e-6, cos[:, :, None], sin[:, :, None],
+            )
+            ik_ref_s = proj_same[..., W_Q + W_K + W_V + IH * ID:]
+            ku[base_pages + l, offsets] = k_norm_s
+            vu[base_pages + l, offsets] = v_raw_s
+            iku[(base_pages + FULL_L) * ROWS_PER_UNIT + l * PAGE_TOK + offsets] = ik_ref_s
+
+            # Also separate-GEMM reference
             q_raw, g_ref = F.linear(x, w_all[:W_Q]).view(1, r, QH, 2 * HD).chunk(2, dim=-1)
             k_raw = F.linear(x, w_all[W_Q:W_Q + W_K]).view(1, r, KVH, HD)
-            v_raw = F.linear(x, w_all[W_Q + W_K:W_Q + W_K + W_V]).view(1, r, KVH, HD)
             q_ref = norms_mod.rms_norm_rope(q_raw, q_nw, 1e-6, cos[:, :, None], sin[:, :, None])
             k_norm = norms_mod.rms_norm_rope(k_raw, k_nw, 1e-6, cos[:, :, None], sin[:, :, None])
-            i_proj = F.linear(x, w_all[W_Q + W_K + W_V:])
-            iq_ref = norms_mod.rms_norm_rope(i_proj[..., :IH * ID].reshape(1, r, IH, ID), iq_nw, 1e-6, cos[:, :, None], sin[:, :, None])
-            ik_ref = i_proj[..., IH * ID:]
-            ku[base_pages + l, offsets] = k_norm
-            vu[base_pages + l, offsets] = v_raw
-            iku[(base_pages + FULL_L) * ROWS_PER_UNIT + l * PAGE_TOK + offsets] = ik_ref
 
             # Fused eager
             def run_fused(kc, vc, ikc):
@@ -263,10 +274,12 @@ def verify_qkvi():
 
             qf, gf, iqf = run_fused(kf, vf, ikf)
             torch.cuda.synchronize()
-            q_err = (qf.float() - q_ref.float()).abs().max().item()
-            g_err = (gf.float() - g_ref.float()).abs().max().item()
-            iq_err = (iqf.float() - iq_ref.float()).abs().max().item()
-            arena_err = (arena_f.float() - arena_u.float()).abs().max().item()
+            same_q_err = (qf.float() - q_ref_s.float()).abs().max().item()
+            same_g_err = (gf.float() - g_ref_s.float()).abs().max().item()
+            same_iq_err = (iqf.float() - iq_ref_s.float()).abs().max().item()
+            same_arena_err = (arena_f.float() - arena_u.float()).abs().max().item()
+            sep_q_err = (qf.float() - q_ref.float()).abs().max().item()
+            sep_k_err = (kf[base_pages + l, offsets].float() - k_norm.float()).abs().max().item()
 
             # 0-ULP CUDA graph vs eager
             stream = torch.cuda.Stream()
@@ -290,9 +303,13 @@ def verify_qkvi():
                 and torch.equal(arena_f, arena_g)
             )
             del graph
-            assert g_exact and q_err < 2e-2 and g_err < 2e-2 and iq_err < 2e-2 and arena_err < 2e-2
+            assert g_exact and same_q_err == 0.0 and same_g_err == 0.0 and same_iq_err == 0.0 and same_arena_err == 0.0, (
+                f"same errs: q={same_q_err} g={same_g_err} iq={same_iq_err} arena={same_arena_err} graph={g_exact}"
+            )
             return {
-                "rows": r, "layer": l, "q_err": round(q_err, 6), "arena_err": round(arena_err, 6),
+                "rows": r, "layer": l,
+                "same_q_err": same_q_err, "same_arena_err": same_arena_err,
+                "sep_q_err": round(sep_q_err, 6), "sep_k_err": round(sep_k_err, 6),
                 "graph_0ulp": g_exact, "pass": True,
             }
         out["checks"].append(run_safe(f"qkvi_{rows}_l{layer}", _chk))
@@ -379,14 +396,17 @@ def verify_gdn():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
+    parser.add_argument("--only", default="all")
     args = parser.parse_args()
-    result = {
-        "device": torch.cuda.get_device_name(),
-        "moe": verify_moe(),
-        "hyper": verify_hyper(),
-        "qkvi": verify_qkvi(),
-        "gdn": verify_gdn(),
-    }
+    result = {"device": torch.cuda.get_device_name()}
+    if args.only in ("all", "moe"):
+        result["moe"] = verify_moe()
+    if args.only in ("all", "hyper"):
+        result["hyper"] = verify_hyper()
+    if args.only in ("all", "qkvi"):
+        result["qkvi"] = verify_qkvi()
+    if args.only in ("all", "gdn"):
+        result["gdn"] = verify_gdn()
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2), flush=True)
