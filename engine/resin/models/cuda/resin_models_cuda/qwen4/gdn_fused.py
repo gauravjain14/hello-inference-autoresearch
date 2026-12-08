@@ -358,12 +358,11 @@ def _recurrence_verify_splitv_kernel(
     bias = tl.load(dt_bias + i_hv).to(tl.float32)
     if USE_PDL:
         gdc_wait()
-        gdc_launch_dependents()
     head = i_hv * K * V
     tile = o_k[:, None] * V + o_v[None, :]
     src = tl.load(source + i_n) + layer_offset + head
     dst = tl.load(destination + i_n) + layer_offset + head
-    b_h = tl.load(states + src + tile)
+    b_h = tl.load(states + src + tile, eviction_policy="evict_first")
     conv_dim: tl.constexpr = 2 * H * K + HV * V
     for t in tl.static_range(T):
         row_idx = i_n.to(tl.int64) * T + t
@@ -396,7 +395,9 @@ def _recurrence_verify_splitv_kernel(
         b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
         b_h += b_k[:, None] * b_v[None, :]
         if t == 0:
-            tl.store(states + dst + tile, b_h)
+            tl.store(states + dst + tile, b_h, eviction_policy="evict_first")
+        if USE_PDL and t == T - 1:
+            gdc_launch_dependents()
         b_o = tl.sum(b_h * b_q[:, None], 0)
         tl.store(
             out + (row_idx * HV + i_hv) * V + o_v,
@@ -449,6 +450,7 @@ def _gdn_commit_all_layers_kernel(
     K: tl.constexpr,
     V: tl.constexpr,
     BV: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
     """Single-launch commit of accepted GDN updates across all linear layers."""
     i_v = tl.program_id(0)
@@ -456,6 +458,8 @@ def _gdn_commit_all_layers_kernel(
     layer = tl.program_id(2)
     i_n = i_nh // HV
     i_hv = i_nh % HV
+    if USE_PDL:
+        gdc_wait()
     count = tl.load(accepted + i_n)
     if count > 0:
         o_k = tl.arange(0, K)
@@ -463,7 +467,7 @@ def _gdn_commit_all_layers_kernel(
         layer_off = layer.to(tl.int64) * layer_stride
         head = i_hv * K * V
         tile = o_k[:, None] * V + o_v[None, :]
-        b_h = tl.load(states + tl.load(stored + i_n) + layer_off + head + tile)
+        b_h = tl.load(states + tl.load(stored + i_n) + layer_off + head + tile, eviction_policy="evict_first")
         pending_base = (
             pending
             + layer.to(tl.int64) * pending_layer_stride
@@ -479,7 +483,11 @@ def _gdn_commit_all_layers_kernel(
                 b_h *= tl.exp(b_g)
                 b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
                 b_h += b_k[:, None] * b_v[None, :]
-        tl.store(states + tl.load(committed + i_n) + layer_off + head + tile, b_h)
+        if USE_PDL:
+            gdc_launch_dependents()
+        tl.store(states + tl.load(committed + i_n) + layer_off + head + tile, b_h, eviction_policy="evict_first")
+    elif USE_PDL:
+        gdc_launch_dependents()
 
 
 @triton.jit
@@ -496,6 +504,7 @@ def _conv_commit_all_layers_kernel(
     C: tl.constexpr,
     W: tl.constexpr,
     BC: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
     """Single-launch commit of accepted GDN convolution windows across all linear layers."""
     tl.static_assert(W == 4, "Qwen4 GDN uses a width-4 convolution")
@@ -504,6 +513,8 @@ def _conv_commit_all_layers_kernel(
     layer = tl.program_id(2)
     o_c = i_c * BC + tl.arange(0, BC)
     valid = o_c < C
+    if USE_PDL:
+        gdc_wait()
     acc = tl.load(accepted + i_n)
     layer_off = layer.to(tl.int64) * conv_layer_stride
     src = conv_states + tl.load(conv_source + i_n) + layer_off + o_c * (W - 1)
@@ -525,6 +536,8 @@ def _conv_commit_all_layers_kernel(
         n1 = tl.where(acc + 2 == 3 + t, qt, n1)
         n2 = tl.where(acc + 3 == 3 + t, qt, n2)
     tl.debug_barrier()
+    if USE_PDL:
+        gdc_launch_dependents()
     tl.store(dst, n0, valid)
     tl.store(dst + 1, n1, valid)
     tl.store(dst + 2, n2, valid)
@@ -671,6 +684,8 @@ def gdn_verify_commit(
         )
     if conv_pending.stride(2) != conv_dim or conv_pending.stride(3) != 1:
         raise ValueError("conv_pending must be contiguous in its (tokens, conv_dim) trailing dims")
+    use_pdl = pdl_enabled()
+    pdl = {"launch_pdl": True} if use_pdl else {}
     cast(Any, _gdn_commit_all_layers_kernel)[(value_dim // block_v, batch * num_value_heads, linear_layers)](
         pool.states,
         stored,
@@ -685,7 +700,9 @@ def gdn_verify_commit(
         K=key_dim,
         V=value_dim,
         BV=block_v,
+        USE_PDL=use_pdl,
         num_warps=4,
+        **pdl,
     )
     block = 1024
     cast(Any, _conv_commit_all_layers_kernel)[(triton.cdiv(conv_dim, block), batch, linear_layers)](
@@ -701,7 +718,9 @@ def gdn_verify_commit(
         C=conv_dim,
         W=conv_width,
         BC=block,
+        USE_PDL=use_pdl,
         num_warps=4,
+        **pdl,
     )
 
 

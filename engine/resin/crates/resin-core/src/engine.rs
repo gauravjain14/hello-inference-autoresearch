@@ -1624,7 +1624,7 @@ impl<P: Clone> EngineCore<P> {
                 .max_output_tokens
                 .saturating_sub(row.request.generated.len()) as u64;
             let write_end = u64::from(row.scheduled.token_start()) + two_step_writes;
-            if row.terminal || remaining <= 2 * maximum || write_end > context_limit {
+            if row.terminal || remaining <= maximum || write_end > context_limit {
                 return false;
             }
         }
@@ -1866,7 +1866,7 @@ impl<P: Clone> EngineCore<P> {
                                     .max_output_tokens
                                     .saturating_sub(request.generated.len())
                                     as u64
-                                    > 2 * maximum
+                                    > maximum
                         });
                 let lookahead = if reserve_continuation {
                     let layout = self.runner_config.cache_layout.as_ref().unwrap();

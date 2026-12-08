@@ -773,32 +773,91 @@ class Qwen4Attention(nn.Module):
         self.q_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.k_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.indexer = Qwen4QSAIndexer(config)
+        self.qkvi_weight: Tensor | None = None
+        self.pdl = decode_pdl()
 
-    def forward(self, hidden: Tensor, positions: Tensor, cos: Tensor, sin: Tensor, cache, attention) -> Tensor:
+    def fuse_projections(self) -> None:
+        """Store ``[q_proj; k_proj; v_proj; indexer.index_qk_proj]`` as one tensor.
+
+        The four ``Linear`` weights become row views of it (no extra memory), so
+        attention runs one GEMM followed by one fused norm+RoPE+KV-store kernel.
+        """
+        parts = (self.q_proj, self.k_proj, self.v_proj, self.indexer.index_qk_proj)
+        fused = torch.cat([part.weight.data for part in parts])
+        start = 0
+        for part in parts:
+            part.weight.data = fused[start : start + part.out_features]
+            start += part.out_features
+        self.qkvi_weight = fused
+
+    def forward(
+        self,
+        hidden: Tensor,
+        positions: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        cache,
+        attention,
+        *,
+        kv_locations: tuple[Tensor, Tensor] | None = None,
+    ) -> Tensor:
         config = self.config
         batch, tokens = hidden.shape[:2]
         heads, dim = config.num_attention_heads, config.head_dim
-        query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
-        key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
-        value = self.v_proj(hidden).view_as(key)
-        rotary = (cos[:, :, None], sin[:, :, None])
-        query = _norm_rope(self.q_norm, query, rotary)
-        key = _norm_rope(self.k_norm, key, rotary)
+        if self.qkvi_weight is not None and hidden.is_cuda and hasattr(cache, "geometry"):
+            geometry = cache.geometry
+            base_pages, offsets = (
+                kv_locations
+                if kv_locations is not None
+                else cache.page_locations(0, 0, geometry.block_units, positions)
+            )
+            projected = F.linear(hidden, self.qkvi_weight)
+            query, gate, index_query = norms.qkvi_norm_rope_kv_store(
+                projected,
+                self.q_norm.weight,
+                self.k_norm.weight,
+                self.indexer.q_layernorm.weight,
+                cos,
+                sin,
+                base_pages,
+                offsets,
+                cache.keys,
+                cache.values,
+                cache.index_rows,
+                layer=self.cache_layer,
+                full_layers=geometry.full_layers,
+                rows_per_unit=geometry.unit_elements // geometry.index_dim,
+                page_tokens=cache.page_tokens,
+                q_heads=heads,
+                kv_heads=config.num_key_value_heads,
+                idx_heads=config.indexer_n_heads,
+                head_dim=dim,
+                idx_dim=config.indexer_head_dim,
+                eps=config.rms_norm_eps,
+                pdl=self.pdl,
+            )
+        else:
+            query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
+            key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
+            value = self.v_proj(hidden).view_as(key)
+            rotary = (cos[:, :, None], sin[:, :, None])
+            query = _norm_rope(self.q_norm, query, rotary)
+            key = _norm_rope(self.k_norm, key, rotary)
 
-        index_dim = config.indexer_head_dim
-        projected = self.indexer.index_qk_proj(hidden)
-        index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
-            batch, tokens, config.indexer_n_heads, index_dim
-        )
-        index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
-        index_key = projected[..., config.indexer_n_heads * index_dim :]
+            index_dim = config.indexer_head_dim
+            projected = self.indexer.index_qk_proj(hidden)
+            index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
+                batch, tokens, config.indexer_n_heads, index_dim
+            )
+            index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
+            index_key = projected[..., config.indexer_n_heads * index_dim :]
 
-        pages, offsets = cache.page_locations(
-            0, self.cache_layer, cache.geometry.block_units, positions
-        )
-        cache.keys[pages, offsets] = key
-        cache.values[pages, offsets] = value
-        cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
+            pages, offsets = cache.page_locations(
+                0, self.cache_layer, cache.geometry.block_units, positions
+            )
+            cache.keys[pages, offsets] = key
+            cache.values[pages, offsets] = value
+            cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
         output = attention.run_gated(
             self.cache_layer,
             query,
@@ -936,9 +995,9 @@ class Qwen4TextModel(nn.Module):
                 module.decode_counters = hyper_counters
 
     def fuse_hyper_projections(self) -> None:
-        """Give every hyper-connection and GDN block its one-GEMM decode projection (after loading)."""
+        """Give every hyper-connection, GDN block, and attention block its one-GEMM projection (after loading)."""
         for module in self.modules():
-            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet)):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet, Qwen4Attention)):
                 module.fuse_projections()
 
     def rotary(self, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
@@ -991,6 +1050,11 @@ class Qwen4TextModel(nn.Module):
             )
         ple_out = None
         recurrent_out, convolution_out = [], []
+        kv_locations = (
+            cache.page_locations(0, 0, cache.geometry.block_units, positions)
+            if hasattr(cache, "geometry")
+            else None
+        )
         linear_index = 0
         for layer in self.layers:
             if layer.ple is not None:
@@ -1017,7 +1081,9 @@ class Qwen4TextModel(nn.Module):
                 convolution_out.append(convolution)
                 linear_index += 1
             else:
-                output = layer.self_attn(mixed, positions, cos, sin, cache, attention)
+                output = layer.self_attn(
+                    mixed, positions, cos, sin, cache, attention, kv_locations=kv_locations
+                )
             hyper = inject(hyper, output, weights)
             mixed, weights = layer.mlp_hyper_connection(hyper)
             hyper = inject(hyper, layer.mlp(mixed), weights)
@@ -1063,6 +1129,11 @@ class Qwen4TextModel(nn.Module):
         logits: Tensor | None = None
         ple_out = None
         recurrent_out, convolution_out = [], []
+        kv_locations = (
+            cache.page_locations(0, 0, cache.geometry.block_units, positions)
+            if hasattr(cache, "geometry")
+            else None
+        )
         linear_index = 0
         for index, layer in enumerate(self.layers):
             if mixed is None:
@@ -1094,7 +1165,9 @@ class Qwen4TextModel(nn.Module):
                 convolution_out.append(convolution)
                 linear_index += 1
             else:
-                output = layer.self_attn(mixed[None], positions, cos, sin, cache, attention)
+                output = layer.self_attn(
+                    mixed[None], positions, cos, sin, cache, attention, kv_locations=kv_locations
+                )
             assert logits is not None
             hyper, block, logits = region(index, hyper, output.reshape(tokens, -1).contiguous(), logits)
             if self.region_chains(index):
@@ -1182,6 +1255,11 @@ class Qwen4TextModel(nn.Module):
         pending: tuple[Tensor, Tensor] | None = None
         ple_state: tuple[Tensor, Tensor] | None = None
         windows = []
+        kv_locations = (
+            cache.page_locations(0, 0, cache.geometry.block_units, positions)
+            if hasattr(cache, "geometry")
+            else None
+        )
         linear_index = 0
         for layer in self.layers:
             if layer.ple is not None:
@@ -1209,7 +1287,13 @@ class Qwen4TextModel(nn.Module):
                 linear_index += 1
             else:
                 output = layer.self_attn(
-                    mixed.view(rows, tokens, -1), positions, cos, sin, cache, attention
+                    mixed.view(rows, tokens, -1),
+                    positions,
+                    cos,
+                    sin,
+                    cache,
+                    attention,
+                    kv_locations=kv_locations,
                 )
             assert logits is not None
             pending = (output.reshape(flat, -1), logits)
@@ -1245,6 +1329,11 @@ class Qwen4TextModel(nn.Module):
         cos, sin = self.rotary(positions, hyper.dtype)
         read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
         write = cache.state_slots(positions[:, 0])
+        kv_locations = (
+            cache.page_locations(0, 0, cache.geometry.block_units, positions)
+            if hasattr(cache, "geometry")
+            else None
+        )
         pending: tuple[Tensor, Tensor] | None = None
         linear_index = 0
         for layer in self.layers:
@@ -1267,7 +1356,9 @@ class Qwen4TextModel(nn.Module):
                 )
                 linear_index += 1
             else:
-                output = layer.self_attn(mixed[:, None], positions, cos, sin, cache, attention)
+                output = layer.self_attn(
+                    mixed[:, None], positions, cos, sin, cache, attention, kv_locations=kv_locations
+                )
             assert logits is not None
             pending = (output.reshape(rows, -1), logits)
             hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
@@ -1304,7 +1395,7 @@ class Qwen4MTP(nn.Module):
 
     def fuse_hyper_projections(self) -> None:
         for module in self.modules():
-            if isinstance(module, Qwen4GatedResidual):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4Attention)):
                 module.fuse_projections()
 
     def share_decode_counters(self, target: Qwen4TextModel) -> None:

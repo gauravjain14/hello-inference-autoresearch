@@ -226,4 +226,261 @@ def rms_norm_rope(
     return out
 
 
-__all__ = ["gated_rms_norm", "rms_norm_rope"]
+@triton.jit
+def _qkvi_norm_rope_kv_store_kernel(
+    qkvi_ptr,
+    q_w_ptr,
+    k_w_ptr,
+    iq_w_ptr,
+    cos_ptr,
+    sin_ptr,
+    base_pages_ptr,
+    offsets_ptr,
+    q_out_ptr,
+    gate_out_ptr,
+    iq_out_ptr,
+    k_cache_ptr,
+    v_cache_ptr,
+    ik_cache_ptr,
+    qkvi_stride,
+    rope_stride,
+    k_page_stride,
+    k_off_stride,
+    layer,
+    full_layers,
+    rows_per_unit,
+    eps,
+    Q_HEADS: tl.constexpr,
+    KV_HEADS: tl.constexpr,
+    IDX_HEADS: tl.constexpr,
+    HEAD_DIM: tl.constexpr,
+    IDX_DIM: tl.constexpr,
+    ROTARY: tl.constexpr,
+    PAGE_TOKENS: tl.constexpr,
+    USE_PDL: tl.constexpr,
+):
+    """Fused Q/K/IQ one-centered RMSNorm + partial NeoX RoPE + gate split + paged K/V/IK store.
+
+    Grid: (B * T, Q_HEADS + 2 * KV_HEADS + IDX_HEADS + 1).
+    Each program handles one head (or the single index-key row) for one token directly from the
+    fused QKVI projection ``[q_and_gate (Q_HEADS*2*HD); k (KV_HEADS*HD); v (KV_HEADS*HD); iq (IDX_HEADS*ID); ik (ID)]``.
+    Exact BF16 rounding points match ``_rms_norm_rope_kernel`` and ``Qwen4Attention.forward``.
+    """
+    token = tl.program_id(0).to(tl.int64)
+    hid = tl.program_id(1)
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
+    base = qkvi_ptr + token * qkvi_stride
+    half: tl.constexpr = ROTARY // 2
+    if hid < Q_HEADS:
+        h = hid
+        cols_h = tl.arange(0, HEAD_DIM)
+        rot_h = cols_h < ROTARY
+        part_h = tl.where(rot_h, tl.where(cols_h < half, cols_h + half, cols_h - half), cols_h)
+        q_row = base + h * (2 * HEAD_DIM)
+        x = tl.load(q_row + cols_h).to(tl.float32)
+        gate = tl.load(q_row + HEAD_DIM + cols_h)
+        inv = tl.rsqrt(tl.sum(x * x, axis=0) / HEAD_DIM + eps)
+        scale = 1.0 + tl.load(q_w_ptr + cols_h).to(tl.float32)
+        normed = _round_bf16(x * inv * scale)
+        xp = tl.load(q_row + part_h).to(tl.float32)
+        sp = 1.0 + tl.load(q_w_ptr + part_h).to(tl.float32)
+        np_ = _round_bf16(xp * inv * sp)
+        signed_p = tl.where(cols_h < half, -np_, np_)
+        rope = token * rope_stride + tl.where(rot_h, cols_h, 0)
+        c = tl.load(cos_ptr + rope, mask=rot_h, other=0.0).to(tl.float32)
+        s = tl.load(sin_ptr + rope, mask=rot_h, other=0.0).to(tl.float32)
+        turned = _round_bf16(normed * c) + _round_bf16(signed_p * s)
+        res = tl.where(rot_h, turned, normed).to(q_out_ptr.dtype.element_ty)
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
+        tl.store(q_out_ptr + (token * Q_HEADS + h) * HEAD_DIM + cols_h, res)
+        tl.store(gate_out_ptr + (token * Q_HEADS + h) * HEAD_DIM + cols_h, gate)
+    elif hid < Q_HEADS + KV_HEADS:
+        h = hid - Q_HEADS
+        cols_k = tl.arange(0, HEAD_DIM)
+        rot_k = cols_k < ROTARY
+        part_k = tl.where(rot_k, tl.where(cols_k < half, cols_k + half, cols_k - half), cols_k)
+        k_row = base + Q_HEADS * 2 * HEAD_DIM + h * HEAD_DIM
+        x = tl.load(k_row + cols_k).to(tl.float32)
+        inv = tl.rsqrt(tl.sum(x * x, axis=0) / HEAD_DIM + eps)
+        scale = 1.0 + tl.load(k_w_ptr + cols_k).to(tl.float32)
+        normed = _round_bf16(x * inv * scale)
+        xp = tl.load(k_row + part_k).to(tl.float32)
+        sp = 1.0 + tl.load(k_w_ptr + part_k).to(tl.float32)
+        np_ = _round_bf16(xp * inv * sp)
+        signed_p = tl.where(cols_k < half, -np_, np_)
+        rope = token * rope_stride + tl.where(rot_k, cols_k, 0)
+        c = tl.load(cos_ptr + rope, mask=rot_k, other=0.0).to(tl.float32)
+        s = tl.load(sin_ptr + rope, mask=rot_k, other=0.0).to(tl.float32)
+        turned = _round_bf16(normed * c) + _round_bf16(signed_p * s)
+        res = tl.where(rot_k, turned, normed).to(k_cache_ptr.dtype.element_ty)
+        kv_page = tl.load(base_pages_ptr + token).to(tl.int64) + layer
+        off = tl.load(offsets_ptr + token).to(tl.int64)
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
+        tl.store(k_cache_ptr + kv_page * k_page_stride + off * k_off_stride + h * HEAD_DIM + cols_k, res)
+    elif hid < Q_HEADS + 2 * KV_HEADS:
+        h = hid - (Q_HEADS + KV_HEADS)
+        cols_v = tl.arange(0, HEAD_DIM)
+        v_row = base + Q_HEADS * 2 * HEAD_DIM + KV_HEADS * HEAD_DIM + h * HEAD_DIM
+        v = tl.load(v_row + cols_v)
+        kv_page = tl.load(base_pages_ptr + token).to(tl.int64) + layer
+        off = tl.load(offsets_ptr + token).to(tl.int64)
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
+        tl.store(v_cache_ptr + kv_page * k_page_stride + off * k_off_stride + h * HEAD_DIM + cols_v, v)
+    elif hid < Q_HEADS + 2 * KV_HEADS + IDX_HEADS:
+        h = hid - (Q_HEADS + 2 * KV_HEADS)
+        cols_iq = tl.arange(0, IDX_DIM)
+        rot_iq = cols_iq < ROTARY
+        part_iq = tl.where(rot_iq, tl.where(cols_iq < half, cols_iq + half, cols_iq - half), cols_iq)
+        iq_row = base + Q_HEADS * 2 * HEAD_DIM + 2 * KV_HEADS * HEAD_DIM + h * IDX_DIM
+        x = tl.load(iq_row + cols_iq).to(tl.float32)
+        inv = tl.rsqrt(tl.sum(x * x, axis=0) / IDX_DIM + eps)
+        scale = 1.0 + tl.load(iq_w_ptr + cols_iq).to(tl.float32)
+        normed = _round_bf16(x * inv * scale)
+        xp = tl.load(iq_row + part_iq).to(tl.float32)
+        sp = 1.0 + tl.load(iq_w_ptr + part_iq).to(tl.float32)
+        np_ = _round_bf16(xp * inv * sp)
+        signed_p = tl.where(cols_iq < half, -np_, np_)
+        rope = token * rope_stride + tl.where(rot_iq, cols_iq, 0)
+        c = tl.load(cos_ptr + rope, mask=rot_iq, other=0.0).to(tl.float32)
+        s = tl.load(sin_ptr + rope, mask=rot_iq, other=0.0).to(tl.float32)
+        turned = _round_bf16(normed * c) + _round_bf16(signed_p * s)
+        res = tl.where(rot_iq, turned, normed).to(iq_out_ptr.dtype.element_ty)
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
+        tl.store(iq_out_ptr + (token * IDX_HEADS + h) * IDX_DIM + cols_iq, res)
+    else:
+        cols_ik = tl.arange(0, IDX_DIM)
+        ik_row = base + Q_HEADS * 2 * HEAD_DIM + 2 * KV_HEADS * HEAD_DIM + IDX_HEADS * IDX_DIM
+        ik = tl.load(ik_row + cols_ik)
+        idx_page = tl.load(base_pages_ptr + token).to(tl.int64) + full_layers
+        off = tl.load(offsets_ptr + token).to(tl.int64)
+        idx_row = idx_page * rows_per_unit + layer * PAGE_TOKENS + off
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
+        tl.store(ik_cache_ptr + idx_row * IDX_DIM + cols_ik, ik)
+
+
+PDL_KERNELS = {"_qkvi_norm_rope_kv_store_kernel": ()}
+
+
+def qkvi_norm_rope_kv_store(
+    projected: Tensor,
+    q_weight: Tensor,
+    k_weight: Tensor,
+    iq_weight: Tensor,
+    cos: Tensor,
+    sin: Tensor,
+    base_pages: Tensor,
+    offsets: Tensor,
+    k_cache: Tensor,
+    v_cache: Tensor,
+    ik_cache: Tensor,
+    *,
+    layer: int,
+    full_layers: int,
+    rows_per_unit: int,
+    page_tokens: int,
+    q_heads: int,
+    kv_heads: int,
+    idx_heads: int,
+    head_dim: int,
+    idx_dim: int,
+    eps: float,
+    pdl: bool = False,
+    interpreted: bool = False,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Fused Q/K/IQ norm+RoPE + gate split + paged K/V/IK cache store from one QKVI projection."""
+    _require_kernel_device(projected, "qkvi_norm_rope_kv_store", interpreted)
+    if projected.ndim != 3:
+        raise ValueError(f"expected projected [B, T, W], got {tuple(projected.shape)}")
+    batch, tokens, width = projected.shape
+    expected_width = q_heads * 2 * head_dim + 2 * kv_heads * head_dim + (idx_heads + 1) * idx_dim
+    if width != expected_width:
+        raise ValueError(f"projected width {width} != expected {expected_width}")
+    rotary = cos.shape[-1]
+    allowed_dtypes = (torch.bfloat16, torch.float32) if interpreted else (torch.bfloat16,)
+    if (
+        projected.dtype not in allowed_dtypes
+        or cos.dtype != projected.dtype
+        or sin.dtype != projected.dtype
+        or k_cache.dtype != projected.dtype
+        or v_cache.dtype != projected.dtype
+        or ik_cache.dtype != projected.dtype
+    ):
+        raise ValueError("qkvi_norm_rope_kv_store requires matching BF16 activations and caches")
+    if (
+        head_dim & (head_dim - 1)
+        or idx_dim & (idx_dim - 1)
+        or rotary % 2
+        or rotary > min(head_dim, idx_dim)
+    ):
+        raise ValueError(f"unsupported QKVI geometry HD={head_dim} ID={idx_dim} R={rotary}")
+    if tuple(cos.shape) != (batch, tokens, rotary) or sin.shape != cos.shape:
+        raise ValueError(f"cos/sin {tuple(cos.shape)}/{tuple(sin.shape)} do not match {(batch, tokens, rotary)}")
+    if tuple(base_pages.shape) != (batch, tokens) or tuple(offsets.shape) != (batch, tokens):
+        raise ValueError(f"base_pages/offsets shapes must match {(batch, tokens)}")
+    if (
+        k_cache.stride() != v_cache.stride()
+        or k_cache.stride(2) != head_dim
+        or k_cache.stride(3) != 1
+        or ik_cache.stride(0) != idx_dim
+        or ik_cache.stride(1) != 1
+    ):
+        raise ValueError("unsupported KV/index cache strides for qkvi_norm_rope_kv_store")
+    flat = batch * tokens
+    proj_2d = projected.reshape(flat, width)
+    if proj_2d.stride(1) != 1:
+        raise ValueError("projected must have unit feature stride")
+    cos_2d = cos.reshape(flat, rotary)
+    sin_2d = sin.reshape(flat, rotary)
+    if cos_2d.stride(1) != 1 or sin_2d.stride() != cos_2d.stride():
+        raise ValueError("cos/sin must have unit feature strides and equal layouts")
+    pages_1d = base_pages.reshape(flat).contiguous()
+    offs_1d = offsets.reshape(flat).contiguous()
+    q_out = torch.empty((batch, tokens, q_heads, head_dim), dtype=projected.dtype, device=projected.device)
+    gate_out = torch.empty((batch, tokens, q_heads, head_dim), dtype=projected.dtype, device=projected.device)
+    iq_out = torch.empty((batch, tokens, idx_heads, idx_dim), dtype=projected.dtype, device=projected.device)
+    if flat:
+        extra = {"launch_pdl": True} if pdl else {}
+        _qkvi_norm_rope_kv_store_kernel[(flat, q_heads + 2 * kv_heads + idx_heads + 1)](
+            proj_2d,
+            q_weight,
+            k_weight,
+            iq_weight,
+            cos_2d,
+            sin_2d,
+            pages_1d,
+            offs_1d,
+            q_out,
+            gate_out,
+            iq_out,
+            k_cache,
+            v_cache,
+            ik_cache,
+            proj_2d.stride(0),
+            cos_2d.stride(0),
+            k_cache.stride(0),
+            k_cache.stride(1),
+            layer,
+            full_layers,
+            rows_per_unit,
+            eps,
+            Q_HEADS=q_heads,
+            KV_HEADS=kv_heads,
+            IDX_HEADS=idx_heads,
+            HEAD_DIM=head_dim,
+            IDX_DIM=idx_dim,
+            ROTARY=rotary,
+            PAGE_TOKENS=page_tokens,
+            USE_PDL=pdl,
+            num_warps=4,
+            **extra,
+        )
+    return q_out, gate_out, iq_out
+
+
+__all__ = ["PDL_KERNELS", "gated_rms_norm", "qkvi_norm_rope_kv_store", "rms_norm_rope"]

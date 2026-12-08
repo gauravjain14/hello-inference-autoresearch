@@ -2095,20 +2095,20 @@ fn engine_sized_reservation_chains_without_allocating_or_inflating_outputs() {
 fn falling_back_after_a_wide_lease_preserves_unused_owned_pages() {
     let mut engine = bounded_reservation_engine(40, 256);
     let mut model = Model::default();
-    let request = engine.submit(input(vec![1; 58], 11)).unwrap();
+    let request = engine.submit(input(vec![1; 58], 7)).unwrap();
     engine.step(&mut model).unwrap();
     let plan = engine
         .prepare_overlap_step(&mut model, None)
         .unwrap()
         .unwrap();
-    assert_eq!(plan.cache_groups[0].block_indptr, [0, 18]);
+    assert_eq!(plan.cache_groups[0].block_indptr, [0, 17]);
     assert!(engine.retain_continuation(&plan));
     engine.continuation_plan().unwrap().unwrap();
     engine
         .complete_continuing_step_with(&mut model, TokenRows::new(&[3], &[0, 1]), Ok)
         .unwrap();
     // Drain early as a runtime could request. Two minimal accepted blocks move
-    // the next anchor to60. A normal span now ends64, before the old wide end70.
+    // the next anchor to 60 with remaining == maximum (4). A normal span now ends 64.
     engine
         .complete_step_with(&mut model, TokenRows::new(&[4], &[0, 1]), Ok)
         .unwrap();
@@ -2125,6 +2125,34 @@ fn falling_back_after_a_wide_lease_preserves_unused_owned_pages() {
     engine.close(&mut model).unwrap();
     assert_eq!(request.take_result().unwrap(), [2, 3, 4, 5]);
     assert_eq!(engine.cache_free_parent_count(), Some(40));
+}
+
+#[test]
+fn speculative_overlap_continues_down_to_remaining_gt_maximum_and_truncates_cleanly() {
+    let mut engine = bounded_reservation_engine(64, 256);
+    let mut model = Model::default();
+    // max_accepted_per_step = 4. After prefill (1 token), remaining = 5 > 4 -> can overlap!
+    let request = engine.submit(input(vec![1; 10], 6)).unwrap();
+    engine.step(&mut model).unwrap();
+    let plan = engine
+        .prepare_overlap_step(&mut model, None)
+        .unwrap()
+        .unwrap();
+    assert!(engine.retain_continuation(&plan));
+    engine.continuation_plan().unwrap().unwrap();
+    // First decode step accepts 4 tokens -> remaining = 1 <= 4 -> no further continuation.
+    engine
+        .complete_continuing_step_with(&mut model, TokenRows::new(&[3, 4, 5, 6], &[0, 4]), Ok)
+        .unwrap();
+    assert!(!engine.has_continuation());
+    // Overlapped successor returns 4 tokens; engine truncates to remaining = 1 and retires cleanly.
+    let events = engine
+        .complete_step_with(&mut model, TokenRows::new(&[7, 8, 9, 10], &[0, 4]), Ok)
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].finished);
+    assert_eq!(request.take_result().unwrap(), [2, 3, 4, 5, 6, 7]);
+    assert_eq!(engine.cache_free_parent_count(), Some(64));
 }
 
 fn stop_overlap_engine() -> EngineCore<&'static str> {

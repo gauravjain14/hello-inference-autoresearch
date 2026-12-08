@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
+@@ -315,7 +315,7 @@ def _qkvi_norm_rope_kv_store_kernel(
+         s = tl.load(sin_ptr + rope, mask=rot_k, other=0.0).to(tl.float32)
+         turned = _round_bf16(normed * c) + _round_bf16(signed_p * s)
+         res = tl.where(rot_k, turned, normed).to(k_cache_ptr.dtype.element_ty)
+-        kv_page = tl.load(base_pages_ptr + token).to(tl.int64) + layer
++        kv_page = tl.load(base_pages_ptr + token).to(tl.int64)
+         off = tl.load(offsets_ptr + token).to(tl.int64)
+         if USE_PDL:
+             tl.extra.cuda.gdc_launch_dependents()

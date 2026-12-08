@@ -47,12 +47,11 @@ W13_STAGES = 4
 W13_STAGES_LARGE = 3
 SHARED_BN = 16          # shared-expert gate/up rows per program
 W2_BN_FEW = 32          # output rows per w2 program (= one combine tile) for up to W2_FEW_ROWS rows
-W2_BN = 64              # ... for 3..M_BLOCK rows
-W2_BN_LARGE = 64        # ... for > M_BLOCK rows (higher occupancy & lower atomic contention than 128)
+W2_BN = 128             # ... for >= 3 rows (row-major load + separate parallel combine, zero atomics)
 W2_FEW_ROWS = 2
 W2_WARPS = 4
 W2_STAGES = 3
-W2_STAGES_LARGE = 4     # pipelines all 4 K-blocks (I=512, BK=128) for > M_BLOCK rows
+W2_COMBINE_BN = 256     # output columns per combine CTA (8 CTAs per row -> full SM occupancy)
 # Tile height for tl.dot and per-expert route tiling; 1..16 rows run one block (same layout as before),
 # 17..32 run two, 33..48 run three (covering B=16, k=2 speculative verification's 48 rows).
 M_BLOCK = 16
@@ -60,7 +59,7 @@ MAX_DECODE_ROWS = 48
 MODE_ENV = "RESIN_QWEN4_MOE_DECODE"
 MODES = ("reference", "fused")
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
-PDL_KERNELS = {"_router_kernel": ("w_rows",), "_w13_kernel": (), "_w2_kernel": ()}
+PDL_KERNELS = {"_router_kernel": ("w_rows",), "_w13_kernel": (), "_w2_kernel": (), "_combine_kernel": ()}
 
 
 def decode_mode() -> str:
@@ -257,8 +256,8 @@ def _w13_kernel(
                     offs_k = kb * BK + tl.arange(0, BK)
                     xt = tl.load(xq_ptr + token[:, None] * H + offs_k[None, :], mask=rmask[:, None], other=0.0)
                     xs = tl.load(xs_ptr + token * (H // BK) + kb, mask=rmask, other=0.0)
-                    wg = tl.load(w_base + offs_n[None, :] * H + offs_k[:, None])
-                    wu = tl.load(w_base + (I + offs_n)[None, :] * H + offs_k[:, None])
+                    wg = tl.load(w_base + offs_n[None, :] * H + offs_k[:, None], eviction_policy="evict_first")
+                    wu = tl.load(w_base + (I + offs_n)[None, :] * H + offs_k[:, None], eviction_policy="evict_first")
                     sg = tl.load(s_base + gate_scale_row * (H // BK) + kb)
                     su = tl.load(s_base + up_scale_row * (H // BK) + kb)
                     acc_g += tl.dot(xt, wg) * xs[:, None] * sg
@@ -294,7 +293,7 @@ def _w2_kernel(
     counter_ptr, T,
     BM: tl.constexpr, ROUTE_STRIDE: tl.constexpr, H: tl.constexpr, I: tl.constexpr, E: tl.constexpr,
     K_TOP: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, LOGW: tl.constexpr,
-    PREQUANT: tl.constexpr, USE_PDL: tl.constexpr,
+    PREQUANT: tl.constexpr, FUSE_COMBINE: tl.constexpr, USE_PDL: tl.constexpr,
 ):
     pid = tl.program_id(0)
     NT: tl.constexpr = H // BN
@@ -313,7 +312,7 @@ def _w2_kernel(
                 for k0 in range(0, I, BK):
                     offs_k = k0 + tl.arange(0, BK)
                     at = tl.load(shared_a_ptr + rows[:, None] * I + offs_k[None, :], mask=tmask[:, None], other=0.0)
-                    wd = tl.load(shared_down_ptr + offs_n[None, :] * I + offs_k[:, None])
+                    wd = tl.trans(tl.load(shared_down_ptr + offs_n[:, None] * I + offs_k[None, :]))
                     acc += tl.dot(at, wd)
                 if USE_PDL and m0 + BM >= T:
                     tl.extra.cuda.gdc_launch_dependents()
@@ -325,7 +324,7 @@ def _w2_kernel(
         else:
             e = tl.load(slot_expert_ptr + slot).to(tl.int64)
             count = tl.load(slot_count_ptr + slot)
-            w_ptrs = w2_ptr + e * (H * I) + offs_n[None, :] * I + tl.arange(0, BK)[:, None]
+            w_ptrs = w2_ptr + e * (H * I) + offs_n[:, None] * I + tl.arange(0, BK)[None, :]
             s_ptr = w2_scale_ptr + e * ((H // BK) * (I // BK)) + ((n * BN) // BK) * (I // BK)
             for m0 in range(0, count, BM):
                 rows = m0 + tl.arange(0, BM)
@@ -335,32 +334,54 @@ def _w2_kernel(
                 acc = tl.zeros((BM, BN), dtype=tl.float32)
                 for kb in range(0, I // BK):
                     at = tl.load(a_ptrs + kb * BK, mask=rmask[:, None], other=0.0)
+                    wt = tl.trans(tl.load(w_ptrs + kb * BK, eviction_policy="evict_first"))
                     if PREQUANT:
                         as_ = tl.load(as_ptr + route * (I // BK) + kb, mask=rmask, other=0.0)
-                        acc += tl.dot(at, tl.load(w_ptrs + kb * BK)) * as_[:, None] * tl.load(s_ptr + kb)
+                        acc += tl.dot(at, wt) * as_[:, None] * tl.load(s_ptr + kb)
                     else:
-                        acc += _quant_dot(at, tl.load(w_ptrs + kb * BK), tl.load(s_ptr + kb))
+                        acc += _quant_dot(at, wt, tl.load(s_ptr + kb))
                 if USE_PDL and m0 + BM >= count:
                     tl.extra.cuda.gdc_launch_dependents()
                 weight = tl.load(topk_w_ptr + route, mask=rmask, other=0.0)
                 tl.store(partial_ptr + route[:, None] * H + offs_n[None, :], (acc * weight[:, None]).to(tl.bfloat16),
                          mask=rmask[:, None])
-        tl.debug_barrier()
-        done = tl.atomic_add(counter_ptr + n, 1, sem="acq_rel", scope="gpu")
-        if done == num_live:                  # num_live expert programs + 1 shared program per tile
-            for m0 in range(0, T, BM):
-                rows = m0 + tl.arange(0, BM)
-                tmask = rows < T
-                route_all = m0 * K_TOP + tl.arange(0, BM * K_TOP)
-                part = tl.load(partial_ptr + route_all[:, None] * H + offs_n[None, :],
-                               mask=(route_all < T * K_TOP)[:, None], other=0.0, cache_modifier=".cg")
-                routed = tl.sum(tl.reshape(part.to(tl.float32), (BM, K_TOP, BN)), 1)
-                routed = routed.to(tl.bfloat16).to(tl.float32)
-                shared = tl.load(shared_out_ptr + rows[:, None] * H + offs_n[None, :], mask=tmask[:, None],
-                                 other=0.0, cache_modifier=".cg").to(tl.float32)
-                tl.store(out_ptr + rows[:, None] * H + offs_n[None, :], (routed + shared).to(tl.bfloat16),
-                         mask=tmask[:, None])
-            tl.store(counter_ptr + n, 0)
+        if FUSE_COMBINE:
+            tl.debug_barrier()
+            done = tl.atomic_add(counter_ptr + n, 1, sem="acq_rel", scope="gpu")
+            if done == num_live:              # num_live expert programs + 1 shared program per tile
+                for m0 in range(0, T, BM):
+                    rows = m0 + tl.arange(0, BM)
+                    tmask = rows < T
+                    route_all = m0 * K_TOP + tl.arange(0, BM * K_TOP)
+                    part = tl.load(partial_ptr + route_all[:, None] * H + offs_n[None, :],
+                                   mask=(route_all < T * K_TOP)[:, None], other=0.0, cache_modifier=".cg")
+                    routed = tl.sum(tl.reshape(part.to(tl.float32), (BM, K_TOP, BN)), 1)
+                    routed = routed.to(tl.bfloat16).to(tl.float32)
+                    shared = tl.load(shared_out_ptr + rows[:, None] * H + offs_n[None, :], mask=tmask[:, None],
+                                     other=0.0, cache_modifier=".cg").to(tl.float32)
+                    tl.store(out_ptr + rows[:, None] * H + offs_n[None, :], (routed + shared).to(tl.bfloat16),
+                             mask=tmask[:, None])
+                tl.store(counter_ptr + n, 0)
+
+
+@triton.jit
+def _combine_kernel(
+    partial_ptr, shared_out_ptr, out_ptr,
+    H: tl.constexpr, K_TOP: tl.constexpr, BN: tl.constexpr, USE_PDL: tl.constexpr,
+):
+    """Parallel deterministic reduction over each token's K_TOP expert outputs plus the shared expert."""
+    row = tl.program_id(0).to(tl.int64)
+    n = tl.program_id(1)
+    offs_n = n * BN + tl.arange(0, BN)
+    ks = tl.arange(0, K_TOP)
+    if USE_PDL:
+        tl.extra.cuda.gdc_wait()
+    part = tl.load(partial_ptr + (row * K_TOP + ks)[:, None] * H + offs_n[None, :]).to(tl.float32)
+    routed = tl.sum(part, 0).to(tl.bfloat16).to(tl.float32)
+    shared = tl.load(shared_out_ptr + row * H + offs_n).to(tl.float32)
+    if USE_PDL:
+        tl.extra.cuda.gdc_launch_dependents()
+    tl.store(out_ptr + row * H + offs_n, (routed + shared).to(tl.bfloat16))
 
 
 def _check(name: str, tensor: Tensor, shape: tuple[int, ...], dtype: torch.dtype) -> None:
@@ -428,10 +449,12 @@ def moe_decode(
     r_pow2 = max(M_BLOCK * TOPK, triton.next_power_of_2(rows * TOPK))
     max_live = min(rows * TOPK, EXPERTS)
     large = rows > M_BLOCK
+    few = rows <= W2_FEW_ROWS
     w13_bn = W13_BN_LARGE if large else W13_BN
     w13_stages = W13_STAGES_LARGE if large else W13_STAGES
-    w2_bn = W2_BN_FEW if rows <= W2_FEW_ROWS else (W2_BN_LARGE if large else W2_BN)
-    w2_stages = W2_STAGES_LARGE if large else W2_STAGES
+    w2_bn = W2_BN_FEW if few else W2_BN
+    w2_stages = W2_STAGES
+    fuse_combine = few
     router_tiles = ROUTER_TILES
     if router_tiles < HIDDEN // GROUP:
         raise ValueError("moe_decode: the router grid must cover every 128-column group of x for its quantization")
@@ -479,8 +502,13 @@ def moe_decode(
         act, act_scale, shared_act, w2, w2_scale, sh_down_w, logits, topk_w,
         slot_expert, slot_count, slot_routes, num_live, partial, shared_out, out, counters[1 + router_tiles:], rows,
         BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK, BN=w2_bn, BK=GROUP, LOGW=logw,
-        PREQUANT=large, USE_PDL=pdl, num_warps=W2_WARPS, num_stages=w2_stages, **extra,
+        PREQUANT=large, FUSE_COMBINE=fuse_combine, USE_PDL=pdl, num_warps=W2_WARPS, num_stages=w2_stages, **extra,
     )
+    if not fuse_combine:
+        cast(Any, _combine_kernel)[(rows, HIDDEN // W2_COMBINE_BN)](
+            partial, shared_out, out,
+            H=HIDDEN, K_TOP=TOPK, BN=W2_COMBINE_BN, USE_PDL=pdl, num_warps=W2_WARPS, **extra,
+        )
     return out
 
 

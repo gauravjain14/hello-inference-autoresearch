@@ -40,6 +40,7 @@ def _load(name: str):
 moe_decode_ops = _load("moe_decode")
 hyper_ops = _load("hyper")
 qsa_decode_ops = _load("qsa_decode")
+norms_ops = _load("norms")
 pdl_switch = _load("pdl")
 
 
@@ -99,7 +100,9 @@ def _pdl_violations(module) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "module", [moe_decode_ops, hyper_ops, qsa_decode_ops], ids=["moe_decode", "hyper", "qsa_decode"]
+    "module",
+    [moe_decode_ops, hyper_ops, qsa_decode_ops, norms_ops],
+    ids=["moe_decode", "hyper", "qsa_decode", "norms"],
 )
 def test_pdl_kernels_wait_before_reading_step_data(module):
     assert module.PDL_KERNELS, "the decode chain launches these kernels with PDL"

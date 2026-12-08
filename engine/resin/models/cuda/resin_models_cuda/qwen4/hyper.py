@@ -116,7 +116,14 @@ def _down_kernel(
     col_live = cols < outputs
     # Weights only: loaded before the grid-dependency wait, so they stream while the
     # preceding inject_norm runs (qwen4/pdl.py).
-    weight = tl.load(projection + cols[:, None] * WIDTH + ks[None, :], mask=col_live[:, None], other=0.0)
+    weight_t = tl.trans(
+        tl.load(
+            projection + cols[:, None] * WIDTH + ks[None, :],
+            mask=col_live[:, None],
+            other=0.0,
+            eviction_policy="evict_first",
+        )
+    )
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     row_ids = block_r * BLOCK_ROWS + tl.arange(0, BLOCK_ROWS)
@@ -124,7 +131,7 @@ def _down_kernel(
     x = tl.load(normed + row_ids[:, None] * WIDTH + ks[None, :], mask=live[:, None], other=0.0)
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
-    partial = tl.dot(x, tl.trans(weight))
+    partial = tl.dot(x, weight_t)
     mask = live[:, None] & col_live[None, :]
     offsets = row_ids[:, None] * outputs + cols[None, :]
     stride = rows * outputs
@@ -164,7 +171,9 @@ def _mix_up_kernel(
     # Weights only: loaded before the grid-dependency wait, so they stream while the
     # down projection runs (qwen4/pdl.py). Row-major [features, LOWRANK] tile (rows
     # contiguous), transposed for the dot.
-    weight = tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :])
+    weight_t = tl.trans(
+        tl.load(up_weight + features[:, None] * LOWRANK + inner[None, :], eviction_policy="evict_first")
+    )
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     raw = tl.load(
@@ -174,7 +183,7 @@ def _mix_up_kernel(
     ).to(tl.float32)
     scaled = (raw / STREAMS).to(tl.bfloat16).to(tl.float32)
     activated = (scaled / (1.0 + tl.exp(-scaled))).to(tl.bfloat16)
-    up = tl.dot(activated, tl.trans(weight)).to(tl.bfloat16).to(tl.float32)
+    up = tl.dot(activated, weight_t).to(tl.bfloat16).to(tl.float32)
     gate = (1.0 / (1.0 + tl.exp(-up))).to(tl.bfloat16).to(tl.float32)
     values = tl.load(
         normed + row_ids[:, None] * (STREAMS * HIDDEN) + features[None, :],
@@ -231,8 +240,9 @@ _MIX_WARPS = 4
 _DOWN_ROWS = 16  # rows per down-projection program (tl.dot minimum; masked)
 _DOWN_N = 16  # projection rows per program: 260 -> 17 blocks
 _DOWN_SPLIT = 16  # K slices: 8192 / 16 = 512 columns, 16 KB of weight per program; 17 x 16 = 272 programs
-# Rows the down GEMV takes (decode 1-16, speculative verify B * (k + 1)); more rows go to F.linear.
-DOWN_MAX_ROWS = 64
+# Rows the down GEMV takes (decode 1-16, speculative verify up to B=8 -> 24 rows); > 32 rows
+# (e.g. B=16 verify 48 rows and prompts) go to padded cuBLAS + _gate_mean_kernel (faster on H200).
+DOWN_MAX_ROWS = 32
 # Counters for one stream of down projections: (row blocks) x (n blocks) of them, each left zero by its call.
 DOWN_COUNTERS = 1024
 # Kernels launched with PDL, each with the names it may load before its gdc_wait (weights only; qwen4/pdl.py).
