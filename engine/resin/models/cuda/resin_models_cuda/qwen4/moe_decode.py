@@ -259,8 +259,9 @@ def _w13_kernel(
                     su = tl.load(s_base + up_scale_row * (H // BK) + kb)
                     acc_g += tl.dot(xt, wg) * xs[:, None] * sg
                     acc_u += tl.dot(xt, wu) * xs[:, None] * su
-                if USE_PDL and m0 + M_TILE >= count:
-                    tl.extra.cuda.gdc_launch_dependents()
+                if USE_PDL:
+                    if m0 + M_TILE >= count:
+                        tl.extra.cuda.gdc_launch_dependents()
                 g = acc_g.to(tl.bfloat16).to(tl.float32)
                 u = acc_u.to(tl.bfloat16).to(tl.float32)
                 act = (g / (1.0 + tl.exp(-g)) * u).to(tl.bfloat16)
@@ -294,22 +295,23 @@ def _w2_kernel(
     num_live = tl.load(num_live_ptr)
     if slot < num_live:
         if slot < 0:
-            for m0 in range(0, T, M_TILE):
-                rows = m0 + tl.arange(0, M_TILE)
-                tmask = rows < T
+            for s0 in range(0, T, M_TILE):
+                s_rows = s0 + tl.arange(0, M_TILE)
+                smask = s_rows < T
                 acc = tl.zeros((M_TILE, BN), dtype=tl.float32)
                 for k0 in range(0, I, BK):
                     offs_k = k0 + tl.arange(0, BK)
-                    at = tl.load(shared_a_ptr + rows[:, None] * I + offs_k[None, :], mask=tmask[:, None], other=0.0)
+                    at = tl.load(shared_a_ptr + s_rows[:, None] * I + offs_k[None, :], mask=smask[:, None], other=0.0)
                     wd = tl.load(shared_down_ptr + offs_n[None, :] * I + offs_k[:, None])
                     acc += tl.dot(at, wd)
-                if USE_PDL and m0 + M_TILE >= T:
-                    tl.extra.cuda.gdc_launch_dependents()
+                if USE_PDL:
+                    if s0 + M_TILE >= T:
+                        tl.extra.cuda.gdc_launch_dependents()
                 down = acc.to(tl.bfloat16).to(tl.float32)
-                gate_logit = tl.load(logits_ptr + rows * LOGW + E, mask=tmask, other=0.0)
+                gate_logit = tl.load(logits_ptr + s_rows * LOGW + E, mask=smask, other=0.0)
                 gate = (1.0 / (1.0 + tl.exp(-gate_logit))).to(tl.bfloat16).to(tl.float32)
-                tl.store(shared_out_ptr + rows[:, None] * H + offs_n[None, :], (gate[:, None] * down).to(tl.bfloat16),
-                         mask=tmask[:, None])
+                tl.store(shared_out_ptr + s_rows[:, None] * H + offs_n[None, :], (gate[:, None] * down).to(tl.bfloat16),
+                         mask=smask[:, None])
         else:
             e = tl.load(slot_expert_ptr + slot).to(tl.int64)
             count = tl.load(slot_count_ptr + slot)
@@ -324,28 +326,29 @@ def _w2_kernel(
                 for kb in range(0, I // BK):
                     at = tl.load(a_ptrs + kb * BK, mask=rmask[:, None], other=0.0)
                     acc += _quant_dot(at, tl.load(w_ptrs + kb * BK), tl.load(s_ptr + kb))
-                if USE_PDL and m0 + M_TILE >= count:
-                    tl.extra.cuda.gdc_launch_dependents()
+                if USE_PDL:
+                    if m0 + M_TILE >= count:
+                        tl.extra.cuda.gdc_launch_dependents()
                 weight = tl.load(topk_w_ptr + route, mask=rmask, other=0.0)
                 tl.store(partial_ptr + route[:, None] * H + offs_n[None, :], (acc * weight[:, None]).to(tl.bfloat16),
                          mask=rmask[:, None])
         tl.debug_barrier()
         done = tl.atomic_add(counter_ptr + n, 1, sem="acq_rel", scope="gpu")
         if done == num_live:                  # num_live expert programs + 1 shared program per tile
-            for m0 in tl.static_range(0, MAX_T, M_TILE):
-                rows = m0 + tl.arange(0, M_TILE)
-                tmask = rows < T
+            for c0 in tl.static_range(0, MAX_T, M_TILE):
+                c_rows = c0 + tl.arange(0, M_TILE)
+                cmask = c_rows < T
                 routed = tl.zeros((M_TILE, BN), dtype=tl.float32)
                 for k in tl.static_range(K_TOP):
                     routed += tl.load(
-                        partial_ptr + (rows * K_TOP + k)[:, None] * H + offs_n[None, :],
-                        mask=tmask[:, None], other=0.0, cache_modifier=".cg",
+                        partial_ptr + (c_rows * K_TOP + k)[:, None] * H + offs_n[None, :],
+                        mask=cmask[:, None], other=0.0, cache_modifier=".cg",
                     ).to(tl.float32)
                 routed = routed.to(tl.bfloat16).to(tl.float32)
-                shared = tl.load(shared_out_ptr + rows[:, None] * H + offs_n[None, :], mask=tmask[:, None],
+                shared = tl.load(shared_out_ptr + c_rows[:, None] * H + offs_n[None, :], mask=cmask[:, None],
                                  other=0.0, cache_modifier=".cg").to(tl.float32)
-                tl.store(out_ptr + rows[:, None] * H + offs_n[None, :], (routed + shared).to(tl.bfloat16),
-                         mask=tmask[:, None])
+                tl.store(out_ptr + c_rows[:, None] * H + offs_n[None, :], (routed + shared).to(tl.bfloat16),
+                         mask=cmask[:, None])
             tl.store(counter_ptr + n, 0)
 
 

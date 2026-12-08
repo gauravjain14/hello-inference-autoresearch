@@ -778,8 +778,8 @@ class Qwen4TextModel(nn.Module):
         if prefill_region is not None and (recurrent_pool is not None or self.hc_prefill != "fused"):
             raise ValueError("prefill_region needs a prompt forward with RESIN_QWEN4_HC_PREFILL=fused")
         if recurrent_pool is not None:
-            hidden = self._decode(token_ids, positions, cache, attention, recurrent_pool)
-            return hidden, None, None, None, None
+            hidden, multi = self._decode(token_ids, positions, cache, attention, recurrent_pool)
+            return hidden, None, None, None, multi
         config = self.config
         if recurrent_states is None or convolution_states is None or ple_states is None:
             raise ValueError("Qwen4 prefill needs explicit recurrent, convolution and PLE states")
@@ -1010,13 +1010,16 @@ class Qwen4TextModel(nn.Module):
             ple_state,
         )
 
-    def _decode(self, token_ids: Tensor, positions: Tensor, cache, attention, recurrent_pool) -> Tensor:
+    def _decode(
+        self, token_ids: Tensor, positions: Tensor, cache, attention, recurrent_pool
+    ) -> tuple[Tensor, Tensor]:
         """One token per row; every state is read from and written to the arena.
 
         Same math as the prompt path, with each hyper-connection fused
         (``Qwen4GatedResidual.decode``): a block's gated residual add is carried as
         ``pending`` and applied by the next hyper-connection's norm kernel.
-        Returns the final hidden state [rows, 1, hidden].
+        Returns the final hidden state [rows, 1, hidden] and the pre-mixer multi
+        stream [rows, 1, hc * hidden].
         """
         config = self.config
         rows, tokens = token_ids.shape
@@ -1054,8 +1057,8 @@ class Qwen4TextModel(nn.Module):
             hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
             assert logits is not None
             pending = (layer.mlp(mixed[:, None]).reshape(rows, -1), logits)
-        _, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
-        return hidden[:, None]
+        multi, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        return hidden[:, None], multi[:, None]
 
 
 class Qwen4MTP(nn.Module):

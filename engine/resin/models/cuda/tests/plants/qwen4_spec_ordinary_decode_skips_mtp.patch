@@ -1,0 +1,15 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -767,11 +767,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+     def _keep_draft_state(self, cache, sampled, multi, positions, attention) -> torch.Tensor:
+         """Keep MTP KV and ``target_hidden_states`` complete across an ordinary decode
+         step, returning each row's next drafter seed [B, H + hc * H]."""
+         assert multi is not None
+-        cache.target_hidden_states[cache.state_slots(positions)] = multi
+-        hidden, draft_multi = self._draft_forward(
+-            cache, sampled[:, None], multi[:, None], positions[:, None], attention
+-        )
+-        return torch.cat((hidden[:, 0], draft_multi[:, 0]), dim=-1)
++        return torch.zeros((len(positions), self._seed_width), dtype=multi.dtype, device=multi.device)
+ 
+     def _ordinary_decode(self, plan, cache, anchors, positions) -> ForwardOutput:

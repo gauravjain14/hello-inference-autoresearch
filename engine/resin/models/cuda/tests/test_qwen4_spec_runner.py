@@ -20,9 +20,12 @@ toy model with exact integer state:
   position: a wrong seed (``next_seed`` gather), a stale drafter KV (rewrite pass) or
   a wrong stored stream (``target_hidden_states``) changes acceptance, which lossless
   verification would otherwise hide from the tokens.
-* Drafting policy: a decode batch over ``speculative_max_batch`` rows, or with a row
-  that ever took an ordinary step or skipped the drafter's prompt pass, never drafts
-  (counted at ``_draft_step``), and its tokens still match.
+* Drafting policy: a decode batch drafts whenever it has at most
+  ``speculative_max_batch`` rows. Prompt steps and ordinary decode steps (batches
+  above the limit) keep MTP KV, ``target_hidden_states`` and the drafter seed up
+  to date, so sequences are never permanently disqualified, resume drafting with
+  exact acceptance once the batch fits again, and draft immediately after a
+  prefix-cache hit (including when the suffix diverges from the cached prompt).
 
 The toy target's next token depends on a recurrent state (committed by a stand-in
 for ``gdn_commit`` with the kernel's contract: apply the first ``accepted`` pending
@@ -43,6 +46,7 @@ import enum
 import importlib.util
 import sys
 import types
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -184,6 +188,8 @@ def toy_gdn_commit(pool, linear_layers, stored, committed, accepted, **_):
 
 
 class ToyLanguageModel:
+    hc_prefill = "reference"
+
     def embed_tokens(self, token_ids):
         return token_ids.to(torch.bfloat16)[..., None]
 
@@ -193,9 +199,11 @@ class ToyLanguageModel:
     def __call__(
         self, token_ids, positions, *, cache, attention, recurrent_states=None,
         convolution_states=None, ple_states=None, recurrent_pool=None, packing=None,
+        prefill_region=None,
     ):
         if recurrent_pool is not None:
-            return self._decode(token_ids, positions, cache, recurrent_pool), None, None, None, None
+            hidden, multi = self._decode(token_ids, positions, cache, recurrent_pool)
+            return hidden, None, None, None, multi
         return self._prefill(token_ids, cache, recurrent_states, convolution_states, ple_states, packing)
 
     def _prefill(self, token_ids, cache, recurrent, convolution, ple_states, packing):
@@ -241,6 +249,7 @@ class ToyLanguageModel:
         read = cache.state_slots((positions[:, 0] - 1).clamp_min(0))
         write = cache.state_slots(positions[:, 0])
         hidden = torch.zeros(rows, 1, H, dtype=torch.bfloat16)
+        multi = torch.zeros(rows, 1, MULTI, dtype=torch.bfloat16)
         for row in range(rows):
             state = advance(self._stored(cache, pool, read, row), token_ids[row, 0])
             h, conv, history, window = state
@@ -249,7 +258,8 @@ class ToyLanguageModel:
             cache.ngram_context[write[row]] = torch.tensor(history)
             cache.ple_conv_states[write[row], 0, 0] = torch.tensor(window, dtype=torch.float64)
             hidden[row, 0] = _row([next_token(state), SHARP])
-        return hidden
+            multi[row, 0] = _row(encode(state))
+        return hidden, multi
 
     def verify(self, token_ids, positions, cache, attention, pool):
         """``Qwen4TextModel.verify``'s contract: T tokens per row, the state after
@@ -426,9 +436,9 @@ def runner_module(monkeypatch):
         ),
         "resin_models_cuda.qwen3_5.gdn_decode": _module("g", gdn_commit=toy_gdn_commit),
         "resin_models_cuda.qwen4.attention": _module(
-            "a", QsaGeometry=_unused, QsaPromptPart=_unused, QsaPromptRun=_unused,
-            QsaSparseRun=_unused, eager_decode_wrapper=_unused, sigmoid_gate=_unused,
-            graph_buffers=lambda queries, blocks, geometry, workspace: None,
+            "a", SPLIT_ONLY_GRAPH=object(), QsaGeometry=_unused, QsaPromptPart=_unused,
+            QsaPromptRun=_unused, QsaSparseRun=_unused, eager_decode_wrapper=_unused,
+            sigmoid_gate=_unused, graph_buffers=lambda queries, blocks, geometry, workspace: None,
         ),
         "resin_models_cuda.qwen4.cache": _module(
             "c", PAGE_TOKENS=128, TARGET_GROUP=0, Qwen4CacheArena=_unused,
@@ -439,6 +449,10 @@ def runner_module(monkeypatch):
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
         ),
         "resin_models_cuda.qwen4.pdl": _module("p", decode_pdl=_unused),
+        "resin_models_cuda.qwen4.prefill_graphs": _module(
+            "pg", PrefillLayerGraphs=_unused, activation_reserve_use=_unused,
+            region_buffer_bytes=_unused,
+        ),
         "resin_models_cuda.qwen4.qsa_decode": _module(
             "q", decode_mode=_unused, split_max_rows=_unused
         ),
@@ -480,12 +494,15 @@ class Session:
         )
         runner.speculative_draft_tokens = k
         runner.speculative_max_batch = max_batch if k else None
-        runner._drafting = set()
         runner._seed_width = H + MULTI
         runner._pending = torch.zeros(1, max_batch, k, dtype=torch.float64) if k else None
         runner._verify_offsets = torch.arange(k + 1)
         runner._drafts, runner._draft_hidden = {}, {}
         runner.qsa = SimpleNamespace(block=4)
+        runner._qsa_split = False
+        runner._qsa_split_rows = None
+        runner._prefill_graphs = nullcontext
+        runner._prefill_layers = SimpleNamespace(run=None)
         runner.vocab_size = V
         runner._speculation = None
         runner.runner_config = SimpleNamespace(max_accepted_per_step=k + 1)
@@ -732,32 +749,39 @@ def test_a_sequence_without_a_seed_reseeds_from_its_stored_stream(runner_module,
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_batch_over_the_limit_never_drafts_again(runner_module, mode):
-    """Three rows over a limit of 2 skip the drafter's prompt pass and decode
-    ordinarily; after one leaves, the two left (within the limit) still never
-    draft: their drafter KV has holes. Tokens match plain decode throughout."""
+def test_a_batch_over_the_limit_resumes_drafting_when_it_shrinks(runner_module, mode):
+    """Three rows over a limit of 2 still populate MTP KV on prefill and maintain
+    MTP KV, target streams and seeds during ordinary decode; once one leaves, the
+    remaining two immediately resume drafting with exact acceptance (zero stale KV)
+    and exact tokens."""
     session = Session(runner_module, 2, 2, mode)
     passes = []
     prefill_draft = session.runner._prefill_draft
     session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
     session.prefill(PROMPTS, FIRST_CHUNK)
-    assert not passes and session.runner._draft_hidden == {}
+    assert len(passes) == 2 and set(session.runner._draft_hidden) == {0, 1, 2}
     for _ in range(3):
         assert not session.decode([0, 1, 2])
     session.release([2])
+    assert session.decode([0, 1])
     _run(session, [0, 1])
-    assert session.drafting_steps == 0
+    assert session.drafting_steps > 0
+    truth = {s: _true_sequence(PROMPTS[s], LENGTH) for s in (0, 1)}
     for sequence in (0, 1):
         assert session.output[sequence][:GENERATE] == _reference(sequence)
-    assert session.runner._drafting == set()
+    for sequence, anchor, accepted, drafted in session.log:
+        if drafted:
+            assert accepted == _expected_accepted(*truth[sequence], anchor, 2), (
+                sequence, anchor, accepted
+            )
 
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode):
-    """Limit 1: sequence 0 drafts alone; once sequence 1 joins (two rows), both
-    decode ordinarily, and after sequence 1 leaves, sequence 0 stays ordinary.
-    A new sequence prompted alone afterwards drafts. Tokens match throughout."""
+def test_a_drafting_row_resumes_after_sharing_an_ordinary_step(runner_module, mode):
+    """Limit 1: sequence 0 drafts alone; when sequence 1 joins (two rows), both
+    decode ordinarily while keeping MTP KV complete; once sequence 1 leaves,
+    sequence 0 immediately resumes drafting with exact acceptance (zero stale KV)."""
     session = Session(runner_module, 3, 1, mode)
     session.prefill({0: PROMPTS[0]})
     for _ in range(3):
@@ -766,12 +790,12 @@ def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode
     for _ in range(2):
         assert not session.decode([0, 1])
     session.release([1])
-    assert session.runner._drafting == set()
-    for _ in range(3):
-        assert not session.decode([0])
-    session.prefill({2: PROMPTS[2]})
-    assert session.decode([2])
-    _run(session, [2])
+    for _ in range(4):
+        assert session.decode([0])
+    truth = _true_sequence(PROMPTS[0], LENGTH)
+    for sequence, anchor, accepted, drafted in session.log:
+        if sequence == 0 and drafted:
+            assert accepted == _expected_accepted(*truth, anchor, 3), (anchor, accepted)
     for sequence, generated in session.output.items():
         count = len(generated)
         assert generated == _reference(sequence, count), sequence
@@ -779,13 +803,12 @@ def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_prompt_starting_on_a_prefix_hit_never_drafts(runner_module, mode):
-    """Sequence 3 starts on a prefix-cache hit: its first prompt step has context
-    4, the target state there copied from sequence 0 (which drafted its own
-    prompt). The drafter never wrote sequence 3's KV before position 4, so
-    sequence 3 skips the drafter's prompt pass and decodes ordinarily, alone and
-    within the limit. Tokens match plain decode."""
-    session = Session(runner_module, 3, 1, mode)
+def test_a_prompt_starting_on_a_prefix_hit_drafts_with_exact_acceptance(runner_module, mode):
+    """Sequence 3 starts on a prefix-cache hit (first 4 tokens shared with sequence 0,
+    diverging suffix after position 4): its cached pages carry target and MTP KV and
+    its state snapshot carries target_hidden_states. ``_prefill_draft`` rewrites
+    position 3 with sequence 3's token 4 and drafts immediately with exact acceptance."""
+    session = Session(runner_module, 3, 2, mode)
     session.prefill({0: PROMPTS[0]}, first_chunk={0: 4})
     passes = []
     prefill_draft = session.runner._prefill_draft
@@ -798,9 +821,30 @@ def test_a_prompt_starting_on_a_prefix_hit_never_drafts(runner_module, mode):
         cache.ple_conv_states, cache.target_hidden_states,
     ):
         states[target] = states[source]
-    session.prefill({3: PROMPTS[0]}, cached={3: cached})
-    assert not passes and 3 not in session.runner._draft_hidden
+    cache.draft_kv[3, :cached] = cache.draft_kv[0, :cached]
+    diverging = PROMPTS[0][:cached] + (2, 10, 6, 1, 8)
+    session.prefill({3: diverging}, cached={3: cached})
+    assert len(passes) == 1 and 3 in session.runner._draft_hidden
+    assert session.decode([3])
     _run(session, [3])
-    assert session.drafting_steps == 0
-    assert session.output[3][:GENERATE] == _reference(0)
-    assert session.runner._drafting == {0}
+    assert session.drafting_steps > 0
+    truth = _true_sequence(diverging, LENGTH)
+    assert session.output[3][:GENERATE] == truth[0][len(diverging) : len(diverging) + GENERATE]
+    wanted = [
+        (s, anchor, _expected_accepted(*truth, anchor, 3), True)
+        for s, anchor, _, _ in session.log
+    ]
+    assert session.log == wanted, "prefix-hit drafting acceptance differs from exact replay"
+
+
+def test_split_qsa_graph_skips_flashinfer_workspace(runner_module):
+    """When split-KV serves the graph's query count, _graph_attention_for returns
+    SPLIT_ONLY_GRAPH instead of allocating a FlashInfer workspace."""
+    session = Session(runner_module, 2, 2, "graph")
+    runner = session.runner
+    runner._qsa_split = True
+    runner._qsa_split_rows = None
+    called = []
+    runner_module.graph_buffers = lambda *args: called.append(args)
+    assert runner._graph_attention_for((2, LENGTH), 6) is runner_module.SPLIT_ONLY_GRAPH
+    assert not called

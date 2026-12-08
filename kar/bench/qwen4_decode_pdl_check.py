@@ -83,6 +83,28 @@ def checks():
     return rows_out
 
 
+def plant_hot_expert_single_tile():
+    """Break the M_TILE loop in _w13_kernel so only the first M_TILE routes run: hot_expert_24 must catch it."""
+    target = "            for m0 in range(0, count, M_TILE):\n"
+    source = MOE_DECODE.read_text()
+    if source.count(target) != 2:
+        return {"name": "plant_hot_expert_single_tile", "error": f"expected 2 sites, got {source.count(target)}", "caught": False}
+    planted = load_planted(
+        MOE_DECODE,
+        "moe_decode_planted_single_tile",
+        source.replace(target, "            for m0 in range(0, M_TILE, M_TILE):\n", 1),
+    )
+    saved = test.moe_decode_ops
+    test.moe_decode_ops = planted
+    try:
+        test.test_hot_expert_collision_over_m_tile_on_gpu(24)
+    except Exception as exc:  # noqa: BLE001
+        return {"name": "plant_hot_expert_single_tile", "caught": True, "how": f"{type(exc).__name__}: {exc}"[:300]}
+    finally:
+        test.moe_decode_ops = saved
+    return {"name": "plant_hot_expert_single_tile", "caught": False}
+
+
 def plant_counter_reset():
     """The chain check on a copy of moe_decode.py whose router never resets its counter. Run last: the planted
     kernels read never-written routing tables and can fault, which ends the CUDA context (also a catch)."""
@@ -181,6 +203,8 @@ def main():
         print(rows, json.dumps(result["timing"][str(rows)]), flush=True)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(result, indent=1))  # before the plant, which may end the process
+    result["plant_hot_expert"] = plant_hot_expert_single_tile()
+    print(json.dumps(result["plant_hot_expert"]), flush=True)
     result["plant"] = plant_counter_reset()
     print(json.dumps(result["plant"]), flush=True)
     Path(args.out).write_text(json.dumps(result, indent=1))

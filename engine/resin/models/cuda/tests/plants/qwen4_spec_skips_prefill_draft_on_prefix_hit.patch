@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -651,7 +651,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+             raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
+         contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
+         recurrent, convolution, ple = self._initial_state(cache, contexts)
+-        drafting = bool(self.speculative_draft_tokens)
++        drafting = bool(self.speculative_draft_tokens) and all(c == 0 for c in context_list)
+         # Each row's target stream before its chunk (the drafter's first pair);
+         # read before this forward stores the rows' new states.
+         previous_multi = (

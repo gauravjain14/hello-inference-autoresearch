@@ -259,6 +259,8 @@ class QsaSparseRun:
             wrapper = self.eager_wrapper
             _plan(wrapper, indptr, pages, last, geometry)
         else:
+            if self.graph is SPLIT_ONLY_GRAPH:
+                raise RuntimeError("QsaSparseRun.run called on a split-KV-only graph run")
             buffers = self.graph
             sparse_pages(
                 self.cache, selected, counts, self.positions, geometry,
@@ -375,6 +377,11 @@ class _GraphBuffers:
     last: Tensor
 
 
+# Sentinel passed as ``QsaSparseRun(..., graph=SPLIT_ONLY_GRAPH)`` for CUDA graph shapes served
+# solely by split-KV QSA decode, avoiding unused 128 MiB FlashInfer workspaces per shape.
+SPLIT_ONLY_GRAPH: Any = object()
+
+
 def graph_buffers(
     batch: int, num_blocks: int, geometry: QsaGeometry, workspace: Tensor
 ) -> _GraphBuffers:
@@ -396,6 +403,7 @@ __all__ = [
     "QsaPromptPart",
     "QsaPromptRun",
     "QsaSparseRun",
+    "SPLIT_ONLY_GRAPH",
     "apply_partial_rotary",
     "block_keys",
     "graph_buffers",
