@@ -784,11 +784,12 @@ def test_speculative_decode_matches_plain_decode(runner_module, k, mode):
 @torch.inference_mode()
 def test_a_sequence_without_a_seed_reseeds_from_its_stored_stream(runner_module, mode):
     """``_initialize_drafts`` (MTP pass on the anchor and the target stream stored
-    at P - 1) gives the seed the prompt's drafter pass gave: same acceptance."""
+    at P - 1) gives the same seed the previous step's repair pass gave: same acceptance."""
     logs = []
     for drop in (False, True):
         session = Session(runner_module, 2, 3, mode)
         session.prefill(PROMPTS, FIRST_CHUNK)
+        session.decode(list(PROMPTS))
         if drop:
             del session.runner._draft_hidden[1]
         _run(session, list(PROMPTS))
