@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py
-@@ -290,9 +290,7 @@ def _w2_kernel(
+@@ -290,8 +290,6 @@ def _w2_kernel(
      n = pid % NT
      slot = pid // NT - 1                      # -1: the shared expert's down projection
      offs_n = n * BN + tl.arange(0, BN)
