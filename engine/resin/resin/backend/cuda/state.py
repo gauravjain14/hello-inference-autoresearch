@@ -44,6 +44,9 @@ class _StateExecution:
         self.groups = tuple(
             group for group in plan.cache_groups if group.state is not None
         )
+        self.block_copy_groups = tuple(
+            group for group in plan.cache_groups if getattr(group, "block_copies", ())
+        )
         for group in self.groups:
             storage = arena.state_blocks[group.group_index]
             state = group.state
@@ -77,6 +80,26 @@ class _StateExecution:
                     raise ValueError("state checkpoint row is outside its batch")
                 address(group.block_slab_ids[row], group.block_slotnums[row])
                 address(slab, slot, destination=True)
+        for group in self.block_copy_groups:
+            storage = arena.block_storage[group.group_index]
+            for (
+                row,
+                source_slab,
+                source_slot,
+                dest_slab,
+                dest_slot,
+            ) in group.block_copies:
+                if not 0 <= row < plan.num_sequences:
+                    raise ValueError("block copy row is outside its batch")
+                for slab, slot in ((source_slab, source_slot), (dest_slab, dest_slot)):
+                    if not (
+                        1 <= slab <= arena.layout.parent_capacity
+                        and slab < storage.shape[0]
+                        and 0 <= slot < storage.shape[1]
+                    ):
+                        raise ValueError(
+                            "block copy address is outside its cache arena"
+                        )
 
     def restore(self) -> None:
         from resin.backend.cuda.state_triton import copy_state
@@ -99,6 +122,16 @@ class _StateExecution:
                 torch.int64,
             )
             copy_state(self.arena.state_blocks[group.group_index], addresses)
+        for group in self.block_copy_groups:
+            addresses = self.staging.device(
+                f"block.{group.group_index}.restore",
+                [
+                    (source_slab, source_slot, dest_slab, dest_slot)
+                    for _, source_slab, source_slot, dest_slab, dest_slot in group.block_copies
+                ],
+                torch.int64,
+            )
+            copy_state(self.arena.block_storage[group.group_index], addresses)
 
     def finish(
         self, result: DeviceCompletion | ForwardOutput, *, copy_checkpoint=None
@@ -185,8 +218,11 @@ def execute_state(function):
             plan is None
             or getattr(self, "_state_execution_depth", 0)
             or not any(
-                group.state is not None
-                and (group.state.restore_copies or group.state.checkpoint_slots)
+                (
+                    group.state is not None
+                    and (group.state.restore_copies or group.state.checkpoint_slots)
+                )
+                or getattr(group, "block_copies", ())
                 for group in getattr(plan, "cache_groups", ())
             )
         ):
@@ -203,7 +239,9 @@ def execute_state(function):
                         copy_checkpoint=getattr(self, "_copy_state_checkpoints", None),
                     )
                 except GraphInputError as error:
-                    if any(group.state.restore_copies for group in execution.groups):
+                    if any(
+                        group.state.restore_copies for group in execution.groups
+                    ) or bool(execution.block_copy_groups):
                         # Model validation may reject after our restore launch.
                         # Quiesce and quarantine instead of releasing its lease
                         # through the ordinary pre-launch rejection exception.

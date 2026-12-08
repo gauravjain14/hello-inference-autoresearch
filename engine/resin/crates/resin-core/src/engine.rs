@@ -668,6 +668,22 @@ impl<P: Clone> EngineCore<P> {
         let write_tokens = runner_config
             .decode_write_tokens()
             .ok_or_else(|| Error::invalid("decode cache write footprint overflows u32"))?;
+        let in_chunk_prefill_checkpoints =
+            match std::env::var("RESIN_IN_CHUNK_PREFILL_CHECKPOINT") {
+                Err(std::env::VarError::NotPresent) => false,
+                Ok(value) if value == "0" => false,
+                Ok(value) if value == "1" => true,
+                Ok(value) => {
+                    return Err(Error::invalid(format!(
+                        "RESIN_IN_CHUNK_PREFILL_CHECKPOINT must be '0' or '1', got '{value}'"
+                    )));
+                }
+                Err(std::env::VarError::NotUnicode(_)) => {
+                    return Err(Error::invalid(
+                        "RESIN_IN_CHUNK_PREFILL_CHECKPOINT must be '0' or '1'",
+                    ));
+                }
+            };
         let kv_resources = runner_config
             .cache_layout
             .as_ref()
@@ -675,6 +691,7 @@ impl<P: Clone> EngineCore<P> {
                 if prefix_cache {
                     let mut resources = PagedKvResources::with_prefix_cache(layout.clone())?;
                     resources.set_prefix_cache_policy(256, 0)?;
+                    resources.in_chunk_prefill_checkpoints = in_chunk_prefill_checkpoints;
                     Ok(resources)
                 } else {
                     PagedKvResources::new(layout.clone())
@@ -1677,6 +1694,7 @@ impl<P: Clone> EngineCore<P> {
                 // first launch and must never overwrite a later live state.
                 state.restore_copies.clear();
             }
+            group.block_copies.clear();
         }
         continuation.issued = Some(plan.batch_id);
         self.next_batch_id = next_batch_id;

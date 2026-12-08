@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py
+@@ -82,7 +82,7 @@ class StateLayout:
+                 raise ValueError(
+                     f"interior checkpoint offset {offset} outside row {row} length {length}"
+                 )
+-            base = self.starts[row] + row * self.state + offset
++            base = self.starts[row] + row * self.state + offset - 1
+             indices.extend(range(base, base + self.state))
+         return torch.tensor(indices, dtype=torch.long, device=self.tail_index.device)
+ 

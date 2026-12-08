@@ -142,3 +142,90 @@ def test_packed_conv_rejects_a_wrong_receptive_field():
     conv = torch.nn.Conv1d(2, 2, 4, groups=2, bias=False)
     with torch.no_grad(), pytest.raises(ValueError):
         packed.layout(2).causal_conv(torch.randn(1, 6, 2), torch.randn(2, 2, 2), conv)
+
+
+@pytest.mark.parametrize(("kernel", "dilation"), [(4, 1), (4, 3)])
+def test_interior_checkpoint_conv_and_ngram_match_prefix_only_forward(kernel, dilation):
+    """Interior conv and n-gram checkpoint states inside a packed prompt equal the
+    final states obtained by running only each row's prefix up to its checkpoint."""
+    torch.manual_seed(42)
+    channels = 6
+    state = (kernel - 1) * dilation
+    conv = torch.nn.Conv1d(
+        channels, channels, kernel, groups=channels, dilation=dilation, bias=False
+    ).double()
+    lengths = (7, 3, 14, 5)
+    rows = _rows(lengths)
+    packed = PackedRows(rows, "cpu")
+    # Mix of split rows (0 at offset 4, 2 at offset 10, 3 at offset 1) and an unsplit row (1).
+    entries = [(0, 4, 11, 0), (2, 10, 12, 0), (3, 1, 13, 0)]
+    interior = packing.InteriorCheckpoints(packed, entries)
+    tokens = torch.randn(1, packed.tokens, channels, dtype=torch.float64)
+    states = torch.randn(len(rows), channels, state, dtype=torch.float64)
+    with torch.no_grad():
+        outputs, tails, ckpts = packed.layout(state).causal_conv(
+            tokens,
+            states,
+            conv,
+            checkpoint_index=interior.state_index(state),
+            checkpoint_count=interior.count,
+        )
+        assert ckpts.shape == (len(entries), channels, state)
+        for idx, (row, offset, _, _) in enumerate(entries):
+            start, end = rows[row]
+            full_window = torch.cat(
+                (states[row : row + 1], tokens[:, start:end].transpose(1, 2)), -1
+            )
+            torch.testing.assert_close(
+                outputs[:, start:end], conv(full_window).transpose(1, 2), rtol=0, atol=1e-12
+            )
+            torch.testing.assert_close(tails[row], full_window[0, :, -state:], rtol=0, atol=0)
+            prefix_window = torch.cat(
+                (states[row : row + 1], tokens[:, start : start + offset].transpose(1, 2)), -1
+            )
+            torch.testing.assert_close(
+                ckpts[idx], prefix_window[0, :, -state:], rtol=0, atol=0
+            )
+
+    eos = 7
+    generator = torch.Generator().manual_seed(9)
+    token_ids = torch.randint(0, 9, (1, packed.tokens), generator=generator)
+    context = torch.randint(0, 9, (len(rows), 2), generator=generator)
+    context[0] = eos
+    _, _, _, final_hist, ckpt_hist = packed.ngram_shifts(
+        token_ids,
+        context,
+        eos,
+        checkpoint_index=interior.state_index(2),
+        checkpoint_count=interior.count,
+    )
+    assert ckpt_hist.shape == (len(entries), 2)
+    for idx, (row, offset, _, _) in enumerate(entries):
+        start, end = rows[row]
+        assert torch.equal(
+            final_hist[row], torch.cat((context[row], token_ids[0, start:end]))[-2:]
+        )
+        assert torch.equal(
+            ckpt_hist[idx],
+            torch.cat((context[row], token_ids[0, start : start + offset]))[-2:],
+        )
+
+    # Verify GDN 2-pass split covers every packed token exactly once in order per row.
+    covered = set(interior.seg1_indices.tolist()) | set(interior.seg2_indices.tolist())
+    assert len(interior.seg1_indices) + len(interior.seg2_indices) == packed.tokens
+    assert covered == set(range(packed.tokens))
+    assert interior.seg1_cu_seqlens.tolist() == [0, 4, 7, 17, 18]
+    assert interior.seg2_cu_seqlens.tolist() == [0, 3, 7, 11]
+    assert interior.seg1_max_len == 10
+    assert interior.seg2_max_len == 4
+    assert packed.max_row_len == 14
+    assert interior.last_tokens.tolist() == [3, 19, 24]
+    assert not interior.contiguous_single
+
+
+def test_draft_prefill_plan_writes_context_minus_one_for_every_positive_context():
+    plan = packing.draft_prefill_plan([0, 4, 5], [4, 5, 8], [8, 12, 0])
+    assert plan.firsts == (7, 11, 0)
+    assert plan.positions == (7, 8, 9, 10, 11, 11, 12, 0, 1, 2)
+    assert plan.spans == ((0, 5), (5, 7), (7, 10))
+    assert plan.seeds == (4, 6, 9)

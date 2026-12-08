@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py
+@@ -126,7 +126,7 @@ def gdn_varlen_recurrent_reference(
+             if head_ratio > 1:
+                 qt = qt.repeat_interleave(head_ratio, dim=0)
+                 kt = kt.repeat_interleave(head_ratio, dim=0)
+-            h = h * torch.exp(g[t])[:, None, None]
++            h = h * torch.ones_like(g[t])[:, None, None]
+             v_pred = (h * kt[:, :, None]).sum(dim=1)
+             delta = (v[t] - v_pred) * b[t][:, None]
+             h = h + kt[:, :, None] * delta[:, None, :]

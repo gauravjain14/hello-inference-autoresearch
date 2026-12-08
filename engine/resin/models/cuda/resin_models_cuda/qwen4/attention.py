@@ -366,6 +366,86 @@ class QsaPromptRun:
         return self.wrapper.run(query, (self.keys4, self.values4))
 
 
+class QsaSplitPromptRun:
+    """Short-tail sparse prompt attention via fused block scoring and split-KV decode.
+
+    For packed prompt steps whose sparse queries are short per row, per-row
+    ``QsaPromptPart`` construction launches dozens of PyTorch ops per row per layer
+    plus unsplit FlashInfer decode. Scoring all sparse queries across all rows in
+    one ``block_scores`` call and attending with ``qsa_decode`` eliminates that
+    per-row overhead and fuses the output sigmoid gate.
+    """
+
+    def __init__(
+        self,
+        cache: Qwen4DeviceCache,
+        geometry: QsaGeometry,
+        query_rows: Tensor,
+        positions: Tensor,
+        num_blocks: int,
+        rotary: tuple[Tensor, Tensor],
+        *,
+        pdl: bool,
+    ) -> None:
+        if query_rows.ndim != 1 or positions.shape != query_rows.shape or query_rows.numel() == 0:
+            raise ValueError("QsaSplitPromptRun needs matching non-empty 1D query_rows and positions")
+        self.cache = cache
+        self.geometry = geometry
+        self.positions = positions.contiguous()
+        self.rotary = rotary
+        self.pdl = pdl
+        rows = cache.groups[0].slab_ids.shape[0]
+        self.page_rows = (
+            index_page_rows(cache, rows, num_blocks, geometry.block)
+            .index_select(0, query_rows)
+            .contiguous()
+        )
+        self.units = (
+            unit_rows(cache, rows, num_blocks, geometry.block)
+            .index_select(0, query_rows)
+            .contiguous()
+        )
+
+    def run_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+    ) -> Tensor:
+        """query/gate [N, H, D]; index_query [N, H_idx, d] -> gated [N, H * D]."""
+        geometry = self.geometry
+        scores = block_scores(
+            self.cache.index_rows,
+            self.page_rows,
+            layer,
+            index_query.contiguous(),
+            self.positions,
+            norm_weight,
+            eps,
+            *self.rotary,
+            geometry.block,
+        )
+        selected, _ = select_from_scores(
+            scores, self.positions, geometry.block, geometry.top_blocks
+        )
+        return qsa_decode(
+            query.contiguous(),
+            gate if gate.stride(2) == 1 else gate.contiguous(),
+            self.cache.keys,
+            self.cache.values,
+            self.units,
+            layer,
+            selected,
+            self.positions,
+            scale=geometry.softmax_scale,
+            block=geometry.block,
+            pdl=self.pdl,
+        )
+
+
 @dataclass(slots=True)
 class _GraphBuffers:
     wrapper: Any
@@ -396,6 +476,7 @@ __all__ = [
     "QsaPromptPart",
     "QsaPromptRun",
     "QsaSparseRun",
+    "QsaSplitPromptRun",
     "apply_partial_rotary",
     "block_keys",
     "graph_buffers",

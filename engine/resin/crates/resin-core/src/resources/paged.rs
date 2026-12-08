@@ -1172,6 +1172,56 @@ impl CachePool {
         Ok(())
     }
 
+    /// Validate preconditions for swapping one shared boundary page at
+    /// `(group_index, page_index)` in `request` with a fresh private writable page in `restore`.
+    pub(crate) fn validate_boundary_restore_page(
+        &self,
+        request: &RequestPages,
+        restore: &RequestPages,
+        group_index: usize,
+        page_index: usize,
+    ) -> Result<(), CachePoolError> {
+        self.validate_request_idle(request)?;
+        self.validate_request_idle(restore)?;
+        if request.groups.len() != restore.groups.len() || group_index >= request.groups.len() {
+            return Err(CachePoolError::StaleHandle);
+        }
+        let live = &request.groups[group_index];
+        let fresh = &restore.groups[group_index];
+        if page_index >= live.pages.len()
+            || live.pages[page_index].writable
+            || fresh.pages.len() != 1
+            || !fresh.pages[0].writable
+        {
+            return Err(CachePoolError::StaleHandle);
+        }
+        Ok(())
+    }
+
+    /// Swap one shared page at `(group_index, page_index)` in `request` with a fresh
+    /// private writable page in `restore` (holding one page in `group_index`), giving
+    /// `request` writer ownership and leaving the read-only source page in `restore`.
+    pub(crate) fn exchange_boundary_restore_page(
+        &mut self,
+        request: &mut RequestPages,
+        restore: &mut RequestPages,
+        group_index: usize,
+        page_index: usize,
+    ) -> Result<(), CachePoolError> {
+        self.validate_boundary_restore_page(request, restore, group_index, page_index)?;
+        let handle = restore.groups[group_index].pages[0].handle;
+        self.slot_mut(handle).mode = Some(PageMode::Mutable {
+            writer: request.writer,
+        });
+        std::mem::swap(
+            &mut request.groups[group_index].pages[page_index],
+            &mut restore.groups[group_index].pages[0],
+        );
+        request.groups[group_index].snapshot = Weak::new();
+        restore.groups[group_index].snapshot = Weak::new();
+        Ok(())
+    }
+
     /// Combine history snapshots and separately copied STATE snapshots without
     /// ever freezing the live state slots of the history owner.
     pub(crate) fn combine_state_snapshots(

@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -913,7 +913,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+             self._admit_drafting(sequences, flags)
+         if previous_multi is not None and any(flags):
+             assert multi is not None
+-            draft_rows = [row for row, flag in enumerate(flags) if flag]
++            draft_rows = list(range(len(flags)))
+             self._prefill_draft(
+                 sequences, cache, packing, context_list, token_ids, positions, attention,
+                 sampled, multi[0], previous_multi, draft_rows,

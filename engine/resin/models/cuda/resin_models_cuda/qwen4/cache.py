@@ -7,13 +7,17 @@ index keys live, move, and are prefix-shared with the KV page that owns them.
 
 State group: one atom per sequence (and per prefix-cache snapshot) holding everything
 that is not a function of the KV pages: GDN recurrent (FP32) and convolution (BF16)
-state, the last hidden state, the PLE dilated-convolution history (BF16) and the
-n-gram token context (int64). Snapshots copy the whole atom.
+state, the last hidden state, the PLE dilated-convolution history (BF16), the
+n-gram token context (int64) and the drafter-complete flag (int64: 1 when the MTP
+drafter's KV covers every position before the atom's and the hidden field holds the
+target stream the drafter's next pass reads). Snapshots copy the whole atom, so a
+prefix-cache hit learns whether its pages are drafter-complete from the flag.
 """
 
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -45,6 +49,31 @@ BF16_BYTES = 2
 FP32_BYTES = 4
 INT64_BYTES = 8
 
+STATE_BLOCK_TOKENS_ENV = "RESIN_QWEN4_STATE_BLOCK_TOKENS"
+
+
+def state_block_tokens() -> int:
+    """Declared alignment (in tokens) of the Qwen4 recurrent STATE cache group.
+
+    Defaults to ``STATE_BLOCK_TOKENS`` (4096). Set ``RESIN_QWEN4_STATE_BLOCK_TOKENS``
+    to a positive multiple of ``PAGE_TOKENS`` (128) to checkpoint recurrent state at
+    finer prefix boundaries. Invalid values raise ``ValueError``.
+    """
+    raw = os.environ.get(STATE_BLOCK_TOKENS_ENV)
+    if raw is None:
+        return STATE_BLOCK_TOKENS
+    try:
+        value = int(raw.strip())
+    except ValueError as error:
+        raise ValueError(
+            f"{STATE_BLOCK_TOKENS_ENV} must be a positive multiple of {PAGE_TOKENS}, got {raw!r}"
+        ) from error
+    if value <= 0 or value % PAGE_TOKENS != 0:
+        raise ValueError(
+            f"{STATE_BLOCK_TOKENS_ENV} must be a positive multiple of {PAGE_TOKENS}, got {value}"
+        )
+    return value
+
 
 @dataclass(frozen=True, slots=True)
 class Qwen4CacheGeometry:
@@ -68,12 +97,24 @@ class Qwen4CacheGeometry:
     target_blocks_per_slab: int
     state_blocks_per_slab: int
     include_mtp: bool = False
+    state_block_tokens: int = STATE_BLOCK_TOKENS
 
     @classmethod
-    def from_config(cls, config: Qwen4Config, *, include_mtp: bool = False) -> Qwen4CacheGeometry:
+    def from_config(
+        cls,
+        config: Qwen4Config,
+        *,
+        include_mtp: bool = False,
+        state_block_tokens: int = STATE_BLOCK_TOKENS,
+    ) -> Qwen4CacheGeometry:
         """With ``include_mtp`` the MTP drafter's attention layer is one more full layer
         (KV and index keys, the last of each), and the state atom's hidden field holds
         the target's pre-mixer multi stream (hc * H) that seeds the drafter."""
+        if state_block_tokens <= 0 or state_block_tokens % PAGE_TOKENS != 0:
+            raise ValueError(
+                f"Qwen4 state_block_tokens must be a positive multiple of {PAGE_TOKENS}, "
+                f"got {state_block_tokens}"
+            )
         full_layers = config.full_layer_count + int(include_mtp)
         unit_elements = 2 * PAGE_TOKENS * config.num_key_value_heads * config.head_dim
         index_elements = full_layers * PAGE_TOKENS * config.indexer_head_dim
@@ -99,6 +140,7 @@ class Qwen4CacheGeometry:
             target_blocks_per_slab=0,
             state_blocks_per_slab=0,
             include_mtp=include_mtp,
+            state_block_tokens=state_block_tokens,
         )
         block_bytes = geometry.block_units * geometry.unit_bytes
         slab_bytes = math.ceil(geometry.state_bytes / block_bytes) * block_bytes
@@ -126,6 +168,10 @@ class Qwen4CacheGeometry:
     @property
     def unit_bytes(self) -> int:
         return self.unit_elements * BF16_BYTES
+
+    @property
+    def block_bytes(self) -> int:
+        return self.block_units * self.unit_bytes
 
     @property
     def slab_bytes(self) -> int:
@@ -166,12 +212,17 @@ class Qwen4CacheGeometry:
         return self.hidden_offset + self.hidden_size * BF16_BYTES
 
     @property
-    def state_bytes(self) -> int:
+    def drafter_offset(self) -> int:
+        """The drafter-complete flag (int64 0/1) after the PLE history, 8-byte aligned."""
         end = (
             self.ple_offset
             + self.ple_layers * self.ple_channels * self.ple_state_length * BF16_BYTES
         )
         return math.ceil(end / INT64_BYTES) * INT64_BYTES
+
+    @property
+    def state_bytes(self) -> int:
+        return self.drafter_offset + INT64_BYTES
 
     @property
     def packings(self) -> tuple[int, ...]:
@@ -181,9 +232,13 @@ class Qwen4CacheGeometry:
         return CacheLayout(
             parent_capacity=slab_capacity,
             groups=[
-                CacheGroupLayout(PAGE_TOKENS, blocks_per_slab=self.target_blocks_per_slab),
                 CacheGroupLayout(
-                    STATE_BLOCK_TOKENS,
+                    PAGE_TOKENS,
+                    blocks_per_slab=self.target_blocks_per_slab,
+                    private_boundary_block=self.include_mtp,
+                ),
+                CacheGroupLayout(
+                    self.state_block_tokens,
                     blocks_per_slab=self.state_blocks_per_slab,
                     family=CacheGroupFamily.STATE,
                 ),
@@ -199,11 +254,12 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
     ple_conv_states: Tensor
     ngram_context: Tensor
     index_rows: Tensor  # [N, index_dim] BF16 view of the whole arena
+    drafter_complete: Tensor  # [slabs, slots, 1] int64 view of each atom's flag
 
     def state_slots(self, positions: Tensor) -> tuple[Tensor, Tensor]:
         """[B] positions -> (slab, slot) of each row's live state atom."""
         slabs, slots, _ = self.locations(
-            STATE_GROUP, positions[:, None], block_tokens=STATE_BLOCK_TOKENS
+            STATE_GROUP, positions[:, None], block_tokens=self.geometry.state_block_tokens
         )
         return slabs[:, 0].long(), slots[:, 0].long()
 
@@ -294,6 +350,10 @@ class Qwen4CacheArena(GraphPageTableArena):
             self.storage, geometry.state_blocks_per_slab, geometry.state_bytes
         )
         self.state_blocks = {STATE_GROUP: state_view(torch.uint8, geometry.state_bytes)}
+        target_view = state_view_factory(
+            self.storage, geometry.target_blocks_per_slab, geometry.block_bytes
+        )
+        self.block_storage = {TARGET_GROUP: target_view(torch.uint8, geometry.block_bytes)}
         kv = self.storage.view(torch.bfloat16)
         page_elements = PAGE_TOKENS * geometry.kv_heads * geometry.head_dim
         page_shape = (
@@ -340,6 +400,9 @@ class Qwen4CacheArena(GraphPageTableArena):
             geometry.ple_state_length,
             offset=geometry.ple_offset,
         )
+        self.drafter_complete = state_view(
+            torch.int64, 1, offset=geometry.drafter_offset
+        )
 
     def cache_storage_buffers(self, groups, *, prefix_length):
         return layered_cache_buffers(
@@ -353,6 +416,7 @@ class Qwen4CacheArena(GraphPageTableArena):
                 "convolution_states",
                 "target_hidden_states",
                 "ple_conv_states",
+                "drafter_complete",
             ),
         )
 
@@ -384,12 +448,14 @@ class Qwen4CacheArena(GraphPageTableArena):
             self.ple_conv_states,
             self.ngram_context,
             self.index_rows,
+            self.drafter_complete,
         )
 
 
 __all__ = [
     "PAGE_TOKENS",
     "STATE_BLOCK_TOKENS",
+    "STATE_BLOCK_TOKENS_ENV",
     "STATE_GROUP",
     "TARGET_GROUP",
     "Qwen4CacheArena",
@@ -398,4 +464,5 @@ __all__ = [
     "Qwen4PackedCache",
     "packed_cache",
     "select_rows",
+    "state_block_tokens",
 ]

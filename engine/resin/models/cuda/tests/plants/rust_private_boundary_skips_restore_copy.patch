@@ -1,0 +1,11 @@
+--- a/engine/resin/crates/resin-core/src/resources/paged_kv.rs
++++ b/engine/resin/crates/resin-core/src/resources/paged_kv.rs
+@@ -1891,7 +1891,7 @@ impl PagedKvResources {
+                 if let Some(restores) = self.boundary_restores.get(&request.request_id.get()) {
+                     for entry in restores
+                         .iter()
+-                        .filter(|entry| entry.pending && entry.group_index == group_index)
++                        .filter(|entry| false && entry.pending && entry.group_index == group_index)
+                     {
+                         let source_page = &entry.owner.groups()[group_index].pages()[0];
+                         let source = self.pool.physical_address(source_page.handle())?;

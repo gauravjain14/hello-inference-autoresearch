@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
+@@ -235,7 +235,7 @@ class Qwen4CacheGeometry:
+                 CacheGroupLayout(
+                     PAGE_TOKENS,
+                     blocks_per_slab=self.target_blocks_per_slab,
+-                    private_boundary_block=self.include_mtp,
++                    private_boundary_block=False,
+                 ),
+                 CacheGroupLayout(
+                     self.state_block_tokens,

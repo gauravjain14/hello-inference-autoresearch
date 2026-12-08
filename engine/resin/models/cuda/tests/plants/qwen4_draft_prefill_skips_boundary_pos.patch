@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py
+@@ -341,7 +341,7 @@ def draft_prefill_plan(
+     ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
+     for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
+         # Pass at the position before token i reads token i and the stream before it.
+-        first = start if context > 0 else start + 1
++        first = start + 1
+         span_start = len(ids)
+         for token in range(first, end):
+             ids.append(token)

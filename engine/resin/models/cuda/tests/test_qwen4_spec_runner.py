@@ -39,6 +39,7 @@ itself. Engine modules this code imports besides ``indexing``, ``packing`` and
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import importlib.util
 import sys
@@ -126,9 +127,47 @@ class ToyPool:
     pending: torch.Tensor | None = None
 
 
+class _SlotTensor:
+    """Slot-indexed tensor accepting either flat ``[N]`` slots or ``(slab, slot)`` tuples."""
+
+    def __init__(self, data: torch.Tensor) -> None:
+        self.data = data
+
+    def _flat(self, key):
+        if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], torch.Tensor):
+            return key[0] * LENGTH + key[1]
+        return key
+
+    def __getitem__(self, key):
+        return self.data[self._flat(key)]
+
+    def __setitem__(self, key, value):
+        self.data[self._flat(key)] = value
+
+
+class LiveFlags:
+    """``drafter_complete``: one flag per sequence, as the engine's live state atom
+    holds one, addressed through any of the sequence's state slots or ``(slab, slot)``."""
+
+    def __init__(self) -> None:
+        self.values = torch.zeros(SEQUENCES, 1, dtype=torch.long)
+
+    def _seq(self, key):
+        if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], torch.Tensor):
+            return key[0]
+        return key // LENGTH
+
+    def __getitem__(self, key):
+        return self.values[self._seq(key)].clone()
+
+    def __setitem__(self, key, value):
+        self.values[self._seq(key)] = value
+
+
 class ToyCache:
     """State slots and drafter KV by (sequence, position): the batch's rows resolve
-    to sequences through ``bind`` (the engine's per-step page tables)."""
+    to sequences through ``bind`` (the engine's per-step page tables). ``writes``
+    logs every drafter KV entry written, as (sequence, position)."""
 
     def __init__(self) -> None:
         slots = SEQUENCES * LENGTH
@@ -136,9 +175,25 @@ class ToyCache:
         self.convolution_states = torch.zeros(slots, 1, 1, CONV, dtype=torch.float64)
         self.ngram_context = torch.zeros(slots, NGRAM, dtype=torch.long)
         self.ple_conv_states = torch.zeros(slots, 1, 1, PLE, dtype=torch.float64)
-        self.target_hidden_states = torch.zeros(slots, MULTI, dtype=torch.bfloat16)
+        self.target_hidden_states = _SlotTensor(torch.zeros(slots, MULTI, dtype=torch.bfloat16))
+        self.drafter_complete = LiveFlags()
         self.draft_kv = torch.full((SEQUENCES, LENGTH), -1.0, dtype=torch.float64)
+        self.writes: list[tuple[int, int]] = []
         self.sequences = torch.arange(ROWS_MAX)
+
+    def resume(self, source: int, target: int, cached: int) -> None:
+        """A prefix-cache hit of ``target`` on ``source``'s first ``cached`` tokens:
+        the snapshot's state (with its drafter flag) is copied, and the pages (the
+        drafter KV with them) are shared, as the toy keeps KV per sequence: copied."""
+        for states in (
+            self.recurrent_states, self.convolution_states, self.ngram_context,
+            self.ple_conv_states, self.target_hidden_states.data,
+        ):
+            states[target * LENGTH : target * LENGTH + cached] = states[
+                source * LENGTH : source * LENGTH + cached
+            ]
+        self.drafter_complete.values[target] = self.drafter_complete.values[source]
+        self.draft_kv[target, :cached] = self.draft_kv[source, :cached]
 
     def bind(self, sequences, rows):
         """Rows 0..len(sequences)-1 are these sequences; padding rows up to ``rows``
@@ -161,6 +216,21 @@ class ToyCache:
             self.state_offsets(previous),
             self.state_offsets(positions),
         )
+
+
+def toy_select_rows(cache: ToyCache, rows: torch.Tensor) -> ToyCache:
+    """View of ``cache`` restricted to table rows ``rows``, sharing backing storage."""
+    view = object.__new__(ToyCache)
+    view.recurrent_states = cache.recurrent_states
+    view.convolution_states = cache.convolution_states
+    view.ngram_context = cache.ngram_context
+    view.ple_conv_states = cache.ple_conv_states
+    view.target_hidden_states = cache.target_hidden_states
+    view.drafter_complete = cache.drafter_complete
+    view.draft_kv = cache.draft_kv
+    view.writes = cache.writes
+    view.sequences = cache.sequences.index_select(0, rows)
+    return view
 
 
 @dataclass
@@ -193,12 +263,19 @@ class ToyLanguageModel:
     def __call__(
         self, token_ids, positions, *, cache, attention, recurrent_states=None,
         convolution_states=None, ple_states=None, recurrent_pool=None, packing=None,
+        prefill_region=None, interior_checkpoints=None,
     ):
         if recurrent_pool is not None:
             return self._decode(token_ids, positions, cache, recurrent_pool), None, None, None, None
-        return self._prefill(token_ids, cache, recurrent_states, convolution_states, ple_states, packing)
+        return self._prefill(
+            token_ids, cache, recurrent_states, convolution_states, ple_states, packing,
+            interior_checkpoints=interior_checkpoints,
+        )
 
-    def _prefill(self, token_ids, cache, recurrent, convolution, ple_states, packing):
+    def _prefill(
+        self, token_ids, cache, recurrent, convolution, ple_states, packing,
+        *, interior_checkpoints=None,
+    ):
         assert isinstance(cache, PackedView) and token_ids.shape == (1, packing.tokens)
         ngram, ple = ple_states
         tokens = token_ids.shape[1]
@@ -206,6 +283,16 @@ class ToyLanguageModel:
         multi = torch.zeros(1, tokens, MULTI, dtype=torch.bfloat16)
         recurrent, convolution = recurrent.clone(), convolution.clone()
         ngram, ple = ngram.clone(), ple.clone()
+        ckpt_by_row = {}
+        if interior_checkpoints is not None:
+            for row, offset, slab, slot in zip(
+                interior_checkpoints.rows,
+                interior_checkpoints.offsets,
+                interior_checkpoints.dest_slabs.tolist(),
+                interior_checkpoints.dest_slots.tolist(),
+                strict=True,
+            ):
+                ckpt_by_row[row] = (offset, slab * LENGTH + slot)
         for row, (start, end) in enumerate(zip(packing.starts, packing.ends, strict=True)):
             assert cache.token_rows[start:end].eq(row).all()
             state = (
@@ -214,10 +301,22 @@ class ToyLanguageModel:
                 tuple(ngram[row].tolist()),
                 tuple(round(v) for v in ple[row, 0].tolist()),
             )
+            ckpt = ckpt_by_row.get(row)
             for index in range(start, end):
                 state = advance(state, token_ids[0, index])
                 hidden[0, index] = _row([next_token(state), SHARP])
                 multi[0, index] = _row(encode(state))
+                if ckpt is not None and index - start + 1 == ckpt[0]:
+                    h_c, conv_c, hist_c, win_c = state
+                    dest_flat = ckpt[1]
+                    cache.cache.recurrent_states[dest_flat] = h_c
+                    cache.cache.convolution_states[dest_flat, 0, 0] = torch.tensor(
+                        conv_c, dtype=torch.float64
+                    )
+                    cache.cache.ngram_context[dest_flat] = torch.tensor(hist_c)
+                    cache.cache.ple_conv_states[dest_flat, 0, 0] = torch.tensor(
+                        win_c, dtype=torch.float64
+                    )
             h, conv, history, window = state
             recurrent[row] = h
             convolution[row, 0, 0] = torch.tensor(conv, dtype=torch.float64)
@@ -302,6 +401,7 @@ class ToyMTP:
             given[row, column] = decode(multi[row, column])
             made[row, column] = advance(given[row, column], embeddings[row, column, 0].round())
             store.draft_kv[kv_rows[row, column], positions[row, column]] = made[row, column][0]
+            store.writes.append((int(kv_rows[row, column]), int(positions[row, column])))
         hidden = torch.zeros(rows, tokens, H, dtype=torch.bfloat16)
         multi_out = torch.zeros(rows, tokens, MULTI, dtype=torch.bfloat16)
         for row, column in entries:
@@ -427,18 +527,23 @@ def runner_module(monkeypatch):
         "resin_models_cuda.qwen3_5.gdn_decode": _module("g", gdn_commit=toy_gdn_commit),
         "resin_models_cuda.qwen4.attention": _module(
             "a", QsaGeometry=_unused, QsaPromptPart=_unused, QsaPromptRun=_unused,
-            QsaSparseRun=_unused, eager_decode_wrapper=_unused, sigmoid_gate=_unused,
+            QsaSparseRun=_unused, QsaSplitPromptRun=_unused, eager_decode_wrapper=_unused,
+            sigmoid_gate=_unused,
             graph_buffers=lambda queries, blocks, geometry, workspace: None,
         ),
         "resin_models_cuda.qwen4.cache": _module(
-            "c", PAGE_TOKENS=128, TARGET_GROUP=0, Qwen4CacheArena=_unused,
+            "c", PAGE_TOKENS=128, STATE_GROUP=1, TARGET_GROUP=0, Qwen4CacheArena=_unused,
             Qwen4CacheGeometry=_unused, Qwen4DeviceCache=object, packed_cache=PackedView,
-            select_rows=_unused,
+            select_rows=toy_select_rows, state_block_tokens=lambda: 4096,
         ),
         "resin_models_cuda.qwen4.checkpoint": _module(
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
         ),
         "resin_models_cuda.qwen4.pdl": _module("p", decode_pdl=_unused),
+        "resin_models_cuda.qwen4.prefill_graphs": _module(
+            "pg", PrefillLayerGraphs=_unused, activation_reserve_use=_unused,
+            region_buffer_bytes=_unused,
+        ),
         "resin_models_cuda.qwen4.qsa_decode": _module(
             "q", decode_mode=_unused, split_max_rows=_unused
         ),
@@ -481,6 +586,9 @@ class Session:
         runner.speculative_draft_tokens = k
         runner.speculative_max_batch = max_batch if k else None
         runner._drafting = set()
+        runner._prefill_checkpoint_done = None
+        runner._prefill_synced = False
+        runner._prefill_graphs = contextlib.nullcontext
         runner._seed_width = H + MULTI
         runner._pending = torch.zeros(1, max_batch, k, dtype=torch.float64) if k else None
         runner._verify_offsets = torch.arange(k + 1)
@@ -556,6 +664,7 @@ class Session:
         prompts: dict[int, tuple[int, ...]],
         first_chunk: dict[int, int] | None = None,
         cached: dict[int, int] | None = None,
+        checkpoint_slots: list[tuple[int, int, int, int, int]] | None = None,
     ):
         """Packed prompt steps over ``prompts`` (sequence -> tokens): one step, or two
         when ``first_chunk`` gives each sequence's first-step length. ``cached``
@@ -573,7 +682,15 @@ class Session:
         )
         contexts = dict(start)
         sampled = None
-        for chunk in chunks:
+        cache_groups = (
+            (
+                SimpleNamespace(state=None),
+                SimpleNamespace(state=SimpleNamespace(checkpoint_slots=checkpoint_slots)),
+            )
+            if checkpoint_slots
+            else ()
+        )
+        for chunk_index, chunk in enumerate(chunks):
             spans, ids, positions, start = [], [], [], 0
             for sequence in sequences:
                 tokens = chunk[sequence]
@@ -581,12 +698,15 @@ class Session:
                 ids.extend(tokens)
                 positions.extend(range(contexts[sequence], contexts[sequence] + len(tokens)))
                 start += len(tokens)
+            is_last_chunk = chunk_index == len(chunks) - 1
             plan = SimpleNamespace(
                 phase=self.module.BatchPhase.PREFILL,
                 context_lengths=[contexts[s] for s in sequences],
                 needs_prompt_logprobs=False,
                 sequence_ids=np.array(sequences, dtype=np.int64),
                 num_sequences=len(sequences),
+                sampling_mask=np.full(len(sequences), is_last_chunk, dtype=bool),
+                cache_groups=cache_groups,
             )
             self.batch = sequences
             self.cache.bind(sequences, len(sequences))
@@ -733,15 +853,19 @@ def test_a_sequence_without_a_seed_reseeds_from_its_stored_stream(runner_module,
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
 def test_a_batch_over_the_limit_never_drafts_again(runner_module, mode):
-    """Three rows over a limit of 2 skip the drafter's prompt pass and decode
-    ordinarily; after one leaves, the two left (within the limit) still never
-    draft: their drafter KV has holes. Tokens match plain decode throughout."""
+    """Three prompt rows over a limit of 2 skip the drafter's prompt pass, leave
+    their prompt with clear flags and decode ordinarily; after one leaves, the two
+    left (within the limit) still never draft: their drafter KV has holes. Tokens
+    match plain decode throughout."""
     session = Session(runner_module, 2, 2, mode)
     passes = []
     prefill_draft = session.runner._prefill_draft
     session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
+    flags = session.cache.drafter_complete.values
+    flags[:3] = 1  # stale flags of earlier occupants of the rows' atoms
     session.prefill(PROMPTS, FIRST_CHUNK)
     assert not passes and session.runner._draft_hidden == {}
+    assert session.runner._drafting == set() and flags[:3, 0].tolist() == [0, 0, 0]
     for _ in range(3):
         assert not session.decode([0, 1, 2])
     session.release([2])
@@ -779,28 +903,171 @@ def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_prompt_starting_on_a_prefix_hit_never_drafts(runner_module, mode):
-    """Sequence 3 starts on a prefix-cache hit: its first prompt step has context
-    4, the target state there copied from sequence 0 (which drafted its own
-    prompt). The drafter never wrote sequence 3's KV before position 4, so
-    sequence 3 skips the drafter's prompt pass and decodes ordinarily, alone and
-    within the limit. Tokens match plain decode."""
+def test_a_prompt_resuming_from_a_drafted_snapshot_drafts(runner_module, mode):
+    """Sequence 3 starts on a prefix-cache hit at 4 on sequence 0, whose prompt the
+    drafter covered (two chunks, a snapshot at the chunk end): the snapshot's flag
+    is set, so sequence 3 drafts from its first decode step, and every step keeps
+    exactly the drafts the rule's replay keeps (a stale drafter KV entry or seed
+    would change that). Its prompt pass writes no drafter KV before position 4
+    (the shared pages). Tokens match plain decode."""
     session = Session(runner_module, 3, 1, mode)
     session.prefill({0: PROMPTS[0]}, first_chunk={0: 4})
-    passes = []
-    prefill_draft = session.runner._prefill_draft
-    session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
     cache, cached = session.cache, 4
-    source = torch.arange(cached)  # sequence 0's slots, then sequence 3's
-    target = 3 * LENGTH + source
-    for states in (
-        cache.recurrent_states, cache.convolution_states, cache.ngram_context,
-        cache.ple_conv_states, cache.target_hidden_states,
-    ):
-        states[target] = states[source]
+    cache.resume(0, 3, cached)
+    assert int(cache.drafter_complete.values[3]) == 1
+    del cache.writes[:]
     session.prefill({3: PROMPTS[0]}, cached={3: cached})
-    assert not passes and 3 not in session.runner._draft_hidden
+    assert sorted(position for sequence, position in cache.writes if sequence == 3) == list(
+        range(cached - 1, len(PROMPTS[0]))
+    )
+    assert session.runner._drafting == {0, 3} and 3 in session.runner._draft_hidden
     _run(session, [3])
-    assert session.drafting_steps == 0
     assert session.output[3][:GENERATE] == _reference(0)
-    assert session.runner._drafting == {0}
+    truth = _true_sequence(PROMPTS[0], LENGTH)
+    steps = [entry for entry in session.log if entry[0] == 3]
+    assert steps and steps == [
+        (3, anchor, _expected_accepted(*truth, anchor, 3), True) for _, anchor, _, _ in steps
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_a_prompt_resuming_from_an_undrafted_snapshot_never_drafts(runner_module, mode):
+    """Sequence 0 drafts alone, then shares a decode step with sequence 1 (over the
+    limit of 1) and decodes ordinarily: its drafter KV has holes from there, and its
+    live atom's flag is cleared. Sequence 3 resumes from a snapshot of sequence 0
+    taken after those ordinary steps: the flag is clear, so sequence 3 decodes
+    ordinarily, alone and within the limit. Tokens match plain decode."""
+    session = Session(runner_module, 3, 1, mode)
+    session.prefill({0: PROMPTS[0]})
+    for _ in range(2):
+        assert session.decode([0])
+    session.prefill({1: PROMPTS[1]})
+    for _ in range(3):
+        assert not session.decode([0, 1])
+    session.release([1])
+    cache, cached = session.cache, session.position[0]
+    assert int(cache.drafter_complete.values[0]) == 0
+    text = list(PROMPTS[0]) + session.output[0]  # positions 0..cached
+    truth, _ = _true_sequence(PROMPTS[0], LENGTH)
+    assert text == truth[: cached + 1]
+    cache.resume(0, 3, cached)
+    session.prefill({3: tuple(text)}, cached={3: cached})
+    assert 3 not in session.runner._drafting and 3 not in session.runner._draft_hidden
+    before = session.drafting_steps
+    for _ in range(4):
+        assert not session.decode([3])
+    assert session.drafting_steps == before
+    assert session.output[3] == truth[cached + 1 : cached + 1 + len(session.output[3])]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_in_chunk_prefill_checkpoint_materializes_and_resumes_with_drafting(
+    runner_module, monkeypatch, mode
+):
+    """Sequence 0 prefills its full prompt in one step (no tail split) with an
+    interior checkpoint slot at prefix_length=4 targeting sequence 3's slot (3, 3):
+    every state field at 4 is materialized directly without calling copy_state, and
+    sequence 3 resumes from that interior snapshot with exact acceptance and tokens."""
+    session = Session(runner_module, 3, 1, mode)
+    cached = 4
+    # Single-step prefill of full PROMPTS[0] (9 tokens) with interior checkpoint at 4 -> (slab=3, slot=3).
+    session.prefill({0: PROMPTS[0]}, checkpoint_slots=[(99, 0, cached, 3, cached - 1)])
+    # _copy_state_checkpoints must certify the materialized interior slot without calling copy_state.
+    monkeypatch.setitem(
+        sys.modules,
+        "resin.backend.cuda.state_triton",
+        _module("st", copy_state=_unused),
+    )
+    flags = session.runner._copy_state_checkpoints(
+        torch.zeros(1, dtype=torch.uint8),
+        torch.tensor([[0, 0, 3, cached - 1]], dtype=torch.long),
+        candidates=torch.tensor([[0, cached]], dtype=torch.long),
+        ends=torch.tensor([len(PROMPTS[0])], dtype=torch.long),
+    )
+    assert flags.tolist() == [True]
+    assert int(session.cache.drafter_complete.values[3]) == 1
+    # Share only the KV pages before the checkpoint (state at slot (3, 3) came from in-chunk write).
+    session.cache.draft_kv[3, :cached] = session.cache.draft_kv[0, :cached]
+    del session.cache.writes[:]
+    session.prefill({3: PROMPTS[0]}, cached={3: cached})
+    assert sorted(position for sequence, position in session.cache.writes if sequence == 3) == list(
+        range(cached - 1, len(PROMPTS[0]))
+    )
+    assert session.runner._drafting == {0, 3} and 3 in session.runner._draft_hidden
+    _run(session, [3])
+    assert session.output[3][:GENERATE] == _reference(0)
+    truth = _true_sequence(PROMPTS[0], LENGTH)
+    steps = [entry for entry in session.log if entry[0] == 3]
+    assert steps and steps == [
+        (3, anchor, _expected_accepted(*truth, anchor, 3), True) for _, anchor, _, _ in steps
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_prefix_hit_with_divergent_suffix_rewrites_private_boundary_page(runner_module, mode):
+    """Sequence 3 resumes from sequence 0's interior checkpoint at ``cached = 4`` with a
+    different token at position 4. Its drafter prompt pass writes position ``cached - 1``
+    into its own private boundary block (leaving sequence 0's page untouched), so draft
+    acceptance matches exact replay of sequence 3's prompt."""
+    session = Session(runner_module, 3, 1, mode)
+    cached = 4
+    session.prefill({0: PROMPTS[0]}, checkpoint_slots=[(77, 0, cached, 3, cached - 1)])
+    assert session.runner._prefill_checkpoint_done == [True]
+
+    seq0_boundary_before = float(session.cache.draft_kv[0, cached - 1])
+    divergent_prompt = PROMPTS[0][:cached] + ((PROMPTS[0][cached] + 1) % V, 2, 5, 1, 7)
+    # Private boundary block copy mirrors the shared prefix up to cached.
+    session.cache.draft_kv[3, :cached] = session.cache.draft_kv[0, :cached]
+    del session.cache.writes[:]
+    session.prefill({3: divergent_prompt}, cached={3: cached})
+
+    assert sorted(pos for seq, pos in session.cache.writes if seq == 3) == list(
+        range(cached - 1, len(divergent_prompt))
+    )
+    assert float(session.cache.draft_kv[0, cached - 1]) == seq0_boundary_before
+    assert float(session.cache.draft_kv[3, cached - 1]) != seq0_boundary_before
+    _run(session, [3])
+    truth = _true_sequence(divergent_prompt, LENGTH)
+    assert session.output[3][:GENERATE] == truth[0][len(divergent_prompt) : len(divergent_prompt) + GENERATE]
+    steps = [entry for entry in session.log if entry[0] == 3]
+    assert steps and steps == [
+        (3, anchor, _expected_accepted(*truth, anchor, 3), True) for _, anchor, _, _ in steps
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_mixed_drafted_and_undrafted_prompt_batch_only_drafts_complete_rows(runner_module, mode):
+    """When ``speculative_max_batch > 1`` and a prompt batch mixes a drafter-complete row
+    (seq 2) with a row resuming from an undrafted snapshot (seq 3), ``_prefill_draft``
+    runs strictly on seq 2 and writes zero drafter KV entries for seq 3."""
+    session = Session(runner_module, 2, 2, mode)
+    cached = 4
+    # Seq 0 is drafter-complete; seq 1 becomes undrafted after a 3-row (> limit 2) decode.
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: cached})
+    session.prefill({1: PROMPTS[1]})
+    session.prefill({2: PROMPTS[2]})
+    assert not session.decode([0, 1, 2])
+    assert int(session.cache.drafter_complete.values[1]) == 0
+    # Re-prefill a clean drafter-complete source on seq 0.
+    session.release([0, 2])
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: cached})
+    assert int(session.cache.drafter_complete.values[0]) == 1
+
+    # Seq 2 resumes from drafted seq 0; seq 3 resumes from undrafted seq 1.
+    session.cache.resume(0, 2, cached)
+    session.cache.resume(1, 3, cached)
+    assert int(session.cache.drafter_complete.values[2]) == 1
+    assert int(session.cache.drafter_complete.values[3]) == 0
+
+    del session.cache.writes[:]
+    session.prefill({2: PROMPTS[0], 3: PROMPTS[1]}, cached={2: cached, 3: cached})
+    assert sorted(pos for seq, pos in session.cache.writes if seq == 2) == list(
+        range(cached - 1, len(PROMPTS[0]))
+    )
+    assert [pos for seq, pos in session.cache.writes if seq == 3] == []
+    assert 2 in session.runner._drafting and 2 in session.runner._draft_hidden
+    assert 3 not in session.runner._drafting and 3 not in session.runner._draft_hidden
