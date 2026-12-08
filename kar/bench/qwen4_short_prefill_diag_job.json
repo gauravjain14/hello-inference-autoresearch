@@ -18,6 +18,7 @@
     "engine/resin/models/cuda/resin_models_cuda/qwen4/attention.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/config.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/model.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen3_5/gdn_decode.py",
     "engine/resin/models/cuda/tests/test_qwen4_moe_decode.py"
   ],
   "workdir": "kar/bench",
