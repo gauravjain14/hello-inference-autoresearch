@@ -248,7 +248,7 @@ def research_bottleneck(
                         "--dangerously-skip-permissions",
                         "--effort", os.environ.get("ARC_AGY_EFFORT", "high"),
                         "--disable-slash-commands",
-                        "--output-format", "json",
+                        "--output-format", "stream-json",
                         "--settings", str(settings_p),
                         f"--print={prompt}",
                     ]
@@ -271,7 +271,7 @@ def research_bottleneck(
                 env = {
                     k: v
                     for k, v in os.environ.items()
-                    if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+                    if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "ANTHROPIC_API_KEY")
                 }
                 env["DISABLE_AUTOUPDATER"] = "1"
                 env["DISABLE_TELEMETRY"] = "1"
@@ -282,17 +282,10 @@ def research_bottleneck(
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=max(timeout_s, 180),
+                        timeout=max(timeout_s, 240),
                     )
                     if proc.returncode == 0:
-                        raw_out = proc.stdout
-                        if backend == "agy":
-                            try:
-                                env_obj = json.loads(raw_out)
-                                if isinstance(env_obj, dict) and env_obj.get("response"):
-                                    raw_out = str(env_obj["response"])
-                            except ValueError:
-                                pass
+                        raw_out = agents.extract_agy_response(proc.stdout) if backend == "agy" else proc.stdout
                         parsed = _extract_json_block(raw_out)
                         if parsed is None:
                             raw_error = "unparseable JSON in research agent output"

@@ -276,3 +276,18 @@ def test_neon_agy_live_smoke(tmp_path: Path) -> None:
     proc = subprocess.run(cmd, cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, f"agy failed rc={proc.returncode}: {(proc.stderr or proc.stdout)[-600:]}"
     assert '"event":"result"' in proc.stdout and "NEON_WORKER_OK" in proc.stdout
+
+
+def test_extract_agy_response_formats() -> None:
+    from arc import agents
+
+    assert agents.extract_agy_response('{"response": "FLAT"}') == "FLAT"
+    assert agents.extract_agy_response('{"result": {"response": "NESTED"}}') == "NESTED"
+    ndjson = '\n'.join([
+        '{"event":"init","conversation_id":"c1"}',
+        '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool"}}',
+        '{"event":"result","result":{"status":"SUCCESS","response":"STREAM_JSON"}}',
+    ])
+    assert agents.extract_agy_response(ndjson) == "STREAM_JSON"
+    assert agents.extract_agy_response("PLAIN_TEXT") == "PLAIN_TEXT"
+

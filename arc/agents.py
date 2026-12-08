@@ -673,6 +673,35 @@ def api_limited(out: dict) -> bool:
     return bool(API_LIMIT.search(str(out.get("result") or "")))
 
 
+def extract_agy_response(raw_out: str) -> str:
+    """Extract the final response text from `agy` output across stream-json (NDJSON), flat JSON, or nested result JSON."""
+    if not raw_out:
+        return ""
+    stripped = raw_out.strip()
+    try:
+        obj = json.loads(stripped)
+        if isinstance(obj, dict):
+            if obj.get("response"):
+                return str(obj["response"])
+            if isinstance(obj.get("result"), dict) and obj["result"].get("response"):
+                return str(obj["result"]["response"])
+    except ValueError:
+        pass
+    text = None
+    for ln in stripped.splitlines():
+        try:
+            e = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if e.get("event") == "result" and isinstance(e.get("result"), dict) and e["result"].get("response"):
+            text = str(e["result"]["response"])
+        elif e.get("response") and not e.get("event"):
+            text = str(e["response"])
+    return text if text is not None else raw_out
+
+
 def result_text(rid: str, agent: str) -> str | None:
     """The agent's final message in full (outcome() keeps 2,000 characters for the ledger)."""
     f = ROOT / "runs" / rid / "agents" / agent / "stream.jsonl"
