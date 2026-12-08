@@ -193,6 +193,19 @@ def test_qsa_prefill():
         print(f"  multi-row packed (pdl={pdl}): max_err={diff.max().item():.6f} mean_err={diff.mean().item():.6f}")
         assert diff.max().item() < 5e-3, f"QSA multi-row max_err too high: {diff.max().item()}"
 
+    # Verify exact IEEE-754 float-bit radix top-512 under >1e8x dynamic range (sink outlier + small tail).
+    sc_ext = torch.rand((64, 4096), device=device, dtype=torch.float32) * 1e-4
+    sc_ext[:, 0] = 1e4
+    pos_ext = torch.full((64,), 4096 * 4 - 1, dtype=torch.int32, device=device)
+    out_ext = torch.empty((64, 512), dtype=torch.int32, device=device)
+    qsa_prefill._qsa_radix_topk_kernel[(64,)](
+        sc_ext, pos_ext, out_ext, out_ext.stride(0), 4096,
+        TOP_WIDTH=512, TOP_POW2=512, BLOCK=4, CHUNK=512, USE_PDL=False, num_warps=4,
+    )
+    ref_ext = torch.topk(sc_ext, 512, dim=-1).indices.to(torch.int32)
+    assert torch.equal(out_ext.sort(dim=-1).values, ref_ext.sort(dim=-1).values), "radix topk mismatch under 1e8x dynamic range!"
+    print("  QSA exact IEEE-754 float-bit radix top-512 (1e8x dynamic range): 100.000% BIT-EXACT match vs torch.topk")
+
     # Single-row 36,864 timing benchmark (both i.i.d. random and temporally correlated queries)
     seq = 36864
     sp_start = 2051

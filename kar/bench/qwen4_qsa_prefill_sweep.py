@@ -343,7 +343,7 @@ def main():
                     sc.fill_(float("-inf"))
                     good_fused._qsa_prefill_scores_kernel[(triton.cdiv(m, bm),)](
                         index_query[s0:e0], bkeys, positions[s0:e0], sc, m, nb, idx_scale,
-                        BLOCK=4, DIM=128, BM=bm, BN=bn, num_warps=warps,
+                        BLOCK=4, DIM=128, BM=bm, BN=bn, STAGES=3, num_warps=warps,
                     )
                     sel_tc_torch[s0:e0] = torch.topk(sc, 512, dim=-1).indices.to(torch.int32)
             return bench_ms(_f, warmup=2, reps=6)
@@ -357,7 +357,7 @@ def main():
                     sc = sc_buf[:m]
                     good_fused._qsa_prefill_scores_kernel[(triton.cdiv(m, bm),)](
                         index_query[s0:e0], bkeys, positions[s0:e0], sc, m, nb, idx_scale,
-                        BLOCK=4, DIM=128, BM=bm, BN=bn, num_warps=warps,
+                        BLOCK=4, DIM=128, BM=bm, BN=bn, STAGES=3, num_warps=warps,
                     )
                     _qsa_radix_topk_kernel[(m,)](
                         sc, positions[s0:e0], sel_tc_radix[s0:e0], m, nb, TOP=512, BLOCK=4, CHUNK=1024, num_warps=4,

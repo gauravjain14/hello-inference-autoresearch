@@ -316,7 +316,7 @@ if triton is not None:
         kb = k_norm * b_raw[:, None]
 
         strict = ot[:, None] > ot[None, :]
-        dots = tl.dot(kb, tl.trans(k_norm), input_precision="tf32")
+        dots = tl.dot(kb, tl.trans(k_norm), input_precision="ieee")
         a_mat = tl.where(strict, dots * tl.exp(tl.where(strict, g_cum[:, None] - g_cum[None, :], 0.0)), 0.0)
 
         a_base = (c.to(tl.int64) * HV + hv) * (BT * BT)
@@ -359,25 +359,25 @@ if triton is not None:
         A31 = tl.load(a_ptr + base + (r[:, None] + 48) * BT + (r[None, :] + 16))
         A32 = tl.load(a_ptr + base + (r[:, None] + 48) * BT + (r[None, :] + 32))
 
-        Ai10 = -tl.dot(Ai11, tl.dot(A10, Ai00, input_precision="tf32"), input_precision="tf32")
-        Ai21 = -tl.dot(Ai22, tl.dot(A21, Ai11, input_precision="tf32"), input_precision="tf32")
-        Ai32 = -tl.dot(Ai33, tl.dot(A32, Ai22, input_precision="tf32"), input_precision="tf32")
+        Ai10 = -tl.dot(Ai11, tl.dot(A10, Ai00, input_precision="ieee"), input_precision="ieee")
+        Ai21 = -tl.dot(Ai22, tl.dot(A21, Ai11, input_precision="ieee"), input_precision="ieee")
+        Ai32 = -tl.dot(Ai33, tl.dot(A32, Ai22, input_precision="ieee"), input_precision="ieee")
         Ai20 = -tl.dot(
             Ai22,
-            tl.dot(A20, Ai00, input_precision="tf32") + tl.dot(A21, Ai10, input_precision="tf32"),
-            input_precision="tf32",
+            tl.dot(A20, Ai00, input_precision="ieee") + tl.dot(A21, Ai10, input_precision="ieee"),
+            input_precision="ieee",
         )
         Ai31 = -tl.dot(
             Ai33,
-            tl.dot(A31, Ai11, input_precision="tf32") + tl.dot(A32, Ai21, input_precision="tf32"),
-            input_precision="tf32",
+            tl.dot(A31, Ai11, input_precision="ieee") + tl.dot(A32, Ai21, input_precision="ieee"),
+            input_precision="ieee",
         )
         Ai30 = -tl.dot(
             Ai33,
-            tl.dot(A30, Ai00, input_precision="tf32")
-            + tl.dot(A31, Ai10, input_precision="tf32")
-            + tl.dot(A32, Ai20, input_precision="tf32"),
-            input_precision="tf32",
+            tl.dot(A30, Ai00, input_precision="ieee")
+            + tl.dot(A31, Ai10, input_precision="ieee")
+            + tl.dot(A32, Ai20, input_precision="ieee"),
+            input_precision="ieee",
         )
 
         out_ty = a_inv_ptr.dtype.element_ty
@@ -881,6 +881,15 @@ def gdn_varlen_chunk(
     rows = len(row_lengths)
     ckpt_count = len(ckpt_entries)
     device = query.device
+    seen_rows: set[int] = set()
+    for r, off in ckpt_entries:
+        if not 0 <= r < rows:
+            raise ValueError(f"gdn_varlen_chunk checkpoint row {r} out of range 0..{rows - 1}")
+        if r in seen_rows:
+            raise ValueError(f"gdn_varlen_chunk duplicate checkpoint for row {r}")
+        if not 1 <= off < row_lengths[r]:
+            raise ValueError(f"gdn_varlen_chunk checkpoint offset {off} must be in 1..{row_lengths[r] - 1}")
+        seen_rows.add(r)
 
     if not query.is_cuda or max(row_lengths) <= SMALL_PREFILL_MAX_LEN:
         if ckpt_count:
@@ -893,16 +902,21 @@ def gdn_varlen_chunk(
             c_map_t = torch.tensor(cmap, dtype=torch.int64, device=device)
             return gdn_varlen_recurrent(
                 query, key, value, decay, beta, initial_state, cu_seqlens,
-                ckpt_offsets=c_off_t, ckpt_map=c_map_t, ckpt_count=ckpt_count,
+                ckpt_offsets=c_off_t, ckpt_map=c_map_t, ckpt_count=ckpt_count, pdl=pdl,
             )
-        out, ht = gdn_varlen_recurrent(query, key, value, decay, beta, initial_state, cu_seqlens)
+        out, ht = gdn_varlen_recurrent(query, key, value, decay, beta, initial_state, cu_seqlens, pdl=pdl)
         return out, ht, None
 
     batch, tokens, num_k_heads, key_dim = query.shape
     num_v_heads, value_dim = value.shape[2], value.shape[3]
     if batch != 1 or value.shape[:2] != (1, tokens) or key.shape != query.shape:
         raise ValueError("gdn_varlen_chunk expects packed [1, T, H, D] inputs")
-    if num_v_heads % num_k_heads or value_dim % _BV or (key_dim & (key_dim - 1)):
+    if (
+        num_v_heads % num_k_heads
+        or value_dim % _BV
+        or (value_dim & (value_dim - 1))
+        or (key_dim & (key_dim - 1))
+    ):
         raise ValueError(f"unsupported GDN geometry Hk={num_k_heads} Hv={num_v_heads} K={key_dim} V={value_dim}")
 
     q = query.contiguous()

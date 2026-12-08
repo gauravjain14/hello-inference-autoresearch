@@ -5,9 +5,9 @@ unshared BatchDecodeWithPagedKVCacheWrapper(disable_split_kv=True), and separate
 pipeline reading directly from Resin's 128-token KV units:
 
 1. ``_block_keys_kernel``: pools 4 raw index keys -> FP32 mean -> BF16 -> one-centered RMSNorm -> partial NeoX RoPE.
-2. ``_qsa_prefill_scores_kernel`` + ``_qsa_fast_hist_topk_kernel``: 1D LPT-scheduled BF16 tensor-core causal scoring
-   (FP32 accumulation, skipping the upper causal triangle, emitting per-query max score) followed by a 2-level
-   uniform-bin 256-bin histogram top-K selector preserving exact ``sum_h relu(q_h . k_b) / sqrt(d)`` ranking.
+2. ``_qsa_prefill_scores_kernel`` + ``_qsa_radix_topk_kernel``: 1D LPT-scheduled BF16 tensor-core causal scoring
+   (FP32 accumulation, skipping the upper causal triangle) followed by an exact 4-pass IEEE-754 float-bit 256-bin
+   radix top-K selector preserving exact ``sum_h relu(q_h . k_b) / sqrt(d)`` ranking across all dynamic ranges.
 3. ``_scatter_union_bitmap_kernel`` + ``_compact_resolved_kernel`` + ``_qsa_tiled_attn_kernel``: groups up to G
    consecutive queries of the same row, compacts their union of selected blocks in ascending page order while
    pre-resolving each block's KV arena row, and runs query-tiled block-sparse attention (G=16 x 8 GQA heads = 128
@@ -39,7 +39,7 @@ SCORE_Q_CHUNK = 8192
 PDL_KERNELS = {
     "_block_keys_kernel": ("norm_weight_ptr",),
     "_qsa_prefill_scores_kernel": (),
-    "_qsa_fast_hist_topk_kernel": (),
+    "_qsa_radix_topk_kernel": (),
     "_scatter_union_bitmap_kernel": (),
     "_compact_resolved_kernel": (),
     "_qsa_tiled_attn_kernel": (),
@@ -226,7 +226,6 @@ def _qsa_prefill_scores_kernel(
     k_ptr,
     pos_ptr,
     scores_ptr,
-    row_max_ptr,
     n_queries,
     num_blocks,
     scale,
@@ -238,7 +237,7 @@ def _qsa_prefill_scores_kernel(
     STAGES: tl.constexpr,
     USE_PDL: tl.constexpr,
 ):
-    """1D LPT-scheduled BF16 tensor-core causal QSA block scoring + per-query max score."""
+    """1D LPT-scheduled BF16 tensor-core causal QSA block scoring (FP32 accumulation)."""
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     num_tiles = tl.num_programs(0)
@@ -251,7 +250,6 @@ def _qsa_prefill_scores_kernel(
 
     dims = tl.arange(0, DIM)
     q_base = q_offs.to(tl.int64)[:, None] * (HEADS * DIM) + dims[None, :]
-    rmax = tl.zeros([BM], dtype=tl.float32)
     k_local = tl.arange(0, BN)
 
     if HEADS == 4:
@@ -272,10 +270,7 @@ def _qsa_prefill_scores_kernel(
             acc = acc * scale
             if k_start + BN > min_complete:
                 valid = k_offs[None, :] < complete[:, None]
-                rmax = tl.maximum(rmax, tl.max(tl.where(valid, acc, 0.0), axis=1))
                 acc = tl.where(valid, acc, float("-inf"))
-            else:
-                rmax = tl.maximum(rmax, tl.max(acc, axis=1))
             out_off = q_offs.to(tl.int64)[:, None] * num_blocks + k_offs[None, :]
             tl.store(scores_ptr + out_off, acc, mask=q_ok[:, None] & k_ok[None, :])
     else:
@@ -292,22 +287,17 @@ def _qsa_prefill_scores_kernel(
             acc = acc * scale
             if k_start + BN > min_complete:
                 valid = k_offs[None, :] < complete[:, None]
-                rmax = tl.maximum(rmax, tl.max(tl.where(valid, acc, 0.0), axis=1))
                 acc = tl.where(valid, acc, float("-inf"))
-            else:
-                rmax = tl.maximum(rmax, tl.max(acc, axis=1))
             out_off = q_offs.to(tl.int64)[:, None] * num_blocks + k_offs[None, :]
             tl.store(scores_ptr + out_off, acc, mask=q_ok[:, None] & k_ok[None, :])
 
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
-    tl.store(row_max_ptr + q_offs, rmax, mask=q_ok)
 
 
 @triton.jit
-def _qsa_fast_hist_topk_kernel(
+def _qsa_radix_topk_kernel(
     scores_ptr,
-    row_max_ptr,
     pos_ptr,
     out_idx_ptr,
     out_stride,
@@ -318,7 +308,7 @@ def _qsa_fast_hist_topk_kernel(
     CHUNK: tl.constexpr,
     USE_PDL: tl.constexpr,
 ):
-    """2-level uniform-bin 256-bin histogram top-K over non-negative FP32 scores in [0, complete[q])."""
+    """Exact 4-pass IEEE-754 float-bit 256-bin radix top-K over non-negative FP32 scores in [0, complete[q])."""
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
     q = tl.program_id(0)
@@ -339,40 +329,34 @@ def _qsa_fast_hist_topk_kernel(
     c_offs = tl.arange(0, CHUNK)
     bins = tl.arange(0, 256)
 
-    hi = tl.load(row_max_ptr + q)
-    if hi <= 0.0:
-        offs = tl.arange(0, TOP_POW2)
-        if USE_PDL:
-            tl.extra.cuda.gdc_launch_dependents()
-        tl.store(out_idx_ptr + out_base + offs, offs.to(tl.int32), mask=offs < TOP_WIDTH)
-        return
-
-    inv_span1 = 255.0 / hi
-    hist1 = tl.zeros([256], dtype=tl.int32)
+    # Pass 0: bits [30:23] (8-bit IEEE-754 exponent)
+    hist0 = tl.zeros([256], dtype=tl.int32)
     for b_base in range(0, complete, CHUNK):
         b = b_base + c_offs
         live = b < complete
         s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-        d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-        hist1 += tl.histogram(d, 256, mask=live)
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        hist0 += tl.histogram(d0, 256, mask=live)
 
-    total1 = tl.sum(hist1, axis=0)
-    ge1 = total1 - tl.cumsum(hist1, axis=0) + hist1
-    gt1 = ge1 - hist1
-    is_th1 = (gt1 < TOP_WIDTH) & (ge1 >= TOP_WIDTH)
-    th1 = tl.sum(tl.where(is_th1, bins, 0), axis=0)
-    above1 = tl.sum(tl.where(is_th1, gt1, 0), axis=0)
-    rem_k = TOP_WIDTH - above1
-    th1_cnt = tl.sum(tl.where(is_th1, hist1, 0), axis=0)
+    total0 = tl.sum(hist0, axis=0)
+    ge0 = total0 - tl.cumsum(hist0, axis=0) + hist0
+    gt0 = ge0 - hist0
+    is_th0 = (gt0 < TOP_WIDTH) & (ge0 >= TOP_WIDTH)
+    th0 = tl.sum(tl.where(is_th0, bins, 0), axis=0)
+    above0 = tl.sum(tl.where(is_th0, gt0, 0), axis=0)
+    rem0 = TOP_WIDTH - above0
+    th0_cnt = tl.sum(tl.where(is_th0, hist0, 0), axis=0)
 
     out_pos = 0
-    if rem_k == th1_cnt:
+    if rem0 == th0_cnt:
         for b_base in range(0, complete, CHUNK):
             b = b_base + c_offs
             live = b < complete
             s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-            d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-            take = live & (d >= th1)
+            bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+            d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+            take = live & (d0 >= th0)
             pos = tl.cumsum(take.to(tl.int32), axis=0) - 1
             tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=take)
             out_pos += tl.sum(take.to(tl.int32), axis=0)
@@ -380,74 +364,112 @@ def _qsa_fast_hist_topk_kernel(
             tl.extra.cuda.gdc_launch_dependents()
         return
 
-    lo2 = th1.to(tl.float32) * (hi / 255.0)
-    hi2 = (th1 + 1).to(tl.float32) * (hi / 255.0)
-    span2 = tl.maximum(hi2 - lo2, 1e-30)
-    inv_span2 = 255.0 / span2
+    # Pass 1: emit d0 > th0 and histogram bits [22:15] (top 8 mantissa bits) for d0 == th0
+    hist1 = tl.zeros([256], dtype=tl.int32)
+    for b_base in range(0, complete, CHUNK):
+        b = b_base + c_offs
+        live = b < complete
+        s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        is_gt0 = live & (d0 > th0)
+        pos = tl.cumsum(is_gt0.to(tl.int32), axis=0) - 1
+        tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt0)
+        out_pos += tl.sum(is_gt0.to(tl.int32), axis=0)
+        in_th0 = live & (d0 == th0)
+        d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+        hist1 += tl.histogram(d1, 256, mask=in_th0)
 
+    total1 = tl.sum(hist1, axis=0)
+    ge1 = total1 - tl.cumsum(hist1, axis=0) + hist1
+    gt1 = ge1 - hist1
+    is_th1 = (gt1 < rem0) & (ge1 >= rem0)
+    th1 = tl.sum(tl.where(is_th1, bins, 0), axis=0)
+    above1 = tl.sum(tl.where(is_th1, gt1, 0), axis=0)
+    rem1 = rem0 - above1
+    th1_cnt = tl.sum(tl.where(is_th1, hist1, 0), axis=0)
+
+    if rem1 == th1_cnt:
+        for b_base in range(0, complete, CHUNK):
+            b = b_base + c_offs
+            live = b < complete
+            s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
+            bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+            d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+            d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+            take = live & (d0 == th0) & (d1 >= th1)
+            pos = tl.cumsum(take.to(tl.int32), axis=0) - 1
+            tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=take)
+            out_pos += tl.sum(take.to(tl.int32), axis=0)
+        if USE_PDL:
+            tl.extra.cuda.gdc_launch_dependents()
+        return
+
+    # Pass 2: emit d1 > th1 (within d0 == th0) and histogram bits [14:7] (next 8 mantissa bits)
     hist2 = tl.zeros([256], dtype=tl.int32)
     for b_base in range(0, complete, CHUNK):
         b = b_base + c_offs
         live = b < complete
         s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-        d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-        is_gt = live & (d > th1)
-        pos = tl.cumsum(is_gt.to(tl.int32), axis=0) - 1
-        tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt)
-        out_pos += tl.sum(is_gt.to(tl.int32), axis=0)
-        in_th1 = live & (d == th1)
-        d2 = tl.minimum(tl.maximum(((s - lo2) * inv_span2).to(tl.int32), 0), 255)
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        in_th0 = live & (d0 == th0)
+        d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+        is_gt1 = in_th0 & (d1 > th1)
+        pos = tl.cumsum(is_gt1.to(tl.int32), axis=0) - 1
+        tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt1)
+        out_pos += tl.sum(is_gt1.to(tl.int32), axis=0)
+        in_th1 = in_th0 & (d1 == th1)
+        d2 = ((bits >> 7) & 0xFF).to(tl.int32)
         hist2 += tl.histogram(d2, 256, mask=in_th1)
 
     total2 = tl.sum(hist2, axis=0)
     ge2 = total2 - tl.cumsum(hist2, axis=0) + hist2
     gt2 = ge2 - hist2
-    is_th2 = (gt2 < rem_k) & (ge2 >= rem_k)
+    is_th2 = (gt2 < rem1) & (ge2 >= rem1)
     th2 = tl.sum(tl.where(is_th2, bins, 0), axis=0)
     above2 = tl.sum(tl.where(is_th2, gt2, 0), axis=0)
-    rem_k2 = rem_k - above2
+    rem2 = rem1 - above2
     th2_cnt = tl.sum(tl.where(is_th2, hist2, 0), axis=0)
 
-    lo3 = lo2 + th2.to(tl.float32) * (span2 / 255.0)
-    hi3 = lo2 + (th2 + 1).to(tl.float32) * (span2 / 255.0)
-    span3 = tl.maximum(hi3 - lo3, 1e-30)
-    inv_span3 = 255.0 / span3
+    # Pass 3: emit d2 > th2 (or >= th2 if exact) and histogram final 7 LSBs [6:0] if ties remain
     hist3 = tl.zeros([256], dtype=tl.int32)
-
     for b_base in range(0, complete, CHUNK):
         b = b_base + c_offs
         live = b < complete
         s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-        d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-        in_th1 = live & (d == th1)
-        d2 = tl.minimum(tl.maximum(((s - lo2) * inv_span2).to(tl.int32), 0), 255)
-        is_gt2 = in_th1 & ((d2 > th2) if rem_k2 < th2_cnt else (d2 >= th2))
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+        in_th1 = live & (d0 == th0) & (d1 == th1)
+        d2 = ((bits >> 7) & 0xFF).to(tl.int32)
+        is_gt2 = in_th1 & ((d2 > th2) if rem2 < th2_cnt else (d2 >= th2))
         pos = tl.cumsum(is_gt2.to(tl.int32), axis=0) - 1
         tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt2)
         out_pos += tl.sum(is_gt2.to(tl.int32), axis=0)
-        if rem_k2 < th2_cnt:
+        if rem2 < th2_cnt:
             in_th2 = in_th1 & (d2 == th2)
-            d3 = tl.minimum(tl.maximum(((s - lo3) * inv_span3).to(tl.int32), 0), 255)
+            d3 = (bits & 0x7F).to(tl.int32)
             hist3 += tl.histogram(d3, 256, mask=in_th2)
 
-    if rem_k2 < th2_cnt and rem_k2 > 0:
+    if rem2 < th2_cnt and rem2 > 0:
         total3 = tl.sum(hist3, axis=0)
         ge3 = total3 - tl.cumsum(hist3, axis=0) + hist3
         gt3 = ge3 - hist3
-        is_th3 = (gt3 < rem_k2) & (ge3 >= rem_k2)
+        is_th3 = (gt3 < rem2) & (ge3 >= rem2)
         th3 = tl.sum(tl.where(is_th3, bins, 0), axis=0)
         above3 = tl.sum(tl.where(is_th3, gt3, 0), axis=0)
-        rem_k3 = rem_k2 - above3
-        need = rem_k3
+        need = rem2 - above3
         for b_base in range(0, complete, CHUNK):
             b = b_base + c_offs
             live = b < complete
             s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-            d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-            in_th1 = live & (d == th1)
-            d2 = tl.minimum(tl.maximum(((s - lo2) * inv_span2).to(tl.int32), 0), 255)
-            in_th2 = in_th1 & (d2 == th2)
-            d3 = tl.minimum(tl.maximum(((s - lo3) * inv_span3).to(tl.int32), 0), 255)
+            bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+            d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+            d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+            d2 = ((bits >> 7) & 0xFF).to(tl.int32)
+            in_th2 = live & (d0 == th0) & (d1 == th1) & (d2 == th2)
+            d3 = (bits & 0x7F).to(tl.int32)
             is_gt3 = in_th2 & (d3 > th3)
             pos = tl.cumsum(is_gt3.to(tl.int32), axis=0) - 1
             tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt3)
@@ -473,7 +495,6 @@ def select_blocks_fused(
     block: int = 4,
     *,
     scores_buf: Tensor | None = None,
-    row_max_buf: Tensor | None = None,
     out: Tensor | None = None,
     pdl: bool = False,
 ) -> Tensor:
@@ -481,16 +502,20 @@ def select_blocks_fused(
     n_queries, heads, dim = index_query.shape
     num_blocks = bkeys.shape[0]
     device = index_query.device
+    if dim & (dim - 1):
+        raise ValueError(f"select_blocks_fused requires power-of-2 index_dim, got {dim}")
     if out is None:
         out = torch.empty((n_queries, top), dtype=torch.int32, device=device)
     if n_queries == 0:
         return out
+    iq = index_query.contiguous()
+    bk = bkeys.contiguous()
     pos_i32 = positions if positions.dtype == torch.int32 and positions.is_contiguous() else positions.to(dtype=torch.int32).contiguous()
-    if not index_query.is_cuda or dim < 16:
+    if not iq.is_cuda or dim < 16:
         # CPU interpreter / tiny-dim test fallback with exact math.
         complete = torch.div(pos_i32 + 1, block, rounding_mode="floor").clamp(max=num_blocks)
         valid_cols = torch.arange(num_blocks, device=device)
-        sc = torch.relu(torch.matmul(index_query.float(), bkeys.float().t())).sum(1) * (1.0 / math.sqrt(dim))
+        sc = torch.relu(torch.matmul(iq.float(), bk.float().t())).sum(1) * (1.0 / math.sqrt(dim))
         sc = torch.where(valid_cols < complete[:, None], sc, float("-inf"))
         out.copy_(torch.topk(sc, top, dim=-1).indices.to(torch.int32))
         return out
@@ -498,8 +523,6 @@ def select_blocks_fused(
     q_chunk = min(n_queries, SCORE_Q_CHUNK)
     if scores_buf is None or scores_buf.shape[0] < q_chunk or scores_buf.shape[1] < num_blocks:
         scores_buf = torch.empty((q_chunk, num_blocks), dtype=torch.float32, device=device)
-    if row_max_buf is None or row_max_buf.shape[0] < q_chunk:
-        row_max_buf = torch.empty((q_chunk,), dtype=torch.float32, device=device)
 
     idx_scale = 1.0 / math.sqrt(dim)
     bm = 64
@@ -513,13 +536,11 @@ def select_blocks_fused(
         sc = scores_buf[:m, :num_blocks]
         if not sc.is_contiguous():
             sc = torch.empty((m, num_blocks), dtype=torch.float32, device=device)
-        rm = row_max_buf[:m]
         cast(Any, _qsa_prefill_scores_kernel)[(triton.cdiv(m, bm),)](
-            index_query[start:end],
-            bkeys,
+            iq[start:end],
+            bk,
             pos_i32[start:end],
             sc,
-            rm,
             m,
             num_blocks,
             idx_scale,
@@ -533,9 +554,8 @@ def select_blocks_fused(
             num_warps=8 if heads == 4 else 4,
             **launch,
         )
-        cast(Any, _qsa_fast_hist_topk_kernel)[(m,)](
+        cast(Any, _qsa_radix_topk_kernel)[(m,)](
             sc,
-            rm,
             pos_i32[start:end],
             out[start:end],
             out.stride(0),
@@ -816,6 +836,12 @@ class QsaTiledPromptRun:
             raise ValueError(f"QsaTiledPromptRun requires group_q * gqa >= 16, got {self.bm}")
 
         rows = cache.groups[0].slab_ids.shape[0]
+        if geometry.head_dim & (geometry.head_dim - 1) or geometry.index_dim & (geometry.index_dim - 1):
+            raise ValueError(f"QsaTiledPromptRun requires power-of-2 head_dim/index_dim, got {geometry.head_dim}/{geometry.index_dim}")
+        if cache.values.shape != cache.keys.shape or cache.values.stride() != cache.keys.stride():
+            raise ValueError("KV keys and values views must share shape and strides")
+        if cache.keys.stride(3) != 1 or cache.keys.stride(2) != geometry.head_dim:
+            raise ValueError("KV heads must be contiguous rows of head_dim")
         self.page_rows = index_page_rows(cache, rows, self.num_blocks, geometry.block).to(dtype=torch.int32).contiguous()
         self.units = unit_rows(cache, rows, self.num_blocks, geometry.block).to(dtype=torch.int32).contiguous()
         if cache.keys.stride(0) % cache.keys.stride(1):
@@ -887,7 +913,7 @@ class QsaTiledPromptRun:
             pdl=pdl,
         )
 
-        # 2. BF16 tensor-core causal scoring + uniform-bin histogram top-K per row span.
+        # 2. BF16 tensor-core causal scoring + exact IEEE-754 float-bit radix top-K per row span.
         selected = torch.empty((self.n_queries, self.top), dtype=torch.int32, device=device)
         max_span = max(stop - first for _, first, stop, _ in self.row_spans)
         q_chunk = min(max_span, SCORE_Q_CHUNK)
@@ -896,7 +922,6 @@ class QsaTiledPromptRun:
             if q_in.is_cuda
             else None
         )
-        row_max_buf = torch.empty((q_chunk,), dtype=torch.float32, device=device) if q_in.is_cuda else None
 
         for cache_row, first, stop, row_nb in self.row_spans:
             compact_r = self.row_to_compact[cache_row]
@@ -908,7 +933,6 @@ class QsaTiledPromptRun:
                 row_top,
                 geometry.block,
                 scores_buf=scores_buf,
-                row_max_buf=row_max_buf,
                 out=selected[first:stop, :row_top],
                 pdl=pdl,
             )

@@ -469,7 +469,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._qsa_pdl = decode_pdl()
         self._qsa_prefill_fused = qsa_prefill_mode() == "fused"
         self._gdn_prefill_mode = gdn_prefill_mode()
-        _LOG.warning(
+        _LOG.info(
             "qwen4 QSA/GDN modes: qsa_decode=%s (rows <= %s), qsa_prefill=%s, gdn_prefill=%s, PDL=%s",
             "split-KV" if self._qsa_split else "flashinfer",
             "any" if self._qsa_split_rows is None else self._qsa_split_rows,

@@ -1,7 +1,7 @@
 """Winning V3 fused QSA prefill candidate (matches resin_models_cuda/qwen4/qsa_prefill.py):
 1. Single-kernel Triton block_keys (4 raw keys -> FP32 mean -> BF16 -> one-centered RMSNorm -> partial RoPE).
-2. 1D LPT-scheduled BF16 tensor-core causal block scoring (FP32 accumulation, skipping upper causal triangle,
-   emitting per-query row_max) + 2-level uniform-bin 256-bin histogram top-512.
+2. 1D LPT-scheduled BF16 tensor-core causal block scoring (FP32 accumulation, skipping upper causal triangle)
+   + exact 4-pass IEEE-754 float-bit 256-bin radix top-512.
 3. Pre-resolved KV-row union builder + query-tiled block-coalesced sparse attention (G=16 x 8 GQA heads = 128 Q rows
    per CTA, BN=64, STAGES=3, num_warps=8, LPT reverse scheduling, kv_head-major L2 residency) + fused BF16 sigmoid gate.
 """
@@ -102,7 +102,6 @@ def _qsa_prefill_scores_kernel(
     k_ptr,
     pos_ptr,
     scores_ptr,
-    row_max_ptr,
     n_queries,
     num_blocks,
     scale,
@@ -110,7 +109,7 @@ def _qsa_prefill_scores_kernel(
     DIM: tl.constexpr,
     BM: tl.constexpr,
     BN: tl.constexpr,
-    STAGES: tl.constexpr,
+    STAGES: tl.constexpr = 3,
 ):
     num_tiles = tl.num_programs(0)
     tile = num_tiles - 1 - tl.program_id(0)
@@ -126,7 +125,6 @@ def _qsa_prefill_scores_kernel(
     q1 = tl.load(q_ptr + q_base + 1 * DIM, mask=q_ok[:, None], other=0.0)
     q2 = tl.load(q_ptr + q_base + 2 * DIM, mask=q_ok[:, None], other=0.0)
     q3 = tl.load(q_ptr + q_base + 3 * DIM, mask=q_ok[:, None], other=0.0)
-    rmax = tl.zeros([BM], dtype=tl.float32)
     k_local = tl.arange(0, BN)
 
     for k_start in tl.range(0, max_complete, BN, num_stages=STAGES):
@@ -142,20 +140,14 @@ def _qsa_prefill_scores_kernel(
         acc = acc * scale
         if k_start + BN > min_complete:
             valid = k_offs[None, :] < complete[:, None]
-            rmax = tl.maximum(rmax, tl.max(tl.where(valid, acc, 0.0), axis=1))
             acc = tl.where(valid, acc, float("-inf"))
-        else:
-            rmax = tl.maximum(rmax, tl.max(acc, axis=1))
         out_off = q_offs.to(tl.int64)[:, None] * num_blocks + k_offs[None, :]
         tl.store(scores_ptr + out_off, acc, mask=q_ok[:, None] & k_ok[None, :])
 
-    tl.store(row_max_ptr + q_offs, rmax, mask=q_ok)
-
 
 @triton.jit
-def _qsa_fast_hist_topk_kernel(
+def _qsa_radix_topk_kernel(
     scores_ptr,
-    row_max_ptr,
     pos_ptr,
     out_idx_ptr,
     num_blocks,
@@ -175,111 +167,139 @@ def _qsa_fast_hist_topk_kernel(
     c_offs = tl.arange(0, CHUNK)
     bins = tl.arange(0, 256)
 
-    hi = tl.load(row_max_ptr + q)
-    if hi <= 0.0:
-        offs = tl.arange(0, TOP_WIDTH)
-        tl.store(out_idx_ptr + out_base + offs, offs.to(tl.int32))
-        return
-
-    inv_span1 = 255.0 / hi
-    hist1 = tl.zeros([256], dtype=tl.int32)
+    hist0 = tl.zeros([256], dtype=tl.int32)
     for b_base in range(0, complete, CHUNK):
         b = b_base + c_offs
         live = b < complete
         s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-        d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-        hist1 += tl.histogram(d, 256, mask=live)
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        hist0 += tl.histogram(d0, 256, mask=live)
 
-    total1 = tl.sum(hist1, axis=0)
-    ge1 = total1 - tl.cumsum(hist1, axis=0) + hist1
-    gt1 = ge1 - hist1
-    is_th1 = (gt1 < TOP_WIDTH) & (ge1 >= TOP_WIDTH)
-    th1 = tl.sum(tl.where(is_th1, bins, 0), axis=0)
-    above1 = tl.sum(tl.where(is_th1, gt1, 0), axis=0)
-    rem_k = TOP_WIDTH - above1
-    th1_cnt = tl.sum(tl.where(is_th1, hist1, 0), axis=0)
+    total0 = tl.sum(hist0, axis=0)
+    ge0 = total0 - tl.cumsum(hist0, axis=0) + hist0
+    gt0 = ge0 - hist0
+    is_th0 = (gt0 < TOP_WIDTH) & (ge0 >= TOP_WIDTH)
+    th0 = tl.sum(tl.where(is_th0, bins, 0), axis=0)
+    above0 = tl.sum(tl.where(is_th0, gt0, 0), axis=0)
+    rem0 = TOP_WIDTH - above0
+    th0_cnt = tl.sum(tl.where(is_th0, hist0, 0), axis=0)
 
     out_pos = 0
-    if rem_k == th1_cnt:
+    if rem0 == th0_cnt:
         for b_base in range(0, complete, CHUNK):
             b = b_base + c_offs
             live = b < complete
             s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-            d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-            take = live & (d >= th1)
+            bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+            d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+            take = live & (d0 >= th0)
             pos = tl.cumsum(take.to(tl.int32), axis=0) - 1
             tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=take)
             out_pos += tl.sum(take.to(tl.int32), axis=0)
         return
 
-    lo2 = th1.to(tl.float32) * (hi / 255.0)
-    hi2 = (th1 + 1).to(tl.float32) * (hi / 255.0)
-    span2 = tl.maximum(hi2 - lo2, 1e-30)
-    inv_span2 = 255.0 / span2
+    hist1 = tl.zeros([256], dtype=tl.int32)
+    for b_base in range(0, complete, CHUNK):
+        b = b_base + c_offs
+        live = b < complete
+        s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        is_gt0 = live & (d0 > th0)
+        pos = tl.cumsum(is_gt0.to(tl.int32), axis=0) - 1
+        tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt0)
+        out_pos += tl.sum(is_gt0.to(tl.int32), axis=0)
+        in_th0 = live & (d0 == th0)
+        d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+        hist1 += tl.histogram(d1, 256, mask=in_th0)
+
+    total1 = tl.sum(hist1, axis=0)
+    ge1 = total1 - tl.cumsum(hist1, axis=0) + hist1
+    gt1 = ge1 - hist1
+    is_th1 = (gt1 < rem0) & (ge1 >= rem0)
+    th1 = tl.sum(tl.where(is_th1, bins, 0), axis=0)
+    above1 = tl.sum(tl.where(is_th1, gt1, 0), axis=0)
+    rem1 = rem0 - above1
+    th1_cnt = tl.sum(tl.where(is_th1, hist1, 0), axis=0)
+
+    if rem1 == th1_cnt:
+        for b_base in range(0, complete, CHUNK):
+            b = b_base + c_offs
+            live = b < complete
+            s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
+            bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+            d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+            d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+            take = live & (d0 == th0) & (d1 >= th1)
+            pos = tl.cumsum(take.to(tl.int32), axis=0) - 1
+            tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=take)
+            out_pos += tl.sum(take.to(tl.int32), axis=0)
+        return
 
     hist2 = tl.zeros([256], dtype=tl.int32)
     for b_base in range(0, complete, CHUNK):
         b = b_base + c_offs
         live = b < complete
         s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-        d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-        is_gt = live & (d > th1)
-        pos = tl.cumsum(is_gt.to(tl.int32), axis=0) - 1
-        tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt)
-        out_pos += tl.sum(is_gt.to(tl.int32), axis=0)
-        in_th1 = live & (d == th1)
-        d2 = tl.minimum(tl.maximum(((s - lo2) * inv_span2).to(tl.int32), 0), 255)
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        in_th0 = live & (d0 == th0)
+        d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+        is_gt1 = in_th0 & (d1 > th1)
+        pos = tl.cumsum(is_gt1.to(tl.int32), axis=0) - 1
+        tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt1)
+        out_pos += tl.sum(is_gt1.to(tl.int32), axis=0)
+        in_th1 = in_th0 & (d1 == th1)
+        d2 = ((bits >> 7) & 0xFF).to(tl.int32)
         hist2 += tl.histogram(d2, 256, mask=in_th1)
 
     total2 = tl.sum(hist2, axis=0)
     ge2 = total2 - tl.cumsum(hist2, axis=0) + hist2
     gt2 = ge2 - hist2
-    is_th2 = (gt2 < rem_k) & (ge2 >= rem_k)
+    is_th2 = (gt2 < rem1) & (ge2 >= rem1)
     th2 = tl.sum(tl.where(is_th2, bins, 0), axis=0)
     above2 = tl.sum(tl.where(is_th2, gt2, 0), axis=0)
-    rem_k2 = rem_k - above2
+    rem2 = rem1 - above2
     th2_cnt = tl.sum(tl.where(is_th2, hist2, 0), axis=0)
 
-    lo3 = lo2 + th2.to(tl.float32) * (span2 / 255.0)
-    hi3 = lo2 + (th2 + 1).to(tl.float32) * (span2 / 255.0)
-    span3 = tl.maximum(hi3 - lo3, 1e-30)
-    inv_span3 = 255.0 / span3
     hist3 = tl.zeros([256], dtype=tl.int32)
-
     for b_base in range(0, complete, CHUNK):
         b = b_base + c_offs
         live = b < complete
         s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-        d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-        in_th1 = live & (d == th1)
-        d2 = tl.minimum(tl.maximum(((s - lo2) * inv_span2).to(tl.int32), 0), 255)
-        is_gt2 = in_th1 & ((d2 > th2) if rem_k2 < th2_cnt else (d2 >= th2))
+        bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+        d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+        d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+        in_th1 = live & (d0 == th0) & (d1 == th1)
+        d2 = ((bits >> 7) & 0xFF).to(tl.int32)
+        is_gt2 = in_th1 & ((d2 > th2) if rem2 < th2_cnt else (d2 >= th2))
         pos = tl.cumsum(is_gt2.to(tl.int32), axis=0) - 1
         tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt2)
         out_pos += tl.sum(is_gt2.to(tl.int32), axis=0)
-        if rem_k2 < th2_cnt:
+        if rem2 < th2_cnt:
             in_th2 = in_th1 & (d2 == th2)
-            d3 = tl.minimum(tl.maximum(((s - lo3) * inv_span3).to(tl.int32), 0), 255)
+            d3 = (bits & 0x7F).to(tl.int32)
             hist3 += tl.histogram(d3, 256, mask=in_th2)
 
-    if rem_k2 < th2_cnt and rem_k2 > 0:
+    if rem2 < th2_cnt and rem2 > 0:
         total3 = tl.sum(hist3, axis=0)
         ge3 = total3 - tl.cumsum(hist3, axis=0) + hist3
         gt3 = ge3 - hist3
-        is_th3 = (gt3 < rem_k2) & (ge3 >= rem_k2)
+        is_th3 = (gt3 < rem2) & (ge3 >= rem2)
         th3 = tl.sum(tl.where(is_th3, bins, 0), axis=0)
         above3 = tl.sum(tl.where(is_th3, gt3, 0), axis=0)
-        rem_k3 = rem_k2 - above3
-        need = rem_k3
+        need = rem2 - above3
         for b_base in range(0, complete, CHUNK):
             b = b_base + c_offs
             live = b < complete
             s = tl.load(scores_ptr + row_base + b, mask=live, other=0.0)
-            d = tl.minimum(tl.maximum((s * inv_span1).to(tl.int32), 0), 255)
-            in_th1 = live & (d == th1)
-            d2 = tl.minimum(tl.maximum(((s - lo2) * inv_span2).to(tl.int32), 0), 255)
-            in_th2 = in_th1 & (d2 == th2)
-            d3 = tl.minimum(tl.maximum(((s - lo3) * inv_span3).to(tl.int32), 0), 255)
+            bits = tl.where(s > 0.0, s.to(tl.uint32, bitcast=True), 0)
+            d0 = ((bits >> 23) & 0xFF).to(tl.int32)
+            d1 = ((bits >> 15) & 0xFF).to(tl.int32)
+            d2 = ((bits >> 7) & 0xFF).to(tl.int32)
+            in_th2 = live & (d0 == th0) & (d1 == th1) & (d2 == th2)
+            d3 = (bits & 0x7F).to(tl.int32)
             is_gt3 = in_th2 & (d3 > th3)
             pos = tl.cumsum(is_gt3.to(tl.int32), axis=0) - 1
             tl.store(out_idx_ptr + out_base + out_pos + pos, b.to(tl.int32), mask=is_gt3)
@@ -524,7 +544,6 @@ def kernel_fn(
     pos_i32 = positions.to(dtype=torch.int32).contiguous()
     q_chunk = min(n_queries, 8192)
     scores_buf = torch.empty((q_chunk, num_blocks), dtype=torch.float32, device=device)
-    row_max_buf = torch.empty((q_chunk,), dtype=torch.float32, device=device)
     selected = torch.empty((n_queries, TOP), dtype=torch.int32, device=device)
     idx_scale = 1.0 / math.sqrt(INDEX_DIM)
     bn = 128 if num_blocks >= 128 else triton.next_power_of_2(max(16, num_blocks))
@@ -533,13 +552,11 @@ def kernel_fn(
         end = min(n_queries, start + q_chunk)
         m = end - start
         sc = scores_buf[:m]
-        rm = row_max_buf[:m]
         _qsa_prefill_scores_kernel[(triton.cdiv(m, 64),)](
             index_query[start:end],
             bkeys,
             pos_i32[start:end],
             sc,
-            rm,
             m,
             num_blocks,
             idx_scale,
@@ -550,9 +567,8 @@ def kernel_fn(
             STAGES=3 if bn == 128 else 2,
             num_warps=8,
         )
-        _qsa_fast_hist_topk_kernel[(m,)](
+        _qsa_radix_topk_kernel[(m,)](
             sc,
-            rm,
             pos_i32[start:end],
             selected[start:end],
             num_blocks,

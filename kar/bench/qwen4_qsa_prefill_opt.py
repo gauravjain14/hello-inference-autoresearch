@@ -403,7 +403,7 @@ def main():
         results["scoring"][f"2d_full_{bm}x{bn}_w{nw}_ms"] = round(t, 3)
 
     t_1d = bench_ms(lambda: good_fused._qsa_prefill_scores_kernel[(triton.cdiv(n_q, 64),)](
-        index_query, bkeys, positions, sc_full, n_q, nb, idx_scale, BLOCK=4, DIM=128, BM=64, BN=128, num_warps=8,
+        index_query, bkeys, positions, sc_full, n_q, nb, idx_scale, BLOCK=4, DIM=128, BM=64, BN=128, STAGES=3, num_warps=8,
     ), warmup=2, reps=8)
     results["scoring"]["1d_full_64x128_w8_ms"] = round(t_1d, 3)
 
