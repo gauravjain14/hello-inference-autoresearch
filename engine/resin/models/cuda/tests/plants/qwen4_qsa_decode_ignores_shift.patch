@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py
-@@ -132,7 +132,7 @@ def _qsa_split_kernel(
+@@ -141,7 +141,7 @@ def _qsa_split_kernel(
          block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
          block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
          valid = (entry < stop) & (chosen | (offset < tail))

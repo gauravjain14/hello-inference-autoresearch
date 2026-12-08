@@ -507,11 +507,107 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             speculative_shapes,
         )
 
+    def _warm_qsa_kernels(self) -> None:
+        """Pre-compile QSA split/merge/score Triton kernels outside live serving traffic."""
+        from resin_models_cuda.qwen4.qsa_decode import qsa_decode
+        from resin_models_cuda.qwen4.qsa_scores import block_scores
+
+        device = self.device
+        qsa = self.qsa
+        shifts = (0, 1) if self.speculative_draft_tokens else (0,)
+        with torch.inference_mode():
+            index_query = torch.zeros(
+                (1, self.config.indexer_n_heads, qsa.index_dim),
+                dtype=torch.bfloat16,
+                device=device,
+            )
+            page_rows = torch.zeros((1, 1), dtype=torch.long, device=device)
+            positions_1 = torch.zeros((1,), dtype=torch.long, device=device)
+            norm_weight = torch.zeros((qsa.index_dim,), dtype=torch.bfloat16, device=device)
+            cos = torch.zeros((1, self.config.rotary_dim), dtype=torch.bfloat16, device=device)
+            sin = torch.zeros_like(cos)
+            for shift in shifts:
+                block_scores(
+                    self._cache.index_rows,
+                    page_rows,
+                    0,
+                    index_query,
+                    positions_1,
+                    norm_weight,
+                    self.config.rms_norm_eps,
+                    cos,
+                    sin,
+                    qsa.block,
+                    shift=shift,
+                )
+            if not self._qsa_split and not self.speculative_draft_tokens:
+                return
+            q1 = torch.zeros((1, qsa.num_heads, qsa.head_dim), dtype=torch.bfloat16, device=device)
+            q3 = torch.zeros((3, qsa.num_heads, qsa.head_dim), dtype=torch.bfloat16, device=device)
+            u1 = torch.zeros((1, 1), dtype=torch.long, device=device)
+            u3 = torch.zeros((3, 1), dtype=torch.long, device=device)
+            sel1 = torch.zeros((1, 1), dtype=torch.long, device=device)
+            sel3 = torch.zeros((3, 1), dtype=torch.long, device=device)
+            pos3 = torch.zeros((3,), dtype=torch.long, device=device)
+            for shift in shifts:
+                if shift == 0 and not self._qsa_split:
+                    continue
+                keys = self._cache.keys if shift == 0 else self._cache.mtp_keys
+                values = self._cache.values if shift == 0 else self._cache.mtp_values
+                assert keys is not None and values is not None
+                if shift == 1:
+                    qsa_decode(
+                        q3,
+                        q3,
+                        keys,
+                        values,
+                        u1,
+                        0,
+                        sel3,
+                        pos3,
+                        scale=qsa.softmax_scale,
+                        block=qsa.block,
+                        pdl=False,
+                        shift=1,
+                        force_splits=1,
+                    )
+                qsa_decode(
+                    q1,
+                    q1,
+                    keys,
+                    values,
+                    u1,
+                    0,
+                    sel1,
+                    positions_1,
+                    scale=qsa.softmax_scale,
+                    block=qsa.block,
+                    pdl=self._qsa_pdl,
+                    shift=shift,
+                )
+                for splits in (1, 2, 4, 8, 16, 32, 64, 128):
+                    qsa_decode(
+                        q3,
+                        q3,
+                        keys,
+                        values,
+                        u3,
+                        0,
+                        sel3,
+                        pos3,
+                        scale=qsa.softmax_scale,
+                        block=qsa.block,
+                        pdl=self._qsa_pdl,
+                        shift=shift,
+                        force_splits=splits,
+                    )
+
     def capture_cuda_graphs(self):
         """Capture every mode, then measure the device memory the captures took against the
         activation reserve the KV pool was planned around (an error past it). Read back in the
         engine log: the prompt graphs' largest bucket sets the size of the region captures."""
         stats = super().capture_cuda_graphs()
+        self._warm_qsa_kernels()
         torch.cuda.synchronize(self.device)
         free_after, _ = torch.cuda.mem_get_info(self.device)
         used = activation_reserve_use(
@@ -532,6 +628,11 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         starts = torch.arange(num_blocks, device=self.device) * self.qsa.block
         return self._model.language_model.rotary(starts, torch.bfloat16)
 
+    def _uses_qsa_split(self, queries: int, *, shift: int = 0) -> bool:
+        if shift != 0:
+            return True
+        return self._qsa_split and (self._qsa_split_rows is None or queries <= self._qsa_split_rows)
+
     def _sparse(
         self,
         cache,
@@ -544,13 +645,14 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         group: int = TARGET_GROUP,
         shift: int = 0,
     ):
+        use_flashinfer = not self._uses_qsa_split(positions.numel(), shift=shift)
         run = QsaSparseRun(
             cache,
             self.qsa,
             positions,
             num_blocks,
-            eager_wrapper=None if (graph is not None or shift != 0) else self._qsa_eager,
-            graph=graph if shift == 0 else None,
+            eager_wrapper=self._qsa_eager if (use_flashinfer and graph is None) else None,
+            graph=graph if use_flashinfer else None,
             queries_per_row=queries_per_row,
             group=group,
             shift=shift,
@@ -641,13 +743,16 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         prepared = dense_tokens = None
         if dense:
             lengths = tuple(dense_lengths)
-            layer_count = (
-                self.cache_geometry.block_units
-                if group == TARGET_GROUP
-                else self.cache_geometry.mtp_block_units
+            dense_cache = (
+                cache if len(dense) == packing.count else select_rows(cache, long_tensor(dense))
             )
+            if group == MTP_GROUP:
+                dense_cache = dense_cache.mtp_view()
+                layer_count = 1
+            else:
+                layer_count = self.cache_geometry.block_units
             prepared = self._attention.prepare(
-                cache if len(dense) == packing.count else select_rows(cache, long_tensor(dense)),
+                dense_cache,
                 group_index=group,
                 layer_count=layer_count,
                 sequence_lengths=long_tensor(
@@ -1066,22 +1171,23 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def _graph_attention_for(self, shape: GraphShape, queries: int | None = None):
         """QSA graph buffers of ``shape`` for ``queries`` queries (default one per row);
-        each query count has its own planned wrapper and workspace. Ordinary decode
-        and a drafting step's drafter passes of one shape share one set: their graphs
-        never run at once and every replay rewrites them."""
+        each query count has its own planned wrapper and workspace when FlashInfer
+        handles it (None when split-KV QSA handles that query count)."""
         queries = shape[0] if queries is None else queries
+        cache = self._graph_device_caches.get(shape)
+        if cache is None:
+            cache = self._cache.graph_cache(*shape)
+            self._graph_device_caches[shape] = cache
+        num_blocks = shape[1] // self.qsa.block
+        if shape not in self._graph_rotary:
+            self._graph_rotary[shape] = self._block_rotary(num_blocks)
+        if self._uses_qsa_split(queries):
+            return None
         buffers = self._graph_attention.get((shape, queries))
         if buffers is None:
-            cache = self._graph_device_caches.get(shape)
-            if cache is None:
-                cache = self._cache.graph_cache(*shape)
-                self._graph_device_caches[shape] = cache
-            num_blocks = shape[1] // self.qsa.block
             workspace = torch.empty(_QSA_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device)
             buffers = graph_buffers(queries, num_blocks, self.qsa, workspace)
             self._graph_attention[(shape, queries)] = buffers
-            if shape not in self._graph_rotary:
-                self._graph_rotary[shape] = self._block_rotary(num_blocks)
         return buffers
 
     def _new_speculative_graph_step(self, shape: GraphShape) -> CudaGraphStep:

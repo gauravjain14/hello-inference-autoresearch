@@ -1,9 +1,9 @@
 """CPU checks of Qwen4's 3-group cache geometry and arena addressing (TARGET, STATE, MTP).
 
-Verifies that enabling MTP adds ``MTP_GROUP = 2`` (1 KV unit + 1 index-key unit per
-128-token page) with ``decode_write_extra_tokens = 1`` and widens ``target_hidden_states``
-to ``hc * H``, while keeping target and MTP KV/index addresses disjoint and exporting all
-three groups in ``cache_storage_buffers``.
+Verifies that enabling MTP adds ``MTP_GROUP = 2`` (1 KV unit packed directly with 128
+raw QSA index keys per 128-token page, zero slab slack) with ``decode_write_extra_tokens = 1``
+and widens ``target_hidden_states`` to ``hc * H``, while keeping target and MTP KV/index
+addresses disjoint and exporting all three groups in ``cache_storage_buffers``.
 """
 
 from __future__ import annotations
@@ -156,7 +156,10 @@ def test_geometry_adds_mtp_group_and_decode_extra_token(cache_modules):
 
     assert plain.full_layers == cfg.full_layer_count
     assert mtp.full_layers == cfg.full_layer_count
-    assert plain.mtp_block_units == 0 and mtp.mtp_block_units == 1 + mtp.mtp_index_units
+    assert plain.mtp_block_elements == 0
+    assert mtp.mtp_block_elements == mtp.unit_elements + cache_mod.PAGE_TOKENS * cfg.indexer_head_dim
+    assert mtp.slab_bytes % mtp.mtp_block_bytes == 0
+    assert mtp.mtp_blocks_per_slab == mtp.slab_bytes // mtp.mtp_block_bytes
     assert plain.hidden_size == cfg.hidden_size
     assert mtp.hidden_size == cfg.hc_hidden_size
 
@@ -183,19 +186,32 @@ def test_mtp_group_kv_index_and_storage_buffers_are_disjoint(cache_modules):
         cache.groups[group_idx].first_blocks.zero_()
 
     positions = torch.tensor([[0, 1, 127, 128, 255]])
-    t_kv = cache.kv_unit_pages(positions, 0, group=cache_mod.TARGET_GROUP)
-    m_kv = cache.kv_unit_pages(positions, 0, group=cache_mod.MTP_GROUP)
+    t_pages, t_off = cache.kv_page_locations(cache_mod.TARGET_GROUP, 0, positions)
+    m_pages, m_off = cache.kv_page_locations(cache_mod.MTP_GROUP, 0, positions)
     t_idx = cache.index_key_rows(0, positions, group=cache_mod.TARGET_GROUP)
     m_idx = cache.index_key_rows(0, positions, group=cache_mod.MTP_GROUP)
 
-    assert set(t_kv.reshape(-1).tolist()).isdisjoint(set(m_kv.reshape(-1).tolist()))
     assert set(t_idx.reshape(-1).tolist()).isdisjoint(set(m_idx.reshape(-1).tolist()))
-    # MTP KV unit (layer 0) and MTP index unit (layer 1) occupy distinct units within slab 3.
-    mtp_kv_units = set(m_kv.reshape(-1).tolist())
-    rows_per_unit = geom.unit_elements // geom.index_dim
-    mtp_idx_units = {r // rows_per_unit for r in m_idx.reshape(-1).tolist()}
-    assert mtp_kv_units.isdisjoint(mtp_idx_units)
-    assert all(u + 1 in mtp_idx_units for u in mtp_kv_units)
+    # Write distinct sentinels into MTP keys, MTP values, and MTP index keys; verify no overlap.
+    mtp_keys, mtp_values = cache.kv_tensors(cache_mod.MTP_GROUP)
+    assert mtp_keys.stride(0) == geom.mtp_block_elements
+    assert mtp_values.stride(0) == geom.mtp_block_elements
+    mtp_keys[m_pages, m_off] = 1.5
+    mtp_values[m_pages, m_off] = 2.5
+    cache.index_rows[m_idx] = 3.5
+    assert torch.all(mtp_keys[m_pages, m_off] == 1.5)
+    assert torch.all(mtp_values[m_pages, m_off] == 2.5)
+    assert torch.all(cache.index_rows[m_idx] == 3.5)
+    # Target slab 1 remained untouched.
+    assert torch.all(cache.keys[t_pages, t_off] == 0)
+    assert torch.all(cache.values[t_pages, t_off] == 0)
+    assert torch.all(cache.index_rows[t_idx] == 0)
+    # mtp_view() exposes packed MTP KV and 1-layer page indices for FlashInfer.
+    view = cache.mtp_view()
+    assert view.keys.data_ptr() == mtp_keys.data_ptr()
+    assert view.values.data_ptr() == mtp_values.data_ptr()
+    expected_pages = (3 * geom.mtp_blocks_per_slab + torch.arange(2, dtype=torch.int32))[None]
+    assert torch.equal(view.pages(cache_mod.MTP_GROUP, 0, 1), expected_pages)
 
     buffers = arena.cache_storage_buffers(
         ((0, [(1, 0)]), (1, [(2, 0)]), (2, [(3, 0)])),
@@ -203,5 +219,6 @@ def test_mtp_group_kv_index_and_storage_buffers_are_disjoint(cache_modules):
     )
     assert len(buffers) == 3
     assert "target_hidden_states" in buffers[1]
-    assert f"keys/{geom.mtp_block_units - 1}" in buffers[2]
-    assert f"values/{geom.mtp_block_units - 1}" in buffers[2]
+    assert set(buffers[2]) == {"keys/0", "values/0", "index/0"}
+    total_mtp_bytes = sum(tensor.numel() for tensor in buffers[2].values())
+    assert total_mtp_bytes == geom.mtp_block_bytes

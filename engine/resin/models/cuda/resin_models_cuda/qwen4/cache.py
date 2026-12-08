@@ -11,14 +11,14 @@ state, the last hidden state (pre-mixer multi stream when MTP is enabled), the P
 dilated-convolution history (BF16) and the n-gram token context (int64). Snapshots
 copy the whole atom.
 
-MTP group (optional, when ``include_mtp``): 128-token pages holding the single MTP
-full-attention layer's KV unit followed by its raw QSA index-key unit. Logical MTP
-position ``p`` (pairing target multi stream at ``p`` with token ``p + 1``) is stored
-at physical position ``p + 1`` (slot 0 unused), so a prefix checkpoint of length
-``L`` shares physical slots ``0 .. L - 1`` (logical ``0 .. L - 2``, determined solely
-by the prefix tokens ``0 .. L - 1``), and resuming at ``context = L`` writes logical
-``L - 1`` into physical slot ``L`` on the first writable page without touching shared
-read-only prefix pages.
+MTP group (optional, when ``include_mtp``): 128-token pages packed tightly as one
+KV unit followed immediately by its 128 raw QSA index keys (no wasted trailing unit
+padding). Logical MTP position ``p`` (pairing target multi stream at ``p`` with token
+``p + 1``) is stored at physical position ``p + 1`` (slot 0 unused), so a prefix
+checkpoint of length ``L`` shares physical slots ``0 .. L - 1`` (logical ``0 .. L - 2``,
+determined solely by the prefix tokens ``0 .. L - 1``), and resuming at ``context = L``
+writes logical ``L - 1`` into physical slot ``L`` on the first writable page without
+touching shared read-only prefix pages.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import torch
 from torch import Tensor
 
 from resin import CacheGroupFamily, CacheGroupLayout, CacheLayout
-from resin.backend.cache_storage import layered_cache_buffers
+from resin.backend.cache_storage import byte_regions, layered_cache_buffers
 from resin.backend.cuda.slab import (
     DevicePageGroup,
     GraphPageTableArena,
@@ -79,24 +79,22 @@ class Qwen4CacheGeometry:
     target_blocks_per_slab: int
     state_blocks_per_slab: int
     include_mtp: bool = False
-    mtp_index_units: int = 0
+    mtp_index_elements: int = 0
     mtp_blocks_per_slab: int = 0
 
     @classmethod
     def from_config(cls, config: Qwen4Config, *, include_mtp: bool = False) -> Qwen4CacheGeometry:
         """With ``include_mtp`` the MTP drafter's attention layer gets its own shifted
-        page group (``MTP_GROUP``: 1 KV unit + ``mtp_index_units`` raw index-key units),
-        and the state atom's hidden field holds the target's pre-mixer multi stream
-        (``hc * H``) that seeds the drafter."""
+        page group (``MTP_GROUP``: one KV unit packed directly with its 128 raw index
+        keys), and the state atom's hidden field holds the target's pre-mixer multi
+        stream (``hc * H``) that seeds the drafter."""
         full_layers = config.full_layer_count
         unit_elements = 2 * PAGE_TOKENS * config.num_key_value_heads * config.head_dim
+        if unit_elements % config.indexer_head_dim:
+            raise ValueError("Qwen4 KV unit elements must be divisible by indexer_head_dim")
         index_elements = full_layers * PAGE_TOKENS * config.indexer_head_dim
         index_units = math.ceil(index_elements / unit_elements)
-        mtp_index_units = (
-            math.ceil(PAGE_TOKENS * config.indexer_head_dim / unit_elements)
-            if include_mtp
-            else 0
-        )
+        mtp_index_elements = PAGE_TOKENS * config.indexer_head_dim if include_mtp else 0
         geometry = cls(
             full_layers=full_layers,
             index_units=index_units,
@@ -118,14 +116,16 @@ class Qwen4CacheGeometry:
             target_blocks_per_slab=0,
             state_blocks_per_slab=0,
             include_mtp=include_mtp,
-            mtp_index_units=mtp_index_units,
+            mtp_index_elements=mtp_index_elements,
             mtp_blocks_per_slab=0,
         )
         block_bytes = geometry.block_units * geometry.unit_bytes
-        min_bytes = max(geometry.state_bytes, geometry.mtp_block_units * geometry.unit_bytes)
-        slab_bytes = math.ceil(min_bytes / block_bytes) * block_bytes
+        mtp_block_bytes = geometry.mtp_block_bytes
+        slab_quantum = math.lcm(block_bytes, mtp_block_bytes) if include_mtp else block_bytes
+        min_bytes = max(geometry.state_bytes, mtp_block_bytes)
+        slab_bytes = math.ceil(min_bytes / slab_quantum) * slab_quantum
         slab_units = slab_bytes // geometry.unit_bytes
-        mtp_blocks_per_slab = slab_units // geometry.mtp_block_units if include_mtp else 0
+        mtp_blocks_per_slab = slab_bytes // mtp_block_bytes if include_mtp else 0
         return replace(
             geometry,
             slab_units=slab_units,
@@ -140,9 +140,14 @@ class Qwen4CacheGeometry:
         return self.full_layers + self.index_units
 
     @property
-    def mtp_block_units(self) -> int:
-        """Units per 128-token MTP page block: 1 KV unit, then MTP index keys (0 when off)."""
-        return 1 + self.mtp_index_units if self.include_mtp else 0
+    def mtp_block_elements(self) -> int:
+        """BF16 elements per 128-token MTP page block: 1 KV unit + 128 index keys (0 when off)."""
+        return self.unit_elements + self.mtp_index_elements if self.include_mtp else 0
+
+    @property
+    def mtp_block_bytes(self) -> int:
+        """Bytes per 128-token MTP page block (0 when MTP is off)."""
+        return self.mtp_block_elements * BF16_BYTES
 
     @property
     def kv_element_bytes(self) -> int:
@@ -237,6 +242,53 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
     ple_conv_states: Tensor
     ngram_context: Tensor
     index_rows: Tensor  # [N, index_dim] BF16 view of the whole arena
+    mtp_keys: Tensor | None = None
+    mtp_values: Tensor | None = None
+
+    def kv_tensors(self, group: int = TARGET_GROUP) -> tuple[Tensor, Tensor]:
+        """``(keys, values)`` views matching the page addressing of ``group``."""
+        if group == TARGET_GROUP:
+            return self.keys, self.values
+        if group == MTP_GROUP:
+            if not self.geometry.include_mtp or self.mtp_keys is None or self.mtp_values is None:
+                raise ValueError("MTP_GROUP requested on a cache without MTP")
+            return self.mtp_keys, self.mtp_values
+        raise ValueError(f"unsupported Qwen4 KV cache group {group}")
+
+    def mtp_view(self) -> Qwen4DeviceCache:
+        """Alias whose ``keys``/``values`` are the packed ``MTP_GROUP`` views (for FlashInfer)."""
+        keys, values = self.kv_tensors(MTP_GROUP)
+        return replace(self, keys=keys, values=values)
+
+    def pages(self, group_index: int, layer: int, layer_count: int) -> Tensor:
+        if group_index == MTP_GROUP:
+            if not self.geometry.include_mtp:
+                raise ValueError("MTP_GROUP requested on a cache without MTP")
+            if layer != 0 or layer_count != 1:
+                raise ValueError(f"MTP_GROUP has layer 0 of 1, got {layer}/{layer_count}")
+            group = self.groups[MTP_GROUP]
+            return (
+                group.slab_ids * self.geometry.mtp_blocks_per_slab + group.slotnums
+            ).to(torch.int32)
+        return super().pages(group_index, layer, layer_count)
+
+    def kv_page_locations(
+        self, group: int, layer: int, positions: Tensor
+    ) -> tuple[Tensor, Tensor]:
+        """Resolve ``positions`` to ``(page_id, token_offset)`` in ``kv_tensors(group)``."""
+        if group == TARGET_GROUP:
+            return self.page_locations(TARGET_GROUP, layer, self.geometry.block_units, positions)
+        if group == MTP_GROUP:
+            if not self.geometry.include_mtp:
+                raise ValueError("MTP_GROUP requested on a cache without MTP")
+            if layer != 0:
+                raise ValueError(f"MTP_GROUP has only layer 0, got {layer}")
+            slabs, slots, offsets = self.locations(
+                MTP_GROUP, positions, block_tokens=self.page_tokens
+            )
+            pages = slabs * self.geometry.mtp_blocks_per_slab + slots
+            return pages.long(), offsets.long()
+        raise ValueError(f"unsupported Qwen4 KV cache group {group}")
 
     def state_slots(self, positions: Tensor) -> tuple[Tensor, Tensor]:
         """[B] positions -> (slab, slot) of each row's live state atom."""
@@ -257,28 +309,15 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
             )
             return pages * rows_per_unit + layer * PAGE_TOKENS + offsets
         if group == MTP_GROUP:
-            if not geometry.include_mtp:
-                raise ValueError("MTP_GROUP requested on a cache without MTP")
-            if layer != 0:
-                raise ValueError(f"MTP_GROUP has only layer 0, got {layer}")
-            pages, offsets = self.page_locations(
-                MTP_GROUP, 1, geometry.mtp_block_units, positions
-            )
-            return pages * rows_per_unit + offsets
+            pages, offsets = self.kv_page_locations(MTP_GROUP, layer, positions)
+            mtp_rows_per_block = geometry.mtp_block_elements // geometry.index_dim
+            return pages * mtp_rows_per_block + rows_per_unit + offsets
         raise ValueError(f"unsupported Qwen4 index cache group {group}")
 
     def kv_unit_pages(
         self, positions: Tensor, layer: int, *, group: int = TARGET_GROUP
     ) -> Tensor:
-        if group == TARGET_GROUP:
-            layer_count = self.geometry.block_units
-        elif group == MTP_GROUP:
-            if not self.geometry.include_mtp:
-                raise ValueError("MTP_GROUP requested on a cache without MTP")
-            layer_count = self.geometry.mtp_block_units
-        else:
-            raise ValueError(f"unsupported Qwen4 KV cache group {group}")
-        pages, _ = self.page_locations(group, layer, layer_count, positions)
+        pages, _ = self.kv_page_locations(group, layer, positions)
         return pages
 
 
@@ -372,6 +411,34 @@ class Qwen4CacheArena(GraphPageTableArena):
             kv, page_shape, page_stride, storage_offset=page_elements
         )
         self.index_rows = kv.view(-1, geometry.index_dim)
+        if geometry.include_mtp:
+            mtp_blocks = physical * geometry.mtp_blocks_per_slab
+            mtp_shape = (
+                mtp_blocks,
+                PAGE_TOKENS,
+                geometry.kv_heads,
+                geometry.head_dim,
+            )
+            mtp_stride = (
+                geometry.mtp_block_elements,
+                geometry.kv_heads * geometry.head_dim,
+                geometry.head_dim,
+                1,
+            )
+            self.mtp_keys: Tensor | None = torch.as_strided(kv, mtp_shape, mtp_stride)
+            self.mtp_values: Tensor | None = torch.as_strided(
+                kv, mtp_shape, mtp_stride, storage_offset=page_elements
+            )
+            self.mtp_index_rows: Tensor | None = torch.as_strided(
+                kv,
+                (mtp_blocks, PAGE_TOKENS, geometry.index_dim),
+                (geometry.mtp_block_elements, geometry.index_dim, 1),
+                storage_offset=geometry.unit_elements,
+            )
+        else:
+            self.mtp_keys = None
+            self.mtp_values = None
+            self.mtp_index_rows = None
         self.recurrent_states = state_view(
             torch.float32,
             geometry.linear_layers,
@@ -401,16 +468,11 @@ class Qwen4CacheArena(GraphPageTableArena):
         )
 
     def cache_storage_buffers(self, groups, *, prefix_length):
-        page_layers = (
-            (self.geometry.block_units, None, self.geometry.mtp_block_units)
-            if self.geometry.include_mtp
-            else (self.geometry.block_units, None)
-        )
-        return layered_cache_buffers(
+        base = layered_cache_buffers(
             self,
-            groups,
+            groups[:2],
             page_fields=("keys", "values"),
-            page_layers=page_layers,
+            page_layers=(self.geometry.block_units, None),
             state_fields=(
                 "recurrent_states",
                 "ngram_context",
@@ -419,6 +481,27 @@ class Qwen4CacheArena(GraphPageTableArena):
                 "ple_conv_states",
             ),
         )
+        if not self.geometry.include_mtp or len(groups) <= MTP_GROUP:
+            return base
+        assert (
+            self.mtp_keys is not None
+            and self.mtp_values is not None
+            and self.mtp_index_rows is not None
+        )
+        mtp_buffers = []
+        _, addresses = groups[MTP_GROUP]
+        for slab, slot in addresses:
+            block = slab * self.geometry.mtp_blocks_per_slab + slot
+            mtp_buffers.append(
+                byte_regions(
+                    {
+                        "keys/0": self.mtp_keys[block],
+                        "values/0": self.mtp_values[block],
+                        "index/0": self.mtp_index_rows[block],
+                    }
+                )
+            )
+        return base + tuple(mtp_buffers)
 
     def reset_null(self) -> None:
         self.storage[0].zero_()
@@ -448,6 +531,8 @@ class Qwen4CacheArena(GraphPageTableArena):
             self.ple_conv_states,
             self.ngram_context,
             self.index_rows,
+            self.mtp_keys,
+            self.mtp_values,
         )
 
 

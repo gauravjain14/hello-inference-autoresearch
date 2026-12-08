@@ -35,7 +35,7 @@ PAGE_TOKENS = 128
 _TILE = 16  # blocks per program
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("page_rows_stride", "layer_rows", "num_blocks"))
 def _block_scores_kernel(
     index_rows,
     page_rows,

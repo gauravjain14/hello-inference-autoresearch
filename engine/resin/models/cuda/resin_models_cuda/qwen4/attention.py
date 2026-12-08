@@ -175,8 +175,8 @@ class QsaSparseRun:
     ) -> None:
         if shift < 0:
             raise ValueError(f"QSA storage shift must be non-negative, got {shift}")
-        if shift == 0 and (eager_wrapper is None) == (graph is None):
-            raise ValueError("QSA attention runs either eagerly or from graph buffers")
+        if eager_wrapper is not None and graph is not None:
+            raise ValueError("QSA attention cannot take both an eager wrapper and graph buffers")
         rows = cache.groups[group].slab_ids.shape[0]
         if queries_per_row is not None and positions.shape != (rows * queries_per_row,):
             raise ValueError("verification positions must be [rows * queries_per_row]")
@@ -191,7 +191,11 @@ class QsaSparseRun:
         self.queries_per_row = queries_per_row
         self.eager_wrapper = eager_wrapper
         self.graph = graph
-        self.keys4, self.values4 = kv_page_views(cache, geometry.block) if shift == 0 else (None, None)
+        self.keys4, self.values4 = (
+            kv_page_views(cache, geometry.block)
+            if (eager_wrapper is not None or graph is not None)
+            else (None, None)
+        )
         self.page_rows: Tensor | None = None  # decode: built on the first layer's call
         self.units: Tensor | None = None  # split decode: KV units per page, built on the first layer's call
 
@@ -284,6 +288,8 @@ class QsaSparseRun:
         """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D]."""
         if self.shift != 0:
             raise ValueError("FlashInfer 4-token paged decode does not support shifted storage")
+        if self.eager_wrapper is None and self.graph is None:
+            raise ValueError("FlashInfer QSA attention requires an eager wrapper or graph buffers")
         geometry = self.geometry
         selected, counts = self.select(
             layer, index_query, norm_weight, eps, block_cos, block_sin
@@ -321,6 +327,7 @@ class QsaSparseRun:
         *,
         pdl: bool,
         query_chunk: int = 1024,
+        force_splits: int | None = None,
     ) -> Tensor:
         """Split-KV decode (qsa_decode.py), one query per cache row (T per row when verifying,
         or many prompt queries against one cache row): query and gate [N, H, D] give
@@ -343,13 +350,18 @@ class QsaSparseRun:
                     shift=self.shift,
                 )
             ).contiguous()
+        keys, values = (
+            self.cache.kv_tensors(self.group)
+            if self.group != 0
+            else (self.cache.keys, self.cache.values)
+        )
         count = query.shape[0]
         if count <= query_chunk:
             return qsa_decode(
                 query.contiguous(),
                 gate,
-                self.cache.keys,
-                self.cache.values,
+                keys,
+                values,
                 self.units,
                 layer,
                 selected,
@@ -358,6 +370,7 @@ class QsaSparseRun:
                 block=geometry.block,
                 pdl=pdl,
                 shift=self.shift,
+                force_splits=force_splits,
             )
         chunks = []
         for start in range(0, count, query_chunk):
@@ -367,8 +380,8 @@ class QsaSparseRun:
                 qsa_decode(
                     query[start:end].contiguous(),
                     gate[start:end],
-                    self.cache.keys,
-                    self.cache.values,
+                    keys,
+                    values,
                     chunk_units,
                     layer,
                     selected[start:end],
@@ -377,6 +390,7 @@ class QsaSparseRun:
                     block=geometry.block,
                     pdl=pdl,
                     shift=self.shift,
+                    force_splits=force_splits,
                 )
             )
         return torch.cat(chunks, dim=0)
@@ -484,6 +498,7 @@ class QsaShiftedPromptRun:
                 eps,
                 *part.rotary,
                 pdl=False,
+                force_splits=1,
             )
         return out
 

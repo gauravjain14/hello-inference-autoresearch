@@ -609,14 +609,10 @@ class Qwen4Attention(nn.Module):
         index_key = projected[..., config.indexer_n_heads * index_dim :]
 
         physical = positions + self.storage_shift if self.storage_shift else positions
-        layer_count = (
-            cache.geometry.block_units if self.cache_group == 0 else cache.geometry.mtp_block_units
-        )
-        pages, offsets = cache.page_locations(
-            self.cache_group, self.cache_layer, layer_count, physical
-        )
-        cache.keys[pages, offsets] = key
-        cache.values[pages, offsets] = value
+        pages, offsets = cache.kv_page_locations(self.cache_group, self.cache_layer, physical)
+        keys_cache, values_cache = cache.kv_tensors(self.cache_group)
+        keys_cache[pages, offsets] = key
+        values_cache[pages, offsets] = value
         index_locations = (
             cache.index_key_rows(self.cache_layer, physical)
             if self.cache_group == 0
