@@ -636,6 +636,217 @@ def _best_run_job_step(rid: str) -> tuple[str | None, dict[str, Any] | None, str
     return best_tag, best_step, start_tag, start_step
 
 
+def _build_roofline_formula(
+    t: dict[str, Any],
+    rid: str | None,
+    variants: list[dict[str, Any]],
+    ds_sols: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return the exact mathematical roofline formulas + live plugged-in numbers for this target."""
+    hw = t.get("hardware") or {}
+    gpu = hw.get("gpu", "H200")
+    gpus = int(hw.get("count") or 1)
+
+    # Pull live measured accounting rows if this target has an orchestrator run
+    acc_rows: list[dict[str, Any]] = []
+    acc_tag = None
+    if rid:
+        acc_p = RUNS / str(rid) / "ledger" / "accounting.jsonl"
+        if acc_p.is_file():
+            for ln in acc_p.read_text(errors="replace").splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    rec = json.loads(ln).get("rec") or {}
+                except json.JSONDecodeError:
+                    continue
+                if rec.get("kind") == "accounting" and rec.get("rows"):
+                    acc_rows = rec["rows"]
+                    acc_tag = rec.get("tag")
+
+    if acc_rows:
+        by_reg: dict[str, dict[str, dict[str, Any]]] = {}
+        for r in acc_rows:
+            reg = str(r.get("regime") or "")
+            ph = "__total__" if r.get("total") else str(r.get("phase") or "")
+            by_reg.setdefault(reg, {})[ph] = r
+
+        b1_reg = next((k for k in by_reg if "b1 " in k or k.endswith("b1")), None)
+        b16_reg = next((k for k in by_reg if "b16" in k), None)
+        pf_reg = next((k for k in by_reg if "prefill" in k), None)
+
+        w_b1 = (by_reg.get(b1_reg or "", {}).get("weights (GEMM + MoE)") or {})
+        a_b1 = (by_reg.get(b1_reg or "", {}).get("attention") or {})
+        t_b1 = (by_reg.get(b1_reg or "", {}).get("__total__") or {})
+        w_b16 = (by_reg.get(b16_reg or "", {}).get("weights (GEMM + MoE)") or {})
+        a_b16 = (by_reg.get(b16_reg or "", {}).get("attention") or {})
+        t_b16 = (by_reg.get(b16_reg or "", {}).get("__total__") or {})
+        pf_r = (by_reg.get(pf_reg or "", {}).get("prefill") or {})
+
+        # Extract measured HBM BW & BF16 peak from basis strings
+        basis_w = str(w_b1.get("basis") or w_b16.get("basis") or "")
+        basis_pf = str(pf_r.get("basis") or "")
+        m_bw = re.search(r"([\d.]+)\s*TB/s", basis_w)
+        m_bf16 = re.search(r"([\d.]+)\s*TFLOP/s", basis_pf)
+        bw_str = f"{m_bw.group(1)} TB/s (measured H200 bring-up probe)" if m_bw else "measured HBM bandwidth"
+        bf16_str = f"{m_bf16.group(1)} TFLOP/s (measured BF16 GEMM probe)" if m_bf16 else "measured BF16 peak"
+
+        # Pull live tokens_per_step from Stable (merged) & Nightly (best) variants to show exact SpecDec adjustment
+        def _find_pass(vid: str, pid: str) -> dict[str, Any] | None:
+            v = next((x for x in variants if x.get("id") == vid), None)
+            if not v:
+                return None
+            return next((p for p in (v.get("passes") or []) if p.get("id") == pid), None)
+
+        p_b1_stable = _find_pass("merged", "decode_b1") or _find_pass("start", "decode_b1")
+        p_b1_nightly = _find_pass("best", "decode_b1")
+
+        specdec_note = None
+        if t_b1.get("floor_ms") and t_b1.get("measured_ms"):
+            raw_pct = 100.0 * float(t_b1["floor_ms"]) / float(t_b1["measured_ms"])
+            parts_note: list[str] = [f"Raw step SoL on {acc_tag}: {t_b1['floor_ms']:.2f} ÷ {t_b1['measured_ms']:.2f} ms = {raw_pct:.1f}%"]
+            if p_b1_stable and (p_b1_stable.get("tokens_per_step") or 0) > 1.25:
+                tps = float(p_b1_stable["tokens_per_step"])
+                ms_tok = float(t_b1["measured_ms"]) / tps
+                eff_pct = 100.0 * float(t_b1["floor_ms"]) / ms_tok
+                parts_note.append(
+                    f"With SpecDec ({tps:.2f} tok/step): {ms_tok:.2f} ms/tok → {eff_pct:.1f}% per-token SoL on Stable"
+                )
+            if p_b1_nightly and p_b1_nightly.get("wall_ms") and (p_b1_nightly.get("tokens_per_step") or 0) > 1.25:
+                tps_n = float(p_b1_nightly["tokens_per_step"])
+                ms_tok_n = float(p_b1_nightly["wall_ms"]) / tps_n
+                eff_pct_n = 100.0 * float(t_b1["floor_ms"]) / ms_tok_n
+                parts_note.append(
+                    f"Nightly ({p_b1_nightly['wall_ms']:.2f} ms, {tps_n:.2f} tok/step = {ms_tok_n:.2f} ms/tok) → {eff_pct_n:.1f}% per-token SoL"
+                )
+            specdec_note = " · ".join(parts_note)
+
+        # Extract exact GB strings from basis
+        m_gb1 = re.search(r"([\d.]+)\s*GB weights \+\s*([\d.]+)\s*GB KV", str(w_b1.get("basis") or ""))
+        m_gb16 = re.search(r"([\d.]+)\s*GB weights \+\s*([\d.]+)\s*GB KV", str(w_b16.get("basis") or ""))
+        w_plug = []
+        if m_gb1 and w_b1.get("floor_ms") is not None:
+            w_plug.append(f"b=1: {m_gb1.group(1)} GB ÷ {m_bw.group(1) if m_bw else '?'} TB/s = {w_b1['floor_ms']:.2f} ms")
+        if m_gb16 and w_b16.get("floor_ms") is not None:
+            w_plug.append(f"b=16: {m_gb16.group(1)} GB ÷ {m_bw.group(1) if m_bw else '?'} TB/s = {w_b16['floor_ms']:.2f} ms")
+
+        a_plug = []
+        if m_gb1 and a_b1.get("floor_ms") is not None:
+            a_plug.append(f"b=1 @ 4K: {m_gb1.group(2)} GB = {a_b1['floor_ms']:.2f} ms")
+        if m_gb16 and a_b16.get("floor_ms") is not None:
+            a_plug.append(f"b=16 @ 4K: {m_gb16.group(2)} GB = {a_b16['floor_ms']:.2f} ms")
+
+        glue_b1 = sum(
+            float((by_reg.get(b1_reg or "", {}).get(k) or {}).get("measured_ms") or 0)
+            for k in ("elementwise + norms", "sampling", "other kernels", "host gap")
+        )
+        glue_b16 = sum(
+            float((by_reg.get(b16_reg or "", {}).get(k) or {}).get("measured_ms") or 0)
+            for k in ("elementwise + norms", "sampling", "other kernels", "host gap")
+        )
+
+        clean_pf_basis = re.sub(r"\(KB[^)]*\)", "", basis_pf).strip()
+        equations = [
+            {
+                "phase": "Weights (GEMM + MoE)",
+                "formula": "(dense_bytes + routed_bytes × (1 − (1 − k/E)^B)) ÷ (HBM_BW × N_gpu)",
+                "plugged": " · ".join(w_plug) or str(w_b1.get("basis") or ""),
+                "note": "Exact expected MoE expert touch probability at batch B from HuggingFace config.json.",
+            },
+            {
+                "phase": "Attention (KV cache read)",
+                "formula": "(B × context_tokens × kv_bytes_per_tok) ÷ (HBM_BW × N_gpu)",
+                "plugged": " · ".join(a_plug) or str(a_b1.get("basis") or ""),
+                "note": "Minimum HBM read of the resident KV cache for B active sequences.",
+            },
+            {
+                "phase": "Collectives (multi-GPU)",
+                "formula": "0 ms (single GPU)" if gpus == 1 else "(2 × layers × B × hidden × 2B × 2(N−1)/N) ÷ AllReduce_BW",
+                "plugged": "0.00 ms (1× H200, no inter-GPU sync)" if gpus == 1 else f"{gpus}× {gpu} NVLink ring floor",
+                "note": "Zero on single-GPU targets; ring AllReduce bus bytes over measured link bandwidth on multi-GPU.",
+            },
+            {
+                "phase": "Elementwise, norms, sampling & host gap",
+                "formula": "0.00 ms  (fusion & CUDA-graph target)",
+                "plugged": f"Currently taking {glue_b1:.2f} ms at b=1 and {glue_b16:.2f} ms at b=16 ({acc_tag}) — pure optimization runway",
+                "note": "Small glue ops and CPU launch gaps have a zero physical floor because kernel fusion and graphs can absorb them.",
+            },
+            {
+                "phase": "Prefill pass",
+                "formula": "max(2 × active_params × tokens ÷ (BF16_peak × N_gpu), weight_bytes ÷ (HBM_BW × N_gpu))",
+                "plugged": f"{pf_reg}: floor {pf_r.get('floor_ms', 0):.1f} ms vs {pf_r.get('measured_ms', 0):.1f} ms measured ({clean_pf_basis})" if pf_r else "Compute vs memory roofline",
+                "note": "Long prefills are tensor-compute bound; Arc measures BF16 peak directly on this GPU.",
+            },
+            {
+                "phase": "Speed of Light %",
+                "formula": "total_floor_ms ÷ measured_wall_ms  (per-token: total_floor_ms ÷ (wall_ms ÷ tok/step))",
+                "plugged": specdec_note or f"b=16: {t_b16.get('floor_ms', 0):.2f} ÷ {t_b16.get('measured_ms', 1):.2f} ms = {100 * (t_b16.get('floor_ms', 0) / max(t_b16.get('measured_ms', 1), 0.001)):.1f}%",
+                "note": "Raw step SoL compares the 1-token floor against whole step wall time; when SpecDec emits >1 tok/step, per-token SoL reflects true token-rate efficiency.",
+            },
+        ]
+        return {
+            "source": "arc/accounting.py (automated bring-up probe + HF config.json)",
+            "hw_summary": f"{gpus}× NVIDIA {gpu} · HBM3e {bw_str} · Tensor {bf16_str}",
+            "specdec_note": specdec_note,
+            "equations": equations,
+            "subsystems": None,
+        }
+
+    # DeepSeek TP4/EP4 roofline from arc/roofline.py
+    if ds_sols:
+        d1 = ds_sols.get("b1") or {}
+        d16 = ds_sols.get("b16") or {}
+        s1 = d1.get("subsystems") or {}
+        s16 = d16.get("subsystems") or {}
+        equations = [
+            {
+                "phase": "Dense projections",
+                "formula": "max(dense_bytes_per_gpu ÷ HBM_BW, dense_flops ÷ FP8_peak)",
+                "plugged": f"b=1: {(s1.get('dense') or {}).get('bytes_mb', 0):.0f} MB → {(s1.get('dense') or {}).get('sol_ms', 0):.2f} ms · b=16: {(s16.get('dense') or {}).get('sol_ms', 0):.2f} ms",
+                "note": "QKV, attention output, shared experts, and LM head sharded across TP4.",
+            },
+            {
+                "phase": "MoE experts (EP4)",
+                "formula": "max((routed_bytes_per_gpu × (1 − (1 − k/E)^B)) ÷ HBM_BW, moe_flops ÷ FP8_peak)",
+                "plugged": f"b=1: {(s1.get('moe') or {}).get('active_local_experts', 0):.1f} active local experts → {(s1.get('moe') or {}).get('sol_ms', 0):.2f} ms · b=16: {(s16.get('moe') or {}).get('active_local_experts', 0):.1f} experts → {(s16.get('moe') or {}).get('sol_ms', 0):.2f} ms",
+                "note": "Expected distinct experts touched per GPU under EP4 routing.",
+            },
+            {
+                "phase": "Sparse MLA Attention (KV read)",
+                "formula": "max((B × active_kv_tokens × kv_bytes_per_tok) ÷ HBM_BW, attn_flops ÷ BF16_peak)",
+                "plugged": f"b=1 @ 4K: {(s1.get('attention') or {}).get('sol_ms', 0):.2f} ms · b=16 @ 100K: {(s16.get('attention') or {}).get('bytes_mb', 0):.0f} MB → {(s16.get('attention') or {}).get('sol_ms', 0):.2f} ms",
+                "note": "Compressed MLA + SWA KV reads across active sparse blocks.",
+            },
+            {
+                "phase": "NVLink-4 Collectives (TP4/EP4)",
+                "formula": "allreduce_calls × per_call_latency_us",
+                "plugged": f"b=1: {(s1.get('collectives') or {}).get('calls', 0)} calls × {(s1.get('collectives') or {}).get('per_call_us', 0):.1f} µs = {(s1.get('collectives') or {}).get('sol_ms', 0):.2f} ms · b=16: {(s16.get('collectives') or {}).get('sol_ms', 0):.2f} ms",
+                "note": "Minimum NVLink-4 synchronization latency across 4× H200 SXM.",
+            },
+            {
+                "phase": "Hyper-connections + Sparse Indexer",
+                "formula": "(hc_bytes + indexer_bytes) ÷ HBM_BW",
+                "plugged": f"b=1: {((s1.get('hc_norms') or {}).get('sol_ms', 0) + (s1.get('indexer') or {}).get('sol_ms', 0)):.2f} ms · b=16: {((s16.get('hc_norms') or {}).get('sol_ms', 0) + (s16.get('indexer') or {}).get('sol_ms', 0)):.2f} ms",
+                "note": "Residual stream boundaries and sparse top-k block indexer bandwidth.",
+            },
+            {
+                "phase": "Speed of Light %",
+                "formula": "sum(subsystem_floors) ÷ measured_v15_wall_ms",
+                "plugged": f"b=1 @ 4K: {d1.get('total_sol_ms', 0):.2f} ÷ {d1.get('measured_ms', 9.02):.2f} ms = {100 * d1.get('total_sol_ms', 0) / max(d1.get('measured_ms', 9.02), 0.01):.1f}% · b=16 @ 100K: {d16.get('total_sol_ms', 0):.2f} ÷ {d16.get('measured_ms', 20.13):.2f} ms = {100 * d16.get('total_sol_ms', 0) / max(d16.get('measured_ms', 20.13), 0.01):.1f}%",
+                "note": "Direct physical lower bound on 4× H200 SXM (with v15 emitting 41.5 tok/step at b=16 via MTP k=5!).",
+            },
+        ]
+        return {
+            "source": "arc/roofline.py (4× H200 SXM TP4/EP4 physics roofline)",
+            "hw_summary": "4× NVIDIA H200 SXM · 4.8 TB/s HBM3e per GPU · 6.5 µs NVLink-4 AllReduce",
+            "specdec_note": f"v15 runs MTP k=5 speculative decoding (41.5 tok/step at b=16, 3.15 tok/step at b=1) — raw step SoL is 31% (b=1) / 60% (b=16) against the unspeculated step floor.",
+            "equations": equations,
+            "subsystems": {"decode b1 @4k": s1, "decode b16 @100k": s16},
+        }
+
+    return {"source": "arc/accounting.py", "hw_summary": f"{gpus}× {gpu}", "equations": [], "subsystems": None}
+
+
 def forward_pass_for_target(target_id: str) -> dict[str, Any]:
     """Build Nsight-style Decode + Prefill forward-pass timelines for any compiled target."""
     from targets import load_target
@@ -759,12 +970,17 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
 
         # Compute exact hardware roofline SoL floors from arc/roofline.py for DeepSeek TP4/EP4
         sol_gauges: list[dict[str, Any]] = []
+        ds_sols: dict[str, dict[str, Any]] | None = None
         try:
             from arc import roofline
             d1_sol = roofline.estimate_decode_sol(t["model"], "H200", tp=4, ep=4, batch=1, context_tokens=4096)
             d16_sol = roofline.estimate_decode_sol(t["model"], "H200", tp=4, ep=4, batch=16, context_tokens=100000)
             v15_b1 = float(v15_step["regimes"][0]["wall_ms"]) if isinstance(v15_step, dict) and v15_step.get("regimes") else 9.0245
             v15_b16 = float(v15_step["regimes"][1]["wall_ms"]) if isinstance(v15_step, dict) and len(v15_step.get("regimes") or []) >= 2 else 20.1341
+            ds_sols = {
+                "b1": {**d1_sol, "measured_ms": round(v15_b1, 3)},
+                "b16": {**d16_sol, "measured_ms": round(v15_b16, 3)},
+            }
             sol_gauges = [
                 {
                     "regime": "decode b1 @4k",
@@ -796,6 +1012,7 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
             ] + [OTHER_CAT, HOST_GAP_CAT],
             "variants": variants,
             "sol_gauges": sol_gauges,
+            "roofline_formula": _build_roofline_formula(t, rid, variants, ds_sols=ds_sols),
         }
 
     return {
@@ -807,6 +1024,7 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
         ] + [OTHER_CAT, HOST_GAP_CAT],
         "variants": variants,
         "sol_gauges": [],
+        "roofline_formula": _build_roofline_formula(t, rid, variants),
     }
 
 

@@ -157,12 +157,28 @@ export interface ForwardPassVariant {
   passes: PassBreakdown[]
 }
 
+export interface RooflineEquation {
+  phase: string
+  formula: string
+  plugged: string
+  note?: string
+}
+
+export interface RooflineFormula {
+  source: string
+  hw_summary: string
+  specdec_note?: string | null
+  equations: RooflineEquation[]
+  subsystems?: Record<string, Record<string, { sol_ms: number; bytes_mb?: number; bound?: string; active_local_experts?: number; calls?: number; per_call_us?: number }>> | null
+}
+
 export interface ForwardPassData {
   target_id: string
   run_id?: string | null
   categories: { id: string; name: string; short: string; color: string; about: string }[]
   variants: ForwardPassVariant[]
   sol_gauges?: Sol[]
+  roofline_formula?: RooflineFormula
 }
 
 export interface EvolutionChapter {

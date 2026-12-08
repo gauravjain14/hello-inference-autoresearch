@@ -77,7 +77,7 @@ export function TimeSection() {
                   <button key={p.phase} onClick={() => setPhase(p.phase)} style={{ border: 0, background: on ? 'var(--panel-2)' : 'transparent', borderRadius: 12, padding: '10px 12px', margin: '0 -12px', textAlign: 'left', cursor: 'pointer', boxShadow: on ? '0 0 0 1px var(--line)' : undefined }}>
                     <div className="row between" style={{ fontSize: 13 }}>
                       <span style={{ fontWeight: on ? 600 : 520 }}>{phaseName(p.phase)}</span>
-                      <span className="tnum"><b style={{ fontWeight: 600 }}>{ms(p.measured_ms)}</b><span className="faint"> · floor {ms(p.floor_ms)}{p.at_floor ? ' · at floor' : ''}</span></span>
+                      <span className="tnum"><b style={{ fontWeight: 600 }}>{ms(p.measured_ms)}</b><span className="muted"> · floor {ms(p.floor_ms)}{p.at_floor ? ' · at floor' : ''}</span></span>
                     </div>
                     <div style={{ position: 'relative', height: 12, marginTop: 7, background: 'var(--sunk)', borderRadius: 6 }}>
                       <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(Math.min(p.measured_ms, p.floor_ms) / max) * 100}%`, background: 'var(--arc)', borderRadius: 6 }} />
@@ -96,7 +96,7 @@ export function TimeSection() {
               <span className="row gap-8"><span style={{ width: 12, height: 10, borderRadius: 3, background: 'repeating-linear-gradient(135deg, var(--amber) 0 3px, var(--amber-soft) 3px 7px)' }} />Runway left to win</span>
               <span className="row gap-8"><span style={{ width: 2, height: 12, background: 'var(--ink)' }} />Floor mark</span>
             </div>
-            <div className="note" style={{ marginTop: 12 }}>Profiled on {latest.tag.replace('integration-r', 'merged round ')} · {when(latest.at)}. Floors: {String(parts.find((p: any) => /TB\/s/.test(p.basis))?.basis ?? '').replace(/\(KB[^)]*\)/g, '').trim() || 'per phase'}.</div>
+            <div className="note" style={{ marginTop: 12 }}>Profiled on {latest.tag.replace('integration-r', 'Stable merged round ')} · {when(latest.at)}. Floors: {String(parts.find((p: any) => /TB\/s/.test(p.basis))?.basis ?? '').replace(/\(KB[^)]*\)/g, '').trim() || 'per phase'}.</div>
           </div>
 
           {sel && <PhaseDetail phase={sel.phase} regime={regime} row={sel} />}
@@ -105,9 +105,114 @@ export function TimeSection() {
         <div className="card"><div className="empty">No step profile has been recorded for this target yet.</div></div>
       ) : null}
 
+      {/* 2B. EXACT ROOFLINE FORMULA & LIVE PLUGGED-IN INPUTS (ALL TARGETS) */}
+      {d.forwardPass?.roofline_formula && d.forwardPass.roofline_formula.equations.length > 0 && (
+        <RooflineFormulaCard rf={d.forwardPass.roofline_formula} gauges={d.forwardPass.sol_gauges} />
+      )}
+
       {/* 3. DEEP DIVE: INSIDE THE MODEL (COLLAPSIBLE SO IT NEVER CLUTTERS THE HIGH-LEVEL STORY) */}
       {t.runId && <Subsystems />}
     </section>
+  )
+}
+
+function RooflineFormulaCard({ rf, gauges }: { rf: NonNullable<import('../lib/model').ForwardPassData['roofline_formula']>; gauges?: import('../lib/model').Sol[] }) {
+  return (
+    <div className="card" style={{ marginTop: 18, padding: 22 }}>
+      <div className="row between wrap" style={{ gap: 12 }}>
+        <div>
+          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>ROOFLINE PHYSICS · AUTOMATED BY ARC</div>
+          <h3 style={{ marginTop: 4 }}>How Arc computes the speed-of-light floor</h3>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            Exact equations the orchestrator and Chief Architect evaluate automatically from the GPU bring-up probe and checkpoint <span className="mono">config.json</span>.
+          </p>
+        </div>
+        <div className="stack gap-4" style={{ textAlign: 'right' }}>
+          <span className="chip mono" style={{ fontSize: 11.5 }}>{rf.source}</span>
+          <span className="muted" style={{ fontSize: 12 }}>{rf.hw_summary}</span>
+        </div>
+      </div>
+
+      {rf.specdec_note && (
+        <div className="callout arc" style={{ marginTop: 14, padding: '10px 14px', fontSize: 13 }}>
+          <div>
+            <b style={{ color: 'var(--ink)' }}>Speculative decoding note:</b> {rf.specdec_note}
+          </div>
+        </div>
+      )}
+
+      {rf.subsystems && gauges && gauges.length > 0 && (
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.min(2, gauges.length)}, minmax(0, 1fr))`, gap: 14, marginTop: 14 }}>
+          {gauges.map((g) => {
+            const subs = rf.subsystems?.[g.regime]
+            if (!subs) return null
+            const entries = Object.entries(subs)
+            const maxSub = Math.max(...entries.map(([, v]) => v.sol_ms), 0.01)
+            return (
+              <div key={g.regime} className="card inset" style={{ padding: 16 }}>
+                <div className="row between" style={{ marginBottom: 10 }}>
+                  <span style={{ fontWeight: 620, fontSize: 13.5 }}>{regimeName(g.regime)}</span>
+                  <span className="tnum" style={{ fontSize: 13 }}>
+                    <b>{ms(g.floor)}</b> <span className="muted">floor vs {ms(g.measured)} ({Math.round(g.frac * 100)}%)</span>
+                  </span>
+                </div>
+                <div className="stack gap-8">
+                  {entries.map(([name, info]) => {
+                    const subNames: Record<string, string> = {
+                      dense: 'Dense GEMMs', moe: 'MoE Experts', attention: 'Sparse MLA Attention',
+                      collectives: 'NVLink Collectives', hc_norms: 'Hyper-Conn & Norms', indexer: 'Sparse Indexer',
+                    }
+                    return (
+                    <div key={name}>
+                      <div className="row between" style={{ fontSize: 12.5 }}>
+                        <span style={{ color: 'var(--ink-2)', fontWeight: 500 }}>{subNames[name] ?? name.replace('_', ' ')}</span>
+                        <span className="tnum" style={{ color: 'var(--ink)' }}>
+                          <b>{info.sol_ms.toFixed(2)} ms</b>
+                          <span className="muted" style={{ fontSize: 11.5 }}> · {info.bound ?? 'memory'}</span>
+                        </span>
+                      </div>
+                      <div className="bar-track" style={{ height: 5, marginTop: 4 }}>
+                        <div className="bar-fill" style={{ width: `${Math.max(2, (info.sol_ms / maxSub) * 100)}%` }} />
+                      </div>
+                    </div>
+                  )})}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div style={{ overflowX: 'auto', marginTop: 16 }}>
+        <table className="tbl" style={{ fontSize: 12.5 }}>
+          <thead>
+            <tr>
+              <th style={{ width: '21%' }}>Phase</th>
+              <th style={{ textAlign: 'left', width: '40%' }}>Roofline formula</th>
+              <th style={{ textAlign: 'left' }}>Live plugged-in values (this target)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rf.equations.map((eq) => (
+              <tr key={eq.phase}>
+                <td style={{ verticalAlign: 'top', fontWeight: 600, color: 'var(--ink)' }}>
+                  {eq.phase}
+                  {eq.note && <div className="muted" style={{ fontWeight: 420, fontSize: 11.5, marginTop: 2, lineHeight: 1.4 }}>{eq.note}</div>}
+                </td>
+                <td style={{ textAlign: 'left', verticalAlign: 'top' }}>
+                  <code className="mono" style={{ display: 'inline-block', padding: '3px 7px', borderRadius: 6, background: 'var(--sunk)', color: 'var(--ink)', fontSize: 11.5, lineHeight: 1.45 }}>
+                    {eq.formula}
+                  </code>
+                </td>
+                <td style={{ textAlign: 'left', verticalAlign: 'top', color: 'var(--ink-2)', lineHeight: 1.5 }}>
+                  {eq.plugged}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
