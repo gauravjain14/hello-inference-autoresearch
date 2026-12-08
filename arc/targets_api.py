@@ -262,39 +262,60 @@ def _qwen4_turbo_runs() -> list[dict[str, Any]]:
     return runs
 
 
-def _qwen4_live_telemetry(run_id: str) -> dict[str, Any]:
-    qdir = ROOT / "runs" / run_id / "ledger"
-    vllm_ref: dict[str, Any] = {
-        "1": {"tput_per_gpu": 2813.2, "p90_intvty": 331.62, "p50_intvty": 354.06, "p50_ttft_ms": 94.0, "p50_itl_ms": 2.82, "cache_hit_rate": 0.172, "requests": 147},
-        "8": {"tput_per_gpu": 10328.1, "p90_intvty": 140.03, "p50_intvty": 154.61, "p50_ttft_ms": 113.0, "p50_itl_ms": 6.47, "cache_hit_rate": 0.436, "requests": 542},
-        "16": {"tput_per_gpu": 14146.4, "p90_intvty": 94.42, "p50_intvty": 103.93, "p50_ttft_ms": 116.0, "p50_itl_ms": 9.62, "cache_hit_rate": 0.466, "requests": 744},
-        "gsm8k_pct": 96.97,
-    }
-    turbo_runs = _qwen4_turbo_runs()
-    best_turbo = None
-    if turbo_runs:
-        valid_turbo = [
-            r for r in turbo_runs
-            if (r.get("points") or {}).get("16", {}).get("errors", 0) == 0
-            and (r.get("points") or {}).get("16", {}).get("tput_per_gpu", 0) > 0
-        ]
-        if valid_turbo:
-            best_turbo = max(valid_turbo, key=lambda r: float((r["points"].get("16") or {}).get("tput_per_gpu") or 0))
+def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
+    rdir = ROOT / "runs" / run_id
+    qdir = rdir / "ledger"
+    is_131k = "131k" in target_id.lower() or run_id.endswith("234851")
+    if is_131k:
+        vllm_ref: dict[str, Any] = {
+            "1": {"tput_per_gpu": 10807.6, "p90_intvty": 272.26, "p50_intvty": 334.8, "p90_ttft_ms": 662.0, "cache_hit_rate": 0.917},
+            "8": {"tput_per_gpu": 38153.5, "p90_intvty": 251.86, "p50_intvty": 331.9, "p90_ttft_ms": 291.0, "cache_hit_rate": 0.954},
+            "16": {"tput_per_gpu": None, "p90_intvty": None, "p50_intvty": None, "note": "vLLM timed out >25m on c=16"},
+            "gsm8k_pct": 96.97,
+        }
+        turbo_runs: list[dict[str, Any]] = []
+        best_turbo = None
+    else:
+        vllm_ref = {
+            "1": {"tput_per_gpu": 2813.2, "p90_intvty": 331.62, "p50_intvty": 354.06, "p50_ttft_ms": 94.0, "p50_itl_ms": 2.82, "cache_hit_rate": 0.172, "requests": 147},
+            "8": {"tput_per_gpu": 10328.1, "p90_intvty": 140.03, "p50_intvty": 154.61, "p50_ttft_ms": 113.0, "p50_itl_ms": 6.47, "cache_hit_rate": 0.436, "requests": 542},
+            "16": {"tput_per_gpu": 14146.4, "p90_intvty": 94.42, "p50_intvty": 103.93, "p50_ttft_ms": 116.0, "p50_itl_ms": 9.62, "cache_hit_rate": 0.466, "requests": 744},
+            "gsm8k_pct": 96.97,
+        }
+        turbo_runs = _qwen4_turbo_runs()
+        best_turbo = None
+        if turbo_runs:
+            valid_turbo = [
+                r for r in turbo_runs
+                if (r.get("points") or {}).get("16", {}).get("errors", 0) == 0
+                and (r.get("points") or {}).get("16", {}).get("tput_per_gpu", 0) > 0
+            ]
+            if valid_turbo:
+                best_turbo = max(valid_turbo, key=lambda r: float((r["points"].get("16") or {}).get("tput_per_gpu") or 0))
 
     out: dict[str, Any] = {
         "run_id": run_id,
-        "round": 18,
-        "v0_c16_tput_per_gpu": 3071.0,
-        "best_c16_tput_per_gpu": 9770.0,
-        "latest_specdec_c16_tput_per_gpu": 9519.2,
-        "best_c1_p90_intvty": 251.12,
-        "best_c1_p50_intvty": 274.28,
-        "vllm_c16_tput_per_gpu": 14146.4,
+        "round": 0,
+        "v0_c16_tput_per_gpu": 34924.9 if is_131k else 3071.0,
+        "best_c16_tput_per_gpu": 0.0,
+        "best_c16_p90_intvty": 0.0,
+        "best_c8_tput_per_gpu": 0.0,
+        "best_c8_p90_intvty": 0.0,
+        "best_c1_tput_per_gpu": 0.0,
+        "best_c1_p90_intvty": 0.0,
+        "best_c1_p50_intvty": 0.0,
+        "best_gate_tag": None,
+        "best_integration_c16_tput_per_gpu": 0.0,
+        "best_integration_c16_p90_intvty": 0.0,
+        "best_integration_tag": None,
+        "latest_specdec_c16_tput_per_gpu": 0.0,
+        "vllm_c16_tput_per_gpu": None if is_131k else 14146.4,
         "vllm_ref": vllm_ref,
-        "gsm8k_accuracy_pct": 97.19,
+        "gsm8k_accuracy_pct": None,
         "gates_confirmed": 0,
         "gates_total": 0,
         "active_gate": None,
+        "confirmed_gates": [],
         "milestones": [],
         "turbo_runs": turbo_runs,
         "best_turbo": best_turbo,
@@ -383,6 +404,70 @@ def _qwen4_live_telemetry(run_id: str) -> dict[str, Any]:
         out["best_c1_p90_intvty"] = round(best_c1_p90, 2)
         out["best_c1_p50_intvty"] = round(best_c1_p50, 2)
 
+    # Scan confirmed gate & integration job result.json files directly so live peaks never lag points.jsonl
+    confirmed_reqs: dict[str, dict[str, Any]] = {}
+    if gate_f.exists():
+        for ln in gate_f.read_text(errors="replace").splitlines():
+            try:
+                rec = json.loads(ln).get("rec") or {}
+            except json.JSONDecodeError:
+                continue
+            if rec.get("kind") == "gate_verdict" and rec.get("request"):
+                req = str(rec["request"])
+                if rec.get("verdict") == "confirmed" or rec.get("pass"):
+                    confirmed_reqs[req] = rec
+    jobs_dir = rdir / "jobs"
+    best_conf_c16 = 0.0
+    for req, vrec in confirmed_reqs.items():
+        res = _read_json(jobs_dir / req / "result.json")
+        if not res or not isinstance(res.get("points"), list):
+            continue
+        pts_by_c: dict[int, dict[str, Any]] = {}
+        for pt in res["points"]:
+            c = int(pt.get("conc") or 0)
+            if c > 0 and pt.get("valid") is not False and int(pt.get("errors") or 0) == 0:
+                pts_by_c[c] = pt
+        acc_val = (res.get("accuracy") or {}).get("acc") if isinstance(res.get("accuracy"), dict) else None
+        acc_pct = round(float(acc_val) * 100.0, 2) if isinstance(acc_val, (int, float)) and acc_val > 0.5 else None
+        c16 = pts_by_c.get(16) or {}
+        c8 = pts_by_c.get(8) or {}
+        c1 = pts_by_c.get(1) or {}
+        entry = {
+            "request": req,
+            "commit": str(vrec.get("commit") or "")[:10],
+            "lane": vrec.get("lane"),
+            "timestamp": vrec.get("t"),
+            "gsm8k_pct": acc_pct,
+            "c1_tput_per_gpu": round(float(c1["tput_per_gpu"]), 1) if c1.get("tput_per_gpu") is not None else None,
+            "c1_p90_intvty": round(float(c1["p90_intvty"]), 2) if c1.get("p90_intvty") is not None else None,
+            "c8_tput_per_gpu": round(float(c8["tput_per_gpu"]), 1) if c8.get("tput_per_gpu") is not None else None,
+            "c8_p90_intvty": round(float(c8["p90_intvty"]), 2) if c8.get("p90_intvty") is not None else None,
+            "c16_tput_per_gpu": round(float(c16["tput_per_gpu"]), 1) if c16.get("tput_per_gpu") is not None else None,
+            "c16_p90_intvty": round(float(c16["p90_intvty"]), 2) if c16.get("p90_intvty") is not None else None,
+            "c16_p90_ttft_ms": round(float(c16["p90_ttft"]) * 1000.0, 1) if c16.get("p90_ttft") is not None else None,
+            "c16_cache_hit_rate": round(float(c16["prefix_cache_hit_rate"]), 4) if c16.get("prefix_cache_hit_rate") is not None else None,
+            "c16_acceptance_length": round(float(c16["acceptance_length"]), 3) if c16.get("acceptance_length") is not None else None,
+        }
+        out["confirmed_gates"].append(entry)
+        t16 = entry["c16_tput_per_gpu"] or 0.0
+        if t16 > best_conf_c16:
+            best_conf_c16 = t16
+            out["best_c16_tput_per_gpu"] = t16
+            out["best_c16_p90_intvty"] = entry["c16_p90_intvty"] or 0.0
+            out["best_c8_tput_per_gpu"] = entry["c8_tput_per_gpu"] or 0.0
+            out["best_c8_p90_intvty"] = entry["c8_p90_intvty"] or 0.0
+            out["best_c1_tput_per_gpu"] = entry["c1_tput_per_gpu"] or 0.0
+            out["best_c1_p90_intvty"] = entry["c1_p90_intvty"] or out["best_c1_p90_intvty"]
+            if c1.get("p50_intvty") is not None:
+                out["best_c1_p50_intvty"] = round(float(c1["p50_intvty"]), 2)
+            out["best_gate_tag"] = req
+            if acc_pct is not None:
+                out["gsm8k_accuracy_pct"] = acc_pct
+        if req.startswith("integration-") and t16 > (out["best_integration_c16_tput_per_gpu"] or 0.0):
+            out["best_integration_c16_tput_per_gpu"] = t16
+            out["best_integration_c16_p90_intvty"] = entry["c16_p90_intvty"] or 0.0
+            out["best_integration_tag"] = req
+
     return out
 
 
@@ -437,8 +522,8 @@ def targets_payload() -> dict[str, Any]:
                 },
             }
         elif "qwen4" in str(item.get("target_id", "")).lower():
-            rid = str(item.get("run_id") or "qwen4-35b-a3b-fp8-h200x1-1205-033736")
-            entry["live_telemetry"] = _qwen4_live_telemetry(rid)
+            rid = str(item.get("run_id") or "qwen4-35b-a3b-fp8-h200x1-1207-125529")
+            entry["live_telemetry"] = _qwen4_live_telemetry(rid, str(item.get("target_id", "")))
         enriched.append(entry)
 
     return {
@@ -462,6 +547,7 @@ def targets_payload() -> dict[str, Any]:
         "targets": enriched,
         "live_pulse": {
             "deepseek": ds_live,
-            "qwen4": _qwen4_live_telemetry("qwen4-35b-a3b-fp8-h200x1-1205-033736"),
+            "qwen4": _qwen4_live_telemetry("qwen4-35b-a3b-fp8-h200x1-1207-125529", "qwen4-35b-a3b/h200x1/fp8_tp1_32k"),
+            "qwen4_agentx_131k": _qwen4_live_telemetry("qwen4-35b-a3b-fp8-h200x1-1207-234851", "qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx"),
         },
     }

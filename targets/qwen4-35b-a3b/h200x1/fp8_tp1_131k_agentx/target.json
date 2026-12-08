@@ -1,0 +1,83 @@
+{
+  "target_id": "qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx",
+  "model": "Qwen/Qwen4-35B-A3B-FP8",
+  "hardware": {
+    "gpu": "H200",
+    "count": 1,
+    "hbm_gb_per_gpu": 141
+  },
+  "regime": {
+    "precision": "fp8",
+    "parallelism": {
+      "world_size": 1,
+      "attn_dp": 1,
+      "attn_tp": 1,
+      "cp": 1,
+      "ep": 1
+    },
+    "max_context": 131072,
+    "workload": "agentx_semianalysis_cc_traces"
+  },
+  "discovery_mode": "autonomous_neon_sol",
+  "compiled_tag": "agentx-131k-live",
+  "run_id": "qwen4-35b-a3b-fp8-h200x1-1207-234851",
+  "base_template": "engine/resin",
+  "specializations": [
+    "Full 131,072-token context static build for multi-turn AgentX coding traces (semianalysis_cc_traces_weka_062126)",
+    "Shifted MTP_GROUP=2 packed 288 KiB prefix-state persistence unlocking bundled MTP k=2 speculative decoding on warm prefix-cache hits (90–92% cache hit rate, AL=2.04 across c=1/8/16)",
+    "Batched MTP speculative decoding across c=1..16 (RESIN_QWEN4_SPEC_MAX_BATCH=8..16) with wider MoE decode tiles and zero-JIT QSA/MoE paths",
+    "Independent static build decoupled from 2K short-context build (loaded/compiled automatically when live traffic shifts to long-context multi-turn traces)"
+  ],
+  "baselines": {
+    "engine_r5_c1_tput_per_gpu": 9608.8,
+    "engine_r5_c1_p90_intvty": 156.95,
+    "engine_r5_c8_tput_per_gpu": 34924.9,
+    "engine_r5_c8_p90_intvty": 114.96,
+    "vllm_c1_tput_per_gpu": 10807.6,
+    "vllm_c1_p90_intvty": 272.26,
+    "vllm_c1_p50_intvty": 334.8,
+    "vllm_c1_p90_ttft_ms": 662.0,
+    "vllm_c8_tput_per_gpu": 38153.5,
+    "vllm_c8_p90_intvty": 251.86,
+    "vllm_c8_p50_intvty": 331.9,
+    "vllm_c8_p90_ttft_ms": 291.0,
+    "vllm_c16_tput_per_gpu": null,
+    "vllm_gsm8k_accuracy": 0.9697
+  },
+  "verified_milestones": {
+    "autonomous_specdec_r1_1_28": {
+      "commit": "c1db511895",
+      "c1_tput_per_gpu": 9663.4,
+      "c1_p50_intvty": 245.4,
+      "c1_p90_intvty": 197.75,
+      "c1_p90_ttft_ms": 687.0,
+      "c1_cache_hit_rate": 0.911,
+      "c8_tput_per_gpu": 35728.6,
+      "c8_p50_intvty": 215.3,
+      "c8_p90_intvty": 137.79,
+      "c8_p90_ttft_ms": 894.0,
+      "c8_cache_hit_rate": 0.922,
+      "c16_tput_per_gpu": 48303.6,
+      "c16_p50_intvty": 169.4,
+      "c16_p90_intvty": 106.82,
+      "c16_p90_ttft_ms": 1230.0,
+      "c16_cache_hit_rate": 0.900,
+      "c16_acceptance_length": 2.035,
+      "gsm8k_accuracy": 0.9666,
+      "errors": 0
+    },
+    "autonomous_specdec_r1_3_15": {
+      "commit": "6ac85df66c",
+      "c1_tput_per_gpu": 9612.9,
+      "c1_p90_intvty": 200.12,
+      "c8_tput_per_gpu": 36720.0,
+      "c8_p90_intvty": 112.94,
+      "c16_tput_per_gpu": 49055.3,
+      "c16_p90_intvty": 85.95,
+      "c16_cache_hit_rate": 0.875,
+      "c16_acceptance_length": 2.014,
+      "gsm8k_accuracy": 0.9704,
+      "errors": 0
+    }
+  }
+}

@@ -19,7 +19,7 @@
   },
   "discovery_mode": "autonomous_plus_compiled_blueprint",
   "compiled_tag": "turbo-v5",
-  "run_id": "qwen4-35b-a3b-fp8-h200x1-1205-033736",
+  "run_id": "qwen4-35b-a3b-fp8-h200x1-1207-125529",
   "base_template": "engine/resin",
   "specializations": [
     "Coupled GDN + Causal Conv1d + PLE + MTP prefix-state checkpointing (RESIN_QWEN4_STATE_BLOCK_TOKENS=2048, gmu=0.94 → 698 parent slabs, 0 evictions, 88.9% c=16 hit rate vs vLLM 46.6%)",
@@ -55,6 +55,43 @@
       "c8_tput_per_gpu": 6726.9,
       "c1_intvty_tok_s_u": 191.08,
       "gsm8k_accuracy": 0.9689
+    },
+    "autonomous_integration_r801": {
+      "commit": "9e89a14035",
+      "c1_tput_per_gpu": 2199.1,
+      "c1_p90_intvty": 260.20,
+      "c8_tput_per_gpu": 8241.6,
+      "c8_p90_intvty": 127.18,
+      "c16_tput_per_gpu": 13505.4,
+      "c16_p90_intvty": 104.10,
+      "gsm8k_accuracy": 0.9682,
+      "errors": 0
+    },
+    "autonomous_runtime_r7_3_19": {
+      "commit": "e9b5ac80ee",
+      "c1_tput_per_gpu": 2255.2,
+      "c1_p90_intvty": 258.30,
+      "c8_tput_per_gpu": 9072.5,
+      "c8_p90_intvty": 131.66,
+      "c16_tput_per_gpu": 14199.4,
+      "c16_p90_intvty": 101.59,
+      "gsm8k_accuracy": 0.9742,
+      "errors": 0
+    },
+    "autonomous_step_r7_2_15": {
+      "commit": "d18fb1805a",
+      "c1_tput_per_gpu": 2700.6,
+      "c1_p50_intvty": 349.8,
+      "c1_p90_intvty": 326.58,
+      "c1_p90_ttft_ms": 141.0,
+      "c8_tput_per_gpu": 9407.1,
+      "c8_p50_intvty": 171.7,
+      "c8_p90_intvty": 163.39,
+      "c16_tput_per_gpu": 16108.0,
+      "c16_p50_intvty": 135.3,
+      "c16_p90_intvty": 125.07,
+      "gsm8k_accuracy": 0.9697,
+      "errors": 0
     },
     "compiled_turbo_v3": {
       "c1_tput_per_gpu": 2558.4,
