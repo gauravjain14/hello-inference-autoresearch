@@ -9,6 +9,7 @@
     "engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/moe_decode.py",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_prefill.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py",
     "engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_decode.py",

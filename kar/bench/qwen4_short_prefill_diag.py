@@ -557,6 +557,11 @@ def bench_moe_breakdown_and_sweep(device: torch.device) -> dict:
 
 
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=str, default=None)
+    args = parser.parse_args()
     device = torch.device("cuda")
     t0 = time.perf_counter()
     report = {
@@ -566,7 +571,12 @@ def main() -> None:
         "moe_sweep": bench_moe_breakdown_and_sweep(device),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
-    print(json.dumps(report, indent=2))
+    text = json.dumps(report, indent=2)
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text)
+    print(text)
 
 
 if __name__ == "__main__":
