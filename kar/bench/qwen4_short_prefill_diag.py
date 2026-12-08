@@ -98,20 +98,18 @@ def time_graph(fn, warmup=10, iters=60) -> float:
 
 def verify_moe(device: torch.device) -> dict:
     res: dict = {"parity": [], "timing_us": {}}
-    torch.manual_seed(101)
-    weights = _test_moe._weights(seed=101, device=device)
     counters = moe_counters_for(device)
 
     for rows in (1, 8, 16, 24, 32, 48):
-        x = torch.randn((rows, HIDDEN), dtype=torch.bfloat16, device=device) * 0.2
-        ref = _test_moe.reference(x, *weights)
-        eager = moe_decode(x, *weights, counters=counters, pdl=True)
+        ops = _test_moe._operands(rows, "cuda", seed=100 + rows)
+        ref = _test_moe._engine_reference(*ops)
+        eager = moe_decode(*ops, counters=counters, pdl=True)
         err = (eager.float() - ref.float()).abs().max().item()
 
         # 0-ULP graph vs eager
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g):
-            cap = moe_decode(x, *weights, counters=counters, pdl=True)
+            cap = moe_decode(*ops, counters=counters, pdl=True)
         cap.fill_(float("nan"))
         g.replay()
         torch.cuda.synchronize()
@@ -121,13 +119,13 @@ def verify_moe(device: torch.device) -> dict:
         res["parity"].append({"rows": rows, "max_ref_err": round(err, 6), "graph_0ulp": g_exact})
         if rows in (16, 24, 32, 48):
             res["timing_us"][str(rows)] = round(
-                time_graph(lambda x=x: moe_decode(x, *weights, counters=counters, pdl=True)) * 1000.0, 2
+                time_graph(lambda o=ops: moe_decode(*o, counters=counters, pdl=True)) * 1000.0, 2
             )
 
     # Concentrated count=48 (all 48 rows pick identical experts)
-    x_same = torch.randn((1, HIDDEN), dtype=torch.bfloat16, device=device).expand(48, -1).contiguous() * 0.2
-    ref_same = _test_moe.reference(x_same, *weights)
-    eager_same = moe_decode(x_same, *weights, counters=counters, pdl=True)
+    ops_same = _test_moe._operands(48, "cuda", seed=480, concentrated=True)
+    ref_same = _test_moe._engine_reference(*ops_same)
+    eager_same = moe_decode(*ops_same, counters=counters, pdl=True)
     err_same = (eager_same.float() - ref_same.float()).abs().max().item()
     assert err_same < 4e-3, f"concentrated count=48 err {err_same}"
     res["concentrated_48_max_ref_err"] = round(err_same, 6)
