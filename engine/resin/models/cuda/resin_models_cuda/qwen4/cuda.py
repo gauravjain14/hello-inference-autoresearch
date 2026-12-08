@@ -204,18 +204,15 @@ class _PackedAttention:
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
         if self.sparse is not None and isinstance(self.sparse[1], QsaShiftedPromptRun):
             tokens, sparse = self.sparse
-            if self.dense is None:
-                return sparse.run_gated(
-                    layer, query[0], gate[0], index_query[0], norm_weight, eps
-                )[None]
             output = query.new_empty((query.shape[1], query.shape[2] * query.shape[3]))
-            selected_q = query[0].index_select(0, self.dense_tokens)[None]
-            selected_g = gate[0].index_select(0, self.dense_tokens)[None]
-            output.index_copy_(
-                0,
-                self.dense_tokens,
-                sigmoid_gate(self.dense.run(selected_q, layer), selected_g)[0],
-            )
+            if self.dense is not None:
+                selected_q = query[0].index_select(0, self.dense_tokens)[None]
+                selected_g = gate[0].index_select(0, self.dense_tokens)[None]
+                output.index_copy_(
+                    0,
+                    self.dense_tokens,
+                    sigmoid_gate(self.dense.run(selected_q, layer), selected_g)[0],
+                )
             part = sparse.run_gated(
                 layer,
                 query[0].index_select(0, tokens),

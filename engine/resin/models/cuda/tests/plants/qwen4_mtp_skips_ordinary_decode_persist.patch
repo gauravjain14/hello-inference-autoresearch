@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
-@@ -955,14 +955,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+@@ -952,14 +952,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
          num_blocks = max(1, (int(positions.max()) + 1) // self.qsa.block)
          attention = self._sparse(cache, positions, num_blocks)
          logits = self._model.logits(self._decode_hidden(cache, anchors, positions, attention))
@@ -15,7 +15,7 @@
          return format_output(logits, self._sample(logits, plan), plan)
  
      def _eager_forward(self, plan, rows, cache, token_ids, positions):
-@@ -1271,17 +1263,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+@@ -1268,17 +1260,6 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
              logits = self._model.logits(
                  self._decode_hidden(cache, token_ids, positions, attention)
              )
