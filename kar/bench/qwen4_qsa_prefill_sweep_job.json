@@ -3,7 +3,7 @@
   "image": "cuda-torch",
   "inputs_from": "commit",
   "inputs": [
-    "kar/bench/qwen4_qsa_prefill_sweep.py",
+    "kar/bench",
     "kar/tasks/kernels-r801-3"
   ],
   "workdir": "kar/bench",
