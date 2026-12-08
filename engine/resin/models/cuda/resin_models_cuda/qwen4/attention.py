@@ -34,7 +34,12 @@ from resin_models_cuda.qwen4.indexing import (
     verify_rows,
 )
 from resin_models_cuda.qwen4.qsa_decode import qsa_decode, unit_rows
-from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
+from resin_models_cuda.qwen4.qsa_scores import (
+    block_scores,
+    fast_topk_supported,
+    index_page_rows,
+    select_from_scores,
+)
 
 
 def sigmoid_gate(output: Tensor, gate: Tensor) -> Tensor:
@@ -222,9 +227,22 @@ class QsaSparseRun:
                 self.page_rows = self._per_query(
                     index_page_rows(self.cache, rows, self.num_blocks, geometry.block)
                 )
+            skip_tail = fast_topk_supported(
+                index_query.device, self.num_blocks, geometry.top_blocks
+            )
             scores = block_scores(
-                self.cache.index_rows, self.page_rows, layer, index_query, self.positions,
-                norm_weight, eps, block_cos, block_sin, geometry.block,
+                self.cache.index_rows,
+                self.page_rows,
+                layer,
+                index_query,
+                self.positions,
+                norm_weight,
+                eps,
+                block_cos,
+                block_sin,
+                geometry.block,
+                skip_tail=skip_tail,
+                top_blocks=geometry.top_blocks,
             )
             return select_from_scores(
                 scores, self.positions, geometry.block, geometry.top_blocks
@@ -419,6 +437,9 @@ class QsaSplitPromptRun:
     ) -> Tensor:
         """query/gate [N, H, D]; index_query [N, H_idx, d] -> gated [N, H * D]."""
         geometry = self.geometry
+        skip_tail = fast_topk_supported(
+            index_query.device, self.rotary[0].shape[0], geometry.top_blocks
+        )
         scores = block_scores(
             self.cache.index_rows,
             self.page_rows,
@@ -429,6 +450,8 @@ class QsaSplitPromptRun:
             eps,
             *self.rotary,
             geometry.block,
+            skip_tail=skip_tail,
+            top_blocks=geometry.top_blocks,
         )
         selected, _ = select_from_scores(
             scores, self.positions, geometry.block, geometry.top_blocks

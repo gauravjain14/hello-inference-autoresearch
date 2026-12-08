@@ -1,15 +1,24 @@
-"""H200 verification & tuning benchmark for:
-1. Exact Triton top-512 (select_from_scores) across all complete regimes, ties, negatives, graph parity, and 12L latency.
-2. Short-prefill full-model CUDA graph components (GDN T=16 verify+commit parity for T=1,4,10,16; QSA padded -1 zero-NaN parity; 40L+MTP single-graph latency at B=1 and B=2).
-3. MoE decode (>16 rows) per-kernel breakdown (router / w13 / w2) and (warps, stages, bn) sweep at 24 and 48 rows.
+"""End-to-end H200 verification for Gate 2:
+1. Updated moe_decode (W2_BN_LARGE=64, W2_STAGES_LARGE=4): 0-ULP graph vs eager parity + ref accuracy
+   across 1, 8, 16, 24, 32, 48 rows + concentrated count=48 + graph latency.
+2. QSA block_scores(skip_tail=True, top_blocks=512) + select_from_scores: exact parity vs skip_tail=False
+   + torch.topk, 0-ULP CUDA graph parity, and 12L inside-graph latency at rows=3, 24, 48.
+3. End-to-end 4-layer Qwen4ForCausalLM (3 GDN + 1 QSA + 1 PLE + 1 MTP) short_prefill CUDA graph parity
+   vs eager _prefill + _prefill_draft for:
+   - B=1, context=2048, T=10 (drafter_complete=1) + 0-ULP graph vs eager parity
+   - B=1, context=2048, T=10 (drafter_complete=0, verifies zero MTP KV mutation)
+   - B=2, context=[2048, 2052], T=[10, 6] (heterogeneous lengths & contexts in one B=2 graph)
 """
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
 import json
 import os
 import sys
 import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,550 +27,650 @@ os.environ.setdefault("RESIN_QWEN4_DECODE_PDL", "1")
 os.environ.setdefault("RESIN_QWEN4_GDN_PDL", "1")
 os.environ.setdefault("RESIN_QWEN4_MOE_DECODE", "fused")
 os.environ.setdefault("RESIN_QWEN4_QSA_DECODE", "split")
+os.environ.setdefault("RESIN_QWEN4_HC_PREFILL", "fused")
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "engine" / "resin"))
 sys.path.insert(0, str(REPO / "engine" / "resin" / "models" / "cuda"))
 
+import types
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
-import triton
 
-from resin_models_cuda.qwen4.gdn_fused import gdn_fused_verify, gdn_verify_commit
-from resin_models_cuda.qwen4.gdn_prefill import gdn_varlen_recurrent
-from resin_models_cuda.qwen4.hyper import hyper_decode, counters_for as hyper_counters_for, pad_projection
+# Stub cache module type-only import so attention.py loads without native resin._resin in cuda-torch image.
+_cache_stub = types.ModuleType("resin_models_cuda.qwen4.cache")
+_cache_stub.Qwen4DeviceCache = object  # type: ignore[attr-defined]
+sys.modules.setdefault("resin_models_cuda.qwen4.cache", _cache_stub)
+
+from resin_models_cuda.qwen4.attention import QsaSparseRun, QsaSplitPromptRun, split_only_graph_buffers
+from resin_models_cuda.qwen4.config import Qwen4Config
+from resin_models_cuda.qwen4.gdn_fused import gdn_verify_commit
+from resin_models_cuda.qwen4.indexing import QsaGeometry, state_after
+from resin_models_cuda.qwen4.model import Qwen4ForCausalLM
 from resin_models_cuda.qwen4.moe_decode import (
     EXPERTS,
     GROUP,
     HIDDEN,
     INTER,
-    M_BLOCK,
-    ROUTER_BK,
-    ROUTER_BN,
-    ROUTER_KSPLIT,
-    ROUTER_TILES,
-    ROUTER_WARPS,
-    SHARED_BN,
-    TOPK,
-    _router_kernel,
-    _w13_kernel,
-    _w2_kernel,
     counters_for as moe_counters_for,
     moe_decode,
 )
-from resin_models_cuda.qwen4.packing import PackedRows
-from resin_models_cuda.qwen4.qsa_decode import qsa_decode
+from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan, packed_slab_locations
 from resin_models_cuda.qwen4.qsa_scores import block_scores, select_from_scores
 
+# Load reference MoE from test_qwen4_moe_decode.py
+_test_moe_path = REPO / "engine" / "resin" / "models" / "cuda" / "tests" / "test_qwen4_moe_decode.py"
+_spec = importlib.util.spec_from_file_location("test_qwen4_moe_decode", _test_moe_path)
+assert _spec is not None and _spec.loader is not None
+_test_moe = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_test_moe)
 
-def bench_ms(fn, warmup=10, iters=50) -> float:
-    for _ in range(warmup):
+
+def time_graph(fn, warmup=10, iters=60) -> float:
+    for _ in range(3):
         fn()
+    torch.cuda.synchronize()
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g):
+        fn()
+    for _ in range(warmup):
+        g.replay()
     torch.cuda.synchronize()
     start = torch.cuda.Event(enable_timing=True)
     end = torch.cuda.Event(enable_timing=True)
     start.record()
     for _ in range(iters):
-        fn()
+        g.replay()
     end.record()
     torch.cuda.synchronize()
     return start.elapsed_time(end) / iters
 
 
-def verify_and_bench_topk(device: torch.device) -> dict:
-    """Verify select_from_scores across all regimes, ties, negatives, graph parity, and 12L timing."""
-    results: dict = {"parity": [], "graph_parity_0ulp": False, "timing_12L_ms": {}}
+def verify_moe(device: torch.device) -> dict:
+    res: dict = {"parity": [], "timing_us": {}}
+    torch.manual_seed(101)
+    weights = _test_moe._weights(seed=101, device=device)
+    counters = moe_counters_for(device)
+
+    for rows in (1, 8, 16, 24, 32, 48):
+        x = torch.randn((rows, HIDDEN), dtype=torch.bfloat16, device=device) * 0.2
+        ref = _test_moe.reference(x, *weights)
+        eager = moe_decode(x, *weights, counters=counters, pdl=True)
+        err = (eager.float() - ref.float()).abs().max().item()
+
+        # 0-ULP graph vs eager
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            cap = moe_decode(x, *weights, counters=counters, pdl=True)
+        cap.fill_(float("nan"))
+        g.replay()
+        torch.cuda.synchronize()
+        g_exact = bool(torch.equal(eager, cap))
+        assert err < 4e-3, f"rows={rows} moe ref err {err}"
+        assert g_exact, f"rows={rows} moe graph parity failed"
+        res["parity"].append({"rows": rows, "max_ref_err": round(err, 6), "graph_0ulp": g_exact})
+        if rows in (16, 24, 32, 48):
+            res["timing_us"][str(rows)] = round(
+                time_graph(lambda x=x: moe_decode(x, *weights, counters=counters, pdl=True)) * 1000.0, 2
+            )
+
+    # Concentrated count=48 (all 48 rows pick identical experts)
+    x_same = torch.randn((1, HIDDEN), dtype=torch.bfloat16, device=device).expand(48, -1).contiguous() * 0.2
+    ref_same = _test_moe.reference(x_same, *weights)
+    eager_same = moe_decode(x_same, *weights, counters=counters, pdl=True)
+    err_same = (eager_same.float() - ref_same.float()).abs().max().item()
+    assert err_same < 4e-3, f"concentrated count=48 err {err_same}"
+    res["concentrated_48_max_ref_err"] = round(err_same, 6)
+    return res
+
+
+def verify_qsa_scores_graph(device: torch.device) -> dict:
+    res: dict = {"parity_ok": False, "graph_0ulp": False, "timing_12L_graph_ms": {}}
     num_blocks = 10240
     top_blocks = 512
     block = 4
+    pages = 320
+    torch.manual_seed(202)
+    index_rows = torch.randn((34 * 1024, 128), dtype=torch.bfloat16, device=device) * 0.2
+    norm_w = torch.randn((128,), dtype=torch.bfloat16, device=device) * 0.05
+    angles = torch.arange(num_blocks, device=device)[:, None] * block * torch.rand((32,), device=device)
+    angles = torch.cat((angles, angles), dim=-1)
+    cos = angles.cos().to(torch.bfloat16).contiguous()
+    sin = angles.sin().to(torch.bfloat16).contiguous()
+    page_ids = (torch.arange(pages, dtype=torch.long, device=device) % 32) + 1
 
-    # 1. Exact parity across complete regimes (0, 1, 16, 512, 513, 576, 1024, 1025, 1500, 2500, 4096) + pos=-1
-    test_completes = [0, 1, 16, 512, 513, 576, 1024, 1025, 1500, 2500, 4096]
-    positions_list = [-1] + [c * block - 1 if c > 0 else 2 for c in test_completes]
-    rows = len(positions_list)
-    positions = torch.tensor(positions_list, dtype=torch.long, device=device)
+    # Parity across mixed positions including -1, <=2050, 2051, 2300, 4096, 8192
+    pos_list = [-1, 2047, 2048, 2050, 2051, 2300, 4096, 8192]
+    rows = len(pos_list)
+    positions = torch.tensor(pos_list, dtype=torch.long, device=device)
+    queries = torch.randn((rows, 4, 128), dtype=torch.bfloat16, device=device) * 0.2
+    prows = (page_ids * 1024).unsqueeze(0).expand(rows, -1).contiguous()
 
-    # Normal positive scores (with -inf past complete)
-    torch.manual_seed(42)
-    scores = torch.rand((rows, num_blocks), dtype=torch.float32, device=device) * 20.0
-    comp = torch.div(positions + 1, block, rounding_mode="floor").clamp_min(0)
-    valid_mask = torch.arange(num_blocks, device=device)[None, :] < comp[:, None]
-    scores = torch.where(valid_mask, scores, float("-inf"))
+    sc_full = block_scores(index_rows, prows, 0, queries, positions, norm_w, 1e-6, cos, sin, block, skip_tail=False)
+    ref_idx = torch.topk(sc_full, top_blocks, dim=-1).indices
+    ref_cnt = torch.div(positions + 1, block, rounding_mode="floor").clamp(0, top_blocks)
 
-    # Add negative scores on one sparse row and exact ties at threshold on others BEFORE masking past complete
-    scores[6, :576] -= 10.0  # negative & positive mix at complete=576
-    scores[7, :1024] = torch.randint(0, 16, (1024,), device=device, dtype=torch.float32)  # heavy ties at complete=1024
-    scores[10, :2500] = torch.randint(-5, 5, (2500,), device=device, dtype=torch.float32)  # heavy ties + negatives at complete=2500
-    scores = torch.where(valid_mask, scores, float("-inf"))
-
-    got_idx, got_cnt = select_from_scores(scores, positions, block, top_blocks)
-    ref_vals, ref_idx = torch.topk(scores, top_blocks, dim=-1)
-    ref_cnt = comp.clamp(0, top_blocks)
-    assert torch.equal(got_cnt, ref_cnt), f"counts mismatch: {got_cnt} vs {ref_cnt}"
-
+    sc_fast = block_scores(
+        index_rows, prows, 0, queries, positions, norm_w, 1e-6, cos, sin, block, skip_tail=True, top_blocks=top_blocks
+    )
+    got_idx, got_cnt = select_from_scores(sc_fast, positions, block, top_blocks)
+    assert torch.equal(got_cnt, ref_cnt)
     for r in range(rows):
         c = int(ref_cnt[r].item())
-        g_list = got_idx[r, :c].tolist()
-        r_list = ref_idx[r, :c].tolist()
-        # Check uniqueness and valid range
-        assert len(set(g_list)) == c, f"row {r} duplicate indices!"
-        if c > 0:
-            assert min(g_list) >= 0 and max(g_list) < int(comp[r].item()), f"row {r} out of range!"
-        # Check exact multiset of selected scores (accounts for ties cleanly!)
-        g_scores = sorted(scores[r, got_idx[r, :c]].tolist(), reverse=True)
-        r_scores = sorted(scores[r, ref_idx[r, :c]].tolist(), reverse=True)
-        exact_scores = g_scores == r_scores
-        exact_set = set(g_list) == set(r_list)
-        results["parity"].append({
-            "row": r,
-            "pos": int(positions_list[r]),
-            "complete": int(comp[r].item()),
-            "exact_scores": exact_scores,
-            "exact_set": exact_set,
-        })
-        assert exact_scores, f"row {r} score multiset mismatch!"
+        if c == 0:
+            continue
+        assert set(got_idx[r, :c].tolist()) == set(ref_idx[r, :c].tolist()), f"row {r} pos={pos_list[r]} mismatch"
+    res["parity_ok"] = True
 
-    # 2. CUDA graph 0-ULP parity
-    eager_idx, eager_cnt = select_from_scores(scores, positions, block, top_blocks)
+    # 0-ULP graph parity
     g = torch.cuda.CUDAGraph()
     with torch.cuda.graph(g):
-        g_idx, g_cnt = select_from_scores(scores, positions, block, top_blocks)
-    g_idx.fill_(-99)
-    g_cnt.fill_(-99)
+        sc_g = block_scores(
+            index_rows, prows, 0, queries, positions, norm_w, 1e-6, cos, sin, block, skip_tail=True, top_blocks=top_blocks
+        )
+        g_idx, g_cnt = select_from_scores(sc_g, positions, block, top_blocks)
+    g_idx.fill_(-1)
+    g_cnt.fill_(-1)
     g.replay()
     torch.cuda.synchronize()
-    results["graph_parity_0ulp"] = bool(torch.equal(g_idx, eager_idx) and torch.equal(g_cnt, eager_cnt))
-    assert results["graph_parity_0ulp"], "select_from_scores graph parity failed!"
+    res["graph_0ulp"] = bool(torch.equal(g_idx, got_idx) and torch.equal(g_cnt, got_cnt))
+    assert res["graph_0ulp"]
 
-    # 3. 12L latency vs torch.topk
-    for r_cnt in (3, 16, 24, 48):
-        for pos_val in (2047, 2300, 4096, 8192):
+    # 12L inside-CUDA-graph timing: old (skip_tail=False + torch.topk) vs new (skip_tail=True + select_from_scores)
+    for r_cnt in (3, 24, 48):
+        q_t = torch.randn((r_cnt, 4, 128), dtype=torch.bfloat16, device=device) * 0.2
+        pr_t = (page_ids * 1024).unsqueeze(0).expand(r_cnt, -1).contiguous()
+        for pos_val in (2047, 2300, 4096):
             pos_t = torch.full((r_cnt,), pos_val, dtype=torch.long, device=device)
-            sc = torch.rand((r_cnt, num_blocks), dtype=torch.float32, device=device)
-            c_val = (pos_val + 1) // block
-            sc[:, c_val:] = float("-inf")
-            t_ref = bench_ms(lambda: torch.topk(sc, top_blocks, dim=-1), warmup=5, iters=30) * 12
-            t_fast = bench_ms(lambda: select_from_scores(sc, pos_t, block, top_blocks), warmup=5, iters=30) * 12
-            results["timing_12L_ms"][f"r{r_cnt}_p{pos_val}"] = {
-                "torch_topk_ms": round(t_ref, 4),
-                "fast_topk_ms": round(t_fast, 4),
-                "saved_ms": round(t_ref - t_fast, 4),
+
+            def old_12():
+                for _ in range(12):
+                    sc = block_scores(index_rows, pr_t, 0, q_t, pos_t, norm_w, 1e-6, cos, sin, block, skip_tail=False)
+                    _ = torch.topk(sc, top_blocks, dim=-1).indices
+
+            def new_12():
+                for _ in range(12):
+                    sc = block_scores(
+                        index_rows, pr_t, 0, q_t, pos_t, norm_w, 1e-6, cos, sin, block, skip_tail=True, top_blocks=top_blocks
+                    )
+                    _ = select_from_scores(sc, pos_t, block, top_blocks)
+
+            t_old = time_graph(old_12)
+            t_new = time_graph(new_12)
+            res["timing_12L_graph_ms"][f"r{r_cnt}_p{pos_val}"] = {
+                "old_ms": round(t_old, 4),
+                "new_ms": round(t_new, 4),
+                "saved_ms": round(t_old - t_new, 4),
             }
-    return results
+    return res
 
 
-def verify_short_prefill_components(device: torch.device) -> dict:
-    """Verify GDN T=16 verify+commit parity (T=1,4,10,16), QSA -1 padding parity, and 40L+MTP single-graph latency."""
-    results: dict = {"gdn_commit_parity": [], "qsa_pad_parity": {}, "short_prefill_40L_ms": {}}
-    hk, hv, kd, vd = 16, 32, 128, 128
-    conv_dim = 2 * hk * kd + hv * vd  # 8192
-    proj_dim = conv_dim + hv * vd + 2 * hv  # 12352
-    t_cap = 16
-    num_layers = 30
+@dataclass
+class _MiniPageGroup:
+    slab_ids: torch.Tensor
+    slotnums: torch.Tensor
+    first_blocks: torch.Tensor
+    live_state: bool = False
 
-    # 1. Verify GDN T=16 verify + commit(accepted=T-1) vs gdn_varlen_recurrent + StateLayout.causal_conv
-    torch.manual_seed(7)
-    conv_w = torch.randn((conv_dim, 1, 4), dtype=torch.bfloat16, device=device) * 0.1
-    conv1d = nn.Conv1d(conv_dim, conv_dim, 4, groups=conv_dim, bias=False).to(device=device, dtype=torch.bfloat16)
-    conv1d.weight.data.copy_(conv_w)
-    A_log = torch.randn((hv,), dtype=torch.bfloat16, device=device) * 0.1
-    dt_bias = torch.randn((hv,), dtype=torch.bfloat16, device=device) * 0.1
-    norm_w = torch.randn((vd,), dtype=torch.bfloat16, device=device) * 0.1
 
-    for T in (1, 4, 10, 16):
-        B = 1
-        proj_full = torch.randn((B, t_cap, proj_dim), dtype=torch.bfloat16, device=device) * 0.2
-        h0 = torch.randn((B, hv, kd, vd), dtype=torch.float32, device=device) * 0.1
-        c0 = torch.randn((B, conv_dim, 3), dtype=torch.bfloat16, device=device) * 0.1
+class _MiniCache:
+    """Minimal exact Qwen4DeviceCache stand-in for H200 model parity without native resin._resin."""
 
-        # Reference on real tokens 0..T-1
-        packing = PackedRows([(0, T)], device)
-        qkv_ref, z_ref, a_ref, b_ref = proj_full[:, :T].split((conv_dim, hv * vd, hv, hv), dim=-1)
-        raw_ref, c_ref = packing.layout(3).causal_conv(qkv_ref, c0, conv1d)
-        mixed_ref = F.silu(raw_ref)
-        q_r, k_r, v_r = mixed_ref.split([hk * kd, hk * kd, hv * vd], dim=-1)
-        q_r = q_r.reshape(1, T, hk, kd)
-        k_r = k_r.reshape(1, T, hk, kd)
-        v_r = v_r.reshape(1, T, hv, vd)
-        beta_r = b_ref.sigmoid()
-        decay_r = -A_log.float().exp() * F.softplus(a_ref.float() + dt_bias)
-        core_ref, h_ref = gdn_varlen_recurrent(q_r, k_r, v_r, decay_r, beta_r, h0, packing.cu_seqlens)
-
-        # Fused verify (T_cap=16) + commit (accepted=T-1)
-        states_arena = torch.zeros((2, 1, 1, hv, kd, vd), dtype=torch.float32, device=device)
-        states_arena[1, 0, 0].copy_(h0[0])
-        conv_arena = torch.zeros((2, 1, 1, conv_dim, 3), dtype=torch.bfloat16, device=device)
-        conv_arena[1, 0, 0].copy_(c0[0])
-        rec_stride = states_arena.stride()
-        conv_stride = conv_arena.stride()
-        slot_off = torch.tensor([rec_stride[0]], dtype=torch.long, device=device)
-        c_slot_off = torch.tensor([conv_stride[0]], dtype=torch.long, device=device)
-        pending = torch.empty((1, B, t_cap - 1, hv, kd + vd + 2), dtype=torch.float32, device=device)
-        conv_pending = torch.empty((1, B, t_cap, conv_dim), dtype=torch.bfloat16, device=device)
-        pool = SimpleNamespace(
-            states=states_arena,
-            source=slot_off,
-            destination=slot_off,
-            layer_stride=rec_stride[2],
-            pending=pending,
-            convolution_states=conv_arena,
-            convolution_source=c_slot_off,
-            convolution_destination=c_slot_off,
-            convolution_layer_stride=conv_stride[2],
-            for_layer=lambda layer: (slot_off, slot_off, layer * rec_stride[2]),
+    def __init__(self, device: torch.device, config: Qwen4Config, rows: int, num_pages: int = 32):
+        self.device = device
+        self.config = config
+        self.page_tokens = 128
+        full_layers = config.full_layer_count + 1  # target full layers + MTP
+        unit_elements = 2 * 128 * config.num_key_value_heads * config.head_dim
+        index_units = (full_layers * 128 * config.indexer_head_dim + unit_elements - 1) // unit_elements
+        block_units = full_layers + index_units
+        self.geometry = SimpleNamespace(
+            full_layers=full_layers,
+            index_units=index_units,
+            block_units=block_units,
+            unit_elements=unit_elements,
+            index_dim=config.indexer_head_dim,
+            state_block_tokens=512,
         )
-        out_fused = gdn_fused_verify(
-            proj_full.reshape(B * t_cap, proj_dim),
-            conv_w,
-            A_log,
-            dt_bias,
-            norm_w,
-            1e-6,
-            pool,
-            0,
-            conv_pending[0],
-            batch=B,
-            tokens=t_cap,
-            num_key_heads=hk,
-            num_value_heads=hv,
-            key_dim=kd,
-            value_dim=vd,
-        )
-        accepted = torch.tensor([T - 1], dtype=torch.long, device=device)
-        gdn_verify_commit(
-            pool,
-            conv_pending,
-            1,
-            slot_off,
-            slot_off,
-            c_slot_off,
-            accepted,
-            num_value_heads=hv,
-            key_dim=kd,
-            value_dim=vd,
-            conv_dim=conv_dim,
-            conv_width=4,
-        )
-        h_got = states_arena[1, 0, 0]
-        c_got = conv_arena[1, 0, 0]
-        h_err = (h_got - h_ref[0]).abs().max().item()
-        c_err = (c_got - c_ref[0]).abs().max().item()
-        # Compare gated RMSNorm output on valid tokens 0..T-1
-        core_ref_f = core_ref[0].float()
-        rstd = torch.rsqrt(core_ref_f.square().mean(-1, keepdim=True) + 1e-6)
-        normed_ref = (norm_w * (core_ref_f * rstd).to(torch.bfloat16)).float()
-        out_ref = (normed_ref * torch.sigmoid(z_ref[0].reshape(T, hv, vd).float())).to(torch.bfloat16).reshape(T, hv * vd)
-        o_err = (out_fused[0, :T].float() - out_ref.float()).abs().max().item()
-        results["gdn_commit_parity"].append({
-            "T": T,
-            "h_max_err": h_err,
-            "conv_max_err": c_err,
-            "out_max_err": o_err,
-        })
-        assert h_err < 1e-4, f"T={T} GDN recurrent state err {h_err}"
-        assert c_err == 0.0, f"T={T} GDN conv state err {c_err}"
-        assert o_err < 1e-2, f"T={T} GDN out err {o_err}"
+        # Slabs: 0 = null slab, 1..(rows * num_pages) = real page slabs (1 block per slab for simplicity)
+        self.slab_units = block_units
+        total_slabs = 1 + rows * num_pages
+        total_units = total_slabs * self.slab_units
+        self.keys = torch.zeros((total_units, 128, config.num_key_value_heads, config.head_dim), dtype=torch.bfloat16, device=device)
+        self.values = torch.zeros_like(self.keys)
+        rows_per_unit = unit_elements // config.indexer_head_dim
+        self.index_rows = torch.zeros((total_units * rows_per_unit, config.indexer_head_dim), dtype=torch.bfloat16, device=device)
 
-    # 2. Verify QSA decode with padded positions = -1 (0 NaN, exact match on valid tokens)
-    pages = 32
-    keys = torch.randn((pages + 2, 128, 2, 256), dtype=torch.bfloat16, device=device) * 0.1
-    vals = torch.randn((pages + 2, 128, 2, 256), dtype=torch.bfloat16, device=device) * 0.1
-    units_16 = torch.arange(1, pages + 1, dtype=torch.long, device=device).unsqueeze(0).expand(16, -1).contiguous()
-    pos_pad = torch.tensor(list(range(2048, 2058)) + [-1] * 6, dtype=torch.long, device=device)
-    q16 = torch.randn((16, 16, 256), dtype=torch.bfloat16, device=device) * 0.2
-    g16 = torch.randn((16, 16, 256), dtype=torch.bfloat16, device=device) * 0.2
-    sel16 = torch.arange(512, dtype=torch.long, device=device).unsqueeze(0).expand(16, -1).contiguous()
-    out_pad = qsa_decode(q16, g16, keys, vals, units_16, 0, sel16, pos_pad, scale=256**-0.5, block=4, pdl=True)
-    out_valid = qsa_decode(
-        q16[:10].contiguous(),
-        g16[:10].contiguous(),
-        keys,
-        vals,
-        units_16[:10].contiguous(),
-        0,
-        sel16[:10].contiguous(),
-        pos_pad[:10].contiguous(),
-        scale=256**-0.5,
-        block=4,
-        pdl=True,
+        # State storage: [rows + 1, 1, ...] (slab 0 = null, slab r+1 = row r's live state atom)
+        self.recurrent_states = torch.zeros(
+            (rows + 1, 1, config.linear_layer_count, config.linear_num_value_heads, config.linear_key_head_dim, config.linear_value_head_dim),
+            dtype=torch.float32, device=device,
+        )
+        self.convolution_states = torch.zeros(
+            (rows + 1, 1, config.linear_layer_count, config.linear_conv_dim, config.linear_conv_kernel_dim - 1),
+            dtype=torch.bfloat16, device=device,
+        )
+        self.ngram_context = torch.zeros((rows + 1, 1, config.ngram_size - 1), dtype=torch.long, device=device)
+        self.ple_conv_states = torch.zeros(
+            (rows + 1, 1, len(config.ple_layers), config.hc_hidden_size, config.ple_conv_state_length),
+            dtype=torch.bfloat16, device=device,
+        )
+        self.target_hidden_states = torch.zeros((rows + 1, 1, config.hc_hidden_size), dtype=torch.bfloat16, device=device)
+        self.drafter_complete = torch.zeros((rows + 1, 1, 1), dtype=torch.long, device=device)
+
+        # Page table: row r gets slabs 1 + r*num_pages .. (r+1)*num_pages
+        slab_ids = torch.arange(1, 1 + rows * num_pages, dtype=torch.int32, device=device).view(rows, num_pages)
+        slotnums = torch.zeros((rows, num_pages), dtype=torch.int32, device=device)
+        first_blocks = torch.zeros((rows,), dtype=torch.int32, device=device)
+        st_slabs = torch.arange(1, 1 + rows, dtype=torch.int32, device=device).view(rows, 1)
+        st_slots = torch.zeros((rows, 1), dtype=torch.int32, device=device)
+        self.groups = (
+            _MiniPageGroup(slab_ids, slotnums, first_blocks, live_state=False),
+            _MiniPageGroup(st_slabs, st_slots, torch.zeros((rows,), dtype=torch.int32, device=device), live_state=True),
+        )
+        self.token_rows: torch.Tensor | None = None
+
+    def clone(self) -> "_MiniCache":
+        c = _MiniCache.__new__(_MiniCache)
+        c.device = self.device
+        c.config = self.config
+        c.page_tokens = self.page_tokens
+        c.geometry = self.geometry
+        c.slab_units = self.slab_units
+        c.keys = self.keys.clone()
+        c.values = self.values.clone()
+        c.index_rows = self.index_rows.clone()
+        c.recurrent_states = self.recurrent_states.clone()
+        c.convolution_states = self.convolution_states.clone()
+        c.ngram_context = self.ngram_context.clone()
+        c.ple_conv_states = self.ple_conv_states.clone()
+        c.target_hidden_states = self.target_hidden_states.clone()
+        c.drafter_complete = self.drafter_complete.clone()
+        c.groups = tuple(_MiniPageGroup(g.slab_ids.clone(), g.slotnums.clone(), g.first_blocks.clone(), g.live_state) for g in self.groups)
+        c.token_rows = None
+        return c
+
+    def packed(self, token_rows: torch.Tensor) -> "_MiniCache":
+        c = _MiniCache.__new__(_MiniCache)
+        c.__dict__.update(self.__dict__)
+        c.token_rows = token_rows
+        return c
+
+    def locations(self, group_index: int, positions: torch.Tensor, *, block_tokens: int):
+        if self.token_rows is not None:
+            return packed_slab_locations(self.groups[group_index], self.token_rows, positions, block_tokens)
+        group = self.groups[group_index]
+        logical = positions.div(block_tokens, rounding_mode="floor")
+        first = group.first_blocks.view((-1,) + (1,) * (positions.ndim - 1))
+        columns = torch.zeros_like(positions) if group.live_state else logical - first
+        width = group.slab_ids.shape[1]
+        gather = columns.flatten(1).clamp(0, width - 1).long()
+        slabs = torch.gather(group.slab_ids, 1, gather).view_as(columns)
+        slots = torch.gather(group.slotnums, 1, gather).view_as(columns)
+        valid = (columns >= 0) & (columns < width) & (positions >= 0)
+        offsets = torch.zeros_like(positions) if group.live_state else positions.remainder(block_tokens)
+        return torch.where(valid, slabs, 0), torch.where(valid, slots, 0), torch.where(valid, offsets, 0)
+
+    def page_locations(self, group_index: int, layer: int, layer_count: int, positions: torch.Tensor):
+        slabs, slots, offsets = self.locations(group_index, positions, block_tokens=128)
+        return (slabs * self.slab_units + slots * layer_count + layer).long(), offsets.long()
+
+    def state_slots(self, positions: torch.Tensor):
+        slabs, slots, _ = self.locations(1, positions[:, None], block_tokens=self.geometry.state_block_tokens)
+        return slabs[:, 0].long(), slots[:, 0].long()
+
+    def index_key_rows(self, layer: int, positions: torch.Tensor):
+        g = self.geometry
+        pages, offsets = self.page_locations(0, g.full_layers, g.block_units, positions)
+        rows_per_unit = g.unit_elements // g.index_dim
+        return pages * rows_per_unit + layer * 128 + offsets
+
+    def kv_unit_pages(self, positions: torch.Tensor, layer: int):
+        pages, _ = self.page_locations(0, layer, self.geometry.block_units, positions)
+        return pages
+
+    def recurrent_pool(self, previous: torch.Tensor, positions: torch.Tensor):
+        src_slabs, src_slots = self.state_slots(previous)
+        dst_slabs, dst_slots = self.state_slots(positions)
+        rs = self.recurrent_states.stride()
+        cs = self.convolution_states.stride()
+        src = src_slabs * rs[0] + src_slots * rs[1]
+        dst = dst_slabs * rs[0] + dst_slots * rs[1]
+        csrc = src_slabs * cs[0] + src_slots * cs[1]
+        cdst = dst_slabs * cs[0] + dst_slots * cs[1]
+        return SimpleNamespace(
+            states=self.recurrent_states,
+            source=src,
+            destination=dst,
+            layer_stride=rs[2],
+            pending=None,
+            convolution_states=self.convolution_states,
+            convolution_source=csrc,
+            convolution_destination=cdst,
+            convolution_layer_stride=cs[2],
+            for_layer=lambda l: (src, dst, l * rs[2]),
+        )
+
+
+def _mini_config() -> Qwen4Config:
+    return Qwen4Config(
+        vocab_size=2048,
+        hidden_size=2048,
+        num_hidden_layers=4,
+        layer_types=("linear_attention", "linear_attention", "linear_attention", "full_attention"),
+        num_attention_heads=16,
+        num_key_value_heads=2,
+        head_dim=256,
+        rotary_dim=64,
+        rope_theta=1000000.0,
+        rms_norm_eps=1e-6,
+        max_position_embeddings=4096,
+        linear_conv_kernel_dim=4,
+        linear_key_head_dim=128,
+        linear_value_head_dim=128,
+        linear_num_key_heads=16,
+        linear_num_value_heads=32,
+        num_experts=256,
+        num_experts_per_tok=8,
+        moe_intermediate_size=512,
+        shared_expert_intermediate_size=512,
+        norm_topk_prob=True,
+        hc_count=4,
+        hc_lowrank=256,
+        ple_layer_ids=(2,),  # layer index 1
+        ple_embed_dim=256,
+        ple_conv_kernel_size=4,
+        ngram_size=3,
+        heads_per_ngram=4,
+        ngram_vocab_size_base=503,
+        make_ngram_vocab_size_divisible_by=64,
+        seed=1234,
+        indexer_n_heads=4,
+        indexer_head_dim=128,
+        indexer_budget=2048,
+        indexer_compress_ratio=4,
+        eos_token_id=2,
     )
-    results["qsa_pad_parity"] = {
-        "pad_all_finite": bool(torch.isfinite(out_pad).all().item()),
-        "pad_rows_zero": bool((out_pad[10:] == 0).all().item()),
-        "valid_max_err": (out_pad[:10].float() - out_valid.float()).abs().max().item(),
-    }
-    assert results["qsa_pad_parity"]["pad_all_finite"]
-    assert results["qsa_pad_parity"]["pad_rows_zero"]
-    assert results["qsa_pad_parity"]["valid_max_err"] < 1e-2
 
-    # 3. Full 40-layer + 1-MTP-layer short_prefill single-graph timing at B=1 (16+17 rows) and B=2 (32+34 rows)
-    hc_counters = hyper_counters_for(device)
-    m_counters = moe_counters_for(device)
-    # 4 weight sets rotating to avoid trivial L1 aliasing
-    n_sets = 4
-    w_sets = []
-    for _ in range(n_sets):
-        hc_proj = pad_projection(torch.randn((260, 8192), dtype=torch.bfloat16, device=device) * 0.02)
-        hc_up = torch.randn((8192, 256), dtype=torch.bfloat16, device=device) * 0.02
-        hc_nw = torch.randn((8192,), dtype=torch.bfloat16, device=device) * 0.02
-        gdn_in = torch.randn((proj_dim, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-        gdn_out = torch.randn((HIDDEN, hv * vd), dtype=torch.bfloat16, device=device) * 0.02
-        qkv_w = torch.randn((16 * 256 * 2 + 2 * 256 * 2, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-        o_w = torch.randn((HIDDEN, 16 * 256), dtype=torch.bfloat16, device=device) * 0.02
-        gate_w = torch.randn((EXPERTS, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-        sh_gate_w = torch.randn((1, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-        sh_g = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-        sh_u = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-        sh_d = torch.randn((HIDDEN, INTER), dtype=torch.bfloat16, device=device) * 0.02
-        w13 = torch.randn((EXPERTS, 2 * INTER, HIDDEN), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
-        w13_s = torch.ones((EXPERTS, 2 * INTER // GROUP, HIDDEN // GROUP), dtype=torch.float32, device=device)
-        w2 = torch.randn((EXPERTS, HIDDEN, INTER), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
-        w2_s = torch.ones((EXPERTS, HIDDEN // GROUP, INTER // GROUP), dtype=torch.float32, device=device)
-        w_sets.append((hc_proj, hc_up, hc_nw, gdn_in, gdn_out, qkv_w, o_w, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s))
 
-    idx_rows = torch.randn(((pages + 2) * 1024, 128), dtype=torch.bfloat16, device=device) * 0.1
-    idx_nw = torch.randn((128,), dtype=torch.bfloat16, device=device) * 0.02
-    cos_b = torch.ones((10240, 64), dtype=torch.bfloat16, device=device)
-    sin_b = torch.zeros((10240, 64), dtype=torch.bfloat16, device=device)
+def _init_mini_model(config: Qwen4Config, device: torch.device) -> Qwen4ForCausalLM:
+    torch.manual_seed(303)
+    with torch.device(device):
+        model = Qwen4ForCausalLM(config, include_mtp=True).to(dtype=torch.bfloat16)
+    for name, param in model.named_parameters():
+        if "weight" in name and param.ndim >= 2:
+            param.data.normal_(0.0, 0.02)
+        elif "dt_bias" in name or "A_log" in name:
+            param.data.normal_(0.0, 0.05)
+    # Initialize FP8 routed experts and PLE table
+    for mod in model.modules():
+        if hasattr(mod, "experts") and hasattr(mod.experts, "w13"):
+            e = mod.experts
+            e.register_buffer("w13", (torch.randn((EXPERTS, 2 * INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02).to(torch.float8_e4m3fn))
+            e.register_buffer("w13_scale", torch.full((EXPERTS, 2 * INTER // GROUP, HIDDEN // GROUP), 0.1, dtype=torch.float32, device=device))
+            e.register_buffer("w2", (torch.randn((EXPERTS, HIDDEN, INTER), dtype=torch.bfloat16, device=device) * 0.02).to(torch.float8_e4m3fn))
+            e.register_buffer("w2_scale", torch.full((EXPERTS, HIDDEN // GROUP, INTER // GROUP), 0.1, dtype=torch.float32, device=device))
+        if hasattr(mod, "ple_embedding"):
+            pe = mod.ple_embedding
+            pe.table = torch.randn((pe.padded_rows, pe.head_dim), dtype=torch.bfloat16, device=device) * 0.02
+            pe.rows_per_scale = 0
+    model.language_model.materialize_buffers(device)
+    model.language_model.fuse_hyper_projections()
+    assert model.mtp is not None
+    model.mtp.fuse_hyper_projections()
+    model.mtp.share_decode_counters(model.language_model)
+    model.eval()
+    return model
 
-    for B in (1, 2):
-        rows_t = B * t_cap
-        rows_d = B * (t_cap + 1)
-        hyper_in = torch.randn((rows_t, 8192), dtype=torch.bfloat16, device=device) * 0.1
-        hyper_d = torch.randn((rows_d, 8192), dtype=torch.bfloat16, device=device) * 0.1
-        pos_t = torch.tensor(list(range(2048, 2058)) + [-1] * 6, dtype=torch.long, device=device).repeat(B)
-        pos_d = torch.tensor(list(range(2047, 2058)) + [-1] * 6, dtype=torch.long, device=device).repeat(B)
-        graph_pages = 10240 * 4 // 128  # 320 pages covering 40960-token graph width
-        page_ids = (torch.arange(graph_pages, dtype=torch.long, device=device) % pages) + 1
-        units_t = page_ids.unsqueeze(0).expand(rows_t, -1).contiguous()
-        units_d = page_ids.unsqueeze(0).expand(rows_d, -1).contiguous()
-        prows_t = (page_ids * 1024).unsqueeze(0).expand(rows_t, -1).contiguous()
-        prows_d = (page_ids * 1024).unsqueeze(0).expand(rows_d, -1).contiguous()
-        iq_t = torch.randn((rows_t, 4, 128), dtype=torch.bfloat16, device=device) * 0.1
-        iq_d = torch.randn((rows_d, 4, 128), dtype=torch.bfloat16, device=device) * 0.1
-        s_arena = torch.zeros((B + 1, 1, num_layers, hv, kd, vd), dtype=torch.float32, device=device)
-        c_arena = torch.zeros((B + 1, 1, num_layers, conv_dim, 3), dtype=torch.bfloat16, device=device)
-        rs = s_arena.stride()
-        cs = c_arena.stride()
-        soff = torch.arange(1, B + 1, dtype=torch.long, device=device) * rs[0]
-        coff = torch.arange(1, B + 1, dtype=torch.long, device=device) * cs[0]
-        pend = torch.empty((num_layers, B, t_cap - 1, hv, kd + vd + 2), dtype=torch.float32, device=device)
-        cpend = torch.empty((num_layers, B, t_cap, conv_dim), dtype=torch.bfloat16, device=device)
-        pool = SimpleNamespace(
-            states=s_arena, source=soff, destination=soff, layer_stride=rs[2], pending=pend,
-            convolution_states=c_arena, convolution_source=coff, convolution_destination=coff,
-            convolution_layer_stride=cs[2], for_layer=lambda l: (soff, soff, l * rs[2]),
+
+@torch.inference_mode()
+def verify_end_to_end_short_prefill(device: torch.device) -> dict:
+    """Compare full 4-layer + MTP short_prefill CUDA graph vs eager _prefill + _prefill_draft."""
+    config = _mini_config()
+    model = _init_mini_model(config, device)
+    qsa = QsaGeometry(
+        block=4, top_blocks=512, index_dim=128, softmax_scale=256**-0.5,
+        num_heads=16, num_kv_heads=2, head_dim=256, pages_per_unit=64,
+    )
+    t_cap = 16
+    num_blocks = 4096 // 4  # 1024 blocks covering 32 pages
+    rotary_blocks = model.language_model.rotary(torch.arange(num_blocks, device=device) * 4, torch.bfloat16)
+
+    def make_sparse_attn(cache, positions, queries_per_row):
+        run = QsaSparseRun(cache, qsa, positions, num_blocks, graph=split_only_graph_buffers(), queries_per_row=queries_per_row)
+        return SimpleNamespace(
+            run_gated=lambda layer, q, g, iq, nw, eps: run.decode_gated(
+                layer,
+                q.reshape(-1, 16, 256),
+                g.reshape(-1, 16, 256),
+                iq.reshape(-1, 4, 128),
+                nw,
+                eps,
+                *rotary_blocks,
+                pdl=True,
+            ).view(q.shape[0], q.shape[1], 16 * 256)
         )
-        acc_t = torch.full((B,), 9, dtype=torch.long, device=device)
 
-        def run_full_short_prefill():
-            h = hyper_in
-            pending_hc = None
-            lin_idx = 0
-            for layer_i in range(40):
-                hc_proj, hc_up, hc_nw, gdn_in, gdn_out, qkv_w, o_w, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s = w_sets[layer_i % n_sets]
-                h, mixed, lg = hyper_decode(
-                    h, pending_hc, norm_weight=hc_nw, eps=1e-6, streams=4,
-                    projection=hc_proj[:260], up_weight=hc_up, pdl=True,
-                    counters=hc_counters, padded_projection=hc_proj,
-                )
-                if layer_i % 4 != 3:
-                    proj = F.linear(mixed, gdn_in)
-                    core = gdn_fused_verify(
-                        proj, conv_w, A_log, dt_bias, norm_w, 1e-6, pool, lin_idx, cpend[lin_idx],
-                        batch=B, tokens=t_cap, num_key_heads=hk, num_value_heads=hv, key_dim=kd, value_dim=vd,
-                    )
-                    attn_out = F.linear(core.reshape(rows_t, hv * vd), gdn_out)
-                    lin_idx += 1
-                else:
-                    qkv = F.linear(mixed, qkv_w)
-                    q = qkv[:, :4096].reshape(rows_t, 16, 256).contiguous()
-                    gt = qkv[:, 4096:8192].reshape(rows_t, 16, 256).contiguous()
-                    sc = block_scores(idx_rows, prows_t, 0, iq_t, pos_t, idx_nw, 1e-6, cos_b, sin_b, 4)
-                    sel, _ = select_from_scores(sc, pos_t, 4, 512)
-                    att = qsa_decode(q, gt, keys, vals, units_t, 0, sel, pos_t, scale=256**-0.5, block=4, pdl=True)
-                    attn_out = F.linear(att, o_w)
-                h, mixed, lg = hyper_decode(
-                    h, (attn_out, lg), norm_weight=hc_nw, eps=1e-6, streams=4,
-                    projection=hc_proj[:260], up_weight=hc_up, pdl=True,
-                    counters=hc_counters, padded_projection=hc_proj,
-                )
-                mlp_out = moe_decode(
-                    mixed, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s,
-                    counters=m_counters, pdl=True,
-                )
-                pending_hc = (mlp_out, lg)
+    def run_case(contexts: list[int], token_lists: list[list[int]], drafter_flags: list[int]) -> dict:
+        B = len(contexts)
+        cache_base = _MiniCache(device, config, rows=B, num_pages=32)
+        torch.manual_seed(404 + B + drafter_flags[0])
+        cache_base.keys.normal_(0.0, 0.1)
+        cache_base.values.normal_(0.0, 0.1)
+        cache_base.index_rows.normal_(0.0, 0.1)
+        cache_base.recurrent_states[1:].normal_(0.0, 0.05)
+        cache_base.convolution_states[1:].normal_(0.0, 0.1)
+        cache_base.ngram_context[1:].random_(0, config.vocab_size)
+        cache_base.ple_conv_states[1:].normal_(0.0, 0.1)
+        cache_base.target_hidden_states[1:].normal_(0.0, 0.1)
+        for r, f in enumerate(drafter_flags):
+            cache_base.drafter_complete[r + 1, 0, 0] = f
+
+        # --- EAGER REFERENCE PATH (mirrors Qwen4CudaRunner._prefill + _prefill_draft) ---
+        cache_e = cache_base.clone()
+        rows_spans = []
+        flat_ids, flat_pos = [], []
+        off = 0
+        for ctx, toks in zip(contexts, token_lists, strict=True):
+            rows_spans.append((off, off + len(toks)))
+            flat_ids.extend(toks)
+            flat_pos.extend(range(ctx, ctx + len(toks)))
+            off += len(toks)
+        packing = PackedRows(rows_spans, device)
+        e_ids = torch.tensor(flat_ids, dtype=torch.long, device=device)
+        e_pos = torch.tensor(flat_pos, dtype=torch.long, device=device)
+        e_ctx = torch.tensor(contexts, dtype=torch.long, device=device)
+        before_e = cache_e.state_slots((e_ctx - 1).clamp_min(0))
+        prev_multi_e = cache_e.target_hidden_states[before_e].clone()
+        rec_in = cache_e.recurrent_states[before_e].clone()
+        conv_in = cache_e.convolution_states[before_e].clone()
+        ple_in = (cache_e.ngram_context[before_e].clone(), cache_e.ple_conv_states[before_e][:, 0].clone())
+        split_run_e = QsaSplitPromptRun(cache_e, qsa, packing.token_rows, e_pos, num_blocks, rotary_blocks, pdl=True)
+        attn_e = SimpleNamespace(
+            run_gated=lambda layer, q, g, iq, nw, eps: split_run_e.run_gated(layer, q[0], g[0], iq[0], nw, eps)[None]
+        )
+        hid_e, rec_e, conv_e, ple_e, multi_e = model.language_model(
+            e_ids[None], e_pos[None], cache=cache_e.packed(packing.token_rows), attention=attn_e,
+            recurrent_states=rec_in, convolution_states=conv_in, ple_states=ple_in, packing=packing,
+        )
+        logits_e = model.logits(hid_e[0].index_select(0, packing.last_tokens))
+        sampled_e = logits_e.argmax(-1)
+        after_e = cache_e.state_slots(e_pos.index_select(0, packing.last_tokens))
+        cache_e.target_hidden_states[after_e] = multi_e[0].index_select(0, packing.last_tokens)
+        cache_e.recurrent_states[after_e] = rec_e
+        cache_e.convolution_states[after_e] = conv_e
+        cache_e.ngram_context[after_e] = ple_e[0]
+        cache_e.ple_conv_states[after_e] = ple_e[1][:, None]
+
+        seed_e = None
+        if all(f == 1 for f in drafter_flags):
+            dplan = draft_prefill_plan(packing.starts, packing.ends, contexts)
+            d_ids = torch.cat((e_ids, sampled_e)).index_select(0, torch.tensor(dplan.ids, device=device))
+            d_streams = torch.cat((prev_multi_e, multi_e[0])).index_select(0, torch.tensor(dplan.streams, device=device))
+            d_pos = torch.tensor(dplan.positions, dtype=torch.long, device=device)
+            d_pack = PackedRows(dplan.spans, device)
+            d_run = QsaSplitPromptRun(cache_e, qsa, d_pack.token_rows, d_pos, num_blocks, rotary_blocks, pdl=True)
+            d_attn = SimpleNamespace(
+                run_gated=lambda layer, q, g, iq, nw, eps: d_run.run_gated(layer, q[0], g[0], iq[0], nw, eps)[None]
+            )
+            emb_d = model.language_model.embed_tokens(d_ids[None])
+            cos_d, sin_d = model.language_model.rotary(d_pos[None], emb_d.dtype)
+            dh_e, dm_e = model.mtp(emb_d, d_streams[None], d_pos[None], cos_d, sin_d, cache_e.packed(d_pack.token_rows), d_attn)
+            s_idx = torch.tensor(dplan.seeds, device=device)
+            seed_e = torch.cat((dh_e[0].index_select(0, s_idx), dm_e[0].index_select(0, s_idx)), dim=-1)
+
+        # --- SHORT_PREFILL CUDA GRAPH PATH (mirrors Qwen4CudaRunner._new_short_prefill_graph_step) ---
+        cache_g = cache_base.clone()
+        t_ids = torch.zeros((B, t_cap), dtype=torch.long, device=device)
+        t_pos = torch.full((B, t_cap), -1, dtype=torch.long, device=device)
+        c_idx = torch.zeros((B,), dtype=torch.long, device=device)
+        d_pos_g = torch.full((B, t_cap + 1), -1, dtype=torch.long, device=device)
+        for r, (ctx, toks) in enumerate(zip(contexts, token_lists, strict=True)):
+            L = len(toks)
+            t_ids[r, :L] = torch.tensor(toks, dtype=torch.long, device=device)
+            t_pos[r, :L] = torch.arange(ctx, ctx + L, dtype=torch.long, device=device)
+            c_idx[r] = L - 1
+            d_pos_g[r, : L + 1] = torch.arange(ctx - 1, ctx + L, dtype=torch.long, device=device)
+
+        pending = torch.empty((config.linear_layer_count, B, t_cap - 1, 32, 258), dtype=torch.float32, device=device)
+        conv_pending = torch.empty((config.linear_layer_count, B, t_cap, config.linear_conv_dim), dtype=torch.bfloat16, device=device)
+
+        def short_prefill_body(target_cache):
+            prev = (t_pos[:, 0] - 1).clamp_min(0)
+            bslots = target_cache.state_slots(prev)
+            prev_m = target_cache.target_hidden_states[bslots].clone()
+            dcomp = target_cache.drafter_complete[bslots][:, 0] != 0
+            pool = target_cache.recurrent_pool(prev, t_pos[:, 0])
+            pool.pending = pending
+            v_attn = make_sparse_attn(target_cache, t_pos.reshape(-1), t_cap)
+            th, tm, _, ple_st = model.language_model.verify(
+                t_ids, t_pos, target_cache, v_attn, pool, conv_pending=conv_pending
+            )
+            committed = t_pos[:, 0] + c_idx
+            slots = target_cache.state_slots(committed)
+            rs = target_cache.recurrent_states.stride()
+            cs = target_cache.convolution_states.stride()
             gdn_verify_commit(
-                pool, cpend, num_layers, soff, soff, coff, acc_t,
-                num_value_heads=hv, key_dim=kd, value_dim=vd, conv_dim=conv_dim, conv_width=4,
+                pool, conv_pending, config.linear_layer_count, pool.destination,
+                slots[0] * rs[0] + slots[1] * rs[1],
+                slots[0] * cs[0] + slots[1] * cs[1],
+                c_idx, num_value_heads=32, key_dim=128, value_dim=128, conv_dim=config.linear_conv_dim, conv_width=4,
             )
-            # 1 MTP layer (rows_d = B * 17)
-            hc_proj, hc_up, hc_nw, _, _, qkv_w, o_w, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s = w_sets[0]
-            hd, mixed_d, lg_d = hyper_decode(
-                hyper_d, None, norm_weight=hc_nw, eps=1e-6, streams=4,
-                projection=hc_proj[:260], up_weight=hc_up, pdl=True,
-                counters=hc_counters, padded_projection=hc_proj,
-            )
-            qkv_d = F.linear(mixed_d, qkv_w)
-            qd = qkv_d[:, :4096].reshape(rows_d, 16, 256).contiguous()
-            gtd = qkv_d[:, 4096:8192].reshape(rows_d, 16, 256).contiguous()
-            sc_d = block_scores(idx_rows, prows_d, 0, iq_d, pos_d, idx_nw, 1e-6, cos_b, sin_b, 4)
-            sel_d, _ = select_from_scores(sc_d, pos_d, 4, 512)
-            att_d = qsa_decode(qd, gtd, keys, vals, units_d, 0, sel_d, pos_d, scale=256**-0.5, block=4, pdl=True)
-            attn_out_d = F.linear(att_d, o_w)
-            hd, mixed_d, lg_d = hyper_decode(
-                hd, (attn_out_d, lg_d), norm_weight=hc_nw, eps=1e-6, streams=4,
-                projection=hc_proj[:260], up_weight=hc_up, pdl=True,
-                counters=hc_counters, padded_projection=hc_proj,
-            )
-            _ = moe_decode(
-                mixed_d, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s,
-                counters=m_counters, pdl=True,
-            )
+            target_cache.ngram_context[slots] = state_after(ple_st[0], c_idx, 2)
+            target_cache.ple_conv_states[slots] = state_after(ple_st[1], c_idx, 9)[:, None]
+            target_cache.target_hidden_states[slots] = tm.gather(1, c_idx[:, None, None].expand(-1, 1, config.hc_hidden_size)).squeeze(1)
+            target_cache.drafter_complete[slots] = dcomp.long()[:, None]
+            last_h = th.gather(1, c_idx[:, None, None].expand(-1, 1, config.hidden_size)).squeeze(1)
+            lg = model.logits(last_h)
+            samp = lg.argmax(-1)
+            seed_pos = c_idx + 1
+            d_ids_g = torch.cat((t_ids, samp[:, None]), dim=1).scatter(1, seed_pos[:, None], samp[:, None])
+            d_streams_g = torch.cat((prev_m[:, None, :], tm), dim=1)
+            eff_d_pos = torch.where(dcomp[:, None], d_pos_g, -1)
+            d_attn_g = make_sparse_attn(target_cache, eff_d_pos.reshape(-1), t_cap + 1)
+            emb_g = model.language_model.embed_tokens(d_ids_g)
+            cos_g, sin_g = model.language_model.rotary(eff_d_pos, emb_g.dtype)
+            dh_g, dm_g = model.mtp(emb_g, d_streams_g, eff_d_pos, cos_g, sin_g, target_cache, d_attn_g)
+            s_idx_g = seed_pos[:, None, None]
+            ns = torch.cat((
+                dh_g.gather(1, s_idx_g.expand(-1, 1, config.hidden_size)).squeeze(1),
+                dm_g.gather(1, s_idx_g.expand(-1, 1, config.hc_hidden_size)).squeeze(1),
+            ), dim=-1)
+            return lg, samp, dcomp, ns
 
-        # Warmup and capture single CUDA graph
+        # Warmup on throwaway clone, then capture CUDA graph on cache_g
         for _ in range(3):
-            run_full_short_prefill()
+            short_prefill_body(cache_base.clone())
         torch.cuda.synchronize()
-        graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(graph):
-            run_full_short_prefill()
-        t_graph = bench_ms(lambda: graph.replay(), warmup=5, iters=25)
-        results["short_prefill_40L_ms"][f"B{B}_T16_plus_MTP"] = round(t_graph, 3)
-    return results
-
-
-def bench_moe_breakdown_and_sweep(device: torch.device) -> dict:
-    """Break down moe_decode into router/w13/w2 and sweep (warps, stages, bn) at rows=24 and 48."""
-    results: dict = {}
-    torch.manual_seed(11)
-    gate_w = torch.randn((EXPERTS, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-    sh_gate_w = torch.randn((1, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-    sh_g = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-    sh_u = torch.randn((INTER, HIDDEN), dtype=torch.bfloat16, device=device) * 0.02
-    sh_d = torch.randn((HIDDEN, INTER), dtype=torch.bfloat16, device=device) * 0.02
-    w13 = torch.randn((EXPERTS, 2 * INTER, HIDDEN), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
-    w13_s = torch.ones((EXPERTS, 2 * INTER // GROUP, HIDDEN // GROUP), dtype=torch.float32, device=device)
-    w2 = torch.randn((EXPERTS, HIDDEN, INTER), dtype=torch.bfloat16, device=device).to(torch.float8_e4m3fn)
-    w2_s = torch.ones((EXPERTS, HIDDEN // GROUP, INTER // GROUP), dtype=torch.float32, device=device)
-    counters = moe_counters_for(device)
-
-    for rows in (16, 24, 48):
-        x = torch.randn((rows, HIDDEN), dtype=torch.bfloat16, device=device) * 0.1
-        # Current moe_decode (captured in graph for clean GPU time)
-        for _ in range(3):
-            moe_decode(x, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s, counters=counters, pdl=True)
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            lg_cap, samp_cap, dcomp_cap, ns_cap = short_prefill_body(cache_g)
+        # Restore exact initial cache_base into cache_g and replay graph
+        cache_g.keys.copy_(cache_base.keys)
+        cache_g.values.copy_(cache_base.values)
+        cache_g.index_rows.copy_(cache_base.index_rows)
+        cache_g.recurrent_states.copy_(cache_base.recurrent_states)
+        cache_g.convolution_states.copy_(cache_base.convolution_states)
+        cache_g.ngram_context.copy_(cache_base.ngram_context)
+        cache_g.ple_conv_states.copy_(cache_base.ple_conv_states)
+        cache_g.target_hidden_states.copy_(cache_base.target_hidden_states)
+        cache_g.drafter_complete.copy_(cache_base.drafter_complete)
+        lg_cap.fill_(float("nan"))
+        g.replay()
         torch.cuda.synchronize()
-        g_cur = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(g_cur):
-            moe_decode(x, gate_w, sh_gate_w, sh_g, sh_u, sh_d, w13, w13_s, w2, w2_s, counters=counters, pdl=True)
-        t_cur_us = bench_ms(lambda: g_cur.replay(), warmup=10, iters=100) * 1000.0
 
-        num_mb = triton.cdiv(rows, M_BLOCK)
-        padded_t = num_mb * M_BLOCK
-        routes = padded_t * TOPK
-        r_pow2 = max(M_BLOCK * TOPK, triton.next_power_of_2(rows * TOPK))
-        max_live = min(rows * TOPK, EXPERTS)
-        large = rows > M_BLOCK
-        logw = ROUTER_TILES * ROUTER_BN
-        router_partial = torch.empty((ROUTER_KSPLIT, padded_t, logw), dtype=torch.float32, device=device)
-        logits = torch.empty((padded_t, logw), dtype=torch.float32, device=device)
-        xq = torch.empty((padded_t, HIDDEN), dtype=torch.float8_e4m3fn, device=device)
-        xs = torch.empty((padded_t, HIDDEN // GROUP), dtype=torch.float32, device=device)
-        topk_w = torch.empty((routes,), dtype=torch.float32, device=device)
-        top_id = torch.empty((routes,), dtype=torch.int32, device=device)
-        slot_expert = torch.empty((max_live,), dtype=torch.int32, device=device)
-        slot_count = torch.empty((max_live,), dtype=torch.int32, device=device)
-        slot_routes = torch.empty((max_live, padded_t), dtype=torch.int32, device=device)
-        num_live = torch.empty((1,), dtype=torch.int32, device=device)
-        scratch = torch.empty((2 * EXPERTS,), dtype=torch.int32, device=device)
-        act_fp8 = torch.empty((routes, INTER), dtype=torch.float8_e4m3fn, device=device)
-        act_bf16 = torch.empty((routes, INTER), dtype=torch.bfloat16, device=device)
-        act_scale = torch.empty((routes, INTER // GROUP), dtype=torch.float32, device=device)
-        shared_act = torch.empty((padded_t, INTER), dtype=torch.bfloat16, device=device)
-        partial = torch.empty((routes, HIDDEN), dtype=torch.bfloat16, device=device)
-        shared_out = torch.empty((padded_t, HIDDEN), dtype=torch.bfloat16, device=device)
-        out = torch.empty((rows, HIDDEN), dtype=torch.bfloat16, device=device)
+        # Also run short_prefill_body eagerly on another clone to verify 0-ULP graph vs eager
+        cache_ge = cache_base.clone()
+        lg_ge, samp_ge, dcomp_ge, ns_ge = short_prefill_body(cache_ge)
+        torch.cuda.synchronize()
+        graph_0ulp = bool(
+            torch.equal(lg_cap, lg_ge)
+            and torch.equal(samp_cap, samp_ge)
+            and torch.equal(dcomp_cap, dcomp_ge)
+            and torch.equal(ns_cap, ns_ge)
+            and torch.equal(cache_g.recurrent_states[1:], cache_ge.recurrent_states[1:])
+            and torch.equal(cache_g.convolution_states[1:], cache_ge.convolution_states[1:])
+            and torch.equal(cache_g.keys[cache_g.slab_units:], cache_ge.keys[cache_ge.slab_units:])
+        )
+        assert graph_0ulp, "short_prefill 0-ULP graph vs eager failed!"
 
-        def run_router():
-            _router_kernel[(ROUTER_TILES, ROUTER_KSPLIT)](
-                x, gate_w, sh_gate_w, router_partial, logits, xq, xs, topk_w, top_id,
-                slot_expert, slot_count, slot_routes, num_live, scratch, counters[:1], counters[1:1 + ROUTER_TILES], rows,
-                BM=M_BLOCK, NUM_MB=num_mb, PADDED_T=padded_t, R_POW2=r_pow2, ROUTE_STRIDE=padded_t,
-                H=HIDDEN, E=EXPERTS, K_TOP=TOPK, BN=ROUTER_BN, BK=ROUTER_BK, KSPLIT=ROUTER_KSPLIT,
-                LOGW=logw, NUM_TILES=ROUTER_TILES, G=GROUP, USE_PDL=False, num_warps=ROUTER_WARPS, num_stages=3,
+        logits_err = (lg_cap.float() - logits_e.float()).abs().max().item()
+        rec_err = (cache_g.recurrent_states[1:] - cache_e.recurrent_states[1:]).abs().max().item()
+        conv_err = (cache_g.convolution_states[1:].float() - cache_e.convolution_states[1:].float()).abs().max().item()
+        ngram_eq = bool(torch.equal(cache_g.ngram_context[1:], cache_e.ngram_context[1:]))
+        ple_err = (cache_g.ple_conv_states[1:].float() - cache_e.ple_conv_states[1:].float()).abs().max().item()
+        th_err = (cache_g.target_hidden_states[1:].float() - cache_e.target_hidden_states[1:].float()).abs().max().item()
+        kv_err = (cache_g.keys[cache_g.slab_units:].float() - cache_e.keys[cache_e.slab_units:].float()).abs().max().item()
+        seed_err = (ns_cap.float() - seed_e.float()).abs().max().item() if seed_e is not None else None
+        mtp_kv_untouched = None
+        if all(f == 0 for f in drafter_flags):
+            # Verify MTP KV layer (layer 1) was completely untouched when drafter_complete=0
+            mtp_units = torch.arange(cache_g.slab_units, cache_g.keys.shape[0], device=device)
+            mtp_mask = (mtp_units % cache_g.slab_units) == 1
+            mtp_kv_untouched = bool(
+                torch.equal(cache_g.keys[mtp_units[mtp_mask]], cache_base.keys[mtp_units[mtp_mask]])
+                and torch.equal(cache_g.values[mtp_units[mtp_mask]], cache_base.values[mtp_units[mtp_mask]])
+                and bool((~dcomp_cap).all().item())
             )
+            assert mtp_kv_untouched, "MTP KV was mutated when drafter_complete=0!"
 
-        run_router()
-        torch.cuda.synchronize()
-        live_val = int(num_live.item())
-        t_router_us = bench_ms(run_router, warmup=10, iters=100) * 1000.0
+        assert logits_err < 5e-2, f"logits err {logits_err}"
+        assert rec_err < 5e-3, f"rec err {rec_err}"
+        assert ngram_eq, "ngram mismatch"
+        assert kv_err < 5e-2, f"kv err {kv_err}"
+        if seed_err is not None:
+            assert seed_err < 5e-2, f"seed err {seed_err}"
 
-        row_res: dict = {
-            "current_graph_us": round(t_cur_us, 2),
-            "num_live_experts": live_val,
-            "router_us": round(t_router_us, 2),
-            "w13_sweep_us": {},
-            "w2_sweep_us": {},
+        return {
+            "B": B,
+            "contexts": contexts,
+            "lengths": [len(t) for t in token_lists],
+            "drafter_flags": drafter_flags,
+            "graph_0ulp": graph_0ulp,
+            "argmax_match": bool(torch.equal(samp_cap, sampled_e)),
+            "logits_max_err": round(logits_err, 6),
+            "rec_max_err": round(rec_err, 6),
+            "conv_max_err": round(conv_err, 6),
+            "ngram_exact": ngram_eq,
+            "ple_max_err": round(ple_err, 6),
+            "target_hidden_max_err": round(th_err, 6),
+            "kv_max_err": round(kv_err, 6),
+            "seed_max_err": None if seed_err is None else round(seed_err, 6),
+            "mtp_kv_untouched_when_incomplete": mtp_kv_untouched,
         }
-        if large:
-            nt_shared = INTER // SHARED_BN
-            for w13_bn, quant_out, warps, stages in [
-                (128, True, 4, 2),
-                (128, True, 4, 3),
-                (128, True, 8, 2),
-                (128, True, 8, 3),
-                (128, True, 8, 4),
-                (64, False, 4, 3),
-                (64, False, 4, 4),
-            ]:
-                a_buf = act_fp8 if quant_out else act_bf16
-                def run_w13(bn=w13_bn, qo=quant_out, nw=warps, ns=stages, ab=a_buf):
-                    _w13_kernel[(nt_shared + max_live * (INTER // bn),)](
-                        x, xq, xs, w13, w13_s, sh_g, sh_u,
-                        slot_expert, slot_count, slot_routes, num_live, ab, act_scale, shared_act, rows,
-                        BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, K_TOP=TOPK, BN=bn, BK=GROUP,
-                        SBN=SHARED_BN, NT_SHARED=nt_shared, QUANT_OUT=qo, USE_PDL=False, num_warps=nw, num_stages=ns,
-                    )
-                t_us = bench_ms(run_w13, warmup=10, iters=80) * 1000.0
-                row_res["w13_sweep_us"][f"bn{w13_bn}_q{int(quant_out)}_w{warps}_s{stages}"] = round(t_us, 2)
 
-            # Populate act_fp8 with bn=128
-            _w13_kernel[(nt_shared + max_live * (INTER // 128),)](
-                x, xq, xs, w13, w13_s, sh_g, sh_u,
-                slot_expert, slot_count, slot_routes, num_live, act_fp8, act_scale, shared_act, rows,
-                BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, K_TOP=TOPK, BN=128, BK=GROUP,
-                SBN=SHARED_BN, NT_SHARED=nt_shared, QUANT_OUT=True, USE_PDL=False, num_warps=4, num_stages=3,
-            )
-            torch.cuda.synchronize()
-            for w2_bn, warps, stages in [
-                (64, 4, 3),
-                (64, 4, 4),
-                (128, 4, 2),
-                (128, 4, 3),
-                (128, 4, 4),
-                (128, 8, 2),
-                (128, 8, 3),
-                (128, 8, 4),
-            ]:
-                def run_w2(bn=w2_bn, nw=warps, ns=stages):
-                    _w2_kernel[((max_live + 1) * (HIDDEN // bn),)](
-                        act_fp8, act_scale, shared_act, w2, w2_s, sh_d, logits, topk_w,
-                        slot_expert, slot_count, slot_routes, num_live, partial, shared_out, out,
-                        counters[1 + ROUTER_TILES:], rows,
-                        BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK,
-                        BN=bn, BK=GROUP, LOGW=logw, PREQUANT=True, USE_PDL=False, num_warps=nw, num_stages=ns,
-                    )
-                t_us = bench_ms(run_w2, warmup=10, iters=80) * 1000.0
-                row_res["w2_sweep_us"][f"bn{w2_bn}_w{warps}_s{stages}"] = round(t_us, 2)
-        results[f"rows_{rows}"] = row_res
-    return results
+    return {
+        "b1_complete": run_case([2048], [[10, 20, 30, 40, 50, 60, 70, 80, 90, 100]], [1]),
+        "b1_incomplete": run_case([2048], [[11, 21, 31, 41, 51, 61, 71, 81, 91, 101]], [0]),
+        "b2_heterogeneous": run_case(
+            [2048, 2052],
+            [[10, 20, 30, 40, 50, 60, 70, 80, 90, 100], [15, 25, 35, 45, 55, 65]],
+            [1, 1],
+        ),
+    }
 
 
 def main() -> None:
-    import argparse
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=str, default=None)
     args = parser.parse_args()
@@ -569,9 +678,9 @@ def main() -> None:
     t0 = time.perf_counter()
     report = {
         "gpu": torch.cuda.get_device_name(device),
-        "select_topk": verify_and_bench_topk(device),
-        "short_prefill": verify_short_prefill_components(device),
-        "moe_sweep": bench_moe_breakdown_and_sweep(device),
+        "moe": verify_moe(device),
+        "qsa_scores_graph": verify_qsa_scores_graph(device),
+        "short_prefill_e2e": verify_end_to_end_short_prefill(device),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
     text = json.dumps(report, indent=2)

@@ -48,10 +48,11 @@ W13_STAGES_LARGE = 3
 SHARED_BN = 16          # shared-expert gate/up rows per program
 W2_BN_FEW = 32          # output rows per w2 program (= one combine tile) for up to W2_FEW_ROWS rows
 W2_BN = 64              # ... for 3..M_BLOCK rows
-W2_BN_LARGE = 128       # ... for > M_BLOCK rows (halves CTAs and atomic contention)
+W2_BN_LARGE = 64        # ... for > M_BLOCK rows (higher occupancy & lower atomic contention than 128)
 W2_FEW_ROWS = 2
 W2_WARPS = 4
 W2_STAGES = 3
+W2_STAGES_LARGE = 4     # pipelines all 4 K-blocks (I=512, BK=128) for > M_BLOCK rows
 # Tile height for tl.dot and per-expert route tiling; 1..16 rows run one block (same layout as before),
 # 17..32 run two, 33..48 run three (covering B=16, k=2 speculative verification's 48 rows).
 M_BLOCK = 16
@@ -430,6 +431,7 @@ def moe_decode(
     w13_bn = W13_BN_LARGE if large else W13_BN
     w13_stages = W13_STAGES_LARGE if large else W13_STAGES
     w2_bn = W2_BN_FEW if rows <= W2_FEW_ROWS else (W2_BN_LARGE if large else W2_BN)
+    w2_stages = W2_STAGES_LARGE if large else W2_STAGES
     router_tiles = ROUTER_TILES
     if router_tiles < HIDDEN // GROUP:
         raise ValueError("moe_decode: the router grid must cover every 128-column group of x for its quantization")
@@ -477,7 +479,7 @@ def moe_decode(
         act, act_scale, shared_act, w2, w2_scale, sh_down_w, logits, topk_w,
         slot_expert, slot_count, slot_routes, num_live, partial, shared_out, out, counters[1 + router_tiles:], rows,
         BM=M_BLOCK, ROUTE_STRIDE=padded_t, H=HIDDEN, I=INTER, E=EXPERTS, K_TOP=TOPK, BN=w2_bn, BK=GROUP, LOGW=logw,
-        PREQUANT=large, USE_PDL=pdl, num_warps=W2_WARPS, num_stages=W2_STAGES, **extra,
+        PREQUANT=large, USE_PDL=pdl, num_warps=W2_WARPS, num_stages=w2_stages, **extra,
     )
     return out
 

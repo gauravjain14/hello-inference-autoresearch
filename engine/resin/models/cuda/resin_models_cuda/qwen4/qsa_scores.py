@@ -56,11 +56,16 @@ def _block_scores_kernel(
     ROTARY: tl.constexpr,
     HEADS: tl.constexpr,
     TILE: tl.constexpr,
+    SKIP_TAIL: tl.constexpr,
+    TOP_SKIP: tl.constexpr,
 ):
     tile = tl.program_id(0)
     row = tl.program_id(1)
     blocks = tile * TILE + tl.arange(0, TILE)
     complete = (tl.load(positions + row) + 1) // BLOCK
+    if SKIP_TAIL:
+        if complete <= TOP_SKIP or tile * TILE >= complete:
+            return
     live = blocks < complete
     result = tl.full([TILE], float("-inf"), dtype=tl.float32)
     if tile * TILE < complete:
@@ -148,6 +153,19 @@ def block_scores_reference(
     return torch.where(valid, scores, float("-inf"))
 
 
+def fast_topk_supported(device: torch.device, num_blocks: int, top_blocks: int) -> bool:
+    """Whether ``select_from_scores`` will run ``_select_topk_kernel`` (only reading ``0..complete``)."""
+    if num_blocks <= top_blocks:
+        return True
+    top = min(top_blocks, num_blocks)
+    return (
+        (device.type == "cuda" or os.environ.get("TRITON_INTERPRET") == "1")
+        and top > 0
+        and (top & (top - 1)) == 0
+        and top <= _TOPK_CHUNK
+    )
+
+
 def block_scores(
     index_rows: Tensor,
     page_rows: Tensor,
@@ -159,11 +177,17 @@ def block_scores(
     cos: Tensor,
     sin: Tensor,
     block: int,
+    *,
+    skip_tail: bool = False,
+    top_blocks: int = 0,
 ) -> Tensor:
     """[rows, num_blocks] FP32 block scores, -inf past each row's complete blocks.
 
     ``queries`` [rows, heads, dim] normalized, rotated index queries (one per cache
     row); ``positions`` [rows]; ``cos``/``sin`` [num_blocks, rotary] at block starts.
+    When ``skip_tail=True``, inactive tiles past ``complete`` (and all tiles when
+    ``complete <= top_blocks``) return without writing ``-inf``; only safe when the
+    consumer masks reads to ``0..complete`` (``_select_topk_kernel``).
     """
     if not queries.is_cuda:
         return block_scores_reference(
@@ -206,6 +230,8 @@ def block_scores(
         ROTARY=rotary,
         HEADS=heads,
         TILE=_TILE,
+        SKIP_TAIL=skip_tail,
+        TOP_SKIP=top_blocks if skip_tail else 0,
         num_warps=4,
     )
     return scores
@@ -353,6 +379,7 @@ __all__ = [
     "PAGE_TOKENS",
     "block_scores",
     "block_scores_reference",
+    "fast_topk_supported",
     "index_page_rows",
     "select_from_scores",
 ]
