@@ -654,6 +654,8 @@ def bench_moe():
                             NT_SHARED=32, QUANT_OUT=True, USE_PDL=False, num_warps=4, num_stages=3,
                         )
                 res["only_w13_base_us"] = round(time_graph(run_w13_base)["median_ms"] * 1000.0 / layers, 2)
+                ref_act0 = bufs[0]["act"].clone()
+                ref_as0 = bufs[0]["act_scale"].clone()
 
                 # Sweep prototype w13 configs
                 w13_variants = {}
@@ -676,8 +678,17 @@ def bench_moe():
                                 BN=128, BK=G, SBN=16, NT_SHARED=32, ROW_MAJOR_W=rm, PERSIST_WORKERS=pw,
                                 QUANT_OUT=True, USE_PDL=False, num_warps=nw, num_stages=ns,
                             )
-                    w13_variants[tag] = round(time_graph(_w13v)["median_ms"] * 1000.0 / layers, 2)
+                    _w13v()
+                    torch.cuda.synchronize()
+                    a_diff = (bufs[0]["act"].float() - ref_act0.float()).abs().max().item()
+                    w13_variants[tag] = {
+                        "us_per_L": round(time_graph(_w13v)["median_ms"] * 1000.0 / layers, 2),
+                        "max_diff": round(a_diff, 6),
+                    }
                 res["w13_proto_us"] = w13_variants
+                # Restore base w13 outputs before w2 benchmark
+                run_w13_base()
+                torch.cuda.synchronize()
 
                 # Time baseline w2 alone
                 def run_w2_base():
