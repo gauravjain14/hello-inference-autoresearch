@@ -266,9 +266,10 @@ def test_state_execution_restore_copies_target_kv_and_index_bytes(boundary_runti
     state_dst_slab, state_dst_slot = 4, 0
 
     # Fill the entire source target block (every KV layer including MTP, plus all index keys)
-    # with deterministic non-zero bytes, and fill destination with a contrasting sentinel.
+    # with deterministic non-zero finite-BF16 bytes (high byte < 0x7f avoids BF16 NaN),
+    # and fill destination with a contrasting sentinel.
     gen = torch.Generator().manual_seed(123)
-    src_bytes = torch.randint(1, 255, (geometry.block_bytes,), dtype=torch.uint8, generator=gen).to(
+    src_bytes = torch.randint(1, 100, (geometry.block_bytes,), dtype=torch.uint8, generator=gen).to(
         DEVICE
     )
     dst_sentinel = torch.full((geometry.block_bytes,), 7, dtype=torch.uint8, device=DEVICE)
