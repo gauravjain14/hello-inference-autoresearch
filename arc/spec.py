@@ -444,7 +444,7 @@ class Lanes(BaseModel):
     max_job_usd: float = Field(20.0, gt=0, le=10_000, allow_inf_nan=False)
     max_iterations: int = 2  # gates per lane agent
     max_concurrent: int = Field(3, ge=1, le=32)  # lane agents working at once (their gates share the run's GPUs)
-    agents: Literal["auto", "mock", "claude"] = "auto"  # auto: mock in dry runs, headless Claude Code otherwise
+    agents: Literal["auto", "mock", "agy", "claude"] = "auto"  # auto: mock in dry runs, headless Neon (agy) otherwise
     agent_model: str | None = None  # claude --model for lane agents (None: Claude Code's default)
 
     def enabled(self, lane: str) -> bool:

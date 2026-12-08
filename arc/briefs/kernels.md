@@ -9,8 +9,9 @@ floor from bound probes.
    reference accumulates in FP32), reference.py (the engine's current op, unchanged), inputs.py, shapes.py (the shapes
    this regime actually runs), baseline.py. kar's own docs are read-only at
    /home/gaurav/Work/Compilers/kernel-autoresearch-public/README.md and its docs/.
-2. `$LT kar ... --cmd init` (proves the evaluator), then `--cmd run` (kar's team optimizes it on this GPU type),
-   `--cmd gap` for the speed-of-light table. Each kar job is a GPU request the orchestrator runs under the lease.
+2. `$LT kar ... --cmd init` (proves the evaluator and canaries) and `--cmd gap` (speed-of-light roofline table on this GPU).
+   Then iterate directly on your candidate kernel using fast `arc-gpu` (`$LT job`) microbenchmarks and `--cmd eval` / `--cmd profile`
+   (or `--cmd run` when delegating a parallel kernel search). Each GPU job runs under the orchestrator's H200 lease.
 3. Wire the winning kernel into the engine behind a flag (PDL-ready: griddepcontrol launch dependencies), commit, gate.
 
 How to look for the faster kernel (general methods; the kar task's DESCRIPTION.md carries the same list):

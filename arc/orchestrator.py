@@ -4665,11 +4665,19 @@ class Orchestrator:
         self._sign_kar_task(req, task)
         # --data-only: kar's driver is served the task's data from a sandboxed job and imports none of its code
         # (lane K's arc/kar_spool/data_only.py); kar_guard refuses it anyway if anything tries
+        agent_args = (
+            ["--agent-cmd", (f"{agents.agy_binary()} --dangerously-skip-permissions "
+                             f"--effort {os.environ.get('ARC_AGY_EFFORT', 'high')} "
+                             f"--disable-slash-commands --output-format stream-json "
+                             "--print='Read and execute the complete task instructions at {prompt_file} immediately.'")]
+            if agents.active_backend() == "agy" else ["--agent", "claude"]
+        )
         cmd = [PY, "-I", str(ROOT / "arc" / "kar_guard.py"), "--forbid", str(run_dir), "--forbid", str(clone), "--",
                str(launch), "orchestrate", "--task", str(task), "--run", str(run_dir / "run"),
-               "--cmd", req["cmd"], "--minutes", str(req["minutes"]), "--agent", "claude", "--lanes", str(req.get("lanes") or 1),
+               "--cmd", req["cmd"], "--minutes", str(req["minutes"]), *agent_args, "--lanes", str(req.get("lanes") or 1),
                "--data-only"]
-        argv = agents.kar_driver_argv(self.rid, req["agent"], run_dir, cmd, self.proxy_socket(req["agent"]))
+        argv = agents.kar_driver_argv(self.rid, req["agent"], run_dir, cmd,
+                                      None if agents.active_backend() == "agy" else self.proxy_socket(req["agent"]))
         with open(run_dir / "driver.log", "ab") as log:
             p = subprocess.Popen(argv, cwd=str(run_dir), stdout=log, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
