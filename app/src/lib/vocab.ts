@@ -135,41 +135,50 @@ export const SUBSYSTEMS: { id: string; name: string; about: string; re: RegExp }
   { id: 'prefill', name: 'Prefill + cache', about: 'Prompt processing, chunking, and prefix-cache reuse.', re: /prefill|chunk|admission|prefix|checkpoint/i },
 ]
 
-export const PLAIN_SPECS: { re: RegExp; title: string; plain: string; figure?: string; figureLabel?: string; area: string }[] = [
-  { re: /Window-only SWA KV publish/i, area: 'Memory', title: 'Fits 6.2× more context in GPU memory', figure: '6.2×', figureLabel: 'KV cache capacity',
-    plain: 'Sliding-window layers keep only the window they read instead of full history rings. Cached context on the GPUs grows from 5.68M to 35.23M tokens with zero evictions.' },
-  { re: /prompt-end snapshot retention/i, area: 'Cache', title: 'More of every prompt comes from cache', figure: '96.7%', figureLabel: 'cache hit rate',
-    plain: 'A clean snapshot is kept at the end of each prompt, so the next turn reuses it instead of recomputing it.' },
-  { re: /Continuation tail overlap/i, area: 'Scheduling', title: 'Less idle time between turns',
-    plain: 'The end of one turn overlaps the start of the next, the four GPUs launch their CUDA graphs with a faster control path, and metrics sync every 5 s.' },
-  { re: /8,192-token prefill chunks/i, area: 'Prefill', title: 'Bigger prompt chunks, plus a CPU-memory cache', figure: '173 ms', figureLabel: 'per 8K-token chunk',
-    plain: 'Prompts are processed 8,192 tokens at a time. An optional 100 GiB cache in CPU memory, copied to all four GPUs over NVLink, holds context that does not fit on the GPUs.' },
-  { re: /K1 pipelined decode/i, area: 'Decode', title: 'Faster token-by-token generation', figure: '18.3 ms', figureLabel: '16-user decode step',
-    plain: 'Pipelined attention, automatic expert placement, an ordered stream-K MoE kernel, and a sharded indexer shrink a 16-request decode step to 18.31 ms.' },
-  { re: /Full 131,072-token context static build/i, area: 'Build', title: 'Built for long agent sessions', figure: '131K', figureLabel: 'token context',
+export const PLAIN_SPECS: {
+  re: RegExp
+  title: string
+  plain: string
+  figure?: string
+  figureLabel?: string
+  area: string
+  discoveredIn?: string
+  chapterId?: string
+}[] = [
+  { re: /Window-only SWA KV publish/i, area: 'Memory', title: 'Fits 6.2× more context in GPU memory', figure: '6.2×', figureLabel: 'KV cache vs starting engine (1.76× vLLM)', discoveredIn: 'v15', chapterId: 'v15',
+    plain: 'Sliding-window layers only read the last 3 blocks, yet the starting engine pinned all 131 historical blocks (~41 GB of dead HBM). Freezing only the active window expands GPU context from 5.68M → 35.23M tokens with zero evictions.' },
+  { re: /prompt-end snapshot retention/i, area: 'Cache', title: 'More of every prompt comes from cache', figure: '96.7%', figureLabel: 'cache hit rate (205 ms TTFT)', discoveredIn: 'v15', chapterId: 'v15',
+    plain: 'A clean snapshot is kept at the aligned end of each prompt without splitting the tail, cutting p50 TTFT from 343 ms → 205 ms.' },
+  { re: /Continuation tail overlap/i, area: 'Scheduling', title: 'Less idle time between turns', discoveredIn: 'v15', chapterId: 'v15',
+    plain: 'The end of one turn overlaps the start of the next with a 4-page lease, the four GPUs launch CUDA graphs with a faster control path, and metrics sync every 5 s.' },
+  { re: /8,192-token prefill chunks/i, area: 'Prefill', title: 'Bigger prompt chunks, plus optional CPU tier', figure: '173 ms', figureLabel: 'per 8K-token chunk', discoveredIn: 'v14', chapterId: 'v14',
+    plain: 'Prompts are processed 8,192 tokens at a time. An optional 100 GiB Host-DRAM KV tier (tested in v14, where it exposed the 41 GB SWA leak) remains available for >35M-token fleets.' },
+  { re: /K1 pipelined decode/i, area: 'Decode', title: 'Faster token-by-token generation', figure: '18.3 ms', figureLabel: '16-user decode step (-36% vs v1)', discoveredIn: 'v8 → v13', chapterId: 'v11_v13',
+    plain: 'Pipelined K1 sparse attention (v8), automatic EP4 expert placement (v13), ordered Humming MoE (v2), and a sharded indexer cut 16-request decode from 28.50 ms → 18.31 ms.' },
+  { re: /Full 131,072-token context static build/i, area: 'Build', title: 'Built for long agent sessions', figure: '131K', figureLabel: 'token context', discoveredIn: 'Start · r5', chapterId: 'r5_start',
     plain: 'A dedicated static build sized for the full 131,072-token context and tuned on real multi-turn coding-agent traces (AgentX).' },
-  { re: /prefix-state persistence unlocking bundled MTP/i, area: 'Speculation', title: 'Speculation keeps working on cached prompts', figure: '2.04', figureLabel: 'tokens accepted per step',
-    plain: 'The draft head’s state is saved with the prompt cache, so speculative decoding (2 draft tokens) stays active on warm hits (90–92% cache hit rate).' },
-  { re: /SPEC_MAX_BATCH=8\.\.16/i, area: 'Speculation', title: 'Speculation for up to 16 users at once',
-    plain: 'Speculative decoding runs batched for 1 to 16 concurrent requests, with wider MoE decode tiles and zero-JIT attention/MoE paths.' },
-  { re: /Independent static build decoupled/i, area: 'Deploy', title: 'Takes over when traffic changes',
+  { re: /prefix-state persistence unlocking bundled MTP/i, area: 'Speculation', title: 'Speculation keeps working on cached prompts', figure: '2.04', figureLabel: 'tokens accepted per step', discoveredIn: 'Auto · r1-3-15', chapterId: 'mtp2_persist',
+    plain: 'The draft head’s 288 KiB state is saved with the prompt cache, lifting c=8 throughput +38% (34.9K → 48.3K tok/s) on 90–92% warm prefix hits.' },
+  { re: /SPEC_MAX_BATCH=8\.\.16/i, area: 'Speculation', title: 'Speculation for up to 16 users at once', discoveredIn: 'Auto · batched', chapterId: 'batched_specdec',
+    plain: 'Speculative decoding runs batched for 1 to 16 concurrent requests, with wider MoE decode tiles and zero-JIT attention/MoE paths (49.1K tok/s preview).' },
+  { re: /Independent static build decoupled/i, area: 'Deploy', title: 'Takes over when traffic changes', discoveredIn: 'Governor', chapterId: 'r5_start',
     plain: 'Kept completely separate from the short-context build and loaded automatically when live traffic shifts to long, multi-turn sessions.' },
-  { re: /Coupled GDN \+ Causal Conv1d/i, area: 'Cache', title: 'A prompt cache that works for a hybrid model', figure: '88.9%', figureLabel: 'cache hits at 16 users',
-    plain: 'Qwen4 mixes attention with recurrent layers whose state is normally uncacheable. This build checkpoints that state alongside the KV cache, with zero evictions.' },
-  { re: /CUDA-graphed dense prefill chunks/i, area: 'Prefill', title: 'Prompts replay as captured GPU graphs', figure: '3.1×', figureLabel: 'faster 2,048-token chunks',
+  { re: /Coupled GDN \+ Causal Conv1d/i, area: 'Cache', title: 'A prompt cache that works for a hybrid model', figure: '88.9%', figureLabel: 'cache hits at 16 users', discoveredIn: 'Auto · r801', chapterId: 'r801',
+    plain: 'Qwen4 mixes attention with recurrent (GDN) layers whose state is normally uncacheable. This build checkpoints that state alongside the KV cache, with zero evictions.' },
+  { re: /CUDA-graphed dense prefill chunks/i, area: 'Prefill', title: 'Prompts replay as captured GPU graphs', figure: '3.1×', figureLabel: 'faster 2,048-token chunks', discoveredIn: 'Compiled · turbo-v5', chapterId: 'turbo_v5',
     plain: 'Prompt work replays pre-captured CUDA graphs instead of launching kernels one by one: 2,048-token chunks take 64.85 ms, short tails 8.74 ms, and 99.5% of prompt work at 16 users runs graphed.' },
-  { re: /Fused 4-in-1 attention input projection/i, area: 'Attention', title: 'Four times fewer matrix multiplies in attention', figure: '48 → 12', figureLabel: 'GEMMs per pass',
+  { re: /Fused 4-in-1 attention input projection/i, area: 'Attention', title: 'Four times fewer matrix multiplies in attention', figure: '48 → 12', figureLabel: 'GEMMs per pass', discoveredIn: 'Auto · r801', chapterId: 'r801',
     plain: 'The attention input projections are fused into one, and decode attention is split across the KV cache with overlapped kernel launches (PDL).' },
-  { re: /BV=32 fused GDN verify/i, area: 'Recurrent layers', title: 'Faster recurrent-layer updates', figure: '30.6 µs', figureLabel: 'state commit at 1 request',
+  { re: /BV=32 fused GDN verify/i, area: 'Recurrent layers', title: 'Faster recurrent-layer updates', figure: '30.6 µs', figureLabel: 'state commit at 1 request', discoveredIn: 'Auto · r802-1-8', chapterId: 'r802_1_8',
     plain: 'The recurrent (GDN) layers verify draft tokens in one fused kernel and commit their state in a single launch.' },
-  { re: /SPEC_MAX_BATCH=16\)/i, area: 'Speculation', title: 'Speculation at every load',
+  { re: /SPEC_MAX_BATCH=16\)/i, area: 'Speculation', title: 'Speculation at every load', discoveredIn: 'Auto · r7-2-15 / r802', chapterId: 'r7_2_15',
     plain: 'Speculative decoding with 2 draft tokens runs batched for 1 to 16 users, with an FP8 MoE decode kernel bucketed by 64 rows and fused hyper-connections.' },
 ]
 export function plainSpec(text: string) {
   const hit = PLAIN_SPECS.find((p) => p.re.test(text))
   if (hit) return hit
   const title = text.split(/[(:]/)[0].trim()
-  return { re: /./, area: 'Change', title: title.length > 70 ? title.slice(0, 68) + '…' : title, plain: '', figure: undefined, figureLabel: undefined }
+  return { re: /./, area: 'Change', title: title.length > 70 ? title.slice(0, 68) + '…' : title, plain: '', figure: undefined, figureLabel: undefined, discoveredIn: undefined, chapterId: undefined }
 }
 
 export const PARAMS: Record<string, { name: string; group: string; about?: string; fmt?: (v: unknown) => string }> = {

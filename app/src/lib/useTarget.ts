@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { URLS, useApi } from './api'
-import { acctHistory, buildExps, buildsFor, concsOf, parseTargets, type Exp, type ForwardPassData, type Target } from './model'
+import { acctHistory, buildExps, buildsFor, concsOf, parseTargets, type EvolutionData, type Exp, type ForwardPassData, type Target } from './model'
 
 export function useTargets() {
   const q = useApi<any>(URLS.targets, 15000)
@@ -34,6 +34,7 @@ export function useTarget(t?: Target) {
   const acct = useApi<any>(rid ? URLS.stream(rid, 'accounting', 200) : null, 60000)
   const prof = useApi<any>(rid ? URLS.profiles(rid) : null, 120000)
   const fp = useApi<ForwardPassData>(t ? URLS.forwardPass(t.id) : null, 60000)
+  const evo = useApi<EvolutionData>(t ? URLS.evolution(t.id) : null, 60000)
   const chain = useApi<any>(rid ? URLS.chain(rid) : null, 60000)
 
   const exps: Exp[] | undefined = useMemo(() => {
@@ -58,6 +59,8 @@ export function useTarget(t?: Target) {
     profiles: (prof.data?.profiles ?? []) as any[],
     forwardPass: fp.data,
     forwardPassLoading: fp.loading,
+    evolution: evo.data,
+    evolutionLoading: evo.loading,
     chain: chain.data,
     loading: !!rid && (!run.data || !pts.data),
   }

@@ -22,7 +22,7 @@ const LEVER_STATUS: Record<string, { name: string; status: Status }> = {
 }
 
 export function TimeSection() {
-  const { d, t, regime, setRegime } = useCtx()
+  const { d, t, regime, setRegime, profilerVar } = useCtx()
   const latest = [...d.history].reverse().find((h) => h.rows.length)
   const regimes = useMemo(() => [...new Set((latest?.rows ?? []).map((r: any) => r.regime))] as string[], [latest])
   const [phase, setPhase] = useState('')
@@ -50,7 +50,7 @@ export function TimeSection() {
       />
 
       {/* 1. HIGH-LEVEL NSIGHT-STYLE FORWARD-PASS TIMELINE (FIRST!) */}
-      <ForwardPassTimeline data={d.forwardPass} loading={d.forwardPassLoading} />
+      <ForwardPassTimeline data={d.forwardPass} loading={d.forwardPassLoading} forcedVarId={profilerVar} />
 
       {/* 2. DISTANCE TO HARDWARE SPEED OF LIGHT (FLOOR BARS) */}
       {latest ? (

@@ -958,9 +958,10 @@ def tool_argv(tool: str | None, folder: str, kernels: str | None = None) -> list
       ncu-graph    each CUDA graph launch as one result"""
     if not tool:
         return []
-    if tool == "nsys":
+    if tool in ("nsys", "nsys-metrics"):
+        extra = ["--gpu-metrics-devices=all", "--gpu-metrics-frequency=20000"] if tool == "nsys-metrics" else []
         return ["nsys", "profile", "--trace=cuda,nvtx,osrt", "--cuda-graph-trace=node", "--capture-range=cudaProfilerApi",
-                "--capture-range-end=stop-shutdown", "--force-overwrite=true", "--output", f"{folder}/nsys_report"]
+                "--capture-range-end=stop-shutdown", *extra, "--force-overwrite=true", "--output", f"{folder}/nsys_report"]
     if tool in ("ncu", "ncu-metrics", "ncu-tensor", "ncu-graph"):
         # matched against the whole demangled name, as the recorder and nsys name kernels (ncu's default base, "function",
         # left template arguments out: probe run 3's `direct_copy` matched nothing)
@@ -984,7 +985,7 @@ def tool_outputs(folder: str, tool: str | None) -> dict:
     """The tool's report, read into numbers: nsys exported to SQLite and split like the recorder's windows; ncu exported
     to CSV (one row per profiled kernel and metric)."""
     out: dict = {"tool": tool}
-    if tool == "nsys":
+    if tool in ("nsys", "nsys-metrics"):
         reps = sorted(Path(folder).glob("nsys_report*.nsys-rep"))
         out["reports"] = [str(r) for r in reps]
         for rep in reps:

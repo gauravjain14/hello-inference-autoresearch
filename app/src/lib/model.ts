@@ -164,6 +164,44 @@ export interface ForwardPassData {
   sol_gauges?: Sol[]
 }
 
+export interface EvolutionChapter {
+  id: string
+  version: string
+  title: string
+  status: 'start' | 'merged' | 'rejected' | 'shipped'
+  seen: string
+  change: string
+  outcome: string
+  measured: {
+    decode_b1_ms?: number | null
+    decode_b16_ms?: number | null
+    recovered_b16_ms?: number | null
+    prefill_ms?: number | null
+    tput_per_gpu?: number | null
+    c1_tput?: number | null
+    c8_tput?: number | null
+    p50_intvty?: number | null
+    p90_intvty?: number | null
+    p50_ttft_ms?: number | null
+    cache_hit_rate?: number | null
+    hbm_kv_tokens?: number | null
+    duration_s?: number | null
+    gsm8k_accuracy?: number | null
+    errors?: number | null
+  }
+  flags?: string[]
+  artifact?: string
+  profiler_variant?: string
+  exp_tag?: string
+  spec_ref?: string
+}
+
+export interface EvolutionData {
+  target_id: string
+  summary?: Record<string, any>
+  chapters: EvolutionChapter[]
+}
+
 export function targetKey(id: string) {
   return id.replace(/\//g, '~')
 }

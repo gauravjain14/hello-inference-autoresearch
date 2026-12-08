@@ -124,6 +124,7 @@ export function useNow(every = 5000) {
 export const URLS = {
   targets: '/api/app/targets',
   forwardPass: (targetId: string) => `/api/app/targets/${encodeURIComponent(targetId.replace(/\//g, '~'))}/forward-pass`,
+  evolution: (targetId: string) => `/api/app/targets/${encodeURIComponent(targetId.replace(/\//g, '~'))}/evolution`,
   trafficPolicy: '/api/app/traffic-policy',
   runs: '/launcher/v1/runs',
   run: (rid: string) => `/launcher/v1/runs/${rid}`,

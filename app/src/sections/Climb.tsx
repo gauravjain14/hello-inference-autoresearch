@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ClimbChart, shortLever, type RefLine } from '../charts/ClimbChart'
+import { EvolutionStory } from '../components/EvolutionStory'
 import { Disclosure, SectionHead, Seg, StatusGlyph, StatusPill } from '../components/ui'
 import { useCtx } from '../pages/Target'
 import { ago, day, isNum, short, when } from '../lib/format'
@@ -12,7 +13,7 @@ const CLIMB_METRICS: MetricKey[] = ['tput', 'p90i', 'p50ttft', 'p90ttft', 'p50it
 const TOGGLEABLE: Status[] = ['kept', 'held', 'staged', 'rejected', 'neutral']
 
 export function ClimbSection() {
-  const { t, d, conc, build, openExp } = useCtx()
+  const { t, d, conc, build, openExp, focusChapter, jumpToChapter, jumpToProfiler } = useCtx()
   const [k, setK] = useState<MetricKey>('tput')
   const [xMode, setXMode] = useState<'time' | 'index'>('time')
   // Default: ONLY Merged engine progression is on. Secondary statuses start OFF and toggle cleanly on demand.
@@ -56,8 +57,19 @@ export function ClimbSection() {
   if (!t.runId) {
     return (
       <section className="section" id="climb">
-        <SectionHead n="04" title="How Arc made it faster" lede="Progression across verified builds of this target toward the hardware speed of light." />
-        <MilestoneClimb />
+        <SectionHead
+          n="04"
+          title="How Arc made it faster"
+          lede={<>Complete step-by-step discovery trace from <b style={{ color: 'var(--ink)' }}>Day-0 baseline (v1)</b> through <b style={{ color: 'var(--ink)' }}>shipped build (v15)</b> — including the real regressions caught and reverted along the way.</>}
+        />
+        <EvolutionStory
+          data={d.evolution}
+          loading={d.evolutionLoading}
+          showChart
+          focusChapterId={focusChapter}
+          onSelectChapter={jumpToChapter}
+          onInspectProfiler={jumpToProfiler}
+        />
       </section>
     )
   }
@@ -163,6 +175,23 @@ export function ClimbSection() {
           </div>
         </Disclosure>
       </div>
+
+      {/* Chronological Step-by-Step Discovery Chronicle (Start -> Shipped) */}
+      {d.evolution && d.evolution.chapters.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <EvolutionStory
+            data={d.evolution}
+            loading={d.evolutionLoading}
+            focusChapterId={focusChapter}
+            onSelectChapter={jumpToChapter}
+            onInspectProfiler={jumpToProfiler}
+            onOpenExp={(tag) => {
+              const hit = exps.find((e) => e.tag === tag || e.id === tag || e.id.endsWith(`/${tag}`))
+              if (hit) openExp(hit.id)
+            }}
+          />
+        </div>
+      )}
 
       <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.05fr) minmax(0, 1fr)', gap: 16, marginTop: 16, alignItems: 'start' }}>
         <StoryCard />
@@ -462,27 +491,6 @@ function Clamp({ text }: { text: string }) {
     <div>
       <div className="prose">{open || !long ? text : text.slice(0, 500).trimEnd() + '…'}</div>
       {long && <button className="btn ghost" style={{ marginTop: 6, paddingLeft: 0 }} onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Read full diagnosis'}</button>}
-    </div>
-  )
-}
-
-function MilestoneClimb() {
-  const { d, t, conc } = useCtx()
-  const max = Math.max(...d.builds.map((b) => val(b.pts[conc], 'tput') ?? 0), val(t.vllm[conc], 'tput') ?? 0)
-  return (
-    <div className="card">
-      {[...d.builds].reverse().map((b) => (
-        <div key={b.id} className="row gap-12" style={{ padding: '10px 0' }}>
-          <span style={{ width: 220, fontWeight: 540 }}>{b.title}</span>
-          <div className="bar-track" style={{ flex: 1, height: 12 }}><div className="bar-fill" style={{ width: `${((val(b.pts[conc], 'tput') ?? 0) / max) * 100}%` }} /></div>
-          <span className="tnum" style={{ width: 80, textAlign: 'right' }}>{fmtM('tput', val(b.pts[conc], 'tput'))}</span>
-        </div>
-      ))}
-      <div className="row gap-12" style={{ padding: '10px 0' }}>
-        <span style={{ width: 220 }} className="muted">Reference · vLLM</span>
-        <div className="bar-track" style={{ flex: 1, height: 12 }}><div className="bar-fill" style={{ width: `${((val(t.vllm[conc], 'tput') ?? 0) / max) * 100}%`, background: 'var(--ref)' }} /></div>
-        <span className="tnum" style={{ width: 80, textAlign: 'right' }}>{fmtM('tput', val(t.vllm[conc], 'tput'))}</span>
-      </div>
     </div>
   )
 }

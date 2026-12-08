@@ -9,7 +9,7 @@ import type { ForwardPassData, OpBlock, PassBreakdown } from '../lib/model'
  * with interactive kernel inspection, optional Start-vs-Current comparison, and a plain-language
  * diagnosis of why performance sits where it is today.
  */
-export function ForwardPassTimeline({ data, loading }: { data?: ForwardPassData; loading?: boolean }) {
+export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: ForwardPassData; loading?: boolean; forcedVarId?: string }) {
   const variants = data?.variants ?? []
   const [varId, setVarId] = useState('')
   const [selectedPassId, setSelectedPassId] = useState('decode_b1')
@@ -21,6 +21,12 @@ export function ForwardPassTimeline({ data, loading }: { data?: ForwardPassData;
     setSelectedPassId('decode_b1')
     setSelectedOpId(null)
   }, [data?.target_id])
+
+  useEffect(() => {
+    if (forcedVarId && variants.some((v) => v.id === forcedVarId)) {
+      setVarId(forcedVarId)
+    }
+  }, [forcedVarId, variants])
 
   useEffect(() => {
     if (variants.length && !variants.some((v) => v.id === varId)) {

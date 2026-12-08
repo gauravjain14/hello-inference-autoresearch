@@ -210,6 +210,8 @@ def test_the_profilers_record_only_inside_the_window():
     exec(text[start:end], ns)
     nsys = ns["tool_argv"]("nsys", "/f")
     assert "--capture-range=cudaProfilerApi" in nsys and "--cuda-graph-trace=node" in nsys
+    nsys_m = ns["tool_argv"]("nsys-metrics", "/f")
+    assert "--gpu-metrics-devices=all" in nsys_m and "--capture-range=cudaProfilerApi" in nsys_m
     ncu = ns["tool_argv"]("ncu", "/f")
     assert ncu[ncu.index("--profile-from-start") + 1] == "off" and ncu[ncu.index("--clock-control") + 1] == "none"
     assert ncu[ncu.index("--devices") + 1] == "0"  # one GPU's kernels first

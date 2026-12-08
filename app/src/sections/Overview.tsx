@@ -98,7 +98,7 @@ function Tile({ k, label, value, foot, about }: { k: string; label: string; valu
 // ── Deployment configuration + what makes this build special ─────────
 
 export function ConfigSection() {
-  const { t, d } = useCtx()
+  const { t, d, jumpToChapter } = useCtx()
   const [open, setOpen] = useState(false)
   const p = { ...t.params } as Record<string, unknown>
   const le = t.raw.launcher_config?.engine
@@ -185,13 +185,26 @@ export function ConfigSection() {
       {t.specs.length > 0 && (
         <>
           <h3 style={{ marginTop: 40 }}>What makes this build fast</h3>
-          <p className="muted" style={{ margin: '6px 0 16px' }}>Each change Arc compiled into this build, in plain words. Open one for the exact technical description.</p>
+          <p className="muted" style={{ margin: '6px 0 16px' }}>Each discovery Arc compiled into this build — click any provenance badge to jump straight to the step where the profiler exposed it.</p>
           <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))' }}>
             {t.specs.map((s, i) => {
               const ps = plainSpec(s)
               return (
                 <div key={i} className="card" style={{ padding: 22 }}>
-                  <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>{ps.area}</div>
+                  <div className="row between wrap" style={{ gap: 8 }}>
+                    <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>{ps.area}</div>
+                    {ps.discoveredIn && ps.chapterId && (
+                      <button
+                        type="button"
+                        onClick={() => jumpToChapter(ps.chapterId!)}
+                        className="chip"
+                        style={{ cursor: 'pointer', fontSize: 11.5, padding: '2px 8px', color: 'var(--arc-ink)', border: '1px solid var(--line)' }}
+                        title="Jump to the step-by-step discovery trace in section 04"
+                      >
+                        Discovered in {ps.discoveredIn} · see trace →
+                      </button>
+                    )}
+                  </div>
                   <h3 style={{ marginTop: 6, fontSize: 18 }}>{ps.title}</h3>
                   {ps.figure && (
                     <div className="row gap-8" style={{ alignItems: 'baseline', marginTop: 10 }}>

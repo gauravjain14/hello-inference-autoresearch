@@ -1522,6 +1522,17 @@ def target_forward_pass(target_id: str) -> dict:
         raise HTTPException(404, str(exc)) from exc
 
 
+@app.get("/app/targets/{target_id:path}/evolution")
+def target_evolution(target_id: str) -> dict:
+    """Chronological profiling-driven discovery story (v1 -> shipped, including real dead-ends) for a target."""
+    from arc import step_profiles
+    tid = target_id.replace("~", "/")
+    try:
+        return step_profiles.evolution_for_target(tid)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.get("/app/runs/{rid}/kernel-profiles")
 def run_kernel_profiles_view(rid: str) -> dict:
     """Agent-written per-subsystem kernel profiles (`runs/<rid>/results/*/*/outputs/results/profile.json`)."""

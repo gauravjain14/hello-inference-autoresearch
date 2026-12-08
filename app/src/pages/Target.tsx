@@ -22,6 +22,10 @@ export interface Ctx {
   openExp: (tag: string) => void
   regime: string
   setRegime: (r: string) => void
+  focusChapter?: string
+  jumpToChapter: (chapterId: string) => void
+  profilerVar?: string
+  jumpToProfiler: (variantId: string) => void
 }
 const C = createContext<Ctx | null>(null)
 export const useCtx = () => useContext(C)!
@@ -44,6 +48,8 @@ export function TargetPage({ tkey }: { tkey: string }) {
   const [buildId, setBuild] = useState<string>('')
   const [sel, setSel] = useState<string | undefined>()
   const [regime, setRegime] = useState('')
+  const [focusChapter, setFocusChapter] = useState<string | undefined>()
+  const [profilerVar, setProfilerVar] = useState<string | undefined>()
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionMsg, setActionMsg] = useState<string | null>(null)
   const now = useNow(10000)
@@ -56,7 +62,18 @@ export function TargetPage({ tkey }: { tkey: string }) {
 
   if (!t) return <main className="page">{loading ? <Skeleton h={400} /> : <div className="empty">No such build.</div>}</main>
   const c = conc || d.concs[d.concs.length - 1] || 16
-  const ctx: Ctx = { t, d, conc: c, setConc, build, setBuild, openExp: setSel, regime, setRegime }
+  const jumpToChapter = (chapterId: string) => {
+    setFocusChapter(chapterId)
+    setTimeout(() => {
+      const el = document.getElementById(`evo-${chapterId}`) ?? document.getElementById('climb')
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 40)
+  }
+  const jumpToProfiler = (variantId: string) => {
+    setProfilerVar(variantId)
+    document.getElementById('time')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const ctx: Ctx = { t, d, conc: c, setConc, build, setBuild, openExp: setSel, regime, setRegime, focusChapter, jumpToChapter, profilerVar, jumpToProfiler }
   const sols = solOf(latestSnap(d.history))
   const heroSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])
   const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
