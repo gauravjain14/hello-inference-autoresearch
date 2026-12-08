@@ -1694,6 +1694,7 @@ impl<P: Clone> EngineCore<P> {
                 // first launch and must never overwrite a later live state.
                 state.restore_copies.clear();
             }
+            group.block_copies.clear();
         }
         continuation.issued = Some(plan.batch_id);
         self.next_batch_id = next_batch_id;

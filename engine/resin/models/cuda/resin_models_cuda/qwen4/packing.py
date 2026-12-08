@@ -162,6 +162,7 @@ class PackedRows:
         self.device = device
         self.starts, self.ends = tuple(starts), tuple(ends)
         self.count, self.tokens = len(rows), ends[-1]
+        self.max_row_len = max(end - start for start, end in rows)
         # FLA's varlen chunk_gated_delta_rule documents a LongTensor.
         self.cu_seqlens = torch.tensor([0, *ends], dtype=torch.long, device=device)
         lengths = torch.tensor(
@@ -259,17 +260,23 @@ class InteriorCheckpoints:
         # Pass 1 covers every row up to its checkpoint (or full row if unsplit);
         # Pass 2 covers only the split rows' tails after their checkpoints.
         seg1_idx, seg1_cu = [], [0]
+        seg1_max = 0
         for row in range(packing.count):
             start = packing.starts[row]
             end = start + split_by_row[row] if row in split_by_row else packing.ends[row]
+            seg1_max = max(seg1_max, end - start)
             seg1_idx.extend(range(start, end))
             seg1_cu.append(len(seg1_idx))
         seg2_idx, seg2_cu = [], [0]
+        seg2_max = 0
         for row, offset in zip(rows, offsets, strict=True):
             start = packing.starts[row] + offset
             end = packing.ends[row]
+            seg2_max = max(seg2_max, end - start)
             seg2_idx.extend(range(start, end))
             seg2_cu.append(len(seg2_idx))
+        self.seg1_max_len = seg1_max
+        self.seg2_max_len = seg2_max
         self.seg1_indices = torch.tensor(seg1_idx, dtype=torch.long, device=device)
         self.seg1_cu_seqlens = torch.tensor(seg1_cu, dtype=torch.long, device=device)
         self.seg2_indices = torch.tensor(seg2_idx, dtype=torch.long, device=device)
@@ -295,10 +302,10 @@ class DraftPrefillPlan:
     The drafter at position p reads the target's multi stream at p and the token at
     p + 1. Row r (packed tokens ``starts[r]:ends[r]`` at positions ``contexts[r]``
     on) gets one pass per position from ``firsts[r]`` (its chunk's first position
-    minus one, or that position itself for a fresh prompt or a row resuming from a
-    prefix-cache hit) through its last token's position; the last
-    pass reads the token sampled after the chunk (its anchor) and its output seeds
-    the row's next draft. Passes are laid end to end by row (``spans``).
+    minus one when ``contexts[r] > 0``, or position 0 for a fresh prompt) through
+    its last token's position; the last pass reads the token sampled after the
+    chunk (its anchor) and its output seeds the row's next draft. Passes are laid
+    end to end by row (``spans``).
 
     ``ids`` index ``cat(token_ids [T], anchors [N])``; ``streams`` index
     ``cat(previous [N], multi [T])`` (row r's stream before its chunk is ``r``,
@@ -318,26 +325,23 @@ def draft_prefill_plan(
     starts: Sequence[int],
     ends: Sequence[int],
     contexts: Sequence[int],
-    resumed: Sequence[bool] | None = None,
 ) -> DraftPrefillPlan:
     """:class:`DraftPrefillPlan` of packed rows ``starts[r]:ends[r]`` whose first
     tokens sit at positions ``contexts[r]``.
 
-    A ``resumed`` row (its first prompt step, on a prefix-cache hit at
-    ``contexts[r]``) gets no pass at ``contexts[r] - 1``: that KV entry sits in a
-    shared page another request wrote, so the row's passes start at its first
-    token's position, as a fresh row's do."""
+    Every row with ``contexts[r] > 0`` (whether continuing its own prompt chunks
+    or resuming from a prefix-cache hit) gets a pass at ``contexts[r] - 1``
+    pairing ``previous_multi[r]`` with its own first suffix token: the KV cache
+    isolates the boundary block via ``private_boundary_block`` so that write
+    never mutates a shared prefix page."""
     count = len(starts)
-    resumed = (False,) * count if resumed is None else tuple(resumed)
-    if not (len(ends) == len(contexts) == len(resumed) == count) or not count:
+    if not (len(ends) == len(contexts) == count) or not count:
         raise ValueError("draft prefill plan needs one start, end and context per row")
     tokens = ends[-1]
     ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
-    for row, (start, end, context, shared) in enumerate(
-        zip(starts, ends, contexts, resumed, strict=True)
-    ):
+    for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
         # Pass at the position before token i reads token i and the stream before it.
-        first = start if context > 0 and not shared else start + 1
+        first = start if context > 0 else start + 1
         span_start = len(ids)
         for token in range(first, end):
             ids.append(token)

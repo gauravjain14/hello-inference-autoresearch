@@ -218,6 +218,21 @@ class ToyCache:
         )
 
 
+def toy_select_rows(cache: ToyCache, rows: torch.Tensor) -> ToyCache:
+    """View of ``cache`` restricted to table rows ``rows``, sharing backing storage."""
+    view = object.__new__(ToyCache)
+    view.recurrent_states = cache.recurrent_states
+    view.convolution_states = cache.convolution_states
+    view.ngram_context = cache.ngram_context
+    view.ple_conv_states = cache.ple_conv_states
+    view.target_hidden_states = cache.target_hidden_states
+    view.drafter_complete = cache.drafter_complete
+    view.draft_kv = cache.draft_kv
+    view.writes = cache.writes
+    view.sequences = cache.sequences.index_select(0, rows)
+    return view
+
+
 @dataclass
 class PackedView:  # packed_cache(cache, token_rows)
     cache: ToyCache
@@ -512,13 +527,14 @@ def runner_module(monkeypatch):
         "resin_models_cuda.qwen3_5.gdn_decode": _module("g", gdn_commit=toy_gdn_commit),
         "resin_models_cuda.qwen4.attention": _module(
             "a", QsaGeometry=_unused, QsaPromptPart=_unused, QsaPromptRun=_unused,
-            QsaSparseRun=_unused, eager_decode_wrapper=_unused, sigmoid_gate=_unused,
+            QsaSparseRun=_unused, QsaSplitPromptRun=_unused, eager_decode_wrapper=_unused,
+            sigmoid_gate=_unused,
             graph_buffers=lambda queries, blocks, geometry, workspace: None,
         ),
         "resin_models_cuda.qwen4.cache": _module(
             "c", PAGE_TOKENS=128, STATE_GROUP=1, TARGET_GROUP=0, Qwen4CacheArena=_unused,
             Qwen4CacheGeometry=_unused, Qwen4DeviceCache=object, packed_cache=PackedView,
-            select_rows=_unused, state_block_tokens=lambda: 4096,
+            select_rows=toy_select_rows, state_block_tokens=lambda: 4096,
         ),
         "resin_models_cuda.qwen4.checkpoint": _module(
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
@@ -899,7 +915,7 @@ def test_a_prompt_resuming_from_a_drafted_snapshot_drafts(runner_module, mode):
     del cache.writes[:]
     session.prefill({3: PROMPTS[0]}, cached={3: cached})
     assert sorted(position for sequence, position in cache.writes if sequence == 3) == list(
-        range(cached, len(PROMPTS[0]))
+        range(cached - 1, len(PROMPTS[0]))
     )
     assert session.runner._drafting == {0, 3} and 3 in session.runner._draft_hidden
     _run(session, [3])
@@ -974,7 +990,7 @@ def test_in_chunk_prefill_checkpoint_materializes_and_resumes_with_drafting(
     del session.cache.writes[:]
     session.prefill({3: PROMPTS[0]}, cached={3: cached})
     assert sorted(position for sequence, position in session.cache.writes if sequence == 3) == list(
-        range(cached, len(PROMPTS[0]))
+        range(cached - 1, len(PROMPTS[0]))
     )
     assert session.runner._drafting == {0, 3} and 3 in session.runner._draft_hidden
     _run(session, [3])
@@ -984,3 +1000,73 @@ def test_in_chunk_prefill_checkpoint_materializes_and_resumes_with_drafting(
     assert steps and steps == [
         (3, anchor, _expected_accepted(*truth, anchor, 3), True) for _, anchor, _, _ in steps
     ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_prefix_hit_with_divergent_suffix_rewrites_private_boundary_page(runner_module, mode):
+    """Sequence 3 resumes from sequence 0's interior checkpoint at ``cached = 4`` with a
+    different token at position 4. Its drafter prompt pass writes position ``cached - 1``
+    into its own private boundary block (leaving sequence 0's page untouched), so draft
+    acceptance matches exact replay of sequence 3's prompt."""
+    session = Session(runner_module, 3, 1, mode)
+    cached = 4
+    session.prefill({0: PROMPTS[0]}, checkpoint_slots=[(77, 0, cached, 3, cached - 1)])
+    # Sampling prefill with all interior checkpoints materialized certifies without sync.
+    assert session.runner._consume_certified_checkpoints() == (True,)
+    assert session.runner._consume_certified_checkpoints() is None
+
+    seq0_boundary_before = float(session.cache.draft_kv[0, cached - 1])
+    divergent_prompt = PROMPTS[0][:cached] + ((PROMPTS[0][cached] + 1) % V, 2, 5, 1, 7)
+    # Private boundary block copy mirrors the shared prefix up to cached.
+    session.cache.draft_kv[3, :cached] = session.cache.draft_kv[0, :cached]
+    del session.cache.writes[:]
+    session.prefill({3: divergent_prompt}, cached={3: cached})
+
+    assert sorted(pos for seq, pos in session.cache.writes if seq == 3) == list(
+        range(cached - 1, len(divergent_prompt))
+    )
+    assert float(session.cache.draft_kv[0, cached - 1]) == seq0_boundary_before
+    assert float(session.cache.draft_kv[3, cached - 1]) != seq0_boundary_before
+    _run(session, [3])
+    truth = _true_sequence(divergent_prompt, LENGTH)
+    assert session.output[3][:GENERATE] == truth[0][len(divergent_prompt) : len(divergent_prompt) + GENERATE]
+    steps = [entry for entry in session.log if entry[0] == 3]
+    assert steps and steps == [
+        (3, anchor, _expected_accepted(*truth, anchor, 3), True) for _, anchor, _, _ in steps
+    ]
+
+
+@pytest.mark.parametrize("mode", ["eager", "graph"])
+@torch.inference_mode()
+def test_mixed_drafted_and_undrafted_prompt_batch_only_drafts_complete_rows(runner_module, mode):
+    """When ``speculative_max_batch > 1`` and a prompt batch mixes a drafter-complete row
+    (seq 2) with a row resuming from an undrafted snapshot (seq 3), ``_prefill_draft``
+    runs strictly on seq 2 and writes zero drafter KV entries for seq 3."""
+    session = Session(runner_module, 2, 2, mode)
+    cached = 4
+    # Seq 0 is drafter-complete; seq 1 becomes undrafted after a 3-row (> limit 2) decode.
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: cached})
+    session.prefill({1: PROMPTS[1]})
+    session.prefill({2: PROMPTS[2]})
+    assert not session.decode([0, 1, 2])
+    assert int(session.cache.drafter_complete.values[1]) == 0
+    # Re-prefill a clean drafter-complete source on seq 0.
+    session.release([0, 2])
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: cached})
+    assert int(session.cache.drafter_complete.values[0]) == 1
+
+    # Seq 2 resumes from drafted seq 0; seq 3 resumes from undrafted seq 1.
+    session.cache.resume(0, 2, cached)
+    session.cache.resume(1, 3, cached)
+    assert int(session.cache.drafter_complete.values[2]) == 1
+    assert int(session.cache.drafter_complete.values[3]) == 0
+
+    del session.cache.writes[:]
+    session.prefill({2: PROMPTS[0], 3: PROMPTS[1]}, cached={2: cached, 3: cached})
+    assert sorted(pos for seq, pos in session.cache.writes if seq == 2) == list(
+        range(cached - 1, len(PROMPTS[0]))
+    )
+    assert [pos for seq, pos in session.cache.writes if seq == 3] == []
+    assert 2 in session.runner._drafting and 2 in session.runner._draft_hidden
+    assert 3 not in session.runner._drafting and 3 not in session.runner._draft_hidden

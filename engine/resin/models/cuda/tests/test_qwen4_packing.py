@@ -216,13 +216,16 @@ def test_interior_checkpoint_conv_and_ngram_match_prefix_only_forward(kernel, di
     assert covered == set(range(packed.tokens))
     assert interior.seg1_cu_seqlens.tolist() == [0, 4, 7, 17, 18]
     assert interior.seg2_cu_seqlens.tolist() == [0, 3, 7, 11]
+    assert interior.seg1_max_len == 10
+    assert interior.seg2_max_len == 4
+    assert packed.max_row_len == 14
     assert interior.last_tokens.tolist() == [3, 19, 24]
     assert not interior.contiguous_single
 
 
-def test_draft_prefill_plan_resumed_skips_shared_context_minus_one():
-    plan = packing.draft_prefill_plan([0, 4], [4, 5], [8, 12], resumed=[True, True])
-    assert plan.firsts == (8, 12)
-    assert plan.positions == (8, 9, 10, 11, 12)
-    assert plan.spans == ((0, 4), (4, 5))
-    assert plan.seeds == (3, 4)
+def test_draft_prefill_plan_writes_context_minus_one_for_every_positive_context():
+    plan = packing.draft_prefill_plan([0, 4, 5], [4, 5, 8], [8, 12, 0])
+    assert plan.firsts == (7, 11, 0)
+    assert plan.positions == (7, 8, 9, 10, 11, 11, 12, 0, 1, 2)
+    assert plan.spans == ((0, 5), (5, 7), (7, 10))
+    assert plan.seeds == (4, 6, 9)

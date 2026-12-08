@@ -44,6 +44,9 @@ class _StateExecution:
         self.groups = tuple(
             group for group in plan.cache_groups if group.state is not None
         )
+        self.block_copy_groups = tuple(
+            group for group in plan.cache_groups if getattr(group, "block_copies", ())
+        )
         for group in self.groups:
             storage = arena.state_blocks[group.group_index]
             state = group.state
@@ -77,6 +80,26 @@ class _StateExecution:
                     raise ValueError("state checkpoint row is outside its batch")
                 address(group.block_slab_ids[row], group.block_slotnums[row])
                 address(slab, slot, destination=True)
+        for group in self.block_copy_groups:
+            storage = arena.block_storage[group.group_index]
+            for (
+                row,
+                source_slab,
+                source_slot,
+                dest_slab,
+                dest_slot,
+            ) in group.block_copies:
+                if not 0 <= row < plan.num_sequences:
+                    raise ValueError("block copy row is outside its batch")
+                for slab, slot in ((source_slab, source_slot), (dest_slab, dest_slot)):
+                    if not (
+                        1 <= slab <= arena.layout.parent_capacity
+                        and slab < storage.shape[0]
+                        and 0 <= slot < storage.shape[1]
+                    ):
+                        raise ValueError(
+                            "block copy address is outside its cache arena"
+                        )
 
     def restore(self) -> None:
         from resin.backend.cuda.state_triton import copy_state
@@ -99,62 +122,100 @@ class _StateExecution:
                 torch.int64,
             )
             copy_state(self.arena.state_blocks[group.group_index], addresses)
-
-    def finish(
-        self, result: DeviceCompletion | ForwardOutput, *, copy_checkpoint=None
-    ) -> DeviceCompletion | ForwardOutput:
-        from resin.backend.cuda.state_triton import copy_state
-
-        if isinstance(result, DeviceCompletion):
-            ends = result.accepted_end_positions
-        elif isinstance(result, ForwardOutput):
-            counts = (
-                np.diff(self.plan.token_indptr)
-                if self.plan.phase == BatchPhase.PREFILL
-                else np.diff(result.token_indptr)
-            )
-            ends = self.staging.device(
-                "state.ends",
-                self.plan.context_lengths.astype(np.int64) + counts,
-                torch.int64,
-            )
-        else:
-            raise TypeError(
-                "state execution requires ForwardOutput or DeviceCompletion"
-            )
-        records, flags = [], []
-        for group in self.groups:
-            state = group.state
-            slots = state.checkpoint_slots
-            if not slots:
-                continue
+        for group in self.block_copy_groups:
             addresses = self.staging.device(
-                f"state.{group.group_index}.snapshots",
+                f"block.{group.group_index}.restore",
                 [
-                    (
-                        group.block_slab_ids[row],
-                        group.block_slotnums[row],
-                        slab,
-                        slot,
-                    )
-                    for _, row, _, slab, slot in slots
+                    (source_slab, source_slot, dest_slab, dest_slot)
+                    for _, source_slab, source_slot, dest_slab, dest_slot in group.block_copies
                 ],
                 torch.int64,
             )
-            candidates = self.staging.device(
-                f"state.{group.group_index}.candidates",
-                [(row, prefix) for _, row, prefix, _, _ in slots],
-                torch.int64,
+            copy_state(self.arena.block_storage[group.group_index], addresses)
+
+    def finish(
+        self,
+        result: DeviceCompletion | ForwardOutput,
+        *,
+        copy_checkpoint=None,
+        consume_certified=None,
+    ) -> DeviceCompletion | ForwardOutput:
+        from resin.backend.cuda.state_triton import copy_state
+
+        if not isinstance(result, (DeviceCompletion, ForwardOutput)):
+            raise TypeError(
+                "state execution requires ForwardOutput or DeviceCompletion"
             )
-            flags.append(
-                (copy_checkpoint or copy_state)(
-                    self.arena.state_blocks[group.group_index],
-                    addresses,
-                    candidates=candidates,
-                    ends=ends,
+        slot_groups = [group for group in self.groups if group.state.checkpoint_slots]
+        if isinstance(result, ForwardOutput):
+            if not slot_groups:
+                if self.plan.phase == BatchPhase.PREFILL and bool(
+                    np.any(self.plan.sampling_mask)
+                ):
+                    # format_output already synchronized after restore() and target forward.
+                    return result
+                torch.cuda.current_stream(self.arena.device).synchronize()
+                return result
+            if consume_certified is not None and len(slot_groups) == 1:
+                certified = consume_certified()
+                if certified is not None:
+                    records = tuple(
+                        reservation_id
+                        for reservation_id, *_ in slot_groups[0].state.checkpoint_slots
+                    )
+                    if len(certified) != len(records):
+                        raise RuntimeError(
+                            f"certified checkpoint mask length {len(certified)} disagrees with "
+                            f"{len(records)} slots"
+                        )
+                    report = _CheckpointReport(
+                        records, torch.tensor(certified, dtype=torch.bool), self
+                    )
+                    return report.attach(result)
+        records, flags = [], []
+        if slot_groups:
+            if isinstance(result, DeviceCompletion):
+                ends = result.accepted_end_positions
+            else:
+                counts = (
+                    np.diff(self.plan.token_indptr)
+                    if self.plan.phase == BatchPhase.PREFILL
+                    else np.diff(result.token_indptr)
                 )
-            )
-            records.extend(reservation_id for reservation_id, *_ in slots)
+                ends = self.staging.device(
+                    "state.ends",
+                    self.plan.context_lengths.astype(np.int64) + counts,
+                    torch.int64,
+                )
+            for group in slot_groups:
+                slots = group.state.checkpoint_slots
+                addresses = self.staging.device(
+                    f"state.{group.group_index}.snapshots",
+                    [
+                        (
+                            group.block_slab_ids[row],
+                            group.block_slotnums[row],
+                            slab,
+                            slot,
+                        )
+                        for _, row, _, slab, slot in slots
+                    ],
+                    torch.int64,
+                )
+                candidates = self.staging.device(
+                    f"state.{group.group_index}.candidates",
+                    [(row, prefix) for _, row, prefix, _, _ in slots],
+                    torch.int64,
+                )
+                flags.append(
+                    (copy_checkpoint or copy_state)(
+                        self.arena.state_blocks[group.group_index],
+                        addresses,
+                        candidates=candidates,
+                        ends=ends,
+                    )
+                )
+                records.extend(reservation_id for reservation_id, *_ in slots)
         # Retain restore staging even when there was no optional snapshot space.
         materialized = (
             torch.cat(flags)
@@ -185,8 +246,11 @@ def execute_state(function):
             plan is None
             or getattr(self, "_state_execution_depth", 0)
             or not any(
-                group.state is not None
-                and (group.state.restore_copies or group.state.checkpoint_slots)
+                (
+                    group.state is not None
+                    and (group.state.restore_copies or group.state.checkpoint_slots)
+                )
+                or getattr(group, "block_copies", ())
                 for group in getattr(plan, "cache_groups", ())
             )
         ):
@@ -201,9 +265,14 @@ def execute_state(function):
                     return execution.finish(
                         function(self, plan, *args, **kwargs),
                         copy_checkpoint=getattr(self, "_copy_state_checkpoints", None),
+                        consume_certified=getattr(
+                            self, "_consume_certified_checkpoints", None
+                        ),
                     )
                 except GraphInputError as error:
-                    if any(group.state.restore_copies for group in execution.groups):
+                    if any(
+                        group.state.restore_copies for group in execution.groups
+                    ) or bool(execution.block_copy_groups):
                         # Model validation may reject after our restore launch.
                         # Quiesce and quarantine instead of releasing its lease
                         # through the ordinary pre-launch rejection exception.

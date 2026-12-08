@@ -542,7 +542,27 @@ class Qwen4GatedDeltaNet(nn.Module):
             raise ValueError("Qwen4 GDN prefill needs packed rows and their initial states")
         if batch != 1 or recurrent.shape[0] != packing.count:
             raise ValueError("Qwen4 GDN prefill takes one packed row of tokens")
-        from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+        from resin_models_cuda.qwen4.gdn_prefill import (
+            SMALL_PREFILL_MAX_LEN,
+            gdn_varlen_recurrent,
+        )
+
+        def scan(q, k, v, g, b, init_state, cu_seqlens, max_len: int):
+            if q.is_cuda and max_len <= SMALL_PREFILL_MAX_LEN:
+                return gdn_varlen_recurrent(q, k, v, g, b, init_state, cu_seqlens)
+            from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+
+            return chunk_gated_delta_rule(
+                q,
+                k,
+                v,
+                g=g,
+                beta=b,
+                initial_state=init_state,
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+                cu_seqlens=cu_seqlens,
+            )
 
         if interior_checkpoints is not None:
             assert cache is not None and linear_layer is not None
@@ -571,73 +591,61 @@ class Qwen4GatedDeltaNet(nn.Module):
             self.in_proj_a(hidden).float() + self.dt_bias
         )
         if interior_checkpoints is None:
-            core, recurrent = chunk_gated_delta_rule(
-                query,
-                key,
-                value,
-                g=decay,
-                beta=beta,
-                initial_state=recurrent,
-                output_final_state=True,
-                use_qk_l2norm_in_kernel=True,
-                cu_seqlens=packing.cu_seqlens,
+            core, recurrent = scan(
+                query, key, value, decay, beta, recurrent, packing.cu_seqlens, packing.max_row_len
             )
             return self._output(core, hidden), recurrent.float(), tail
         dest_slabs, dest_slots = interior_checkpoints.dest
         if interior_checkpoints.contiguous_single:
             split = interior_checkpoints.single_offset
-            core_1, recurrent_mid = chunk_gated_delta_rule(
+            core_1, recurrent_mid = scan(
                 query[:, :split].contiguous(),
                 key[:, :split].contiguous(),
                 value[:, :split].contiguous(),
-                g=decay[:, :split].contiguous(),
-                beta=beta[:, :split].contiguous(),
-                initial_state=recurrent,
-                output_final_state=True,
-                use_qk_l2norm_in_kernel=True,
-                cu_seqlens=interior_checkpoints.seg1_cu_seqlens,
+                decay[:, :split].contiguous(),
+                beta[:, :split].contiguous(),
+                recurrent,
+                interior_checkpoints.seg1_cu_seqlens,
+                interior_checkpoints.seg1_max_len,
             )
             recurrent_mid = recurrent_mid.float()
             cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = recurrent_mid
-            core_2, recurrent_tail = chunk_gated_delta_rule(
+            core_2, recurrent_tail = scan(
                 query[:, split:].contiguous(),
                 key[:, split:].contiguous(),
                 value[:, split:].contiguous(),
-                g=decay[:, split:].contiguous(),
-                beta=beta[:, split:].contiguous(),
-                initial_state=recurrent_mid,
-                output_final_state=True,
-                use_qk_l2norm_in_kernel=True,
-                cu_seqlens=interior_checkpoints.seg2_cu_seqlens,
+                decay[:, split:].contiguous(),
+                beta[:, split:].contiguous(),
+                recurrent_mid,
+                interior_checkpoints.seg2_cu_seqlens,
+                interior_checkpoints.seg2_max_len,
             )
             core = torch.cat((core_1, core_2), dim=1)
             return self._output(core, hidden), recurrent_tail.float(), tail
         idx1, cu1 = interior_checkpoints.seg1_indices, interior_checkpoints.seg1_cu_seqlens
-        core_1, recurrent_mid = chunk_gated_delta_rule(
+        core_1, recurrent_mid = scan(
             query[:, idx1].contiguous(),
             key[:, idx1].contiguous(),
             value[:, idx1].contiguous(),
-            g=decay[:, idx1].contiguous(),
-            beta=beta[:, idx1].contiguous(),
-            initial_state=recurrent,
-            output_final_state=True,
-            use_qk_l2norm_in_kernel=True,
-            cu_seqlens=cu1,
+            decay[:, idx1].contiguous(),
+            beta[:, idx1].contiguous(),
+            recurrent,
+            cu1,
+            interior_checkpoints.seg1_max_len,
         )
         recurrent_mid = recurrent_mid.float()
         init_2 = recurrent_mid.index_select(0, interior_checkpoints.row_indices)
         cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = init_2
         idx2, cu2 = interior_checkpoints.seg2_indices, interior_checkpoints.seg2_cu_seqlens
-        core_2, recurrent_tail = chunk_gated_delta_rule(
+        core_2, recurrent_tail = scan(
             query[:, idx2].contiguous(),
             key[:, idx2].contiguous(),
             value[:, idx2].contiguous(),
-            g=decay[:, idx2].contiguous(),
-            beta=beta[:, idx2].contiguous(),
-            initial_state=init_2,
-            output_final_state=True,
-            use_qk_l2norm_in_kernel=True,
-            cu_seqlens=cu2,
+            decay[:, idx2].contiguous(),
+            beta[:, idx2].contiguous(),
+            init_2,
+            cu2,
+            interior_checkpoints.seg2_max_len,
         )
         core = torch.empty(
             (batch, tokens, config.linear_num_value_heads, config.linear_value_head_dim),

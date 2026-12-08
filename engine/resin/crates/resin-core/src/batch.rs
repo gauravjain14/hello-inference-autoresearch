@@ -318,12 +318,19 @@ impl BatchPlan {
                 .iter()
                 .chain(&group.append_slab_ids)
                 .any(|&slab| slab > parent_capacity)
+                || group.block_copies.iter().any(|copy| {
+                    copy.source_slab_id > parent_capacity
+                        || copy.destination_slab_id > parent_capacity
+                })
                 || group
                     .append_block_offsets
                     .iter()
                     .any(|&offset| offset >= block_tokens)
             {
                 return Err(invalid("has a physical address outside its layout"));
+            }
+            if !group.block_copies.is_empty() && !geometry.private_boundary_block() {
+                return Err(invalid("does not declare private boundary blocks"));
             }
             match (geometry.is_recurrent(), group.state.is_some()) {
                 (true, true) => continue, // Structural validation already checks live STATE slots.

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::{RequestId, SequenceStep};
 
 use super::kv::{
-    KvBlockTable, KvGroupLayout, KvGroupPlan, KvLayout, KvPlanError, KvRetention,
+    BlockCopy, KvBlockTable, KvGroupLayout, KvGroupPlan, KvLayout, KvPlanError, KvRetention,
     StateCheckpointSlot, StateCopy, StatePlan,
 };
 use super::paged::{
@@ -147,8 +147,10 @@ pub struct PagedKvResources {
     prefix_reclaimed_slabs: u64,
     batch_active: bool,
     state_resources: HashMap<u64, StateResources>,
+    boundary_restores: HashMap<u64, Vec<BoundaryRestore>>,
     state_groups: Vec<bool>,
     state_demands: Vec<GroupDemand>,
+    boundary_groups: Vec<usize>,
     last_snapshot_id: u64,
     checkpoint_interval: u32,
     latest_prefixes: HashMap<u64, (PrefixHash, u32)>,
@@ -195,6 +197,14 @@ struct ContextPlan {
     /// Per group, a replaced page that holds positions the request already wrote: (page index, logical block, written
     /// positions). Replacing it with a fresh page would lose them (`CachePoolError::LiveBlockCopy`).
     live: Vec<Vec<(usize, u32, u32)>>,
+}
+
+#[derive(Debug)]
+struct BoundaryRestore {
+    group_index: usize,
+    page_index: usize,
+    owner: RequestPages,
+    pending: bool,
 }
 
 #[derive(Debug)]
@@ -260,6 +270,12 @@ impl PagedKvResources {
         } else {
             Vec::new()
         };
+        let boundary_groups: Vec<_> = layout
+            .groups()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, group)| group.private_boundary_block().then_some(index))
+            .collect();
         Ok(Self {
             layout,
             pool,
@@ -271,8 +287,10 @@ impl PagedKvResources {
             prefix_reclaimed_slabs: 0,
             batch_active: false,
             state_resources: HashMap::new(),
+            boundary_restores: HashMap::new(),
             state_groups,
             state_demands,
+            boundary_groups,
             last_snapshot_id: 0,
             checkpoint_interval: 0,
             latest_prefixes: HashMap::new(),
@@ -905,9 +923,40 @@ impl PagedKvResources {
         } else {
             None
         };
+        let mut boundary_owners = Vec::with_capacity(self.boundary_groups.len());
+        for &group_index in &self.boundary_groups {
+            let demands = self.single_block_demands(group_index);
+            match pool.allocate_request(state.sequence(), &demands) {
+                Ok(owner) => boundary_owners.push((group_index, owner)),
+                Err(CachePoolError::InsufficientCapacity { .. }) => {
+                    if let Some(private) = private.take() {
+                        pool.retire_request(private)
+                            .map_err(|failure| failure.error)?;
+                    }
+                    for (_, owner) in boundary_owners {
+                        pool.retire_request(owner)
+                            .map_err(|failure| failure.error)?;
+                    }
+                    return Ok(0);
+                }
+                Err(error) => {
+                    if let Some(private) = private.take() {
+                        let _ = pool.retire_request(private);
+                    }
+                    for (_, owner) in boundary_owners {
+                        let _ = pool.retire_request(owner);
+                    }
+                    return Err(error);
+                }
+            }
+        }
         if let Err(error) = pool.attach_shared_prefix(state, snapshot) {
             if let Some(private) = private.take() {
                 pool.retire_request(private)
+                    .map_err(|failure| failure.error)?;
+            }
+            for (_, owner) in boundary_owners {
+                pool.retire_request(owner)
                     .map_err(|failure| failure.error)?;
             }
             return Err(error);
@@ -919,10 +968,40 @@ impl PagedKvResources {
                 pool.clear_request(state)?;
                 pool.retire_request(restore)
                     .map_err(|failure| failure.error)?;
+                for (_, owner) in boundary_owners {
+                    pool.retire_request(owner)
+                        .map_err(|failure| failure.error)?;
+                }
                 return Err(error);
             }
             self.state_resources
                 .insert(state.sequence().get(), StateResources::new(Some(restore)));
+        }
+        if !boundary_owners.is_empty() {
+            let mut restores = Vec::with_capacity(boundary_owners.len());
+            for (group_index, mut owner) in boundary_owners {
+                let block_tokens = self.layout.groups()[group_index].block_tokens().get();
+                let page_index = ((length - 1) / block_tokens) as usize;
+                if let Err(error) =
+                    pool.exchange_boundary_restore_page(state, &mut owner, group_index, page_index)
+                {
+                    let _ = pool.retire_request(owner);
+                    for entry in restores {
+                        let _ = pool.retire_request(entry.owner);
+                    }
+                    return Err(error);
+                }
+                restores.push(BoundaryRestore {
+                    group_index,
+                    page_index,
+                    owner,
+                    pending: true,
+                });
+            }
+            self.boundary_restores
+                .entry(state.sequence().get())
+                .or_default()
+                .extend(restores);
         }
         // The matched immutable snapshot also holds STATE before its private
         // restore. Optional backup failure must not reject a successful hit.
@@ -978,14 +1057,39 @@ impl PagedKvResources {
             return Ok(false);
         }
         let demands = self.demands(resident_tokens);
-        let pages = self.pool.share_request_prefix(state, &demands)?;
-        self.cache_prefix(
+        let needs_boundary = (prompt_interior || stored) && !self.boundary_groups.is_empty();
+        let boundary_owners = if needs_boundary {
+            match self.allocate_boundary_owners(state.sequence())? {
+                Some(owners) => owners,
+                None => return Ok(false),
+            }
+        } else {
+            Vec::new()
+        };
+        let pages = match self.pool.share_request_prefix(state, &demands) {
+            Ok(pages) => pages,
+            Err(error) => {
+                for (_, owner) in boundary_owners {
+                    let _ = self.pool.retire_request(owner);
+                }
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.cache_prefix(
             state.sequence().get(),
             pages,
             &key.prefix(length),
             stored,
             prompt_interior,
-        )?;
+        ) {
+            for (_, owner) in boundary_owners {
+                let _ = self.pool.retire_request(owner);
+            }
+            return Err(error);
+        }
+        if !boundary_owners.is_empty() {
+            self.attach_boundary_restores(state, resident_tokens, boundary_owners)?;
+        }
         Ok(true)
     }
 
@@ -1180,6 +1284,79 @@ impl PagedKvResources {
         self.pool.retire_request(state)
     }
 
+    fn single_block_demands(&self, target_group: usize) -> Vec<GroupDemand> {
+        (0..self.layout.groups().len())
+            .map(|index| GroupDemand::new(GroupId::new(index as u32), usize::from(index == target_group)))
+            .collect()
+    }
+
+    fn allocate_boundary_owners(
+        &mut self,
+        sequence: SequenceId,
+    ) -> Result<Option<Vec<(usize, RequestPages)>>, CachePoolError> {
+        let mut owners = Vec::with_capacity(self.boundary_groups.len());
+        let groups = self.boundary_groups.clone();
+        for group_index in groups {
+            let demands = self.single_block_demands(group_index);
+            let mut allocated = None;
+            match self.allocate_with_eviction(|pool| {
+                allocated = Some(pool.allocate_request(sequence, &demands)?);
+                Ok(())
+            }) {
+                Ok(()) => owners.push((group_index, allocated.unwrap())),
+                Err(CachePoolError::InsufficientCapacity { .. }) => {
+                    for (_, owner) in owners {
+                        self.pool
+                            .retire_request(owner)
+                            .map_err(|failure| failure.error)?;
+                    }
+                    return Ok(None);
+                }
+                Err(error) => {
+                    for (_, owner) in owners {
+                        let _ = self.pool.retire_request(owner);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(Some(owners))
+    }
+
+    fn attach_boundary_restores(
+        &mut self,
+        state: &mut RequestPages,
+        prefix_length: u32,
+        owners: Vec<(usize, RequestPages)>,
+    ) -> Result<(), CachePoolError> {
+        let mut restores = Vec::with_capacity(owners.len());
+        for (group_index, mut owner) in owners {
+            let block_tokens = self.layout.groups()[group_index].block_tokens().get();
+            let page_index = ((prefix_length - 1) / block_tokens) as usize;
+            if let Err(error) = self
+                .pool
+                .exchange_boundary_restore_page(state, &mut owner, group_index, page_index)
+            {
+                let _ = self.pool.retire_request(owner);
+                for entry in restores {
+                    let _ = self.pool.retire_request(entry.owner);
+                }
+                return Err(error);
+            }
+            restores.push(BoundaryRestore {
+                group_index,
+                page_index,
+                owner,
+                pending: true,
+            });
+        }
+        self.boundary_restores
+            .entry(state.sequence().get())
+            .or_default()
+            .extend(restores);
+        Ok(())
+    }
+
     fn retire_state_auxiliary(&mut self, request_id: u64) -> Result<(), CachePoolError> {
         if let Some(state) = self.state_resources.remove(&request_id) {
             for owner in state
@@ -1189,6 +1366,13 @@ impl PagedKvResources {
             {
                 self.pool
                     .retire_request(owner)
+                    .map_err(|failure| failure.error)?;
+            }
+        }
+        if let Some(restores) = self.boundary_restores.remove(&request_id) {
+            for entry in restores {
+                self.pool
+                    .retire_request(entry.owner)
                     .map_err(|failure| failure.error)?;
             }
         }
@@ -1210,6 +1394,26 @@ impl PagedKvResources {
                     .map_err(|failure| failure.error)?;
             }
         }
+        let mut empty_keys = Vec::new();
+        for (&request_id, restores) in &mut self.boundary_restores {
+            let mut index = 0;
+            while index < restores.len() {
+                if !restores[index].pending {
+                    let entry = restores.swap_remove(index);
+                    self.pool
+                        .retire_request(entry.owner)
+                        .map_err(|failure| failure.error)?;
+                } else {
+                    index += 1;
+                }
+            }
+            if restores.is_empty() {
+                empty_keys.push(request_id);
+            }
+        }
+        for key in empty_keys {
+            self.boundary_restores.remove(&key);
+        }
         Ok(())
     }
 
@@ -1220,6 +1424,11 @@ impl PagedKvResources {
         for id in request_ids {
             if let Some(state) = self.state_resources.get_mut(&id) {
                 state.pending = false;
+            }
+            if let Some(restores) = self.boundary_restores.get_mut(&id) {
+                for entry in restores {
+                    entry.pending = false;
+                }
             }
         }
     }
@@ -1381,11 +1590,48 @@ impl PagedKvResources {
             })
             .collect();
         let prompt_interior = snapshot.prompt_interior;
-        let history = if window_only {
-            self.pool.share_request_window(state, &history_demands, &masks)?
+        let needs_boundary =
+            prompt_interior && resident_tokens == prefix_length && !self.boundary_groups.is_empty();
+        let boundary_owners = if needs_boundary {
+            match self.allocate_boundary_owners(state.sequence())? {
+                Some(owners) => owners,
+                None => {
+                    if let Some(slot) = self
+                        .state_resources
+                        .get_mut(&state.sequence().get())
+                        .and_then(|s| s.snapshots.iter_mut().find(|slot| slot.id == reservation_id))
+                    {
+                        slot.ready = false;
+                    }
+                    return Ok(());
+                }
+            }
         } else {
-            self.pool.share_request_prefix(state, &history_demands)?
+            Vec::new()
         };
+        let history = match if window_only {
+            self.pool.share_request_window(state, &history_demands, &masks)
+        } else {
+            self.pool.share_request_prefix(state, &history_demands)
+        } {
+            Ok(history) => history,
+            Err(error) => {
+                for (_, owner) in boundary_owners {
+                    let _ = self.pool.retire_request(owner);
+                }
+                return Err(error);
+            }
+        };
+        let snapshot = self
+            .state_resources
+            .get_mut(&state.sequence().get())
+            .and_then(|state| {
+                state
+                    .snapshots
+                    .iter_mut()
+                    .find(|slot| slot.id == reservation_id && slot.ready)
+            })
+            .ok_or(CachePoolError::StaleHandle)?;
         let copied = self
             .pool
             .share_request_prefix(&mut snapshot.owner, &self.state_demands)?;
@@ -1394,6 +1640,9 @@ impl PagedKvResources {
             .combine_state_snapshots(history, copied, &self.state_groups)?;
         snapshot.ready = false;
         self.cache_prefix(state.sequence().get(), pages, key, false, prompt_interior)?;
+        if !boundary_owners.is_empty() {
+            self.attach_boundary_restores(state, prefix_length, boundary_owners)?;
+        }
         self.state_checkpoints_published += 1;
         self.state_checkpoints_window_only += u64::from(window_only);
         Ok(())
@@ -1556,6 +1805,7 @@ impl PagedKvResources {
                 restore_copies: Vec::new(),
                 checkpoint_slots: Vec::new(),
             });
+            let mut block_copies = Vec::new();
             indptr.push(0);
 
             for (row, (request, step)) in requests.iter().zip(steps).enumerate() {
@@ -1638,6 +1888,33 @@ impl PagedKvResources {
                         });
                     }
                 }
+                if let Some(restores) = self.boundary_restores.get(&request.request_id.get()) {
+                    for entry in restores
+                        .iter()
+                        .filter(|entry| entry.pending && entry.group_index == group_index)
+                    {
+                        let source_page = &entry.owner.groups()[group_index].pages()[0];
+                        let source = self.pool.physical_address(source_page.handle())?;
+                        if shared_reads.insert(source) {
+                            claims.push(entry.owner.access_claim(source_page));
+                        }
+                        let dest_page = table.pages().get(entry.page_index).ok_or_else(|| {
+                            Self::invalid(format!(
+                                "request {} cache group {group_index} is missing private boundary block {}",
+                                request.request_id.get(),
+                                entry.page_index
+                            ))
+                        })?;
+                        let destination = self.pool.physical_address(dest_page.handle())?;
+                        block_copies.push(BlockCopy {
+                            row: row as u32,
+                            source_slab_id: source.0,
+                            source_slotnum: source.1,
+                            destination_slab_id: destination.0,
+                            destination_slotnum: destination.1,
+                        });
+                    }
+                }
 
                 for position in step.token_start()..post_length {
                     let (logical, offset) = if group.is_recurrent() {
@@ -1672,6 +1949,7 @@ impl PagedKvResources {
                 append_slotnums,
                 append_block_offsets: append_offsets,
                 state: state_plan,
+                block_copies,
             };
             plan.validate()?;
             groups.push(plan);
@@ -3459,6 +3737,39 @@ mod tests {
         assert!(!req1.groups()[0].pages()[0].is_writable());
         assert!(!req1.groups()[0].pages()[1].is_writable());
         assert!(req1.groups()[0].pages()[2].is_writable());
+        // F4: advancing req1 through decode to a later aligned boundary (8) retains the
+        // prompt boundary at 4 alongside the new decode checkpoint at 8.
+        resources.ensure_context(&mut req1, 6, 8).unwrap();
+        let access1_dec = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id1,
+                    state: &req1,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Decode,
+                    tokens: TokenRange {
+                        start: 6,
+                        count: NonZeroU32::new(2).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        let slots1_dec = &access1_dec.groups[1].state.as_ref().unwrap().checkpoint_slots;
+        assert_eq!(slots1_dec.len(), 1);
+        assert_eq!(slots1_dec[0].prefix_length, 8);
+        let receipt1_dec = slots1_dec[0].reservation_id;
+        resources
+            .accept_state_checkpoints([(id1.get(), 8, 8, false)], &[receipt1_dec])
+            .unwrap();
+        resources.release(access1_dec.lease);
+        let full_seq = [10u32, 11, 12, 13, 14, 15, 16, 17];
+        resources
+            .publish_ready_prefixes(&mut req1, &key(&full_seq), 8, false)
+            .unwrap();
+        assert_eq!(resources.prefix_metrics().unwrap().entries, 2);
         resources.retire(req1).unwrap();
 
         let id2 = RequestId::new(NonZeroU64::new(3).unwrap());
@@ -3497,7 +3808,169 @@ mod tests {
         );
         resources.release(access2.lease);
         resources.retire(req2).unwrap();
+
+        // Both the prompt boundary (4) and decode checkpoint (8) remain restorable.
+        let id3 = RequestId::new(NonZeroU64::new(4).unwrap());
+        let mut req3 = resources.attach(id3, 0).unwrap();
+        let long_prompt = [10u32, 11, 12, 13, 14, 15, 16, 17, 18];
+        assert_eq!(
+            resources.restore_prefix(&mut req3, &key(&long_prompt)).unwrap(),
+            8
+        );
+        resources.retire(req3).unwrap();
+
         resources.clear_prefix_cache().unwrap();
         assert_eq!(resources.pool().free_parent_count(), 12);
+    }
+
+    #[test]
+    fn private_boundary_block_isolates_restored_and_chunk_boundary_pages() {
+        let layout = KvLayout::new(
+            NonZeroU32::new(16).unwrap(),
+            vec![
+                KvGroupLayout::new(NonZeroU32::new(2).unwrap(), NonZeroU32::new(2).unwrap())
+                    .with_private_boundary_block(true)
+                    .unwrap(),
+                KvGroupLayout::state(NonZeroU32::new(4).unwrap(), NonZeroU32::new(1).unwrap()),
+            ],
+        )
+        .unwrap();
+        let mut resources = PagedKvResources::with_prefix_cache(layout).unwrap();
+        resources.in_chunk_prefill_checkpoints = true;
+
+        // 1. Multi-chunk prefill ending on aligned boundary 4: publishing freezes page 1
+        // into the prefix cache and immediately swaps a private writable boundary page
+        // into req1 with a pending BlockCopy on group 0 for the continuation chunk.
+        let id1 = RequestId::new(NonZeroU64::new(10).unwrap());
+        let mut req1 = resources.attach(id1, 0).unwrap();
+        resources.ensure_context(&mut req1, 0, 4).unwrap();
+        let chunk1 = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id1,
+                    state: &req1,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(4).unwrap(),
+                    },
+                    sample: false,
+                }],
+                0,
+            )
+            .unwrap();
+        assert!(chunk1.groups[0].block_copies.is_empty());
+        let receipt = chunk1.groups[1].state.as_ref().unwrap().checkpoint_slots[0].reservation_id;
+        resources
+            .accept_state_checkpoints([(id1.get(), 4, 4, false)], &[receipt])
+            .unwrap();
+        resources.finish_state_initialization([id1.get()]);
+        resources.release(chunk1.lease);
+
+        let shared_page1_before = req1.groups()[0].pages()[1].handle();
+        let prompt = [1u32, 2, 3, 4, 5, 6];
+        resources
+            .publish_ready_prefixes(&mut req1, &key(&prompt), 4, true)
+            .unwrap();
+        assert!(!req1.groups()[0].pages()[0].is_writable());
+        assert!(req1.groups()[0].pages()[1].is_writable());
+        assert_ne!(req1.groups()[0].pages()[1].handle(), shared_page1_before);
+
+        resources.ensure_context(&mut req1, 4, 6).unwrap();
+        let chunk2 = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id1,
+                    state: &req1,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 4,
+                        count: NonZeroU32::new(2).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        assert_eq!(chunk2.groups[0].block_copies.len(), 1);
+        let copy1 = chunk2.groups[0].block_copies[0];
+        assert_eq!(copy1.row, 0);
+        assert_ne!(
+            (copy1.source_slab_id, copy1.source_slotnum),
+            (copy1.destination_slab_id, copy1.destination_slotnum)
+        );
+        resources.finish_state_initialization([id1.get()]);
+        resources.release(chunk2.lease);
+        resources.retire(req1).unwrap();
+
+        // 2. Prefix-cache restore for req2 at boundary 4 also gives req2 a private writable
+        // boundary page (page 1) and emits a one-shot BlockCopy on its first prefill step.
+        let id2 = RequestId::new(NonZeroU64::new(11).unwrap());
+        let mut req2 = resources.attach(id2, 0).unwrap();
+        let prompt2 = [1u32, 2, 3, 4, 99, 100];
+        assert_eq!(resources.restore_prefix(&mut req2, &key(&prompt2)).unwrap(), 4);
+        assert!(!req2.groups()[0].pages()[0].is_writable());
+        assert!(req2.groups()[0].pages()[1].is_writable());
+        assert_ne!(req2.groups()[0].pages()[1].handle(), shared_page1_before);
+
+        resources.ensure_context(&mut req2, 4, 6).unwrap();
+        let resume = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id2,
+                    state: &req2,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 4,
+                        count: NonZeroU32::new(2).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        assert_eq!(resume.groups[0].block_copies.len(), 1);
+        assert_eq!(
+            resume.groups[0].block_copies[0].source_slab_id,
+            copy1.source_slab_id
+        );
+        assert_eq!(
+            resume.groups[0].block_copies[0].source_slotnum,
+            copy1.source_slotnum
+        );
+        resources.finish_state_initialization([id2.get()]);
+        resources.release(resume.lease);
+
+        // Next step (decode) has drained the one-shot boundary restore and emits no BlockCopy.
+        resources.ensure_context(&mut req2, 6, 7).unwrap();
+        let dec = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id2,
+                    state: &req2,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Decode,
+                    tokens: TokenRange {
+                        start: 6,
+                        count: NonZeroU32::new(1).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        assert!(dec.groups[0].block_copies.is_empty());
+        resources.release(dec.lease);
+        resources.retire(req2).unwrap();
+
+        resources.clear_prefix_cache().unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 16);
     }
 }

@@ -40,6 +40,7 @@ pub struct KvGroupLayout {
     retention: KvRetention,
     read_window_tokens: Option<NonZeroU32>,
     family: KvGroupFamily,
+    private_boundary_block: bool,
 }
 
 impl KvGroupLayout {
@@ -92,7 +93,29 @@ impl KvGroupLayout {
             retention,
             read_window_tokens: retention.window_tokens(),
             family,
+            private_boundary_block: false,
         })
+    }
+
+    /// Keep the last block of a restored or published chunk-boundary prefix private
+    /// and writable (copied from the shared prefix block before the next step runs).
+    /// Used by history groups that rewrite the final prefix position with continuation-
+    /// dependent state (e.g. a co-located MTP drafter layer at position ``L - 1``).
+    pub fn with_private_boundary_block(mut self, enabled: bool) -> Result<Self, KvLayoutError> {
+        if enabled
+            && (matches!(self.family, KvGroupFamily::State)
+                || !matches!(self.retention, KvRetention::FullContext))
+        {
+            return Err(KvLayoutError::new(
+                "private_boundary_block is only valid for full-context history groups",
+            ));
+        }
+        self.private_boundary_block = enabled;
+        Ok(self)
+    }
+
+    pub const fn private_boundary_block(self) -> bool {
+        self.private_boundary_block
     }
 
     /// Declare the logical read window separately from its physical guard band.
@@ -392,6 +415,17 @@ impl StatePlan {
     }
 }
 
+/// Copy one shared physical block into a row's private writable destination block
+/// before the step writes boundary entries into it.
+#[derive(Clone, Debug, Eq, PartialEq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct BlockCopy {
+    pub row: u32,
+    pub source_slab_id: u32,
+    pub source_slotnum: u32,
+    pub destination_slab_id: u32,
+    pub destination_slotnum: u32,
+}
+
 /// Executor-facing block table and append locations for one cache group.
 #[derive(Clone, Debug, Eq, PartialEq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct KvGroupPlan {
@@ -402,6 +436,7 @@ pub struct KvGroupPlan {
     pub append_slotnums: Vec<u32>,
     pub append_block_offsets: Vec<u32>,
     pub state: Option<StatePlan>,
+    pub block_copies: Vec<BlockCopy>,
 }
 
 /// Immutable physical history addresses shared by every launch of one lease.
@@ -486,6 +521,7 @@ impl KvGroupPlan {
             append_slotnums,
             append_block_offsets,
             state: None,
+            block_copies: Vec::new(),
         };
         plan.validate()?;
         Ok(plan)
@@ -613,6 +649,24 @@ impl KvGroupPlan {
                     return Err(KvPlanError(
                         "state checkpoints must use separate bounded destinations",
                     ));
+                }
+            }
+        }
+        if !self.block_copies.is_empty() {
+            let rows = self.block_table_start_indices.len();
+            let mut destinations = HashSet::new();
+            for copy in &self.block_copies {
+                let source = (copy.source_slab_id, copy.source_slotnum);
+                let destination = (copy.destination_slab_id, copy.destination_slotnum);
+                if copy.row as usize >= rows
+                    || copy.source_slab_id == 0
+                    || copy.source_slotnum >= self.blocks_per_slab
+                    || copy.destination_slab_id == 0
+                    || copy.destination_slotnum >= self.blocks_per_slab
+                    || source == destination
+                    || !destinations.insert(destination)
+                {
+                    return Err(KvPlanError("block copy address is malformed"));
                 }
             }
         }

@@ -170,6 +170,10 @@ class Qwen4CacheGeometry:
         return self.unit_elements * BF16_BYTES
 
     @property
+    def block_bytes(self) -> int:
+        return self.block_units * self.unit_bytes
+
+    @property
     def slab_bytes(self) -> int:
         return self.slab_units * self.unit_bytes
 
@@ -228,7 +232,11 @@ class Qwen4CacheGeometry:
         return CacheLayout(
             parent_capacity=slab_capacity,
             groups=[
-                CacheGroupLayout(PAGE_TOKENS, blocks_per_slab=self.target_blocks_per_slab),
+                CacheGroupLayout(
+                    PAGE_TOKENS,
+                    blocks_per_slab=self.target_blocks_per_slab,
+                    private_boundary_block=self.include_mtp,
+                ),
                 CacheGroupLayout(
                     self.state_block_tokens,
                     blocks_per_slab=self.state_blocks_per_slab,
@@ -342,6 +350,10 @@ class Qwen4CacheArena(GraphPageTableArena):
             self.storage, geometry.state_blocks_per_slab, geometry.state_bytes
         )
         self.state_blocks = {STATE_GROUP: state_view(torch.uint8, geometry.state_bytes)}
+        target_view = state_view_factory(
+            self.storage, geometry.target_blocks_per_slab, geometry.block_bytes
+        )
+        self.block_storage = {TARGET_GROUP: target_view(torch.uint8, geometry.block_bytes)}
         kv = self.storage.view(torch.bfloat16)
         page_elements = PAGE_TOKENS * geometry.kv_heads * geometry.head_dim
         page_shape = (

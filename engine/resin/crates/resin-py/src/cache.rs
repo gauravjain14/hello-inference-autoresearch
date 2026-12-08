@@ -66,9 +66,14 @@ fn group_repr(group: KvGroupLayout) -> String {
         }
         _ => String::new(),
     };
+    let private_boundary = if group.private_boundary_block() {
+        ", private_boundary_block=True"
+    } else {
+        ""
+    };
     match group.retention() {
         KvRetention::FullContext => format!(
-            "CacheGroupLayout(block_tokens={}, blocks_per_slab={}, retention=CacheRetention.HISTORY{family})",
+            "CacheGroupLayout(block_tokens={}, blocks_per_slab={}, retention=CacheRetention.HISTORY{family}{private_boundary})",
             group.block_tokens(),
             group.blocks_per_slab()
         ),
@@ -100,7 +105,8 @@ impl CacheGroupLayout {
         retention = CacheRetention::History,
         window_tokens = None,
         family = CacheGroupFamily::History,
-        read_window_tokens = None
+        read_window_tokens = None,
+        private_boundary_block = false
     ))]
     fn new(
         block_tokens: u32,
@@ -109,6 +115,7 @@ impl CacheGroupLayout {
         window_tokens: Option<u32>,
         family: CacheGroupFamily,
         read_window_tokens: Option<u32>,
+        private_boundary_block: bool,
     ) -> PyResult<Self> {
         let retention = match retention {
             CacheRetention::History => {
@@ -141,6 +148,9 @@ impl CacheGroupLayout {
                 .map_err(layout_error)?,
             None => inner,
         };
+        let inner = inner
+            .with_private_boundary_block(private_boundary_block)
+            .map_err(layout_error)?;
         Ok(Self { inner })
     }
 
@@ -191,6 +201,13 @@ impl CacheGroupLayout {
     #[getter]
     fn window_resident_block_count(&self) -> Option<u32> {
         self.inner.window_resident_blocks().map(NonZeroU32::get)
+    }
+
+    /// Whether the final block of a restored or chunk-boundary prefix is copied
+    /// to a private writable block before the next step writes to it.
+    #[getter]
+    fn private_boundary_block(&self) -> bool {
+        self.inner.private_boundary_block()
     }
 
     fn __repr__(&self) -> String {
@@ -493,7 +510,8 @@ crate::arrays::array_methods! {
             append_slotnums: "Sequence[int] | npt.NDArray[np.uint32]",
             append_block_offsets: "Sequence[int] | npt.NDArray[np.uint32]",
             blocks_per_slab = 1,
-            state = None
+            state = None,
+            block_copies = Vec::new()
         ))]
         #[allow(clippy::too_many_arguments)]
         fn new(
@@ -508,6 +526,7 @@ crate::arrays::array_methods! {
             append_block_offsets: PyArrayLike1<'_, u32>,
             blocks_per_slab: u32,
             state: Option<Py<CacheStatePlan>>,
+            block_copies: Vec<(u32, u32, u32, u32, u32)>,
         ) -> PyResult<Self> {
             let plan = KvGroupPlan {
                 group_index,
@@ -522,6 +541,24 @@ crate::arrays::array_methods! {
                 append_slotnums: crate::arrays::owned_vec(append_slotnums),
                 append_block_offsets: crate::arrays::owned_vec(append_block_offsets),
                 state: state.as_ref().map(|state| state.borrow(py).inner.clone()),
+                block_copies: block_copies
+                    .into_iter()
+                    .map(
+                        |(
+                            row,
+                            source_slab_id,
+                            source_slotnum,
+                            destination_slab_id,
+                            destination_slotnum,
+                        )| core_kv::BlockCopy {
+                            row,
+                            source_slab_id,
+                            source_slotnum,
+                            destination_slab_id,
+                            destination_slotnum,
+                        },
+                    )
+                    .collect(),
             };
             plan.validate().map_err(plan_error)?;
             Ok(Self { groups: Arc::new([plan]), index: 0 })
@@ -546,6 +583,24 @@ crate::arrays::array_methods! {
             self.state
                 .clone()
                 .map(|inner| CacheStatePlan { inner })
+        }
+
+        /// Pending boundary block copies: `(row, src_slab, src_slot, dst_slab, dst_slot)`.
+        #[getter]
+        fn block_copies(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
+            Ok(PyTuple::new(
+                py,
+                self.block_copies.iter().map(|copy| {
+                    (
+                        copy.row,
+                        copy.source_slab_id,
+                        copy.source_slotnum,
+                        copy.destination_slab_id,
+                        copy.destination_slotnum,
+                    )
+                }),
+            )?
+            .unbind())
         }
 
 

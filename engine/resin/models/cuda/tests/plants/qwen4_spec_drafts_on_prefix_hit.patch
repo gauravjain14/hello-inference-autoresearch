@@ -1,6 +1,6 @@
 --- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
 +++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
-@@ -742,7 +742,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+@@ -845,7 +845,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                  # row is).
                  before = cache.state_slots((contexts - 1).clamp_min(0))
                  previous_multi = cache.target_hidden_states[before]

@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/model.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/model.py
+@@ -609,7 +609,7 @@ class Qwen4GatedDeltaNet(nn.Module):
+                 interior_checkpoints.seg1_max_len,
+             )
+             recurrent_mid = recurrent_mid.float()
+-            cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = recurrent_mid
++            cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = recurrent
+             core_2, recurrent_tail = scan(
+                 query[:, split:].contiguous(),
+                 key[:, split:].contiguous(),
