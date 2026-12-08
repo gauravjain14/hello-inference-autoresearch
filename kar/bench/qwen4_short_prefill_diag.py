@@ -89,10 +89,11 @@ def verify_and_bench_topk(device: torch.device) -> dict:
     valid_mask = torch.arange(num_blocks, device=device)[None, :] < comp[:, None]
     scores = torch.where(valid_mask, scores, float("-inf"))
 
-    # Add negative scores on one sparse row and exact ties at threshold on another
-    scores[5, :576] -= 10.0  # negative & positive mix at complete=576
-    scores[6, :1024] = torch.randint(0, 16, (1024,), device=device, dtype=torch.float32)  # heavy ties at complete=1024
-    scores[9, :2500] = torch.randint(-5, 5, (2500,), device=device, dtype=torch.float32)  # heavy ties + negatives at complete=2500
+    # Add negative scores on one sparse row and exact ties at threshold on others BEFORE masking past complete
+    scores[6, :576] -= 10.0  # negative & positive mix at complete=576
+    scores[7, :1024] = torch.randint(0, 16, (1024,), device=device, dtype=torch.float32)  # heavy ties at complete=1024
+    scores[10, :2500] = torch.randint(-5, 5, (2500,), device=device, dtype=torch.float32)  # heavy ties + negatives at complete=2500
+    scores = torch.where(valid_mask, scores, float("-inf"))
 
     got_idx, got_cnt = select_from_scores(scores, positions, block, top_blocks)
     ref_vals, ref_idx = torch.topk(scores, top_blocks, dim=-1)
