@@ -153,7 +153,7 @@ def _decode_kernel_hint(raw: str) -> str | None:
         cluster = m.group(5).replace("x", "×")
         split = " · split-K" if "splitK" in s else ""
         coop = " · coop" if "coop" in s else ""
-        return f"{m.group(1).upper()} cuBLASLt GEMM · {tile} tile · K={k_dim} ({stages}-stage) · {cluster} cluster{split}{coop}"
+        return f"{m.group(1).upper()} cuBLASLt · {tile} tile · K{k_dim}×{stages} · {cluster}{split}{coop}"
     if "splitKreduce" in s:
         return "cuBLASLt split-K partial-sum reduction"
     if "paged_mqa_logits" in s:

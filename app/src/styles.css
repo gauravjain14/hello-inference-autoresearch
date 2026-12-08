@@ -6,32 +6,32 @@
    dataviz validator (CVD + contrast) against each mode's panel surface. */
 :root {
   color-scheme: light;
-  --bg: #f5f4f1;
+  --bg: #f6f6f4;
   --panel: #ffffff;
-  --panel-2: #faf9f7;
-  --sunk: #f0efeb;
-  --line: #e9e7e2;
-  --line-2: #dcd9d2;
-  --ink: #1b1c1e;
-  --ink-2: #5d6066;
-  --ink-3: #8c8f95;
-  --arc: #008c7d;
-  --arc-ink: #00695e;
-  --arc-soft: #e2f2ef;
-  --violet: #6656d9;
-  --violet-soft: #ecebfb;
-  --amber: #c98516;
-  --amber-ink: #8f5c06;
-  --amber-soft: #fbf1df;
-  --rose: #d44f67;
-  --rose-ink: #b1364d;
-  --rose-soft: #fbe8eb;
-  --ref: #9a9ea6;
-  --ref-soft: #eeeef0;
-  --good: #0f7a4a;
-  --bad: #b1364d;
-  --grid: #efede9;
-  --axis: #cfccc5;
+  --panel-2: #f9f9f7;
+  --sunk: #efefec;
+  --line: #e2e2dd;
+  --line-2: #cfcfc9;
+  --ink: #111317;
+  --ink-2: #3a3f47;
+  --ink-3: #575d68;
+  --arc: #008274;
+  --arc-ink: #006358;
+  --arc-soft: #def1ed;
+  --violet: #5b4bd4;
+  --violet-soft: #ebe9fb;
+  --amber: #b8770d;
+  --amber-ink: #7d4f04;
+  --amber-soft: #fbf0db;
+  --rose: #cc3f59;
+  --rose-ink: #a32840;
+  --rose-soft: #fbe5e9;
+  --ref: #6e7480;
+  --ref-soft: #e9eaee;
+  --good: #0b6e42;
+  --bad: #a82841;
+  --grid: #e8e7e3;
+  --axis: #c4c2bb;
   --shadow: 0 1px 2px rgba(28, 26, 20, 0.04), 0 6px 24px rgba(28, 26, 20, 0.05);
   --shadow-pop: 0 2px 6px rgba(28, 26, 20, 0.06), 0 18px 48px rgba(28, 26, 20, 0.14);
   --r: 18px;
@@ -47,9 +47,9 @@
   --sunk: #141517;
   --line: #26282c;
   --line-2: #34373c;
-  --ink: #eceef0;
-  --ink-2: #a5a9b0;
-  --ink-3: #737780;
+  --ink: #f3f4f6;
+  --ink-2: #c4c9d2;
+  --ink-3: #969da9;
   --arc: #1fa393;
   --arc-ink: #4cc4b4;
   --arc-soft: rgba(31, 163, 147, 0.14);
@@ -265,7 +265,7 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
 
 /* ── Tables ────────────────────────────────────────────────────────── */
 .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
-.tbl th { text-align: right; font-weight: 520; color: var(--ink-3); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.tbl th { text-align: right; font-weight: 600; color: var(--ink-2); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .tbl td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .tbl th:first-child, .tbl td:first-child { text-align: left; padding-left: 0; }
 .tbl tr:last-child td { border-bottom: 0; }

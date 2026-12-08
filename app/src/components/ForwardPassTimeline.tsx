@@ -177,16 +177,16 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
             >
               <div className="row between wrap" style={{ gap: 12, marginBottom: 10 }}>
                 <div className="row gap-12" style={{ alignItems: 'baseline' }}>
-                  <span style={{ fontWeight: 620, fontSize: 14.5 }}>{ps.title}</span>
-                  <span className="faint" style={{ fontSize: 12.5 }}>{ps.subtitle}</span>
-                  {ps.total_calls > 0 && <span className="faint" style={{ fontSize: 12 }}>{num(ps.total_calls)} launches</span>}
+                  <span style={{ fontWeight: 640, fontSize: 15, color: 'var(--ink)' }}>{ps.title}</span>
+                  <span className="muted" style={{ fontSize: 12.5 }}>{ps.subtitle}</span>
+                  {ps.total_calls > 0 && <span className="muted tnum" style={{ fontSize: 12.5, fontWeight: 500 }}>{num(ps.total_calls)} launches</span>}
                 </div>
                 <div className="row gap-12" style={{ alignItems: 'baseline' }}>
-                  <span className="tnum" style={{ fontSize: 19, fontWeight: 600, letterSpacing: '-0.02em' }}>
+                  <span className="tnum" style={{ fontSize: 19.5, fontWeight: 640, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
                     {ms(ps.wall_ms ?? undefined)}
                   </span>
                   {diffTokens && ps.wall_ms && ps.tokens && (
-                    <span className="faint tnum" style={{ fontSize: 12 }}>({(ps.wall_ms / (ps.tokens / 1000)).toFixed(1)} ms/1K tok)</span>
+                    <span className="muted tnum" style={{ fontSize: 12.5, fontWeight: 540 }}>({(ps.wall_ms / (ps.tokens / 1000)).toFixed(1)} ms/1K tok)</span>
                   )}
                   {ps.v15_wall_ms !== undefined && (
                     <span className="pill arc" style={{ height: 22, fontSize: 11.5 }}>
@@ -195,7 +195,7 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
                     </span>
                   )}
                   {deltaVal !== undefined && Math.abs(deltaVal) >= 1 && (
-                    <span className={`delta ${deltaVal < 0 ? 'up' : 'down'}`}>
+                    <span className={`delta ${deltaVal < 0 ? 'up' : 'down'}`} style={{ fontWeight: 620 }}>
                       {deltaVal > 0 ? '+' : ''}{deltaVal.toFixed(1)}% {deltaSuffix}
                     </span>
                   )}
@@ -250,16 +250,16 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
         <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 0.95fr)', gap: 16, marginTop: 18, alignItems: 'start' }}>
           {/* Selected Op Block & Top Kernels */}
           <div className="card inset" style={{ padding: 18 }}>
-            <div className="row between wrap" style={{ gap: 10 }}>
+              <div className="row between wrap" style={{ gap: 10 }}>
               <div className="row gap-8">
                 <span style={{ width: 11, height: 11, borderRadius: 3, background: activeBlock.color }} />
-                <span style={{ fontWeight: 620, fontSize: 15 }}>{activeBlock.name}</span>
-                <span className="faint" style={{ fontSize: 12.5 }}>in {activePass.title}</span>
+                <span style={{ fontWeight: 640, fontSize: 15, color: 'var(--ink)' }}>{activeBlock.name}</span>
+                <span className="muted" style={{ fontSize: 12.5 }}>in {activePass.title}</span>
               </div>
               <div className="row gap-12 tnum" style={{ fontSize: 13.5 }}>
-                <b>{ms(activeBlock.ms)}</b>
-                <span className="faint">{Math.round(activeBlock.share * 100)}% of pass</span>
-                {activeBlock.calls > 0 && <span className="faint">{num(activeBlock.calls)} calls</span>}
+                <b style={{ color: 'var(--ink)' }}>{ms(activeBlock.ms)}</b>
+                <span className="muted" style={{ fontWeight: 520 }}>{Math.round(activeBlock.share * 100)}% of pass</span>
+                {activeBlock.calls > 0 && <span className="muted" style={{ fontWeight: 520 }}>{num(activeBlock.calls)} calls</span>}
               </div>
             </div>
             <p className="muted" style={{ fontSize: 12.5, margin: '6px 0 0' }}>{activeBlock.about}</p>
@@ -304,14 +304,14 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
                     </span>
                   </div>
                   <div style={{ overflowX: 'auto' }}>
-                    <table className="tbl" style={{ fontSize: 12 }}>
+                    <table className="tbl" style={{ fontSize: 12.5 }}>
                       <thead>
                         <tr>
-                          <th>Kernel</th>
-                          <th style={{ textAlign: 'right' }}>Total / step</th>
-                          <th style={{ textAlign: 'right' }}>Launches</th>
-                          <th style={{ textAlign: 'right' }}>Avg / launch</th>
-                          <th style={{ textAlign: 'right' }}>% pass</th>
+                          <th style={{ color: 'var(--ink-2)', fontWeight: 620 }}>Kernel</th>
+                          <th style={{ textAlign: 'right', color: 'var(--ink-2)', fontWeight: 620 }}>Total / step</th>
+                          <th style={{ textAlign: 'right', color: 'var(--ink-2)', fontWeight: 620 }}>Launches</th>
+                          <th style={{ textAlign: 'right', color: 'var(--ink-2)', fontWeight: 620 }}>Avg / launch</th>
+                          <th style={{ textAlign: 'right', color: 'var(--ink-2)', fontWeight: 620 }}>% pass</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -321,12 +321,12 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
                           const ncu = k.ncu
                           return (
                             <tr key={`${k.name}-${idx}`}>
-                              <td style={{ maxWidth: 360, paddingRight: 12 }}>
-                                <div className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)' }} title={k.raw_name}>
+                              <td style={{ maxWidth: 420, paddingRight: 14 }}>
+                                <div className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)', fontWeight: 540 }} title={k.raw_name}>
                                   {k.name}
                                 </div>
-                                {k.hint && <div className="faint" style={{ fontSize: 11, marginTop: 1 }}>{k.hint}</div>}
-                                <div className="bar-track" style={{ height: 4, marginTop: 4 }}>
+                                {k.hint && <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>{k.hint}</div>}
+                                <div className="bar-track" style={{ height: 4, marginTop: 5 }}>
                                   <div className="bar-fill" style={{ width: `${(k.ms / mx) * 100}%`, background: activeBlock.color }} />
                                 </div>
                                 {ncu && (
@@ -336,24 +336,24 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
                                     {ncu.dram_pct !== null && <NcuChip label="DRAM BW" val={`${ncu.dram_pct}%`} pct={ncu.dram_pct} />}
                                     {ncu.l2_hit_pct !== null && <NcuChip label="L2 hit" val={`${ncu.l2_hit_pct}%`} pct={ncu.l2_hit_pct} />}
                                     {ncu.occupancy_pct !== null && <NcuChip label="Occ" val={`${ncu.occupancy_pct}%`} pct={ncu.occupancy_pct} />}
-                                    {ncu.regs_per_thread !== null && <span className="faint mono" style={{ fontSize: 10.5 }}>{ncu.regs_per_thread} regs/t</span>}
+                                    {ncu.regs_per_thread !== null && <span className="muted mono" style={{ fontSize: 11, fontWeight: 500 }}>{ncu.regs_per_thread} regs/t</span>}
                                     {ncu.top_stall && (
-                                      <span className="faint" style={{ fontSize: 10.5 }}>· stall: <b style={{ color: 'var(--ink-2)', fontWeight: 540 }}>{ncu.top_stall}</b></span>
+                                      <span className="muted" style={{ fontSize: 11 }}>· stall: <b style={{ color: 'var(--ink)', fontWeight: 580 }}>{ncu.top_stall}</b></span>
                                     )}
                                     {ncu.matched_by === 'tile_family' && (
-                                      <span className="faint" style={{ fontSize: 10.5 }} title={`Same cuBLASLt tile family (${ncu.ncu_kernel}) in ${ncu.ncu_job}`}>
+                                      <span className="muted" style={{ fontSize: 11 }} title={`Same cuBLASLt tile family (${ncu.ncu_kernel}) in ${ncu.ncu_job}`}>
                                         · same tile family
                                       </span>
                                     )}
                                   </div>
                                 )}
                               </td>
-                              <td className="tnum" style={{ fontWeight: 600, color: 'var(--ink)', whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>{fmtT(k.ms, k.us)}</td>
-                              <td className="faint tnum" style={{ whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>{k.calls > 0 ? `${k.calls} calls` : '—'}</td>
-                              <td className="faint tnum" style={{ whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>
+                              <td className="tnum" style={{ fontWeight: 640, color: 'var(--ink)', whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>{fmtT(k.ms, k.us)}</td>
+                              <td className="tnum" style={{ color: 'var(--ink-2)', fontWeight: 500, whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>{k.calls > 0 ? `${k.calls} calls` : '—'}</td>
+                              <td className="tnum" style={{ color: 'var(--ink-2)', fontWeight: 500, whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>
                                 {k.avg_us != null ? (k.avg_us >= 1000 ? `${(k.avg_us / 1000).toFixed(2)} ms` : `${num(k.avg_us, 1)} µs`) : '—'}
                               </td>
-                              <td className="faint tnum" style={{ whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>
+                              <td className="tnum" style={{ color: 'var(--ink-2)', fontWeight: 500, whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>
                                 {k.share_of_pass !== undefined ? `${(k.share_of_pass * 100).toFixed(1)}%` : '—'}
                               </td>
                             </tr>
