@@ -5082,10 +5082,10 @@ class Orchestrator:
             ]
             # Check whether any active structural trigger has ZERO open levers targeting it
             _TRIG_KWS = {
-                "CACHE_REGIME_MISMATCH": ("prefix", "cache", "checkpoint", "state_block", "snapshot"),
-                "GRAPH_COVERAGE_COLLAPSE": ("graph", "prefill", "piecewise", "breakable"),
+                "CACHE_REGIME_MISMATCH": ("prefix", "prefix_cache", "checkpoint", "state_block", "snapshot", "radix", "host_tier", "evict"),
+                "GRAPH_COVERAGE_COLLAPSE": ("graph", "piecewise", "breakable", "cudagraph", "capture"),
                 "SPECDEC_BATCH_COLLAPSE": ("spec", "draft", "verify", "mtp"),
-                "CONTEXT_ENVELOPE_OVERFLOW": ("context", "overflow", "window", "bucket"),
+                "CONTEXT_ENVELOPE_OVERFLOW": ("context", "overflow", "window", "max_model_len", "envelope"),
             }
             uncovered_triggers = []
             for tc in diag.get("trigger_codes") or []:
