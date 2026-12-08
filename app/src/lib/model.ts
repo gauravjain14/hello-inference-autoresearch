@@ -87,12 +87,32 @@ export interface Target {
   params: Record<string, unknown>
 }
 
+export interface NcuCounters {
+  sm_pct: number | null
+  tensor_pct: number | null
+  dram_pct: number | null
+  l2_hit_pct: number | null
+  l1_hit_pct: number | null
+  occupancy_pct: number | null
+  regs_per_thread: number | null
+  waves_per_sm: number | null
+  top_stall: string | null
+  ncu_duration_us: number
+  ncu_job: string
+  ncu_kernel: string
+  matched_by?: string
+}
+
 export interface KernelEntry {
   name: string
   raw_name: string
+  hint?: string | null
   ms: number
   us: number
   calls: number
+  avg_us?: number | null
+  share_of_pass?: number
+  ncu?: NcuCounters | null
 }
 
 export interface OpBlock {

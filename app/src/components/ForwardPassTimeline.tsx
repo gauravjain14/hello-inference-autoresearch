@@ -17,6 +17,12 @@ export function ForwardPassTimeline({ data, loading }: { data?: ForwardPassData;
   const [compareStart, setCompareStart] = useState(true)
 
   useEffect(() => {
+    setVarId('')
+    setSelectedPassId('decode_b1')
+    setSelectedOpId(null)
+  }, [data?.target_id])
+
+  useEffect(() => {
     if (variants.length && !variants.some((v) => v.id === varId)) {
       setVarId(variants[0].id)
     }
@@ -235,7 +241,7 @@ export function ForwardPassTimeline({ data, loading }: { data?: ForwardPassData;
 
       {/* Selected Pass + Selected Op Block Inspector + "Why performance is here today" */}
       {activePass && activeBlock && (
-        <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: 16, marginTop: 18, alignItems: 'start' }}>
+        <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 0.95fr)', gap: 16, marginTop: 18, alignItems: 'start' }}>
           {/* Selected Op Block & Top Kernels */}
           <div className="card inset" style={{ padding: 18 }}>
             <div className="row between wrap" style={{ gap: 10 }}>
@@ -251,45 +257,120 @@ export function ForwardPassTimeline({ data, loading }: { data?: ForwardPassData;
               </div>
             </div>
             <p className="muted" style={{ fontSize: 12.5, margin: '6px 0 0' }}>{activeBlock.about}</p>
-            {startBlock && (
-              <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
-                Start baseline: <b style={{ color: 'var(--ink-2)' }}>{ms(startBlock.ms)}</b> ({Math.round(startBlock.share * 100)}%)
-                {startBlock.ms > 0 && (
-                  <>
-                    {' · '}
-                    <span className={activeBlock.ms <= startBlock.ms ? 'good' : 'bad'}>
-                      {activeBlock.ms <= startBlock.ms ? '' : '+'}
-                      {(((activeBlock.ms - startBlock.ms) / startBlock.ms) * 100).toFixed(0)}%
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
+            {startBlock && startPass && (() => {
+              const diffTok = activePass.kind === 'prefill' && !!startPass.tokens && !!activePass.tokens && startPass.tokens !== activePass.tokens
+              const diffTps =
+                activePass.kind === 'decode' &&
+                !!startPass.tokens_per_step &&
+                !!activePass.tokens_per_step &&
+                Math.max(startPass.tokens_per_step, activePass.tokens_per_step) / Math.min(startPass.tokens_per_step, activePass.tokens_per_step) > 1.25
+              const curRate = diffTok ? activeBlock.ms / (activePass.tokens! / 1000) : diffTps ? activeBlock.ms / activePass.tokens_per_step! : activeBlock.ms
+              const baseRate = diffTok ? startBlock.ms / (startPass.tokens! / 1000) : diffTps ? startBlock.ms / startPass.tokens_per_step! : startBlock.ms
+              const pctDiff = baseRate > 0 ? ((curRate - baseRate) / baseRate) * 100 : null
+              return (
+                <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
+                  Start baseline: <b style={{ color: 'var(--ink-2)' }}>{ms(startBlock.ms)}</b>
+                  {diffTok ? ` @ ${num(startPass.tokens)} tok (${baseRate.toFixed(2)} vs ${curRate.toFixed(2)} ms/1K tok)` : diffTps ? ` @ ${startPass.tokens_per_step} tok/step` : ` (${Math.round(startBlock.share * 100)}%)`}
+                  {pctDiff !== null && (
+                    <>
+                      {' · '}
+                      <span className={pctDiff <= 0 ? 'good' : 'bad'}>
+                        {pctDiff > 0 ? '+' : ''}
+                        {pctDiff.toFixed(0)}%{diffTok || diffTps ? ' ms/tok' : ''}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )
+            })()}
 
-            {activeBlock.top_kernels.length > 0 && (
-              <div className="stack gap-8" style={{ marginTop: 14 }}>
-                <div className="label">Top measured GPU kernels in this block</div>
-                {activeBlock.top_kernels.map((k, idx) => {
-                  const mx = Math.max(...activeBlock.top_kernels.map((x) => x.ms), 0.001)
-                  return (
-                    <div key={`${k.name}-${idx}`}>
-                      <div className="row between" style={{ fontSize: 12, gap: 12 }}>
-                        <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)' }} title={k.raw_name}>
-                          {k.name}
-                        </span>
-                        <span className="tnum faint" style={{ flex: 'none' }}>
-                          <b style={{ color: 'var(--ink)' }}>{k.ms >= 1 ? `${k.ms.toFixed(2)} ms` : `${num(k.us, 0)} µs`}</b>
-                          {k.calls > 0 ? ` · ${k.calls}×` : ''}
-                        </span>
-                      </div>
-                      <div className="bar-track" style={{ height: 6, marginTop: 4 }}>
-                        <div className="bar-fill" style={{ width: `${(k.ms / mx) * 100}%`, background: activeBlock.color }} />
-                      </div>
+            {activeBlock.top_kernels.length > 0 && (() => {
+              const ncuKernels = activeBlock.top_kernels.filter((k) => !!k.ncu)
+              return (
+                <div style={{ marginTop: 14 }}>
+                  <div className="row between" style={{ marginBottom: 6 }}>
+                    <div className="label row gap-4">
+                      Top measured GPU kernels in this block
+                      <Info text="Total / step is the summed GPU time across all launches of that kernel in one forward pass. Avg / launch = Total ÷ Launches." />
                     </div>
-                  )
-                })}
-              </div>
-            )}
+                    <span className="faint" style={{ fontSize: 11.5 }}>
+                      CUPTI trace{ncuKernels.length ? ` + ${ncuKernels.length} NCU hardware counter match${ncuKernels.length === 1 ? '' : 'es'}` : ' · per forward step'}
+                    </span>
+                  </div>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="tbl" style={{ fontSize: 12 }}>
+                      <thead>
+                        <tr>
+                          <th>Kernel</th>
+                          <th style={{ textAlign: 'right' }}>Total / step</th>
+                          <th style={{ textAlign: 'right' }}>Launches</th>
+                          <th style={{ textAlign: 'right' }}>Avg / launch</th>
+                          <th style={{ textAlign: 'right' }}>% pass</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeBlock.top_kernels.map((k, idx) => {
+                          const mx = Math.max(...activeBlock.top_kernels.map((x) => x.ms), 0.001)
+                          const fmtT = (msv: number, usv: number) => (msv >= 1 ? `${msv.toFixed(2)} ms` : `${num(usv, 0)} µs`)
+                          const ncu = k.ncu
+                          return (
+                            <tr key={`${k.name}-${idx}`}>
+                              <td style={{ maxWidth: 360, paddingRight: 12 }}>
+                                <div className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink)' }} title={k.raw_name}>
+                                  {k.name}
+                                </div>
+                                {k.hint && <div className="faint" style={{ fontSize: 11, marginTop: 1 }}>{k.hint}</div>}
+                                <div className="bar-track" style={{ height: 4, marginTop: 4 }}>
+                                  <div className="bar-fill" style={{ width: `${(k.ms / mx) * 100}%`, background: activeBlock.color }} />
+                                </div>
+                                {ncu && (
+                                  <div className="row wrap gap-6" style={{ marginTop: 6, gap: 6 }}>
+                                    {ncu.sm_pct !== null && <NcuChip label="SM" val={`${ncu.sm_pct}%`} pct={ncu.sm_pct} />}
+                                    {ncu.tensor_pct !== null && <NcuChip label="Tensor" val={`${ncu.tensor_pct}%`} pct={ncu.tensor_pct} />}
+                                    {ncu.dram_pct !== null && <NcuChip label="DRAM BW" val={`${ncu.dram_pct}%`} pct={ncu.dram_pct} />}
+                                    {ncu.l2_hit_pct !== null && <NcuChip label="L2 hit" val={`${ncu.l2_hit_pct}%`} pct={ncu.l2_hit_pct} />}
+                                    {ncu.occupancy_pct !== null && <NcuChip label="Occ" val={`${ncu.occupancy_pct}%`} pct={ncu.occupancy_pct} />}
+                                    {ncu.regs_per_thread !== null && <span className="faint mono" style={{ fontSize: 10.5 }}>{ncu.regs_per_thread} regs/t</span>}
+                                    {ncu.top_stall && (
+                                      <span className="faint" style={{ fontSize: 10.5 }}>· stall: <b style={{ color: 'var(--ink-2)', fontWeight: 540 }}>{ncu.top_stall}</b></span>
+                                    )}
+                                    {ncu.matched_by === 'tile_family' && (
+                                      <span className="faint" style={{ fontSize: 10.5 }} title={`Same cuBLASLt tile family (${ncu.ncu_kernel}) in ${ncu.ncu_job}`}>
+                                        · same tile family
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="tnum" style={{ fontWeight: 600, color: 'var(--ink)', whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>{fmtT(k.ms, k.us)}</td>
+                              <td className="faint tnum" style={{ whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>{k.calls > 0 ? `${k.calls} calls` : '—'}</td>
+                              <td className="faint tnum" style={{ whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>
+                                {k.avg_us != null ? (k.avg_us >= 1000 ? `${(k.avg_us / 1000).toFixed(2)} ms` : `${num(k.avg_us, 1)} µs`) : '—'}
+                              </td>
+                              <td className="faint tnum" style={{ whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'right' }}>
+                                {k.share_of_pass !== undefined ? `${(k.share_of_pass * 100).toFixed(1)}%` : '—'}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {ncuKernels.length > 0 ? (
+                    <div className="note" style={{ marginTop: 10 }}>
+                      SM %, Tensor Core %, DRAM BW %, L2 hit %, occupancy, and top warp stall are measured directly by H200 Nsight Compute (<span className="mono">ncu_raw.csv</span>) on matching kernels (source: <span className="mono">{ncuKernels[0].ncu?.ncu_job}</span>). Kernels without badges had CUPTI duration only.
+                    </div>
+                  ) : (
+                    <div className="callout" style={{ marginTop: 12, padding: '9px 12px', fontSize: 12, alignItems: 'center' }}>
+                      <Info text="CUPTI traces exact kernel duration and launch counts inside live CUDA graphs. Per-kernel SM %, Tensor Core %, and DRAM BW % appear automatically whenever a matching Nsight Compute (ncu_raw.csv) trace is captured for that kernel." />
+                      <span>
+                        <b style={{ color: 'var(--ink)' }}>Per-kernel NCU counters (SM % · Tensor Core % · DRAM BW %):</b> no matching <span className="mono">ncu_raw.csv</span> for kernels in this block yet — see pass-level Speed-of-Light floors below for bandwidth &amp; compute utilization.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
           </div>
 
           {/* Why performance is where it is today */}
@@ -332,6 +413,30 @@ export function ForwardPassTimeline({ data, loading }: { data?: ForwardPassData;
         </div>
       )}
     </div>
+  )
+}
+
+function NcuChip({ label, val, pct }: { label: string; val: string; pct: number }) {
+  const tone = pct >= 65 ? 'var(--arc)' : pct >= 35 ? 'var(--amber)' : 'var(--ink-3)'
+  return (
+    <span
+      className="tnum"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '1px 6px',
+        borderRadius: 5,
+        fontSize: 10.5,
+        background: 'var(--sunk)',
+        color: 'var(--ink-2)',
+        border: '1px solid var(--line)',
+      }}
+    >
+      <span style={{ width: 5, height: 5, borderRadius: 99, background: tone }} />
+      <span>{label}</span>
+      <b style={{ color: 'var(--ink)', fontWeight: 600 }}>{val}</b>
+    </span>
   )
 }
 
