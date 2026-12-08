@@ -485,9 +485,10 @@ def select_blocks_fused(
         out = torch.empty((n_queries, top), dtype=torch.int32, device=device)
     if n_queries == 0:
         return out
+    pos_i32 = positions if positions.dtype == torch.int32 and positions.is_contiguous() else positions.to(dtype=torch.int32).contiguous()
     if not index_query.is_cuda or dim < 16:
         # CPU interpreter / tiny-dim test fallback with exact math.
-        complete = torch.div(positions + 1, block, rounding_mode="floor").clamp(max=num_blocks)
+        complete = torch.div(pos_i32 + 1, block, rounding_mode="floor").clamp(max=num_blocks)
         valid_cols = torch.arange(num_blocks, device=device)
         sc = torch.relu(torch.matmul(index_query.float(), bkeys.float().t())).sum(1) * (1.0 / math.sqrt(dim))
         sc = torch.where(valid_cols < complete[:, None], sc, float("-inf"))
@@ -516,7 +517,7 @@ def select_blocks_fused(
         cast(Any, _qsa_prefill_scores_kernel)[(triton.cdiv(m, bm),)](
             index_query[start:end],
             bkeys,
-            positions[start:end],
+            pos_i32[start:end],
             sc,
             rm,
             m,
@@ -535,7 +536,7 @@ def select_blocks_fused(
         cast(Any, _qsa_fast_hist_topk_kernel)[(m,)](
             sc,
             rm,
-            positions[start:end],
+            pos_i32[start:end],
             out[start:end],
             out.stride(0),
             num_blocks,
@@ -797,7 +798,7 @@ class QsaTiledPromptRun:
         self.cache = cache
         self.geometry = geometry
         self.row_spans = tuple(row_spans)
-        self.positions = positions.contiguous()
+        self.positions = positions.to(dtype=torch.int32).contiguous()
         self.rotary = rotary
         self.pdl = pdl
         device = positions.device
@@ -815,8 +816,8 @@ class QsaTiledPromptRun:
             raise ValueError(f"QsaTiledPromptRun requires group_q * gqa >= 16, got {self.bm}")
 
         rows = cache.groups[0].slab_ids.shape[0]
-        self.page_rows = index_page_rows(cache, rows, self.num_blocks, geometry.block).contiguous()
-        self.units = unit_rows(cache, rows, self.num_blocks, geometry.block).contiguous()
+        self.page_rows = index_page_rows(cache, rows, self.num_blocks, geometry.block).to(dtype=torch.int32).contiguous()
+        self.units = unit_rows(cache, rows, self.num_blocks, geometry.block).to(dtype=torch.int32).contiguous()
         if cache.keys.stride(0) % cache.keys.stride(1):
             raise ValueError("KV unit stride must be a multiple of token stride")
         self.rows_per_unit = cache.keys.stride(0) // cache.keys.stride(1)

@@ -544,12 +544,18 @@ class Qwen4GatedDeltaNet(nn.Module):
             raise ValueError("Qwen4 GDN prefill takes one packed row of tokens")
         from resin_models_cuda.qwen4.gdn_prefill import (
             SMALL_PREFILL_MAX_LEN,
+            gdn_varlen_chunk,
+            gdn_varlen_conv_silu,
             gdn_varlen_recurrent,
+            prefill_mode as gdn_prefill_mode,
         )
+
+        single_pass = gdn_prefill_mode() == "single_pass"
+        use_pdl = decode_pdl() if hidden.is_cuda else False
 
         def scan(q, k, v, g, b, init_state, cu_seqlens, max_len: int):
             if q.is_cuda and max_len <= SMALL_PREFILL_MAX_LEN:
-                return gdn_varlen_recurrent(q, k, v, g, b, init_state, cu_seqlens)
+                return gdn_varlen_recurrent(q, k, v, g, b, init_state, cu_seqlens, pdl=use_pdl)
             from fla.ops.gated_delta_rule import chunk_gated_delta_rule
 
             return chunk_gated_delta_rule(
@@ -564,22 +570,49 @@ class Qwen4GatedDeltaNet(nn.Module):
                 cu_seqlens=cu_seqlens,
             )
 
-        if interior_checkpoints is not None:
-            assert cache is not None and linear_layer is not None
-            raw, tail, ckpt_conv = packing.layout(convolution.shape[-1]).causal_conv(
-                self.in_proj_qkv(hidden),
-                convolution,
-                self.conv1d,
-                checkpoint_index=interior_checkpoints.state_index(convolution.shape[-1]),
-                checkpoint_count=interior_checkpoints.count,
-            )
-            dest_slabs, dest_slots = interior_checkpoints.dest
-            cache.convolution_states[dest_slabs, dest_slots, linear_layer] = ckpt_conv
+        if single_pass:
+            if interior_checkpoints is not None:
+                assert cache is not None and linear_layer is not None
+                mixed, tail, ckpt_conv = gdn_varlen_conv_silu(
+                    self.in_proj_qkv(hidden),
+                    convolution,
+                    self.conv1d.weight,
+                    packing.cu_seqlens,
+                    packing.max_row_len,
+                    ckpt_offsets=interior_checkpoints.row_ckpt_offsets,
+                    ckpt_map=interior_checkpoints.row_ckpt_map,
+                    ckpt_count=interior_checkpoints.count,
+                    pdl=use_pdl,
+                )
+                assert ckpt_conv is not None
+                dest_slabs, dest_slots = interior_checkpoints.dest
+                cache.convolution_states[dest_slabs, dest_slots, linear_layer] = ckpt_conv
+            else:
+                mixed, tail, _ = gdn_varlen_conv_silu(
+                    self.in_proj_qkv(hidden),
+                    convolution,
+                    self.conv1d.weight,
+                    packing.cu_seqlens,
+                    packing.max_row_len,
+                    pdl=use_pdl,
+                )
         else:
-            raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
-                self.in_proj_qkv(hidden), convolution, self.conv1d
-            )
-        mixed = F.silu(raw)
+            if interior_checkpoints is not None:
+                assert cache is not None and linear_layer is not None
+                raw, tail, ckpt_conv = packing.layout(convolution.shape[-1]).causal_conv(
+                    self.in_proj_qkv(hidden),
+                    convolution,
+                    self.conv1d,
+                    checkpoint_index=interior_checkpoints.state_index(convolution.shape[-1]),
+                    checkpoint_count=interior_checkpoints.count,
+                )
+                dest_slabs, dest_slots = interior_checkpoints.dest
+                cache.convolution_states[dest_slabs, dest_slots, linear_layer] = ckpt_conv
+            else:
+                raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
+                    self.in_proj_qkv(hidden), convolution, self.conv1d
+                )
+            mixed = F.silu(raw)
         query, key, value = torch.split(
             mixed, [config.linear_key_dim, config.linear_key_dim, config.linear_value_dim], dim=-1
         )
@@ -596,6 +629,22 @@ class Qwen4GatedDeltaNet(nn.Module):
             )
             return self._output(core, hidden), recurrent.float(), tail
         dest_slabs, dest_slots = interior_checkpoints.dest
+        if single_pass:
+            core, recurrent_final, ckpt_rec = gdn_varlen_chunk(
+                query,
+                key,
+                value,
+                decay,
+                beta,
+                recurrent,
+                packing.cu_seqlens,
+                packing.row_lengths,
+                ckpt_entries=interior_checkpoints.row_offset_entries,
+                pdl=use_pdl,
+            )
+            assert ckpt_rec is not None
+            cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = ckpt_rec
+            return self._output(core, hidden), recurrent_final, tail
         if interior_checkpoints.contiguous_single:
             split = interior_checkpoints.single_offset
             core_1, recurrent_mid = scan(

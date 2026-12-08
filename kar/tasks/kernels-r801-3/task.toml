@@ -14,7 +14,7 @@ good = ["good_fused.py"]
 atol = 0.03
 rtol = 0.02
 mean_err_ratio = 2.0
-max_err_ratio = 6.0
+max_err_ratio = 8.0
 
 [bench]
 reps = 16

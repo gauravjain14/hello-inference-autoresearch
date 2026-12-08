@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_prefill.py
+@@ -722,7 +722,7 @@ def _qsa_tiled_attn_kernel(
+         k = tl.load(keys_ptr + kv_addr[:, None] + dims[None, :], mask=lane_valid[:, None], other=0.0)
+         v = tl.load(values_ptr + kv_addr[:, None] + dims[None, :], mask=lane_valid[:, None], other=0.0)
+         s = tl.dot(q, tl.trans(k), out_dtype=tl.float32) * qk_scale
+-        keep = (q_bit[:, None] & msk_l[None, :]) != 0
++        keep = msk_l[None, :] != 0
+         s = tl.where(keep, s, float("-inf"))
+         m_new = tl.maximum(m_i, tl.max(s, axis=1))
+         m_safe = tl.where(m_new > float("-inf"), m_new, 0.0)
