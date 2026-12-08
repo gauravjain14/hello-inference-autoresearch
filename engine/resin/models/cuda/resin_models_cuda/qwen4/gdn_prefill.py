@@ -206,8 +206,8 @@ if triton is not None:
 
         start = tl.load(cu_ptr + n)
         end = tl.load(cu_ptr + n + 1)
-        ckpt_t = -1
-        ckpt_idx = 0
+        ckpt_t = start * 0 - 1
+        ckpt_idx = start * 0
         if HAS_CKPT:
             c_off = tl.load(ckpt_off_ptr + n)
             if c_off > 0:
@@ -478,12 +478,8 @@ if triton is not None:
         c_base = tl.load(chunk_off_ptr + n)
         nt = (eos - bos + BT - 1) // BT
 
-        ckpt_chunk = -1
-        ckpt_idx = 0
-        if HAS_CKPT:
-            ckpt_chunk = tl.load(ckpt_chunk_ptr + n)
-            if ckpt_chunk >= 0:
-                ckpt_idx = tl.load(ckpt_map_ptr + n)
+        ckpt_chunk = tl.load(ckpt_chunk_ptr + n) if HAS_CKPT else -1
+        ckpt_idx = tl.load(ckpt_map_ptr + n) if HAS_CKPT else 0
 
         ok = tl.arange(0, K)
         ov = iv * BV + tl.arange(0, BV)

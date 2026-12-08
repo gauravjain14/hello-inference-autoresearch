@@ -193,7 +193,7 @@ def test_qsa_prefill():
         print(f"  multi-row packed (pdl={pdl}): max_err={diff.max().item():.6f} mean_err={diff.mean().item():.6f}")
         assert diff.max().item() < 5e-3, f"QSA multi-row max_err too high: {diff.max().item()}"
 
-    # Single-row 36,864 timing benchmark
+    # Single-row 36,864 timing benchmark (both i.i.d. random and temporally correlated queries)
     seq = 36864
     sp_start = 2051
     N36 = seq - sp_start
@@ -202,15 +202,19 @@ def test_qsa_prefill():
     pos36 = torch.arange(sp_start, seq, dtype=torch.int32, device=device)
     q36 = (torch.randn((N36, 16, 256), device=device) * 0.25).bfloat16()
     g36 = (torch.randn((N36, 16, 256), device=device) * 0.5).bfloat16()
-    iq36 = (torch.randn((N36, 4, 128), device=device) * 0.35).bfloat16()
+    iq36_rand = (torch.randn((N36, 4, 128), device=device) * 0.35).bfloat16()
+    # Temporally correlated index queries (realistic prompt locality: consecutive tokens share ~70% of top-512 blocks)
+    base_iq = torch.randn((N36 // 16 + 1, 4, 128), device=device) * 0.35
+    iq36_corr = (0.85 * base_iq.repeat_interleave(16, dim=0)[:N36] + 0.15 * torch.randn((N36, 4, 128), device=device) * 0.35).bfloat16()
     cos36, sin36 = _rotary(nb36, 64, device)
-    for pdl in (False, True):
-        with torch.inference_mode():
-            run36 = qsa_prefill.QsaTiledPromptRun(cache36, geom, [(0, 0, N36, nb36)], pos36, (cos36, sin36), pdl=pdl)
-            ms = _bench(lambda: run36.run_gated(0, q36, g36, iq36, nw, 1e-6), warmup=2, iters=6)
-            out36 = run36.run_gated(0, q36, g36, iq36, nw, 1e-6)
-        assert torch.isfinite(out36).all()
-        print(f"  QSA 36864 tok (N={N36}, NB={nb36}, pdl={pdl}): {ms:.3f} ms/layer ({ms * 10:.1f} ms / 10 layers)")
+    for label, iq_t in (("iid_rand", iq36_rand), ("corr_0.85", iq36_corr)):
+        for pdl in (False, True):
+            with torch.inference_mode():
+                run36 = qsa_prefill.QsaTiledPromptRun(cache36, geom, [(0, 0, N36, nb36)], pos36, (cos36, sin36), pdl=pdl)
+                ms = _bench(lambda: run36.run_gated(0, q36, g36, iq_t, nw, 1e-6), warmup=2, iters=6)
+                out36 = run36.run_gated(0, q36, g36, iq_t, nw, 1e-6)
+            assert torch.isfinite(out36).all()
+            print(f"  QSA 36864 tok [{label}] (N={N36}, NB={nb36}, pdl={pdl}): {ms:.3f} ms/layer ({ms * 10:.1f} ms / 10 layers)")
 
 
 def test_gdn_prefill():
