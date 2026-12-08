@@ -985,7 +985,7 @@ impl PagedKvResources {
                 .insert(state.sequence().get(), StateResources::new(Some(restore)));
         }
         if !boundary_owners.is_empty() {
-            let mut restores = Vec::with_capacity(boundary_owners.len());
+            let mut restores: Vec<BoundaryRestore> = Vec::with_capacity(boundary_owners.len());
             for (group_index, mut owner) in boundary_owners {
                 let block_tokens = self.layout.groups()[group_index].block_tokens().get();
                 let page_index = ((length - 1) / block_tokens) as usize;
@@ -1331,7 +1331,7 @@ impl PagedKvResources {
         prefix_length: u32,
         owners: Vec<(usize, RequestPages)>,
     ) -> Result<(), CachePoolError> {
-        let mut restores = Vec::with_capacity(owners.len());
+        let mut restores: Vec<BoundaryRestore> = Vec::with_capacity(owners.len());
         for (group_index, mut owner) in owners {
             let block_tokens = self.layout.groups()[group_index].block_tokens().get();
             let page_index = ((prefix_length - 1) / block_tokens) as usize;
