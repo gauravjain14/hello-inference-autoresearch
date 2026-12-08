@@ -32,7 +32,7 @@ from resin_models_cuda.qwen4.moe_decode import (
     decode_mode,
     moe_decode,
 )
-from resin_models_cuda.qwen4.packing import PackedRows
+from resin_models_cuda.qwen4.packing import InteriorCheckpoints, PackedRows
 from resin_models_cuda.qwen4.pdl import decode_pdl
 
 _LOG = logging.getLogger(__name__)
@@ -263,6 +263,7 @@ class Qwen4PLELayer(nn.Module):
         super().__init__()
         width = config.hc_hidden_size
         self.config = config
+        self.ple_index = ple_index
         self.hidden_size = config.hidden_size
         self.ple_embedding = Qwen4NGramEmbedding(config, ple_index)
         self.key_proj = nn.Linear(config.ple_embed_dim, width, bias=False)
@@ -287,6 +288,9 @@ class Qwen4PLELayer(nn.Module):
         context: Tensor,
         conv_state: Tensor,
         packing: PackedRows | None = None,
+        *,
+        interior_checkpoints: InteriorCheckpoints | None = None,
+        cache=None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """hyper [B, T, hc*H]; context [B, 2] int64; conv_state [B, hc*H, 9] BF16.
 
@@ -296,6 +300,17 @@ class Qwen4PLELayer(nn.Module):
         if packing is None:
             embeddings = self.ple_embedding(token_ids, context)
             history = torch.cat((context, token_ids.long()), dim=1)[:, -context.shape[1] :]
+        elif interior_checkpoints is not None:
+            current, previous, second, history, ckpt_history = packing.ngram_shifts(
+                token_ids.long(),
+                context,
+                self.ple_embedding.eos,
+                checkpoint_index=interior_checkpoints.state_index(context.shape[1]),
+                checkpoint_count=interior_checkpoints.count,
+            )
+            dest_slabs, dest_slots = interior_checkpoints.dest
+            cache.ngram_context[dest_slabs, dest_slots] = ckpt_history
+            embeddings = self.ple_embedding.lookup(current, previous, second)
         else:
             current, previous, second, history = packing.ngram_shifts(
                 token_ids.long(), context, self.ple_embedding.eos
@@ -306,6 +321,17 @@ class Qwen4PLELayer(nn.Module):
             window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
             convolved = F.silu(self.conv1d(window)).transpose(1, 2)
             state = window[..., -conv_state.shape[-1] :]
+        elif interior_checkpoints is not None:
+            raw, state, ckpt_conv = packing.layout(conv_state.shape[-1]).causal_conv(
+                gated_normed,
+                conv_state,
+                self.conv1d,
+                checkpoint_index=interior_checkpoints.state_index(conv_state.shape[-1]),
+                checkpoint_count=interior_checkpoints.count,
+            )
+            dest_slabs, dest_slots = interior_checkpoints.dest
+            cache.ple_conv_states[dest_slabs, dest_slots, self.ple_index] = ckpt_conv
+            convolved = F.silu(raw)
         else:
             raw, state = packing.layout(conv_state.shape[-1]).causal_conv(
                 gated_normed, conv_state, self.conv1d
@@ -471,6 +497,10 @@ class Qwen4GatedDeltaNet(nn.Module):
         convolution: Tensor | None,
         state_pool: tuple[Any, int] | None = None,
         packing: PackedRows | None = None,
+        *,
+        interior_checkpoints: InteriorCheckpoints | None = None,
+        cache=None,
+        linear_layer: int | None = None,
     ) -> tuple[Tensor, Tensor | None, Tensor | None]:
         """Decode (``state_pool``) updates the arena in place; a prompt forward takes
         the packed rows (B == 1), one initial state per row, and returns each row's
@@ -514,9 +544,21 @@ class Qwen4GatedDeltaNet(nn.Module):
             raise ValueError("Qwen4 GDN prefill takes one packed row of tokens")
         from fla.ops.gated_delta_rule import chunk_gated_delta_rule
 
-        raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
-            self.in_proj_qkv(hidden), convolution, self.conv1d
-        )
+        if interior_checkpoints is not None:
+            assert cache is not None and linear_layer is not None
+            raw, tail, ckpt_conv = packing.layout(convolution.shape[-1]).causal_conv(
+                self.in_proj_qkv(hidden),
+                convolution,
+                self.conv1d,
+                checkpoint_index=interior_checkpoints.state_index(convolution.shape[-1]),
+                checkpoint_count=interior_checkpoints.count,
+            )
+            dest_slabs, dest_slots = interior_checkpoints.dest
+            cache.convolution_states[dest_slabs, dest_slots, linear_layer] = ckpt_conv
+        else:
+            raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
+                self.in_proj_qkv(hidden), convolution, self.conv1d
+            )
         mixed = F.silu(raw)
         query, key, value = torch.split(
             mixed, [config.linear_key_dim, config.linear_key_dim, config.linear_value_dim], dim=-1
@@ -528,18 +570,85 @@ class Qwen4GatedDeltaNet(nn.Module):
         decay = -self.A_log.float().exp() * F.softplus(
             self.in_proj_a(hidden).float() + self.dt_bias
         )
-        core, recurrent = chunk_gated_delta_rule(
-            query,
-            key,
-            value,
-            g=decay,
-            beta=beta,
+        if interior_checkpoints is None:
+            core, recurrent = chunk_gated_delta_rule(
+                query,
+                key,
+                value,
+                g=decay,
+                beta=beta,
+                initial_state=recurrent,
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+                cu_seqlens=packing.cu_seqlens,
+            )
+            return self._output(core, hidden), recurrent.float(), tail
+        dest_slabs, dest_slots = interior_checkpoints.dest
+        if interior_checkpoints.contiguous_single:
+            split = interior_checkpoints.single_offset
+            core_1, recurrent_mid = chunk_gated_delta_rule(
+                query[:, :split].contiguous(),
+                key[:, :split].contiguous(),
+                value[:, :split].contiguous(),
+                g=decay[:, :split].contiguous(),
+                beta=beta[:, :split].contiguous(),
+                initial_state=recurrent,
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+                cu_seqlens=interior_checkpoints.seg1_cu_seqlens,
+            )
+            recurrent_mid = recurrent_mid.float()
+            cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = recurrent_mid
+            core_2, recurrent_tail = chunk_gated_delta_rule(
+                query[:, split:].contiguous(),
+                key[:, split:].contiguous(),
+                value[:, split:].contiguous(),
+                g=decay[:, split:].contiguous(),
+                beta=beta[:, split:].contiguous(),
+                initial_state=recurrent_mid,
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+                cu_seqlens=interior_checkpoints.seg2_cu_seqlens,
+            )
+            core = torch.cat((core_1, core_2), dim=1)
+            return self._output(core, hidden), recurrent_tail.float(), tail
+        idx1, cu1 = interior_checkpoints.seg1_indices, interior_checkpoints.seg1_cu_seqlens
+        core_1, recurrent_mid = chunk_gated_delta_rule(
+            query[:, idx1].contiguous(),
+            key[:, idx1].contiguous(),
+            value[:, idx1].contiguous(),
+            g=decay[:, idx1].contiguous(),
+            beta=beta[:, idx1].contiguous(),
             initial_state=recurrent,
             output_final_state=True,
             use_qk_l2norm_in_kernel=True,
-            cu_seqlens=packing.cu_seqlens,
+            cu_seqlens=cu1,
         )
-        return self._output(core, hidden), recurrent.float(), tail
+        recurrent_mid = recurrent_mid.float()
+        init_2 = recurrent_mid.index_select(0, interior_checkpoints.row_indices)
+        cache.recurrent_states[dest_slabs, dest_slots, linear_layer] = init_2
+        idx2, cu2 = interior_checkpoints.seg2_indices, interior_checkpoints.seg2_cu_seqlens
+        core_2, recurrent_tail = chunk_gated_delta_rule(
+            query[:, idx2].contiguous(),
+            key[:, idx2].contiguous(),
+            value[:, idx2].contiguous(),
+            g=decay[:, idx2].contiguous(),
+            beta=beta[:, idx2].contiguous(),
+            initial_state=init_2,
+            output_final_state=True,
+            use_qk_l2norm_in_kernel=True,
+            cu_seqlens=cu2,
+        )
+        core = torch.empty(
+            (batch, tokens, config.linear_num_value_heads, config.linear_value_head_dim),
+            dtype=core_1.dtype,
+            device=core_1.device,
+        )
+        core[0, idx1] = core_1[0]
+        core[0, idx2] = core_2[0]
+        recurrent_final = recurrent_mid.clone()
+        recurrent_final[interior_checkpoints.row_indices] = recurrent_tail.float()
+        return self._output(core, hidden), recurrent_final, tail
 
 
 class Qwen4QSAIndexer(nn.Module):
@@ -766,6 +875,7 @@ class Qwen4TextModel(nn.Module):
         packing: PackedRows | None = None,
         prefill_region: Callable[[int, Tensor, Tensor, Tensor], tuple[Tensor, Tensor, Tensor]]
         | None = None,
+        interior_checkpoints: InteriorCheckpoints | None = None,
     ) -> tuple[
         Tensor, Tensor | None, Tensor | None, tuple[Tensor, Tensor] | None, Tensor | None
     ]:
@@ -792,6 +902,7 @@ class Qwen4TextModel(nn.Module):
                 hyper, token_ids, positions, cos, sin, cache, attention,
                 recurrent_states, convolution_states, ple_states, packing,
                 self.prefill_layer_region if prefill_region is None else prefill_region,
+                interior_checkpoints=interior_checkpoints,
             )
         ple_out = None
         recurrent_out, convolution_out = [], []
@@ -800,7 +911,9 @@ class Qwen4TextModel(nn.Module):
             if layer.ple is not None:
                 context, conv_state = ple_states
                 added, context, conv_state = layer.ple(
-                    hyper, token_ids, context, conv_state, packing
+                    hyper, token_ids, context, conv_state, packing,
+                    interior_checkpoints=interior_checkpoints,
+                    cache=cache,
                 )
                 hyper = hyper + added
                 ple_out = (context, conv_state)
@@ -811,6 +924,9 @@ class Qwen4TextModel(nn.Module):
                     recurrent_states[:, linear_index],
                     convolution_states[:, linear_index],
                     packing=packing,
+                    interior_checkpoints=interior_checkpoints,
+                    cache=cache,
+                    linear_layer=linear_index,
                 )
                 recurrent_out.append(recurrent)
                 convolution_out.append(convolution)
@@ -843,6 +959,8 @@ class Qwen4TextModel(nn.Module):
         ple_states: tuple[Tensor, Tensor],
         packing: PackedRows,
         region: Callable[[int, Tensor, Tensor, Tensor], tuple[Tensor, Tensor, Tensor]],
+        *,
+        interior_checkpoints: InteriorCheckpoints | None = None,
     ) -> tuple[Tensor, Tensor, Tensor, tuple[Tensor, Tensor] | None, Tensor]:
         """``forward``'s prompt path with every hyper-connection fused (RESIN_QWEN4_HC_PREFILL=fused): the
         hyper state is [T, hc*H] and each block's gated residual add is carried as ``pending`` into the next
@@ -869,7 +987,9 @@ class Qwen4TextModel(nn.Module):
                         pending = None
                     context, conv_state = ple_states
                     added, context, conv_state = layer.ple(
-                        hyper[None], token_ids, context, conv_state, packing
+                        hyper[None], token_ids, context, conv_state, packing,
+                        interior_checkpoints=interior_checkpoints,
+                        cache=cache,
                     )
                     hyper = hyper + added[0]
                     ple_out = (context, conv_state)
@@ -881,6 +1001,9 @@ class Qwen4TextModel(nn.Module):
                     recurrent_states[:, linear_index],
                     convolution_states[:, linear_index],
                     packing=packing,
+                    interior_checkpoints=interior_checkpoints,
+                    cache=cache,
+                    linear_layer=linear_index,
                 )
                 recurrent_out.append(recurrent)
                 convolution_out.append(convolution)

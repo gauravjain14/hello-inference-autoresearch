@@ -41,6 +41,8 @@ class StateLayout:
             raise ValueError("a state layout needs a positive state length")
         self.state = state
         self.rows = len(starts)
+        self.starts = tuple(int(s) for s in starts)
+        self.ends = tuple(int(e) for e in ends)
         self.tokens = ends[-1]
         self.length = self.tokens + self.rows * state
         token_dest, state_dest, tails = [], [], []
@@ -71,16 +73,50 @@ class StateLayout:
         """[N, S, *F]: the last S entries of each row (its state after this chunk)."""
         return extended[self.tail_index].view(self.rows, self.state, *extended.shape[1:])
 
-    def causal_conv(self, tokens: Tensor, states: Tensor, conv) -> tuple[Tensor, Tensor]:
+    def state_indices_at(self, rows: Sequence[int], offsets: Sequence[int]) -> Tensor:
+        """Flat index tensor gathering the S state entries after ``offsets[i]`` tokens of ``rows[i]``."""
+        indices = []
+        for row, offset in zip(rows, offsets, strict=True):
+            length = self.ends[row] - self.starts[row]
+            if not 1 <= offset <= length:
+                raise ValueError(
+                    f"interior checkpoint offset {offset} outside row {row} length {length}"
+                )
+            base = self.starts[row] + row * self.state + offset
+            indices.extend(range(base, base + self.state))
+        return torch.tensor(indices, dtype=torch.long, device=self.tail_index.device)
+
+    def states_at(self, extended: Tensor, index: Tensor, count: int) -> Tensor:
+        """[count, S, *F]: the S state entries at the checkpoints indexed by ``index``."""
+        return extended[index].view(count, self.state, *extended.shape[1:])
+
+    def causal_conv(
+        self,
+        tokens: Tensor,
+        states: Tensor,
+        conv,
+        *,
+        checkpoint_index: Tensor | None = None,
+        checkpoint_count: int = 0,
+    ) -> tuple[Tensor, Tensor] | tuple[Tensor, Tensor, Tensor]:
         """Per-row causal conv: tokens [1, T, C], states [N, C, S], ``conv`` a valid
         conv over [1, C, L] with receptive field S + 1. Returns the raw outputs
-        [1, T, C] and the new states [N, C, S]."""
+        [1, T, C] and the new states [N, C, S] (and when ``checkpoint_index`` is
+        given, also the interior checkpoint states [K, C, S])."""
         extended = self.extend(tokens[0], states.transpose(1, 2))
         convolved = conv(extended.t()[None])
         if convolved.shape[-1] != self.length - self.state:
             raise ValueError("convolution receptive field disagrees with the state length")
         outputs = convolved[0].index_select(1, self.output_index).t()[None]
-        return outputs, self.tails(extended).transpose(1, 2).contiguous()
+        tails = self.tails(extended).transpose(1, 2).contiguous()
+        if checkpoint_index is not None:
+            checkpoints = (
+                self.states_at(extended, checkpoint_index, checkpoint_count)
+                .transpose(1, 2)
+                .contiguous()
+            )
+            return outputs, tails, checkpoints
+        return outputs, tails
 
 
 def packed_slab_locations(
@@ -147,11 +183,18 @@ class PackedRows:
         return layout
 
     def ngram_shifts(
-        self, token_ids: Tensor, context: Tensor, eos: int
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        self,
+        token_ids: Tensor,
+        context: Tensor,
+        eos: int,
+        *,
+        checkpoint_index: Tensor | None = None,
+        checkpoint_count: int = 0,
+    ):
         """Packed ``ngram_token_shifts`` (ngram_size 3): token_ids [1, T], context
         [N, 2] (the two tokens before each row). Returns current, previous, second
-        [1, T] and each row's new context [N, 2]."""
+        [1, T] and each row's new context [N, 2] (plus interior checkpoint contexts
+        [K, 2] when ``checkpoint_index`` is given)."""
         layout = self.layout(context.shape[1])
         if layout.state != 2:
             raise ValueError("Qwen4 PLE n-gram context holds two tokens")
@@ -160,7 +203,89 @@ class PackedRows:
         current = history[dest]
         previous = history[dest - 1]
         second = torch.where(previous == eos, eos, history[dest - 2])
+        if checkpoint_index is not None:
+            checkpoints = layout.states_at(history, checkpoint_index, checkpoint_count)
+            return current[None], previous[None], second[None], layout.tails(history), checkpoints
         return current[None], previous[None], second[None], layout.tails(history)
+
+
+class InteriorCheckpoints:
+    """Precomputed index maps for in-chunk state checkpointing over a packed prompt forward.
+
+    Each entry ``(row, local_offset, dest_slab, dest_slot)`` requests the complete state
+    atom of packed ``row`` after its first ``local_offset`` tokens (``1 <= local_offset <
+    row_len``), written directly to ``(dest_slab, dest_slot)`` in the cache arena while
+    the prompt runs in one forward pass (no tail split).
+    """
+
+    def __init__(
+        self,
+        packing: PackedRows,
+        entries: Sequence[tuple[int, int, int, int]],
+    ) -> None:
+        if not entries:
+            raise ValueError("InteriorCheckpoints requires at least one entry")
+        device = packing.device
+        seen: set[int] = set()
+        rows, offsets, slabs, slots, last_tokens = [], [], [], [], []
+        split_by_row: dict[int, int] = {}
+        for row, offset, slab, slot in entries:
+            if not 0 <= row < packing.count:
+                raise ValueError(f"checkpoint row {row} outside packed batch of {packing.count}")
+            if row in seen:
+                raise ValueError(f"duplicate interior checkpoint for row {row}")
+            length = packing.ends[row] - packing.starts[row]
+            if not 1 <= offset < length:
+                raise ValueError(
+                    f"interior checkpoint offset {offset} must be in 1..{length - 1}"
+                )
+            seen.add(row)
+            rows.append(int(row))
+            offsets.append(int(offset))
+            slabs.append(int(slab))
+            slots.append(int(slot))
+            last_tokens.append(packing.starts[row] + int(offset) - 1)
+            split_by_row[int(row)] = int(offset)
+        self.packing = packing
+        self.rows = tuple(rows)
+        self.offsets = tuple(offsets)
+        self.count = len(rows)
+        self.row_indices = torch.tensor(rows, dtype=torch.long, device=device)
+        self.dest_slabs = torch.tensor(slabs, dtype=torch.long, device=device)
+        self.dest_slots = torch.tensor(slots, dtype=torch.long, device=device)
+        self.last_tokens = torch.tensor(last_tokens, dtype=torch.long, device=device)
+        self.contiguous_single = packing.count == 1
+        self.single_offset = offsets[0] if self.contiguous_single else 0
+        # Pass 1 covers every row up to its checkpoint (or full row if unsplit);
+        # Pass 2 covers only the split rows' tails after their checkpoints.
+        seg1_idx, seg1_cu = [], [0]
+        for row in range(packing.count):
+            start = packing.starts[row]
+            end = start + split_by_row[row] if row in split_by_row else packing.ends[row]
+            seg1_idx.extend(range(start, end))
+            seg1_cu.append(len(seg1_idx))
+        seg2_idx, seg2_cu = [], [0]
+        for row, offset in zip(rows, offsets, strict=True):
+            start = packing.starts[row] + offset
+            end = packing.ends[row]
+            seg2_idx.extend(range(start, end))
+            seg2_cu.append(len(seg2_idx))
+        self.seg1_indices = torch.tensor(seg1_idx, dtype=torch.long, device=device)
+        self.seg1_cu_seqlens = torch.tensor(seg1_cu, dtype=torch.long, device=device)
+        self.seg2_indices = torch.tensor(seg2_idx, dtype=torch.long, device=device)
+        self.seg2_cu_seqlens = torch.tensor(seg2_cu, dtype=torch.long, device=device)
+        self._state_indices: dict[int, Tensor] = {}
+
+    def state_index(self, state_length: int) -> Tensor:
+        index = self._state_indices.get(state_length)
+        if index is None:
+            index = self.packing.layout(state_length).state_indices_at(self.rows, self.offsets)
+            self._state_indices[state_length] = index
+        return index
+
+    @property
+    def dest(self) -> tuple[Tensor, Tensor]:
+        return self.dest_slabs, self.dest_slots
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +295,8 @@ class DraftPrefillPlan:
     The drafter at position p reads the target's multi stream at p and the token at
     p + 1. Row r (packed tokens ``starts[r]:ends[r]`` at positions ``contexts[r]``
     on) gets one pass per position from ``firsts[r]`` (its chunk's first position
-    minus one, or 0 for a fresh prompt) through its last token's position; the last
+    minus one, or that position itself for a fresh prompt or a row resuming from a
+    prefix-cache hit) through its last token's position; the last
     pass reads the token sampled after the chunk (its anchor) and its output seeds
     the row's next draft. Passes are laid end to end by row (``spans``).
 
@@ -189,18 +315,29 @@ class DraftPrefillPlan:
 
 
 def draft_prefill_plan(
-    starts: Sequence[int], ends: Sequence[int], contexts: Sequence[int]
+    starts: Sequence[int],
+    ends: Sequence[int],
+    contexts: Sequence[int],
+    resumed: Sequence[bool] | None = None,
 ) -> DraftPrefillPlan:
     """:class:`DraftPrefillPlan` of packed rows ``starts[r]:ends[r]`` whose first
-    tokens sit at positions ``contexts[r]``."""
+    tokens sit at positions ``contexts[r]``.
+
+    A ``resumed`` row (its first prompt step, on a prefix-cache hit at
+    ``contexts[r]``) gets no pass at ``contexts[r] - 1``: that KV entry sits in a
+    shared page another request wrote, so the row's passes start at its first
+    token's position, as a fresh row's do."""
     count = len(starts)
-    if not (len(ends) == len(contexts) == count) or not count:
+    resumed = (False,) * count if resumed is None else tuple(resumed)
+    if not (len(ends) == len(contexts) == len(resumed) == count) or not count:
         raise ValueError("draft prefill plan needs one start, end and context per row")
     tokens = ends[-1]
     ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
-    for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
+    for row, (start, end, context, shared) in enumerate(
+        zip(starts, ends, contexts, resumed, strict=True)
+    ):
         # Pass at the position before token i reads token i and the stream before it.
-        first = start if context > 0 else start + 1
+        first = start if context > 0 and not shared else start + 1
         span_start = len(ids)
         for token in range(first, end):
             ids.append(token)
@@ -220,6 +357,7 @@ def draft_prefill_plan(
 
 __all__ = [
     "DraftPrefillPlan",
+    "InteriorCheckpoints",
     "PackedRows",
     "StateLayout",
     "draft_prefill_plan",

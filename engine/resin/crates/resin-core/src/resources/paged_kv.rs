@@ -177,6 +177,9 @@ pub struct PagedKvResources {
     /// its boundary snapshot keeps normal recency and is offered to prefix storage at once. Off: it is retained first in
     /// line to evict until hit, and reaches storage only if something stores it later.
     pub(crate) boundary_write_through: bool,
+    /// RESIN_IN_CHUNK_PREFILL_CHECKPOINT=1: reserve the latest aligned state checkpoint strictly inside a prefill step
+    /// (for runners that emit interior state checkpoints in-chunk without tail-splitting the prompt).
+    pub(crate) in_chunk_prefill_checkpoints: bool,
 }
 
 /// Whether a conversation's older turns are evicted before other conversations'
@@ -285,6 +288,7 @@ impl PagedKvResources {
             eviction_hints: false,
             boundary_write_through: std::env::var("RESIN_PROMPT_BOUNDARY_WRITE_THROUGH")
                 .is_ok_and(|value| value == "1"),
+            in_chunk_prefill_checkpoints: false,
         })
     }
 
@@ -1702,10 +1706,25 @@ impl PagedKvResources {
                 })
                 .ok_or_else(|| Self::invalid("state checkpoint range overflow"))?;
             let first = if step.phase == crate::Phase::Prefill {
-                if !end.is_multiple_of(alignment) {
+                if self.in_chunk_prefill_checkpoints {
+                    let limit = if step.sample {
+                        end.saturating_sub(1)
+                    } else {
+                        end
+                    };
+                    let interior = (limit / alignment) * alignment;
+                    if interior > step.token_start() {
+                        u64::from(interior)
+                    } else if end.is_multiple_of(alignment) {
+                        u64::from(end)
+                    } else {
+                        continue;
+                    }
+                } else if end.is_multiple_of(alignment) {
+                    u64::from(end)
+                } else {
                     continue;
                 }
-                u64::from(end)
             } else {
                 (u64::from(step.token_start()) / u64::from(alignment) + 1) * u64::from(alignment)
             };
@@ -1741,7 +1760,8 @@ impl PagedKvResources {
                     history_write_end,
                     owner,
                     ready: false,
-                    prompt_interior: step.phase == crate::Phase::Prefill && !step.sample,
+                    prompt_interior: step.phase == crate::Phase::Prefill
+                        && (!step.sample || (prefix_length as u32) < end),
                 });
             }
         }
@@ -3347,5 +3367,137 @@ mod tests {
             resources.clear_prefix_cache().unwrap();
             assert_eq!(resources.pool().free_parent_count(), 6);
         }
+    }
+
+    #[test]
+    fn in_chunk_prefill_checkpoint_reserves_publishes_and_restores_interior_boundary() {
+        let layout = KvLayout::new(
+            12,
+            vec![
+                KvGroupLayout::new(2, 2, KvRetention::FullContext).unwrap(),
+                KvGroupLayout::new_with_family(
+                    4,
+                    1,
+                    KvRetention::FullContext,
+                    super::super::kv::KvGroupFamily::State,
+                )
+                .unwrap(),
+            ],
+        )
+        .unwrap();
+        // Default (off): an unaligned prompt end (6 tokens, alignment 4) reserves no snapshot.
+        let mut default_resources = PagedKvResources::with_prefix_cache(layout.clone()).unwrap();
+        let id0 = RequestId::new(NonZeroU64::new(1).unwrap());
+        let req0 = default_resources.attach(id0, 6).unwrap();
+        let access0 = default_resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id0,
+                    state: &req0,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(6).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        assert!(
+            access0.groups[1]
+                .state
+                .as_ref()
+                .unwrap()
+                .checkpoint_slots
+                .is_empty()
+        );
+        default_resources.release(access0.lease);
+        default_resources.retire(req0).unwrap();
+
+        // Enabled: reserves interior boundary 4 inside the single 0..6 prefill step, leaves the
+        // tail page (tokens 4..6) writable for decode, retains the prompt boundary across a later
+        // decode checkpoint at 8, and restores 4 tokens on a repeat of the same prompt.
+        let mut resources = PagedKvResources::with_prefix_cache(layout).unwrap();
+        resources.in_chunk_prefill_checkpoints = true;
+        let id1 = RequestId::new(NonZeroU64::new(2).unwrap());
+        let mut req1 = resources.attach(id1, 6).unwrap();
+        let access1 = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id1,
+                    state: &req1,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(6).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        let slots1 = &access1.groups[1].state.as_ref().unwrap().checkpoint_slots;
+        assert_eq!(slots1.len(), 1);
+        assert_eq!(slots1[0].prefix_length, 4);
+        let receipt1 = slots1[0].reservation_id;
+        resources
+            .accept_state_checkpoints([(id1.get(), 6, 6, false)], &[receipt1])
+            .unwrap();
+        resources.finish_state_initialization([id1.get()]);
+        resources.release(access1.lease);
+        let prompt = [10u32, 11, 12, 13, 14, 15];
+        resources
+            .publish_ready_prefixes(&mut req1, &key(&prompt), 6, false)
+            .unwrap();
+        assert_eq!(resources.prefix_metrics().unwrap().entries, 1);
+        // Pages 0..2 (tokens 0..4) are shared; page 2 (tokens 4..6) remains writable for decode.
+        assert!(!req1.groups()[0].pages()[0].is_writable());
+        assert!(!req1.groups()[0].pages()[1].is_writable());
+        assert!(req1.groups()[0].pages()[2].is_writable());
+        resources.retire(req1).unwrap();
+
+        let id2 = RequestId::new(NonZeroU64::new(3).unwrap());
+        let mut req2 = resources.attach(id2, 0).unwrap();
+        assert_eq!(resources.restore_prefix(&mut req2, &key(&prompt)).unwrap(), 4);
+        resources.ensure_context(&mut req2, 4, 6).unwrap();
+        // Resumed suffix 4..6 has no aligned boundary > 4: reserves no snapshot.
+        let access2 = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id2,
+                    state: &req2,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 4,
+                        count: NonZeroU32::new(2).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        assert!(
+            access2.groups[1]
+                .state
+                .as_ref()
+                .unwrap()
+                .checkpoint_slots
+                .is_empty()
+        );
+        assert_eq!(
+            access2.groups[1].state.as_ref().unwrap().restore_copies.len(),
+            1
+        );
+        resources.release(access2.lease);
+        resources.retire(req2).unwrap();
+        resources.clear_prefix_cache().unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 12);
     }
 }

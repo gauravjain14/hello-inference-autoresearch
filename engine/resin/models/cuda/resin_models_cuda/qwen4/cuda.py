@@ -21,12 +21,17 @@ drafter's KV with the target's streams and seeds the next step. The host reads t
 committed count through the device continuation, one step behind.
 
 Draft length per load: a decode batch drafts only while it has at most
-``speculative_max_batch`` rows and every row has drafted since its prompt began at
-position 0 (its drafter KV, stored streams and seed are complete). Any other decode
-batch takes the ordinary one-token graphs, and its rows never draft again; a prompt
-whose first step starts past position 0 (a prefix-cache hit) never drafts. So the
-drafter never reads a KV entry it did not write. Larger batches verify k + 1 rows
-per sequence through MoE and attention that are not faster per row.
+``speculative_max_batch`` rows and every row is drafter-complete (its drafter KV,
+stored streams and seed cover every position so far). The state atom's
+``drafter_complete`` flag records it, and prefix-cache snapshots copy it with the
+rest of the atom. A prompt step of at most ``speculative_max_batch`` rows runs the
+drafter's prompt pass; its rows are complete when they start at position 0 or the
+state they continue from (their own, or a prefix-cache hit's snapshot) is. A larger
+prompt step skips the pass and its rows are not complete. A decode batch that does
+not draft takes the ordinary one-token graphs, clears its rows' flags, and its rows
+never draft again. So the drafter never reads a KV entry no drafter pass wrote.
+Larger batches verify k + 1 rows per sequence through MoE and attention that are not
+faster per row.
 
 Attention: every prompt query that keeps every block (position <=
 ``(budget/4 + 1) * 4 - 2``) joins one ragged FlashInfer dense causal paged prefill
@@ -78,12 +83,14 @@ from resin_models_cuda.qwen4.attention import (
 )
 from resin_models_cuda.qwen4.cache import (
     PAGE_TOKENS,
+    STATE_GROUP,
     TARGET_GROUP,
     Qwen4CacheArena,
     Qwen4CacheGeometry,
     Qwen4DeviceCache,
     packed_cache,
     select_rows,
+    state_block_tokens,
 )
 from resin_models_cuda.qwen4.checkpoint import (
     DEFAULT_MODEL,
@@ -91,7 +98,7 @@ from resin_models_cuda.qwen4.checkpoint import (
     resolve_model_path,
 )
 from resin_models_cuda.qwen4.indexing import dense_head_length, state_after
-from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan
+from resin_models_cuda.qwen4.packing import InteriorCheckpoints, PackedRows, draft_prefill_plan
 from resin_models_cuda.qwen4.pdl import decode_pdl
 from resin_models_cuda.qwen4.prefill_graphs import (
     PrefillLayerGraphs,
@@ -285,12 +292,17 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # Per-sequence drafter seed: MTP mixed hidden [H] then multi stream [hc * H].
         self._seed_width = config.hidden_size + config.hc_hidden_size
         # Sequences whose drafter KV and stored target streams cover every position
-        # so far: their first prompt step started at position 0 and every step since
-        # drafted. A sequence that takes a step without the drafter (an ordinary
-        # decode step, a prompt step without the drafter pass) or whose first prompt
-        # step starts past position 0 (a prefix-cache hit on pages the drafter may
-        # never have written) is not in it, and never drafts.
+        # so far (the host's copy of their live atoms' drafter_complete flags, read
+        # back after each prompt step): a prompt that started at position 0, or on a
+        # prefix-cache snapshot whose flag was set, and took no ordinary decode step
+        # since. A sequence that leaves it never drafts again.
         self._drafting: set[int] = set()
+        # Sequences that have had a prompt step: a later row of one with context > 0
+        # continues its own chunks; any other is resuming from a prefix-cache hit.
+        self._prompted: set[int] = set()
+        # Per-slot mask of interior prefill checkpoints materialized directly during
+        # the current forward, consumed by _copy_state_checkpoints in execute_state.
+        self._prefill_checkpoint_done: list[bool] | None = None
         self.fp8_weights = None
         self.weight_quantization = "checkpoint-fp8-routed-experts"
         self.nvfp4_backend = None
@@ -338,7 +350,11 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._graph_rotary = {}
         self._continuation = CudaContinuation()
 
-        self.cache_geometry = Qwen4CacheGeometry.from_config(config, include_mtp=drafting)
+        self.cache_geometry = Qwen4CacheGeometry.from_config(
+            config,
+            include_mtp=drafting,
+            state_block_tokens=state_block_tokens(),
+        )
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
         reserved = 1 + graph_scratch_parent_count(self.cache_geometry.packings, max_batch_size)
@@ -476,11 +492,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # Read-back of what this runner serves (the engine log keeps it).
         _LOG.warning(
             "Qwen4 runner: draft_tokens=%d (drafter: %s), drafting decode batches <= %s, "
-            "speculative graph shapes %s",
+            "speculative graph shapes %s, state_block_tokens=%d, in_chunk_prefill_checkpoint=%s",
             speculative_draft_tokens,
             "checkpoint MTP head" if drafting else "none",
             speculative_max_batch,
             speculative_shapes,
+            self.cache_geometry.state_block_tokens,
+            os.environ.get("RESIN_IN_CHUNK_PREFILL_CHECKPOINT", "0"),
         )
 
     def capture_cuda_graphs(self):
@@ -643,24 +661,102 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         return _PackedAttention(prepared, dense_tokens, sparse)
 
     # ------------------------------------------------------------------ eager
+    def _extract_interior_checkpoints(
+        self, plan, packing: PackedRows, context_list: list[int]
+    ) -> tuple[InteriorCheckpoints | None, list[bool] | None]:
+        """Identify state checkpoints strictly inside this step's packed rows."""
+        groups = getattr(plan, "cache_groups", None)
+        if not groups or len(groups) <= STATE_GROUP:
+            return None, None
+        state = getattr(groups[STATE_GROUP], "state", None)
+        slots = getattr(state, "checkpoint_slots", None)
+        if not slots:
+            return None, None
+        entries: list[tuple[int, int, int, int]] = []
+        seen_rows: set[int] = set()
+        done: list[bool] = []
+        for _, row, prefix_length, slab, slot in slots:
+            row_int = int(row)
+            prefix_int = int(prefix_length)
+            context = context_list[row_int]
+            row_end = context + (packing.ends[row_int] - packing.starts[row_int])
+            if context < prefix_int < row_end and row_int not in seen_rows:
+                seen_rows.add(row_int)
+                entries.append((row_int, prefix_int - context, int(slab), int(slot)))
+                done.append(True)
+            else:
+                done.append(False)
+        if not entries:
+            return None, None
+        return InteriorCheckpoints(packing, entries), done
+
+    def _copy_state_checkpoints(self, storage, addresses, *, candidates, ends):
+        """Certify interior checkpoints materialized during ``_prefill`` without copying,
+        and delegate endpoint or decode checkpoints to ``copy_state``."""
+        from resin.backend.cuda.state_triton import copy_state
+
+        done = self._prefill_checkpoint_done
+        self._prefill_checkpoint_done = None
+        if done is None or not any(done):
+            return copy_state(storage, addresses, candidates=candidates, ends=ends)
+        if len(done) != addresses.shape[0]:
+            raise RuntimeError(
+                f"prefill checkpoint mask length {len(done)} disagrees with "
+                f"{addresses.shape[0]} slots"
+            )
+        if all(done):
+            return torch.ones(len(done), dtype=torch.bool, device=storage.device)
+        flags = torch.tensor(done, dtype=torch.bool, device=storage.device)
+        remaining = [index for index, ok in enumerate(done) if not ok]
+        indices = torch.tensor(remaining, dtype=torch.long, device=storage.device)
+        flags[indices] = copy_state(
+            storage,
+            addresses.index_select(0, indices),
+            candidates=candidates.index_select(0, indices),
+            ends=ends,
+        )
+        return flags
+
     def _prefill(self, plan, rows, cache, token_ids, positions) -> ForwardOutput:
         """Every prompt row in one forward over the packed ``[1, T]`` tokens."""
+        self._prefill_checkpoint_done = None
         packing = PackedRows(rows, self.device)
         context_list = [int(context) for context in plan.context_lengths]
         if len(context_list) != packing.count:
             raise ValueError("Qwen4 prefill plan's context lengths disagree with its rows")
         contexts = torch.tensor(context_list, dtype=torch.long, device=self.device)
         recurrent, convolution, ple = self._initial_state(cache, contexts)
-        drafting = self._may_draft(plan)
-        # Each row's target stream before its chunk (the drafter's first pair);
-        # read before this forward stores the rows' new states.
-        previous_multi = (
-            cache.target_hidden_states[cache.state_slots((contexts - 1).clamp_min(0))]
-            if drafting
-            else None
+        sequences = [int(sequence) for sequence in plan.sequence_ids]
+        resumed = [
+            context > 0 and sequence not in self._prompted
+            for sequence, context in zip(sequences, context_list, strict=True)
+        ]
+        self._prompted.update(sequences)
+        previous_multi = complete = None
+        if self.speculative_draft_tokens:
+            assert self.speculative_max_batch is not None
+            if len(sequences) <= self.speculative_max_batch:
+                # Read before this forward stores the rows' new states: each row's
+                # target stream before its chunk (the drafter's first pair), and
+                # whether the state it continues from is drafter-complete (a fresh
+                # row is).
+                before = cache.state_slots((contexts - 1).clamp_min(0))
+                previous_multi = cache.target_hidden_states[before]
+                complete = (contexts == 0) | (cache.drafter_complete[before][:, 0] != 0)
+            else:
+                # Skip the drafter pass above the drafting batch limit: no row's
+                # pages are drafter-complete.
+                complete = torch.zeros_like(contexts, dtype=torch.bool)
+        interior, checkpoint_done = self._extract_interior_checkpoints(
+            plan, packing, context_list
         )
         attention = self._packed_attention(cache, packing, context_list, positions)
         language = self._model.language_model
+        prefill_kwargs = {}
+        if getattr(language, "hc_prefill", None) == "fused":
+            prefill_kwargs["prefill_region"] = self._prefill_layers.run
+        if interior is not None:
+            prefill_kwargs["interior_checkpoints"] = interior
         hidden, recurrent, convolution, ple, multi = language(
             token_ids[None],
             positions[None],
@@ -670,8 +766,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             convolution_states=convolution,
             ple_states=ple,
             packing=packing,
-            # The layer regions (graphs or eager) exist on the fused HC prompt path only.
-            prefill_region=self._prefill_layers.run if language.hc_prefill == "fused" else None,
+            **prefill_kwargs,
         )
         logits = self._model.logits(hidden[0].index_select(0, packing.last_tokens))
         scores = (
@@ -680,64 +775,104 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             else None
         )
         last_positions = positions.index_select(0, packing.last_tokens)
-        if previous_multi is not None:
-            assert multi is not None
-            cache.target_hidden_states[cache.state_slots(last_positions)] = multi[0].index_select(
-                0, packing.last_tokens
-            )
+        if complete is not None:
+            after = cache.state_slots(last_positions)
+            if previous_multi is not None:
+                assert multi is not None
+                cache.target_hidden_states[after] = multi[0].index_select(
+                    0, packing.last_tokens
+                )
+            cache.drafter_complete[after] = complete.long()[:, None]
+            if interior is not None:
+                dest = interior.dest
+                if previous_multi is not None:
+                    assert multi is not None
+                    cache.target_hidden_states[dest] = multi[0].index_select(
+                        0, interior.last_tokens
+                    )
+                cache.drafter_complete[dest] = complete.index_select(
+                    0, interior.row_indices
+                ).long()[:, None]
         self._store_state(cache, last_positions, recurrent, convolution, ple)
         sampled = self._sample(logits, plan)
         # The first token reaches the host before the drafter's prompt pass is
         # enqueued, so that pass stays off the time to first token.
         output = format_output(logits, sampled, plan, prompt_logprobs=scores)
-        if previous_multi is not None:
+        flags: list[bool] = []
+        if complete is not None:
+            if previous_multi is None:
+                flags = [False] * len(sequences)
+            elif any(context > 0 for context in context_list):
+                flags = complete.tolist()
+            else:
+                flags = [True] * len(sequences)
+            self._admit_drafting(sequences, flags)
+        if previous_multi is not None and any(flags):
             assert multi is not None
             self._prefill_draft(
                 plan, cache, packing, context_list, token_ids, positions, attention,
-                sampled, multi[0], previous_multi,
+                sampled, multi[0], previous_multi, resumed,
             )
+        self._prefill_checkpoint_done = checkpoint_done
         return output
 
-    def _may_draft(self, plan) -> bool:
-        """Whether this step's rows draft: at most ``speculative_max_batch`` rows, each
-        covered by the drafter from position 0 (a decode row, or a prompt row with
-        context > 0, must be in ``_drafting``; a prompt row at context 0 starts
-        fresh). A decode step that does not draft takes the ordinary graphs, and a
-        prompt step that does not skips the drafter's prompt pass (a prompt step of
-        more rows leaves at least that many rows decoding); either way its rows leave
-        ``_drafting`` for good, so no drafter KV entry is read before it is written."""
+    def _admit_drafting(self, sequences, flags: list[bool]) -> None:
+        """Set ``_drafting`` to the prompt rows that are drafter-complete (``flags``:
+        the rows' new ``drafter_complete`` values): a row at context 0 is when its
+        step runs the drafter's prompt pass; any other row is exactly when the state
+        it continued from also was (its own last chunk, or a prefix-cache snapshot)."""
+        for sequence, flag in zip(sequences, flags, strict=True):
+            if flag:
+                self._drafting.add(sequence)
+            else:
+                self._drafting.discard(sequence)
+                self._draft_hidden.pop(sequence, None)
+
+    def _may_draft(self, plan) -> tuple[bool, list[int]]:
+        """Whether this decode step's rows draft: at most ``speculative_max_batch``
+        rows, each drafter-complete (in ``_drafting``). A step that does not draft
+        takes the ordinary graphs, which write no drafter KV, so its rows leave
+        ``_drafting`` for good; returns them too (row indices), whose live atoms'
+        ``drafter_complete`` flags the caller clears before any later snapshot."""
         if not self.speculative_draft_tokens:
-            return False
+            return False, []
         sequences = [int(sequence) for sequence in plan.sequence_ids]
         assert self.speculative_max_batch is not None
-        if plan.phase == BatchPhase.PREFILL:
-            covered = all(
-                int(context) == 0 or sequence in self._drafting
-                for sequence, context in zip(sequences, plan.context_lengths, strict=True)
-            )
-        else:
-            covered = self._drafting.issuperset(sequences)
+        covered = self._drafting.issuperset(sequences)
         if covered and len(sequences) <= self.speculative_max_batch:
-            self._drafting.update(sequences)
-            return True
+            return True, []
+        leaving = [row for row, sequence in enumerate(sequences) if sequence in self._drafting]
         for sequence in sequences:
             self._drafting.discard(sequence)
             self._draft_hidden.pop(sequence, None)
-        return False
+        return False, leaving
+
+    def _clear_drafter_complete(self, cache, positions, rows: list[int]) -> None:
+        """Clear the live atoms' ``drafter_complete`` flags of ``rows`` (row indices of
+        a decode batch at ``positions``) that stop drafting."""
+        if not rows:
+            return
+        keep = torch.ones((len(positions), 1), dtype=torch.long, device=positions.device)
+        keep[rows] = 0
+        atoms = cache.state_slots(positions)
+        cache.drafter_complete[atoms] = cache.drafter_complete[atoms] * keep
 
     def _prefill_draft(
         self, plan, cache, packing, contexts, token_ids, positions, attention, anchors, multi,
-        previous_multi,
+        previous_multi, resumed,
     ) -> None:
         """Write the MTP drafter's KV over every packed prompt row and seed each
         row's first draft: the pass at position p pairs the target's multi stream at
         p with token p + 1, the last one with the token sampled after the chunk
         (``packing.draft_prefill_plan``; a continuing row's first pass takes the
-        stream stored before its chunk). A fresh row's passes sit at its tokens'
-        positions, so they reuse the target forward's attention plan. A non-final
-        chunk's anchor is not the next prompt token; the next chunk's first pass
-        rewrites that KV entry and its seed is replaced there."""
-        draft = draft_prefill_plan(packing.starts, packing.ends, contexts)
+        stream stored before its chunk). A fresh or ``resumed`` row's passes sit at
+        its tokens' positions, so they reuse the target forward's attention plan. A
+        non-final chunk's anchor is not the next prompt token; the next chunk's first
+        pass rewrites that KV entry and its seed is replaced there. A row resuming
+        from a prefix-cache hit does not rewrite the entry before its chunk: it sits
+        in a shared page, and its writer's own prompt pass or decode step wrote it.
+        Only drafting rows keep their seed."""
+        draft = draft_prefill_plan(packing.starts, packing.ends, contexts, resumed)
         device = self.device
 
         def long_tensor(values):
@@ -747,7 +882,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             0, long_tensor(draft.ids)
         )
         streams = torch.cat((previous_multi, multi)).index_select(0, long_tensor(draft.streams))
-        if all(context == 0 for context in contexts):
+        if all(context == 0 or shared for context, shared in zip(contexts, resumed, strict=True)):
             # Same rows, spans and positions as the target forward.
             draft_positions, draft_packing = positions, packing
         else:
@@ -767,8 +902,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         seed = torch.cat(
             (hidden[0].index_select(0, seeds), draft_multi[0].index_select(0, seeds)), dim=-1
         )
-        for row, sequence in enumerate(plan.sequence_ids):
-            self._draft_hidden[int(sequence)] = seed[row]
+        for row, sequence in enumerate(map(int, plan.sequence_ids)):
+            if sequence in self._drafting:
+                self._draft_hidden[sequence] = seed[row]
 
     def _decode_hidden(self, cache, token_ids, positions, attention):
         previous = (positions - 1).clamp_min(0)
@@ -791,8 +927,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         if plan.phase == BatchPhase.PREFILL:
             with self._prefill_graphs():
                 return self._prefill(plan, rows, cache, token_ids, positions)
-        if self._may_draft(plan):
+        drafting, leaving = self._may_draft(plan)
+        if drafting:
             return self._speculative_decode(plan, cache, token_ids, positions)
+        self._clear_drafter_complete(cache, positions, leaving)
         return self._ordinary_decode(plan, cache, token_ids, positions)
 
     # ------------------------------------------------------------ speculation
@@ -1080,7 +1218,15 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     def _graph_forward(self, plan, cache_plan, *, enqueue=False, feedback=None):
         batch_size = plan.num_sequences
-        speculative = self._may_draft(plan)
+        speculative, leaving = self._may_draft(plan)
+        if leaving:
+            # Eager, before the replay: the ordinary graph writes no drafter KV.
+            staging = TensorStager(self.device)
+            self._clear_drafter_complete(
+                self._cache.tensorize(cache_plan, staging),
+                staging.device("leaving_positions", plan.positions, torch.long),
+                leaving,
+            )
         history_pages = int(np.diff(cache_plan.groups[TARGET_GROUP].block_indptr).max())
         required_length = int(np.max(plan.positions)) + 1
         if speculative:
@@ -1190,6 +1336,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
     def release(self, sequence_ids: list[int]) -> None:
         super().release(sequence_ids)
         self._drafting.difference_update(sequence_ids)
+        self._prompted.difference_update(sequence_ids)
 
 
 __all__ = ["Qwen4CudaRunner"]
