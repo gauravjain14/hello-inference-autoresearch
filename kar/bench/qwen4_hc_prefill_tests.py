@@ -10,9 +10,11 @@ fail with its error; the process exits non-zero when any case fails.
     python qwen4_hc_prefill_tests.py --out results/tests.json
 """
 import argparse
+import contextlib
 import importlib
 import importlib.util
 import json
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -30,9 +32,20 @@ except ImportError:  # the test modules need only pytest's decorators and import
         def __getattr__(self, _name):
             return lambda *args, **kwargs: (lambda fn: fn)
 
+    @contextlib.contextmanager
+    def _raises(expected, match=None):
+        try:
+            yield
+        except expected as error:
+            if match is not None and not re.search(match, str(error)):
+                raise AssertionError(f"{error!r} does not match {match!r}") from error
+        else:
+            raise AssertionError(f"did not raise {expected.__name__}")
+
     shim = type(sys)("pytest")
     shim.mark = _Mark()
     shim.importorskip = importlib.import_module
+    shim.raises = _raises
     sys.modules["pytest"] = shim
 
 
