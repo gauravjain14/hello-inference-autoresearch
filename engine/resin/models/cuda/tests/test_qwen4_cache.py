@@ -206,6 +206,11 @@ def test_mtp_group_kv_index_and_storage_buffers_are_disjoint(cache_modules):
     assert torch.all(cache.keys[t_pages, t_off] == 0)
     assert torch.all(cache.values[t_pages, t_off] == 0)
     assert torch.all(cache.index_rows[t_idx] == 0)
+    # Both TARGET_GROUP and MTP_GROUP pages() work on the slots=True dataclass.
+    expected_target_pages = (
+        1 * geom.slab_units + torch.arange(2, dtype=torch.int32) * geom.block_units
+    )[None]
+    assert torch.equal(cache.pages(cache_mod.TARGET_GROUP, 0, geom.block_units), expected_target_pages)
     # mtp_view() exposes packed MTP KV and 1-layer page indices for FlashInfer.
     view = cache.mtp_view()
     assert view.keys.data_ptr() == mtp_keys.data_ptr()

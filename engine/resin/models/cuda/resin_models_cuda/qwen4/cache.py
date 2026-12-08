@@ -270,7 +270,7 @@ class Qwen4DeviceCache(_Qwen35DeviceCache):
             return (
                 group.slab_ids * self.geometry.mtp_blocks_per_slab + group.slotnums
             ).to(torch.int32)
-        return super().pages(group_index, layer, layer_count)
+        return _Qwen35DeviceCache.pages(self, group_index, layer, layer_count)
 
     def kv_page_locations(
         self, group: int, layer: int, positions: Tensor
