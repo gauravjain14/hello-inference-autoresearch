@@ -42,6 +42,7 @@ itself. Engine modules this code imports besides ``indexing``, ``packing`` and
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import importlib.util
 import sys
@@ -203,6 +204,8 @@ def toy_gdn_commit(pool, linear_layers, stored, committed, accepted, **_):
 
 
 class ToyLanguageModel:
+    hc_prefill = "reference"
+
     def embed_tokens(self, token_ids):
         return token_ids.to(torch.bfloat16)[..., None]
 
@@ -212,6 +215,7 @@ class ToyLanguageModel:
     def __call__(
         self, token_ids, positions, *, cache, attention, recurrent_states=None,
         convolution_states=None, ple_states=None, recurrent_pool=None, packing=None,
+        prefill_region=None,
     ):
         if recurrent_pool is not None:
             return self._decode(token_ids, positions, cache, recurrent_pool), None, None, None, None
@@ -471,6 +475,10 @@ def runner_module(monkeypatch):
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
         ),
         "resin_models_cuda.qwen4.pdl": _module("p", decode_pdl=_unused),
+        "resin_models_cuda.qwen4.prefill_graphs": _module(
+            "p", PrefillLayerGraphs=_unused, activation_reserve_use=_unused,
+            region_buffer_bytes=_unused,
+        ),
         "resin_models_cuda.qwen4.qsa_decode": _module(
             "q", decode_mode=_unused, split_max_rows=_unused
         ),
@@ -541,6 +549,8 @@ class Session:
             graph_inputs=lambda sampling: {},
             sample_block=lambda logits, sampling, start_step: logits.argmax(-1),
         )
+        runner._prefill_graphs = lambda: contextlib.nullcontext()
+        runner._prefill_layers = SimpleNamespace(run=_unused)
         runner._sample = lambda logits, plan, step=0: logits.argmax(-1)
         runner._sparse = lambda *args, **kwargs: None
         runner._block_rotary = lambda num_blocks: None

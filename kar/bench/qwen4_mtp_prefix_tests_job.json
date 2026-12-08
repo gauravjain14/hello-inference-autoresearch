@@ -5,7 +5,7 @@
   "inputs": [
     "engine/resin/models/cuda/resin_models_cuda/qwen4",
     "engine/resin/models/cuda/tests",
-    "kar/bench/qwen4_mtp_prefix_tests.py"
+    "kar/bench"
   ],
   "workdir": "kar/bench",
   "command": [
