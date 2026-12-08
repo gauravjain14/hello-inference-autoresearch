@@ -298,6 +298,21 @@ def test_qsa_split_prompt_run_matches_reference(qsa_modules, row_specs):
     block_rotary = (cos[rotary_pos].contiguous(), sin[rotary_pos].contiguous())
     eps = 1e-6
 
+    # Give TOP distinct random blocks per row a clean score margin on the unrotated
+    # tail dimensions so BF16 rounding between Triton block_scores and the PyTorch
+    # reference never flips a rank-TOP / rank-(TOP+1) tie.
+    index_query = index_query.clone()
+    index_query[:, :, ROTARY:] = (index_query[:, :, ROTARY:].float() + 1.5).to(DTYPE)
+    for r, ctx, _ in row_specs:
+        complete_r = (ctx + 1) // BLOCK
+        boosted = torch.randperm(complete_r, generator=gen)[: min(complete_r, TOP)].tolist()
+        for blk in boosted:
+            toks = torch.arange(blk * BLOCK, (blk + 1) * BLOCK, device=DEVICE)
+            idx_r = cache.index_key_rows(LAYER, toks[None].expand(rows, -1))[r]
+            cache.index_rows[idx_r, ROTARY:] = (
+                cache.index_rows[idx_r, ROTARY:].float() + 3.0
+            ).to(DTYPE)
+
     split_run = attention.QsaSplitPromptRun(
         cache,
         geometry,
@@ -473,6 +488,15 @@ def test_packed_attention_run_gated_mixed_dense_and_sparse(qsa_modules, monkeypa
     index_query = torch.randn(1, total, INDEX_HEADS, INDEX_DIM, generator=gen).to(
         dtype=DTYPE, device=DEVICE
     )
+    index_query[:, :, :, ROTARY:] = (index_query[:, :, :, ROTARY:].float() + 1.5).to(DTYPE)
+    for r, complete_r in ((1, 64), (2, 9)):
+        boosted = torch.randperm(complete_r, generator=gen)[: min(complete_r, TOP)].tolist()
+        for blk in boosted:
+            toks = torch.arange(blk * BLOCK, (blk + 1) * BLOCK, device=DEVICE)
+            idx_r = cache.index_key_rows(LAYER, toks[None].expand(3, -1))[r]
+            cache.index_rows[idx_r, ROTARY:] = (
+                cache.index_rows[idx_r, ROTARY:].float() + 3.0
+            ).to(DTYPE)
     norm_weight = (torch.randn(INDEX_DIM, generator=gen) * 0.1).to(dtype=DTYPE, device=DEVICE)
     angles = torch.randn(300, ROTARY, generator=gen)
     cos = torch.cos(angles).to(dtype=DTYPE, device=DEVICE)
