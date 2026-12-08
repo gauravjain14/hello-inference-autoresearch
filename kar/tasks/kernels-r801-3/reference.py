@@ -74,7 +74,8 @@ def _eager_sparse_pages(units, selected, counts, positions):
     tail = torch.remainder(positions + 1, BLOCK)
     tail_block = torch.div(positions + 1, BLOCK, rounding_mode="floor")
     blocks = torch.cat((selected, tail_block[:, None]), dim=1)
-    unit_ids = units[0, torch.div(blocks * BLOCK, PAGE, rounding_mode="floor")]
+    page_idx = torch.div(blocks * BLOCK, PAGE, rounding_mode="floor").clamp(max=units.shape[1] - 1)
+    unit_ids = units[0, page_idx]
     pages = unit_ids * pages_per_unit + torch.remainder(blocks, per_page)
     has_tail = tail > 0
     lengths = counts + has_tail.long()

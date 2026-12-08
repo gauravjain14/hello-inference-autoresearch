@@ -29,7 +29,8 @@ def make(seed: int, context: int, seq_len: int, device: str = "cuda"):
 
     total_tokens = end_pos
     num_blocks = total_tokens // BLOCK
-    num_pages = (total_tokens + PAGE - 1) // PAGE
+    # Match qsa_decode.unit_rows: cover tail block after num_blocks complete blocks.
+    num_pages = ((num_blocks + 1) * BLOCK + PAGE - 1) // PAGE
 
     # Scattered page table (non-trivial permutation across non-zero units) matching Qwen4CacheArena.
     # Each page block has FULL_LAYERS KV units + 1 index unit (stride = FULL_LAYERS + 1).
