@@ -329,7 +329,11 @@ def test_qsa_split_prompt_run_matches_reference(qsa_modules, row_specs):
     torch.testing.assert_close(actual.float(), expected.float(), atol=atol, rtol=2e-2)
 
     if DEVICE == "cuda":
-        # On CUDA, also verify directly against FlashInfer QsaPromptRun + sigmoid_gate.
+        # On CUDA with FlashInfer installed, also verify directly against QsaPromptRun + sigmoid_gate.
+        try:
+            import flashinfer  # noqa: F401
+        except ImportError:
+            return
         workspace = torch.empty(16 * 1024 * 1024, dtype=torch.uint8, device="cuda")
         wrapper = attention.eager_decode_wrapper(workspace)
         parts = []
