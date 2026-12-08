@@ -20,6 +20,7 @@
     "max_context": 1048576
   },
   "launcher_setting": "neon-tp4-v15",
+  "git_build_branch": "builds/deepseek-v4.1-flash-h200x4-1m-agentx",
   "base_template": "engine/resin",
   "specializations": [
     "Window-only SWA KV publish (RESIN_M_WINDOW_PUBLISH=1): freezes 3-slab SWA read windows instead of 131 full rings, expanding HBM COMPRESSED KV capacity 6.2x (5.68M → 35.23M tokens, 1.76x vLLM's 20M) with 0 retractions",
