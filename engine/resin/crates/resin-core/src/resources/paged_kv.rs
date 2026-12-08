@@ -1344,30 +1344,40 @@ impl PagedKvResources {
         prefix_length: u32,
         owners: Vec<(usize, RequestPages)>,
     ) -> Result<(), CachePoolError> {
-        let mut restores: Vec<BoundaryRestore> = Vec::with_capacity(owners.len());
-        let mut iter = owners.into_iter();
-        while let Some((group_index, mut owner)) = iter.next() {
-            let block_tokens = self.layout.groups()[group_index].block_tokens().get();
-            let page_index = ((prefix_length - 1) / block_tokens) as usize;
-            if let Err(error) = self
-                .pool
-                .exchange_boundary_restore_page(state, &mut owner, group_index, page_index)
-            {
-                let _ = self.pool.retire_request(owner);
-                for mut entry in restores {
-                    let _ = self.pool.exchange_boundary_restore_page(
-                        state,
-                        &mut entry.owner,
-                        entry.group_index,
-                        entry.page_index,
-                    );
-                    let _ = self.pool.retire_request(entry.owner);
+        // Validate every group/page precondition up front so failure leaves `state`
+        // untouched and retires every allocated owner cleanly.
+        let mut seen_groups = HashSet::with_capacity(owners.len());
+        let mut indices = Vec::with_capacity(owners.len());
+        for (group_index, owner) in &owners {
+            let valid = self
+                .layout
+                .groups()
+                .get(*group_index)
+                .ok_or(CachePoolError::StaleHandle)
+                .and_then(|group| {
+                    if !seen_groups.insert(*group_index) {
+                        return Err(CachePoolError::StaleHandle);
+                    }
+                    let page_index = ((prefix_length - 1) / group.block_tokens().get()) as usize;
+                    self.pool
+                        .validate_boundary_restore_page(state, owner, *group_index, page_index)?;
+                    Ok(page_index)
+                });
+            match valid {
+                Ok(page_index) => indices.push(page_index),
+                Err(error) => {
+                    for (_, owner) in owners {
+                        let _ = self.pool.retire_request(owner);
+                    }
+                    return Err(error);
                 }
-                for (_, remaining) in iter {
-                    let _ = self.pool.retire_request(remaining);
-                }
-                return Err(error);
             }
+        }
+        let mut restores: Vec<BoundaryRestore> = Vec::with_capacity(owners.len());
+        for ((group_index, mut owner), page_index) in owners.into_iter().zip(indices) {
+            self.pool
+                .exchange_boundary_restore_page(state, &mut owner, group_index, page_index)
+                .expect("boundary restore page preconditions were validated");
             restores.push(BoundaryRestore {
                 group_index,
                 page_index,

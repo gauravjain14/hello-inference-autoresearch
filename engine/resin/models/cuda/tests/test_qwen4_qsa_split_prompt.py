@@ -7,9 +7,11 @@ across scattered multi-layer paged KV tables for:
 
 * single-row sparse prompt suffixes;
 * multi-row packed sparse prompts (different contexts, lengths, and mod-4 tails);
+* direct parity of ``QsaSplitPromptRun.run_gated`` against ``QsaPromptRun.run`` +
+  ``sigmoid_gate`` (exercising ``QsaSparseRun``, ``kv_page_views``, ``sparse_pages``,
+  and ``place_part_pages`` over a keys-then-values strided arena on both CPU and CUDA);
 * mixed dense+sparse multi-row packed prompts through ``_PackedAttention.run_gated``;
-* explicit rejection of ``QsaSplitPromptRun`` in ``_PackedAttention.run``;
-* on CUDA, direct parity against FlashInfer ``QsaPromptRun`` + ``sigmoid_gate``.
+* explicit rejection of ``QsaSplitPromptRun`` in ``_PackedAttention.run``.
 
 On CPU-only hosts Triton runs in interpreter mode (``TRITON_INTERPRET=1``, FP32).
 """
@@ -126,11 +128,18 @@ class _PagedArenaCache:
         self.groups = (_FakeGroup(slab_ids, slotnums, first_blocks),)
 
         total_units = num_slabs * slab_units
-        kv_flat = torch.randn(total_units, 2, PAGE, KV_HEADS, DIM, generator=gen).to(
+        # Match Qwen4CacheArena's exact keys-then-values strided layout in one unit buffer
+        # so ``kv_page_views`` (used by ``QsaSparseRun`` / ``QsaPromptRun``) succeeds.
+        page_elements = PAGE * KV_HEADS * DIM
+        page_shape = (total_units, PAGE, KV_HEADS, DIM)
+        page_stride = (unit_elements, KV_HEADS * DIM, DIM, 1)
+        self._kv_storage = torch.randn(total_units * unit_elements, generator=gen).to(
             dtype=dtype, device=device
         )
-        self.keys = kv_flat[:, 0].contiguous()
-        self.values = kv_flat[:, 1].contiguous()
+        self.keys = torch.as_strided(self._kv_storage, page_shape, page_stride)
+        self.values = torch.as_strided(
+            self._kv_storage, page_shape, page_stride, storage_offset=page_elements
+        )
         rows_per_unit = unit_elements // INDEX_DIM
         self.index_rows = torch.randn(total_units * rows_per_unit, INDEX_DIM, generator=gen).to(
             dtype=dtype, device=device
@@ -343,57 +352,102 @@ def test_qsa_split_prompt_run_matches_reference(qsa_modules, row_specs):
     atol = 3e-2 if DTYPE == torch.bfloat16 else 1e-4
     torch.testing.assert_close(actual.float(), expected.float(), atol=atol, rtol=2e-2)
 
-    if DEVICE == "cuda":
-        # On CUDA with FlashInfer installed, also verify directly against QsaPromptRun + sigmoid_gate.
-        try:
-            import flashinfer  # noqa: F401
-        except ImportError:
-            return
-        workspace = torch.empty(16 * 1024 * 1024, dtype=torch.uint8, device="cuda")
-        wrapper = attention.eager_decode_wrapper(workspace)
-        parts = []
-        for row, ctx, length in row_specs:
-            row_cache = SimpleNamespace(
-                geometry=cache.geometry,
-                groups=(
-                    _FakeGroup(
-                        cache.groups[0].slab_ids[row : row + 1],
-                        cache.groups[0].slotnums[row : row + 1],
-                        cache.groups[0].first_blocks[row : row + 1],
-                    ),
-                ),
-                keys=cache.keys,
-                values=cache.values,
-                index_rows=cache.index_rows,
-                kv_unit_pages=lambda pos, lyr, r=row: cache.kv_unit_pages(
-                    pos.expand(rows, -1), lyr
-                )[r : r + 1],
-                index_key_rows=lambda lyr, pos, r=row: cache.index_key_rows(
-                    lyr, pos.expand(rows, -1)
-                )[r : r + 1],
-            )
-            row_pos = torch.arange(ctx, ctx + length, dtype=torch.long, device="cuda")
-            parts.append(
-                attention.QsaPromptPart(
-                    attention.QsaSparseRun(
-                        row_cache,
-                        geometry,
-                        row_pos,
-                        (ctx + length) // BLOCK,
-                        eager_wrapper=wrapper,
-                    ),
-                    tuple(row_pos.tolist()),
-                    (
-                        cos[torch.arange((ctx + length) // BLOCK, device="cuda") * BLOCK].contiguous(),
-                        sin[torch.arange((ctx + length) // BLOCK, device="cuda") * BLOCK].contiguous(),
-                    ),
+    # Also verify direct parity against real QsaPromptRun (QsaSparseRun + kv_page_views
+    # + sparse_pages + place_part_pages) + sigmoid_gate on both CPU and CUDA.
+    class _ReferenceDecodeWrapper:
+        def plan(
+            self,
+            indptr,
+            indices,
+            last,
+            num_heads,
+            num_kv_heads,
+            head_dim,
+            page_size,
+            *,
+            sm_scale,
+            **_,
+        ):
+            self.indptr = indptr
+            self.indices = indices
+            self.last = last
+            self.num_heads = num_heads
+            self.num_kv_heads = num_kv_heads
+            self.head_dim = head_dim
+            self.page_size = page_size
+            self.sm_scale = sm_scale
+
+        def run(self, q_in: Tensor, kv_pages: tuple[Tensor, Tensor]) -> Tensor:
+            keys4, values4 = kv_pages
+            group = self.num_heads // self.num_kv_heads
+            indptr = self.indptr.tolist()
+            last = self.last.tolist()
+            pages_list = self.indices.tolist()
+            outs = []
+            for qi in range(q_in.shape[0]):
+                start, stop = indptr[qi], indptr[qi + 1]
+                ks, vs = [], []
+                for idx in range(start, stop):
+                    page_id = pages_list[idx]
+                    n_tok = last[qi] if idx == stop - 1 else self.page_size
+                    ks.append(keys4[page_id, :n_tok])
+                    vs.append(values4[page_id, :n_tok])
+                k_cat = torch.cat(ks, dim=0).float()
+                v_cat = torch.cat(vs, dim=0).float()
+                q_row = q_in[qi].float().view(self.num_kv_heads, group, self.head_dim)
+                probs = (torch.einsum("hgd,nhd->hgn", q_row, k_cat) * self.sm_scale).softmax(-1)
+                outs.append(
+                    torch.einsum("hgn,nhd->hgd", probs, v_cat)
+                    .reshape(self.num_heads, self.head_dim)
+                    .to(q_in.dtype)
                 )
+            return torch.stack(outs)
+
+    wrapper = _ReferenceDecodeWrapper()
+    parts = []
+    for row, ctx, length in row_specs:
+        row_cache = SimpleNamespace(
+            geometry=cache.geometry,
+            groups=(
+                _FakeGroup(
+                    cache.groups[0].slab_ids[row : row + 1],
+                    cache.groups[0].slotnums[row : row + 1],
+                    cache.groups[0].first_blocks[row : row + 1],
+                ),
+            ),
+            keys=cache.keys,
+            values=cache.values,
+            index_rows=cache.index_rows,
+            kv_unit_pages=lambda pos, lyr, r=row: cache.kv_unit_pages(
+                pos.expand(rows, -1), lyr
+            )[r : r + 1],
+            index_key_rows=lambda lyr, pos, r=row: cache.index_key_rows(
+                lyr, pos.expand(rows, -1)
+            )[r : r + 1],
+        )
+        row_pos = torch.arange(ctx, ctx + length, dtype=torch.long, device=DEVICE)
+        row_blocks = (ctx + length) // BLOCK
+        parts.append(
+            attention.QsaPromptPart(
+                attention.QsaSparseRun(
+                    row_cache,
+                    geometry,
+                    row_pos,
+                    row_blocks,
+                    eager_wrapper=wrapper,
+                ),
+                tuple(row_pos.tolist()),
+                (
+                    cos[torch.arange(row_blocks, device=DEVICE) * BLOCK].contiguous(),
+                    sin[torch.arange(row_blocks, device=DEVICE) * BLOCK].contiguous(),
+                ),
             )
-        fi_run = attention.QsaPromptRun(parts, cache, geometry, wrapper)
-        fi_out = attention.sigmoid_gate(
-            fi_run.run(LAYER, query, index_query, norm_weight, eps)[None], gate[None]
-        )[0]
-        torch.testing.assert_close(actual.float(), fi_out.float(), atol=3e-2, rtol=2e-2)
+        )
+    prompt_run = attention.QsaPromptRun(parts, geometry, wrapper)
+    prompt_out = attention.sigmoid_gate(
+        prompt_run.run(LAYER, query, index_query, norm_weight, eps)[None], gate[None]
+    )[0]
+    torch.testing.assert_close(actual.float(), prompt_out.float(), atol=atol, rtol=2e-2)
 
 
 def test_packed_attention_run_gated_mixed_dense_and_sparse(qsa_modules, monkeypatch):
