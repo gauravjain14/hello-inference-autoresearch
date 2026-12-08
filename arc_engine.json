@@ -1,4 +1,5 @@
 {
+ "chunk": 36864,
  "draft_tokens": 2,
  "env": {
   "RESIN_QWEN4_DECODE_PDL": "1",

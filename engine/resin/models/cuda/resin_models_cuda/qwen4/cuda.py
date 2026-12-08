@@ -93,7 +93,11 @@ from resin_models_cuda.qwen4.checkpoint import (
 from resin_models_cuda.qwen4.indexing import dense_head_length, state_after
 from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan
 from resin_models_cuda.qwen4.pdl import decode_pdl
-from resin_models_cuda.qwen4.prefill_graphs import PrefillLayerGraphs, region_buffer_bytes
+from resin_models_cuda.qwen4.prefill_graphs import (
+    PrefillLayerGraphs,
+    activation_reserve_use,
+    region_buffer_bytes,
+)
 from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
 from resin_models_cuda.qwen4.qsa_decode import split_max_rows as qsa_split_max_rows
 
@@ -340,8 +344,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         reserved = 1 + graph_scratch_parent_count(self.cache_geometry.packings, max_batch_size)
         # Prompt graph regions' static buffers are planned on top of the activation reserve.
         # Their captures' intermediates (one region at the largest bucket: the pool is shared
-        # and captured largest first) are counted inside the reserve; not measured separately
-        # (gate g-runtime-r3-2-6 captured every bucket up to 8192 rows, then served c1/c8/c16).
+        # and captured largest first) are counted inside the reserve; capture_cuda_graphs
+        # measures what the captures took against it and refuses to serve past it.
         region_bytes = (
             region_buffer_bytes(config, prefill_chunk_size)
             if cuda_graph_prefill == "breakable"
@@ -363,6 +367,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             parent_capacity=slab_capacity,
             allocation_bytes=(slab_capacity + capacity.reserved_parent_count)
             * capacity.bytes_per_parent,
+        )
+        self._free_at_plan = free_memory
+        self._planned_bytes = (
+            self.cache_capacity_plan.allocation_bytes + _CACHE_WORKSPACE_BYTES + region_bytes
         )
         self.cache_layout = self.cache_geometry.layout(slab_capacity)
         self._cache = Qwen4CacheArena(
@@ -474,6 +482,26 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             speculative_max_batch,
             speculative_shapes,
         )
+
+    def capture_cuda_graphs(self):
+        """Capture every mode, then measure the device memory the captures took against the
+        activation reserve the KV pool was planned around (an error past it). Read back in the
+        engine log: the prompt graphs' largest bucket sets the size of the region captures."""
+        stats = super().capture_cuda_graphs()
+        torch.cuda.synchronize(self.device)
+        free_after, _ = torch.cuda.mem_get_info(self.device)
+        used = activation_reserve_use(
+            self._free_at_plan, free_after, self._planned_bytes, _ACTIVATION_RESERVE_BYTES
+        )
+        _LOG.warning(
+            "Qwen4 graph capture memory: %.2f GiB of the %.2f GiB activation reserve "
+            "(prompt graphs up to %d rows; torch peak reserved %.2f GiB)",
+            used / 1024**3,
+            _ACTIVATION_RESERVE_BYTES / 1024**3,
+            max(self._prefill_layers.buckets, default=0),
+            torch.cuda.max_memory_reserved(self.device) / 1024**3,
+        )
+        return stats
 
     # ------------------------------------------------------------------ helpers
     def _block_rotary(self, num_blocks: int) -> tuple[torch.Tensor, torch.Tensor]:

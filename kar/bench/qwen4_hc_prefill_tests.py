@@ -10,9 +10,11 @@ fail with its error; the process exits non-zero when any case fails.
     python qwen4_hc_prefill_tests.py --out results/tests.json
 """
 import argparse
+import contextlib
 import importlib
 import importlib.util
 import json
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -30,9 +32,20 @@ except ImportError:  # the test modules need only pytest's decorators and import
         def __getattr__(self, _name):
             return lambda *args, **kwargs: (lambda fn: fn)
 
+    @contextlib.contextmanager
+    def _raises(expected, match=None):
+        try:
+            yield
+        except expected as error:
+            if match is not None and not re.search(match, str(error)):
+                raise AssertionError(f"{error!r} does not match {match!r}") from error
+        else:
+            raise AssertionError(f"did not raise {expected.__name__}")
+
     shim = type(sys)("pytest")
     shim.mark = _Mark()
     shim.importorskip = importlib.import_module
+    shim.raises = _raises
     sys.modules["pytest"] = shim
 
 
@@ -75,6 +88,10 @@ def main():
         ("layer_regions_cpu", prefill_test.test_layer_regions_match_eager_cpu, {}),
         ("layer_regions_eager_fallbacks", prefill_test.test_layer_regions_eager_when_inactive_or_too_long, {}),
         ("layer_region_graphs_gpu", prefill_test.test_layer_region_graphs_replay_equals_eager_gpu, {}),
+        ("layer_regions_deployed_chunk_cpu", prefill_test.test_layer_regions_match_eager_at_deployed_chunk_cpu, {}),
+        ("activation_reserve_use", prefill_test.test_activation_reserve_use, {}),
+        ("layer_region_graphs_every_bucket_36864_gpu",
+         prefill_test.test_layer_region_graphs_every_bucket_at_deployed_chunk_gpu, {}),
     ]
     cases.append(("pdl_contract hyper", lambda: _no_violations(moe_test), {}))
     results = []

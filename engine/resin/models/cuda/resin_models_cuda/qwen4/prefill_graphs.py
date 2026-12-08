@@ -74,6 +74,23 @@ def region_buffer_bytes(config, max_tokens: int) -> int:
     return max_tokens * columns * torch.bfloat16.itemsize
 
 
+def activation_reserve_use(
+    free_at_plan: int, free_after_capture: int, planned_bytes: int, reserve_bytes: int
+) -> int:
+    """Device bytes the graph captures (and everything else allocated after the cache plan
+    besides the planned ``planned_bytes``: KV pool, workspace, region buffers) took out of
+    the activation reserve; more than ``reserve_bytes`` is an error, since the KV pool was
+    sized on the assumption that it fits."""
+    used = free_at_plan - free_after_capture - planned_bytes
+    if used > reserve_bytes:
+        raise RuntimeError(
+            f"CUDA graph capture took {used / 1024**3:.2f} GiB beyond the planned allocations; "
+            f"the activation reserve is {reserve_bytes / 1024**3:.2f} GiB (lower the prompt chunk "
+            "or raise the reserve)"
+        )
+    return used
+
+
 class PrefillLayerGraphs:
     """The ``prefill`` graph mode of a Qwen4 runner: shapes (bucket, layer + 1).
 
@@ -196,6 +213,7 @@ __all__ = [
     "POLICIES",
     "POLICY_ENV",
     "PrefillLayerGraphs",
+    "activation_reserve_use",
     "policy_from_env",
     "prefill_buckets",
     "region_buffer_bytes",

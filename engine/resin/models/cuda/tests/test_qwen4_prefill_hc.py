@@ -380,6 +380,26 @@ def test_layer_regions_match_eager_cpu():
     )
 
 
+def test_layer_regions_match_eager_at_deployed_chunk_cpu():
+    # arc_engine.json's chunk (36864): a whole c16 wave of 2048-token prompts (32768 rows) and the largest bucket
+    # through the full-size buffers, then a smaller step (stale rows must not leak). Negative control:
+    # plants/qwen4_prefill_graphs_buffers_capped_8192.patch (the attention-output buffer sized for 8192 rows
+    # whatever the chunk).
+    _region_compare(
+        "cpu", torch.float32, (36864, 32768, 33000, 2063), 36864, HIDDEN, LOWRANK, capture=False,
+        tolerance={"atol": 1e-5, "rtol": 1e-5},
+    )
+
+
+def test_activation_reserve_use():
+    gib = 1024**3
+    # 80 GiB free at plan, 60 GiB planned (KV + workspace + region buffers), 15 GiB free after capture: 5 GiB used.
+    assert prefill_graphs.activation_reserve_use(80 * gib, 15 * gib, 60 * gib, 12 * gib) == 5 * gib
+    assert prefill_graphs.activation_reserve_use(80 * gib, 8 * gib, 60 * gib, 12 * gib) == 12 * gib
+    with pytest.raises(RuntimeError, match="activation reserve"):
+        prefill_graphs.activation_reserve_use(80 * gib, 8 * gib - 1, 60 * gib, 12 * gib)
+
+
 def test_layer_regions_eager_when_inactive_or_too_long():
     log = []
     model = _model("cpu", torch.float32, log, HIDDEN, LOWRANK)
@@ -406,3 +426,20 @@ def test_layer_region_graphs_replay_equals_eager_gpu():
         tolerance={"atol": 0.06, "rtol": 0.05},
     )
     assert len(runner.graphs) == 7 * len(LAYER_TYPES)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
+def test_layer_region_graphs_every_bucket_at_deployed_chunk_gpu():
+    # arc_engine.json's chunk (36864): every bucket captured (largest first, one shared pool, as the engine does) and
+    # replayed at its exact row count, then padded counts (2063 -> 2176, 33000 -> 34816); each equals the padded
+    # eager regions bit for bit. Peak device memory of the captures is printed for the record.
+    buckets = prefill_graphs.prefill_buckets(36864)
+    torch.cuda.reset_peak_memory_stats()
+    before = torch.cuda.memory_allocated()
+    runner = _region_compare(
+        "cuda", torch.bfloat16, (*reversed(buckets), 2063, 33000), 36864, 2048, 256, capture=True,
+        tolerance={"atol": 0.06, "rtol": 0.05},
+    )
+    assert set(runner.graphs) == {(bucket, layer + 1) for bucket in buckets for layer in range(len(LAYER_TYPES))}
+    peak = (torch.cuda.max_memory_allocated() - before) / 1024**3
+    print(f"buckets {len(buckets)}; peak allocated above start {peak:.2f} GiB")
