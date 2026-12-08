@@ -4536,11 +4536,11 @@ class Orchestrator:
                 over = numerics.over_kl_budget(kl, start, self.spec.fidelity.lossy_kl_budget)
                 fid_ok, why_f = over is None, over or f"KL k3 {kl:.3g} is inside the owner's KL budget"
         broken = broken_output(res, self.result("reference"))  # NaN, empty or missing answers, the leak probe
-        bpts = {p["conc"]: p for p in base.get("points") or []}
+        bpts = {p["conc"]: p for p in base.get("points") or [] if p.get("valid") is not False}
         ratios, ttft_bad = [], False
         for p in res.get("points") or []:
             b = bpts.get(p.get("conc"))
-            if b and b.get("p90_intvty") and p.get("p90_intvty"):
+            if b and b.get("p90_intvty") and p.get("p90_intvty") and p.get("valid") is not False:
                 ratios.append(p["p90_intvty"] / b["p90_intvty"])
                 if (b.get("p90_ttft") and p.get("p90_ttft")
                         and p["p90_ttft"] > max(TTFT_FACTOR * b["p90_ttft"], b["p90_ttft"] + TTFT_NOISE_FLOOR_S)):
