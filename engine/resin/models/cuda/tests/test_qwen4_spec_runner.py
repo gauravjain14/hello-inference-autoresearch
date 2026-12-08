@@ -585,8 +585,9 @@ class Session:
         )
         runner.speculative_draft_tokens = k
         runner.speculative_max_batch = max_batch if k else None
-        runner._drafting, runner._prompted = set(), set()
+        runner._drafting = set()
         runner._prefill_checkpoint_done = None
+        runner._prefill_synced = False
         runner._prefill_graphs = contextlib.nullcontext
         runner._seed_width = H + MULTI
         runner._pending = torch.zeros(1, max_batch, k, dtype=torch.float64) if k else None
@@ -689,7 +690,7 @@ class Session:
             if checkpoint_slots
             else ()
         )
-        for chunk in chunks:
+        for chunk_index, chunk in enumerate(chunks):
             spans, ids, positions, start = [], [], [], 0
             for sequence in sequences:
                 tokens = chunk[sequence]
@@ -697,12 +698,14 @@ class Session:
                 ids.extend(tokens)
                 positions.extend(range(contexts[sequence], contexts[sequence] + len(tokens)))
                 start += len(tokens)
+            is_last_chunk = chunk_index == len(chunks) - 1
             plan = SimpleNamespace(
                 phase=self.module.BatchPhase.PREFILL,
                 context_lengths=[contexts[s] for s in sequences],
                 needs_prompt_logprobs=False,
                 sequence_ids=np.array(sequences, dtype=np.int64),
                 num_sequences=len(sequences),
+                sampling_mask=np.full(len(sequences), is_last_chunk, dtype=bool),
                 cache_groups=cache_groups,
             )
             self.batch = sequences

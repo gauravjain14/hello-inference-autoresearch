@@ -18,9 +18,14 @@ from __future__ import annotations
 from typing import Any, cast
 
 import torch
-import triton
-import triton.language as tl
 from torch import Tensor
+
+try:
+    import triton
+    import triton.language as tl
+except ImportError:  # CPU-only test environments without Triton
+    triton = None  # type: ignore[assignment]
+    tl = None  # type: ignore[assignment]
 
 # Crossover where single-kernel recurrence beats FLA's multi-kernel chunk pipeline.
 SMALL_PREFILL_MAX_LEN = 64
@@ -28,62 +33,64 @@ _BV = 32
 _QK_L2_EPS = 1e-6
 
 
-@triton.jit
-def _gdn_varlen_recurrent_kernel(
-    q_ptr,
-    k_ptr,
-    v_ptr,
-    g_ptr,
-    beta_ptr,
-    h0_ptr,
-    out_ptr,
-    ht_ptr,
-    cu_ptr,
-    q_stride_t,
-    k_stride_t,
-    v_stride_t,
-    g_stride_t,
-    beta_stride_t,
-    out_stride_t,
-    scale,
-    HK: tl.constexpr,
-    HV: tl.constexpr,
-    K: tl.constexpr,
-    V: tl.constexpr,
-    BV: tl.constexpr,
-):
-    n = tl.program_id(0)
-    vh = tl.program_id(1)
-    iv = tl.program_id(2)
-    kh = vh // (HV // HK)
+if triton is not None:
 
-    start = tl.load(cu_ptr + n)
-    end = tl.load(cu_ptr + n + 1)
+    @triton.jit
+    def _gdn_varlen_recurrent_kernel(
+        q_ptr,
+        k_ptr,
+        v_ptr,
+        g_ptr,
+        beta_ptr,
+        h0_ptr,
+        out_ptr,
+        ht_ptr,
+        cu_ptr,
+        q_stride_t,
+        k_stride_t,
+        v_stride_t,
+        g_stride_t,
+        beta_stride_t,
+        out_stride_t,
+        scale,
+        HK: tl.constexpr,
+        HV: tl.constexpr,
+        K: tl.constexpr,
+        V: tl.constexpr,
+        BV: tl.constexpr,
+    ):
+        n = tl.program_id(0)
+        vh = tl.program_id(1)
+        iv = tl.program_id(2)
+        kh = vh // (HV // HK)
 
-    ok = tl.arange(0, K)
-    ov = iv * BV + tl.arange(0, BV)
-    state_base = (n * HV + vh) * K * V
-    tile = ok[:, None] * V + ov[None, :]
-    h = tl.load(h0_ptr + state_base + tile).to(tl.float32)
+        start = tl.load(cu_ptr + n)
+        end = tl.load(cu_ptr + n + 1)
 
-    for t in range(start, end):
-        q_t = tl.load(q_ptr + t * q_stride_t + kh * K + ok).to(tl.float32)
-        k_t = tl.load(k_ptr + t * k_stride_t + kh * K + ok).to(tl.float32)
-        v_t = tl.load(v_ptr + t * v_stride_t + vh * V + ov).to(tl.float32)
-        g_t = tl.load(g_ptr + t * g_stride_t + vh).to(tl.float32)
-        b_t = tl.load(beta_ptr + t * beta_stride_t + vh).to(tl.float32)
+        ok = tl.arange(0, K)
+        ov = iv * BV + tl.arange(0, BV)
+        state_base = (n * HV + vh) * K * V
+        tile = ok[:, None] * V + ov[None, :]
+        h = tl.load(h0_ptr + state_base + tile).to(tl.float32)
 
-        q_t = q_t / tl.sqrt(tl.sum(q_t * q_t) + _QK_L2_EPS) * scale
-        k_t = k_t / tl.sqrt(tl.sum(k_t * k_t) + _QK_L2_EPS)
+        for t in range(start, end):
+            q_t = tl.load(q_ptr + t * q_stride_t + kh * K + ok).to(tl.float32)
+            k_t = tl.load(k_ptr + t * k_stride_t + kh * K + ok).to(tl.float32)
+            v_t = tl.load(v_ptr + t * v_stride_t + vh * V + ov).to(tl.float32)
+            g_t = tl.load(g_ptr + t * g_stride_t + vh).to(tl.float32)
+            b_t = tl.load(beta_ptr + t * beta_stride_t + vh).to(tl.float32)
 
-        h = h * tl.exp(g_t)
-        v_pred = tl.sum(h * k_t[:, None], axis=0)
-        delta = (v_t - v_pred) * b_t
-        h = h + k_t[:, None] * delta[None, :]
-        o_t = tl.sum(h * q_t[:, None], axis=0)
-        tl.store(out_ptr + t * out_stride_t + vh * V + ov, o_t.to(out_ptr.dtype.element_ty))
+            q_t = q_t / tl.sqrt(tl.sum(q_t * q_t) + _QK_L2_EPS) * scale
+            k_t = k_t / tl.sqrt(tl.sum(k_t * k_t) + _QK_L2_EPS)
 
-    tl.store(ht_ptr + state_base + tile, h)
+            h = h * tl.exp(g_t)
+            v_pred = tl.sum(h * k_t[:, None], axis=0)
+            delta = (v_t - v_pred) * b_t
+            h = h + k_t[:, None] * delta[None, :]
+            o_t = tl.sum(h * q_t[:, None], axis=0)
+            tl.store(out_ptr + t * out_stride_t + vh * V + ov, o_t.to(out_ptr.dtype.element_ty))
+
+        tl.store(ht_ptr + state_base + tile, h)
 
 
 def gdn_varlen_recurrent_reference(

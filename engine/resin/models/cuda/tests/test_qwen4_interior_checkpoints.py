@@ -57,17 +57,45 @@ def qwen4_modules(monkeypatch):
     # Stub GPU-only kernel modules that model.py imports at top level.
     monkeypatch.setitem(
         sys.modules,
+        "resin_models_cuda.qwen4.attention",
+        _module(
+            "a",
+            apply_partial_rotary=None,
+            rms_norm_one_centered=lambda x, w, eps: (
+                x.float()
+                * torch.rsqrt(x.float().square().mean(-1, keepdim=True) + eps)
+                * (1.0 + w.float())
+            ).to(x.dtype),
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
         "resin_models_cuda.qwen4.hyper",
-        _module("h", prefill_mode=lambda: "torch", prefill_step=None, hyper_decode=None),
+        _module(
+            "h",
+            apply_pending=None,
+            counters_for=None,
+            hyper_decode=None,
+            pad_projection=None,
+            prefill_mode=lambda: "torch",
+        ),
     )
     monkeypatch.setitem(
         sys.modules,
         "resin_models_cuda.qwen4.moe_decode",
-        _module("md", MAX_DECODE_ROWS=16, TOPK=8, block_operands=None, decode_mode=lambda: "eager", moe_decode=None),
+        _module(
+            "md",
+            MAX_DECODE_ROWS=16,
+            TOPK=8,
+            block_operands=None,
+            counters_for=None,
+            decode_mode=lambda: "eager",
+            moe_decode=None,
+        ),
     )
     monkeypatch.setitem(
         sys.modules,
-        "resin_models_cuda.qwen4.moe_fp8",
+        "resin_models_cuda.qwen4.moe",
         _module("mf", fused_experts_fp8=None),
     )
     monkeypatch.setitem(

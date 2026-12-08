@@ -901,7 +901,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         # The first token reaches the host before the drafter's prompt pass is
         # enqueued, so that pass stays off the time to first token.
         output = format_output(logits, sampled, plan, prompt_logprobs=scores)
-        self._prefill_synced = bool(np.any(plan.sampling_mask))
+        self._prefill_synced = bool(np.any(getattr(plan, "sampling_mask", ())))
         flags: list[bool] = []
         if complete is not None:
             if previous_multi is None:
