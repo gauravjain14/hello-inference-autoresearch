@@ -1,0 +1,17 @@
+{
+  "name": "qwen4-prefill-r19-bench",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "kar/tasks/kernels-r19-2",
+    "engine/resin/models/cuda/resin_models_cuda/qwen4"
+  ],
+  "workdir": "kar/bench",
+  "command": ["python", "qwen4_prefill_r19_bench.py", "--out", "results/qwen4_prefill_r19_bench.json"],
+  "outputs": ["results/*.json"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 360,
+  "max_usd": 1.2,
+  "cache": true
+}
