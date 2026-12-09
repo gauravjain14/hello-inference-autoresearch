@@ -129,11 +129,25 @@ def collect(ex: Exporter, include_dismissed: bool) -> None:
         ex.get(f"/api/app/runs/{rid}/kernel-profiles")
 
 
+_PRIVATE_V4 = re.compile(r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.)")
+
+
+def _public_ip(m: re.Match) -> str:
+    ip = m.group(0)
+    if _PRIVATE_V4.match(ip) or any(int(o) > 255 for o in ip.split(".")):
+        return ip
+    return "<ip>"
+
+
 def scrub(text: str) -> str:
     home = os.path.expanduser("~")
     for path, label in ((str(ROOT), "<arc>"), (os.environ.get("ARC_HOME", ""), "<arc>"), (home, "~")):
         if path and len(path) > 1:
             text = text.replace(path, label)
+    # Client addresses and private Modal endpoints/workspace links never go public.
+    text = re.sub(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", _public_ip, text)
+    text = re.sub(r"https?://[A-Za-z0-9-]+--[A-Za-z0-9.-]+\.modal\.(?:direct|run)[^\s\"']*", "<modal-endpoint>", text)
+    text = re.sub(r"modal\.com/apps/[A-Za-z0-9_-]+", "modal.com/apps/<workspace>", text)
     return text
 
 
