@@ -1,8 +1,8 @@
-# Arc · Neon
+# Arc
 
 **Bring any model, any hardware, any traffic shape. Climb to the speed of light.**
 
-Arc · Neon is an autonomous GPU inference compiler and optimization console. Instead of forcing every model and traffic shape through one compromised server binary, Arc builds on top of the [**Resin**](engine/resin/) runtime substrate and compiles **independent inference engines** per `(model, GPU topology, traffic regime)` under [`targets/`](targets/).
+Arc is an autonomous GPU inference compiler and optimization console. Instead of forcing every model and traffic shape through one compromised server binary, Arc builds on top of the [**Resin**](engine/resin/) runtime substrate and compiles **independent inference engines** per `(model, GPU topology, traffic regime)` under [`targets/`](targets/).
 
 Autonomous coding agents — guided by a **Chief Architect**, **Web ResearchAgent**, **Valley-Crossing**, and **Meta-Learner** — profile real GPU forward passes with CUPTI, fuse CUDA/Triton/PTX kernels, capture CUDA graphs, tune prefix caching and speculative decoding, and iterate until every phase approaches the **physical hardware speed of light** (measured HBM bandwidth and tensor compute floor).
 
@@ -14,7 +14,7 @@ Autonomous coding agents — guided by a **Chief Architect**, **Web ResearchAgen
 
 The underlying inference substrate in [`engine/resin/`](engine/resin/) is forked from [**Resin**](engine/resin/README.md) by **Eric Zhang** (Apache-2.0 — *"a small Rust substrate for model-specific inference engines"*), which provides the headless Rust scheduler (`crates/resin-core`), paged KV allocator, HTTP/Prometheus serving scaffold, and initial CUDA runner framework. Original licensing and attribution are preserved intact in [`engine/resin/LICENSE`](engine/resin/LICENSE) and [`engine/resin/NOTICE`](engine/resin/NOTICE).
 
-On top of Resin, Arc · Neon adds:
+On top of Resin, Arc adds:
 - **Rust KV & scheduler extensions (`crates/resin-core`):** Window-only SWA KV publish (`6.2×` HBM KV capacity), aligned prompt-end snapshot retention, continuation tail overlap + 4-page lease, prompt-boundary write-through, turn eviction, and short-first scheduling.
 - **DeepSeek-V4.1-Flash `4× H200` TP4/EP4 stack:** Fused single NVLink all-reduce, 16-head K1 pipelined decode, ordered Humming MoE, sharded TP4 indexer, and fast TP CUDA-graph control.
 - **Full Qwen4-35B-A3B `1× H200` CUDA engine (`models/cuda/resin_models_cuda/qwen4/`):** Coupled GDN/Conv1d/PLE/MTP prefix-state checkpointing, shifted `MTP_GROUP=2` draft persistence, fused SM90 QSA prefill, split-KV QSA decode, merged GDN/QSA GEMMs, varlen `causal_conv1d+SiLU`, PDL overlap, and breakable prefill CUDA graphs — compiled separately for 40K short-prompt and 131K multi-turn coding regimes.
@@ -29,11 +29,11 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 
 #### 1. DeepSeek-V4.1-Flash · `4× H200` (TP4/EP4) · `1M` Context · AgentX (`Release Ready`)
 - **Target directory:** [`targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/`](targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/)
-- **Inference engine branch:** `builds/deepseek-v4.1-flash-h200x4-1m-agentx` (`neon-tp4-v15`)
+- **Inference engine branch:** `builds/deepseek-v4.1-flash-h200x4-1m-agentx` (`v15`)
 
 | Engine (`c=16`, official 3,600s AgentX soak) | Throughput / GPU | p50 / p90 Interactivity | p50 / p90 TTFT | Decode `b=16` Step | HBM KV Capacity | Cache Hit | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Arc · Neon `v15`** | **`26,788.5 tok/s`** | **`199.7 / 104.6 tok/s/u`** | **`205 / 901 ms`** | **`18.31 ms`** (`-12.6%`) | **`35.23M tok` (`1.76×`)** | **`96.72%`** | **`97.27%`** | **`0`** |
+| **Arc `v15`** | **`26,788.5 tok/s`** | **`199.7 / 104.6 tok/s/u`** | **`205 / 901 ms`** | **`18.31 ms`** (`-12.6%`) | **`35.23M tok` (`1.76×`)** | **`96.72%`** | **`97.27%`** | **`0`** |
 | *Ref · vLLM v0.3.3* | *26,463.2 tok/s* | *188.7 / 114.3 tok/s/u* | *275 / 726 ms* | *20.96 ms* | *20.0M tok* | — | *96.66%* | *0* |
 
 #### 2. Qwen4-35B-A3B-FP8 · `1× H200` · `40K` Fixed Short-Prompts (`Release Ready`)
