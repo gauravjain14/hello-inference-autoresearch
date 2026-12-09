@@ -1,0 +1,22 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_prefill.py
+@@ -1278,7 +1278,7 @@
+     if USE_PDL:
+         tl.extra.cuda.gdc_wait()
+ 
+-    reach = tl.load(positions_ptr + row) + 1
++    reach = tl.load(positions_ptr + row)
+     complete = reach // BLOCK
+     tail = reach % BLOCK
+     count = tl.minimum(complete, top)
+@@ -1504,8 +1504,8 @@
+     t_q_global = group * BQ + t_q
+     t_q_valid = t_q_global < N
+     t_pos = tl.load(positions_ptr + t_q_global, mask=t_q_valid, other=0)
+-    t_tail = (t_pos + 1) % BLOCK
+-    t_blk = (t_pos + 1) // BLOCK
++    t_tail = t_pos % BLOCK
++    t_blk = t_pos // BLOCK
+     t_valid = t_q_valid & (t_off_t < t_tail)
+     if tl.max(t_valid.to(tl.int32), axis=0) > 0:
+         t_tok = t_blk * BLOCK + t_off_t

@@ -140,11 +140,12 @@ def _varlen_conv1d_silu_kernel(
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
 
-    acc = _round_bf16(acc)
+    if x_ptr.dtype.element_ty == tl.bfloat16:
+        acc = _round_bf16(acc)
     if APPLY_SILU:
-        out_val = (acc * (1.0 / (1.0 + tl.exp(-acc)))).to(tl.bfloat16)
+        out_val = (acc * (1.0 / (1.0 + tl.exp(-acc)))).to(x_ptr.dtype.element_ty)
     else:
-        out_val = acc.to(tl.bfloat16)
+        out_val = acc.to(x_ptr.dtype.element_ty)
 
     if SPLIT_QKV:
         if c0 < key_dim:

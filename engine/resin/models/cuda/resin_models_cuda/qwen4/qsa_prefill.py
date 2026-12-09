@@ -48,7 +48,7 @@ PAGE_TOKENS = 128
 LOG2E = 1.4426950408889634
 
 DIRECT_SPLIT_MAX_Q = 16
-BQ8_SPLIT_MAX_Q = 128
+BQ8_SPLIT_MAX_Q = 32
 BQ8_MAX_Q = 512
 ENTRIES = 8
 QUERY_ROWS = 16
@@ -863,20 +863,27 @@ class _CudaMod:
         self._has_launch_ex = hasattr(driver, "cuLaunchKernelEx") and hasattr(
             driver.CUlaunchAttributeID, "CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION"
         )
-
-    def _launch(self, fn, grid_x, block_x, smem_bytes, stream_ptr, arg_ptrs, pdl: bool):
-        driver = self._driver
-        if pdl and self._has_launch_ex:
+        if self._has_launch_ex:
             cfg = driver.CUlaunchConfig()
-            cfg.gridDimX, cfg.gridDimY, cfg.gridDimZ = grid_x, 1, 1
-            cfg.blockDimX, cfg.blockDimY, cfg.blockDimZ = block_x, 1, 1
-            cfg.sharedMemBytes = smem_bytes
-            cfg.hStream = stream_ptr
+            cfg.gridDimY, cfg.gridDimZ = 1, 1
+            cfg.blockDimY, cfg.blockDimZ = 1, 1
             attr = driver.CUlaunchAttribute()
             attr.id = driver.CUlaunchAttributeID.CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION
             attr.value.programmaticStreamSerializationAllowed = 1
             cfg.attrs = [attr]
             cfg.numAttrs = 1
+            self._pdl_cfg = cfg
+        else:
+            self._pdl_cfg = None
+
+    def _launch(self, fn, grid_x, block_x, smem_bytes, stream_ptr, arg_ptrs, pdl: bool):
+        driver = self._driver
+        if pdl and self._pdl_cfg is not None:
+            cfg = self._pdl_cfg
+            cfg.gridDimX = grid_x
+            cfg.blockDimX = block_x
+            cfg.sharedMemBytes = smem_bytes
+            cfg.hStream = stream_ptr
             _cu_check(driver, driver.cuLaunchKernelEx(cfg, fn, arg_ptrs, 0))
         else:
             _cu_check(
@@ -1305,15 +1312,16 @@ def _qsa_direct_fused_kernel(
         m_i = m_new
 
     g_off = row.to(tl.int64) * g_row_stride + head_global.to(tl.int64) * g_head_stride
-    raw_g = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=head_ok[:, None], other=0.0).to(tl.float32)
+    raw_g_t = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=head_ok[:, None], other=0.0)
+    raw_g = raw_g_t.to(tl.float32)
 
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
 
-    attended = (acc / l_i[:, None]).to(tl.bfloat16).to(tl.float32)
-    sig = (1.0 / (1.0 + tl.exp(-raw_g))).to(tl.bfloat16).to(tl.float32)
+    attended = (acc / l_i[:, None]).to(raw_g_t.dtype).to(tl.float32)
+    sig = (1.0 / (1.0 + tl.exp(-raw_g))).to(raw_g_t.dtype).to(tl.float32)
     out_off = row.to(tl.int64) * out_row_stride + head_global.to(tl.int64) * DIM
-    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(tl.bfloat16), mask=head_ok[:, None])
+    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(raw_g_t.dtype), mask=head_ok[:, None])
 
 
 @triton.jit(do_not_specialize=("gate_row_stride", "gate_head_stride", "out_row_stride", "num_splits"))
@@ -1519,15 +1527,16 @@ def _qsa_union_attn_kernel(
         m_i = m_new
 
     g_off = q_global.to(tl.int64) * g_row_stride + head_global.to(tl.int64) * g_head_stride
-    raw_g = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=q_valid[:, None], other=0.0).to(tl.float32)
+    raw_g_t = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=q_valid[:, None], other=0.0)
+    raw_g = raw_g_t.to(tl.float32)
 
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
 
-    attended = (acc / l_i[:, None]).to(tl.bfloat16).to(tl.float32)
-    sig = (1.0 / (1.0 + tl.exp(-raw_g))).to(tl.bfloat16).to(tl.float32)
+    attended = (acc / l_i[:, None]).to(raw_g_t.dtype).to(tl.float32)
+    sig = (1.0 / (1.0 + tl.exp(-raw_g))).to(raw_g_t.dtype).to(tl.float32)
     out_off = q_global.to(tl.int64) * out_row_stride + head_global.to(tl.int64) * DIM
-    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(tl.bfloat16), mask=q_valid[:, None])
+    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(raw_g_t.dtype), mask=q_valid[:, None])
 
 
 @triton.jit(
@@ -1710,11 +1719,7 @@ def _direct_split_plan(rows: int, kv_heads: int, top: int) -> tuple[int, int]:
 def _union_splits(n: int, nb: int) -> int:
     if nb <= 0 or n > BQ8_SPLIT_MAX_Q:
         return 1
-    if n <= 32:
-        return 8
-    if n <= 64:
-        return 4
-    return 2
+    return 8
 
 
 def qsa_select_blocks_fused(
@@ -2189,8 +2194,8 @@ def warmup_qsa_prefill(
     # Exercise all constexpr branches:
     # - Direct split: n in {1, 2, 4, 8, 16} (covers warps=8/stages=1, warps=4/stages=2, SPLITS_POW2 up to 128)
     # - Direct fused: n=1, nb=1 (splits=1)
-    # - BQ=8 split: n=24 (splits=8), n=48 (splits=4), n=96 (splits=2)
-    # - BQ=8 single-pass: n=160 (BM=32, BQ=8)
+    # - BQ=8 split: n=24 (splits=8)
+    # - BQ=8 single-pass: n=48 (BM=16, BQ=8), n=160 (BM=32, BQ=8)
     # - BQ=16 single-pass: n=520 (BM=32, BQ=16)
     for n, nb in (
         (1, 1),
@@ -2201,7 +2206,6 @@ def warmup_qsa_prefill(
         (12, 512),
         (24, 512),
         (48, 512),
-        (96, 512),
         (160, 512),
         (520, 512),
     ):

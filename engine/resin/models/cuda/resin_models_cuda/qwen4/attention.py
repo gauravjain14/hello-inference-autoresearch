@@ -34,6 +34,7 @@ from resin_models_cuda.qwen4.indexing import (
     verify_rows,
 )
 from resin_models_cuda.qwen4.qsa_decode import qsa_decode, unit_rows
+from resin_models_cuda.qwen4.qsa_prefill import qsa_prefill, qsa_select_blocks_fused
 from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
 
 
@@ -261,6 +262,34 @@ class QsaSparseRun:
             return select_from_scores(
                 scores, self.positions, geometry.block, geometry.top_blocks
             )
+        if self.shift != 0 and rows == 1 and index_query.is_cuda:
+            if self.page_rows is None:
+                self.page_rows = index_page_rows(
+                    self.cache,
+                    1,
+                    self.num_blocks,
+                    geometry.block,
+                    group=self.group,
+                    shift=self.shift,
+                )[0].contiguous()
+            selected = qsa_select_blocks_fused(
+                index_query,
+                self.cache.index_rows,
+                self.page_rows,
+                self.positions,
+                norm_weight,
+                block_cos,
+                block_sin,
+                layer,
+                block=geometry.block,
+                top_blocks=geometry.top_blocks,
+                eps=eps,
+                shift=self.shift,
+                pdl=False,
+                sorted_output=True,
+            )
+            complete = torch.div(self.positions + 1, geometry.block, rounding_mode="floor")
+            return selected, torch.clamp(complete, max=min(geometry.top_blocks, self.num_blocks))
         keys = block_keys(
             self.cache,
             layer,
@@ -395,6 +424,59 @@ class QsaSparseRun:
             )
         return torch.cat(chunks, dim=0)
 
+    def prefill_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        block_cos: Tensor,
+        block_sin: Tensor,
+        *,
+        pdl: bool,
+        out: Tensor | None = None,
+    ) -> Tensor:
+        """Fused SM90 block-sparse QSA prefill (qsa_prefill.py) over one cache row's
+        sparse prompt queries: query and gate [N, H, D] give ``attention(query) * sigmoid(gate)``
+        [N, H * D]. Caches the row's per-page index bases and KV unit ids across layers."""
+        geometry = self.geometry
+        rows = self.cache.groups[self.group].slab_ids.shape[0]
+        if rows != 1 or self.shift != 0:
+            raise ValueError(f"prefill_gated expects a single unshifted cache row, got rows={rows} shift={self.shift}")
+        if self.page_rows is None:
+            self.page_rows = index_page_rows(
+                self.cache, 1, self.num_blocks, geometry.block, group=self.group
+            )[0].contiguous()
+        if self.units is None:
+            self.units = (
+                unit_rows(self.cache, 1, self.num_blocks, geometry.block, group=self.group)[0]
+                .to(torch.int32)
+                .contiguous()
+            )
+        return qsa_prefill(
+            query,
+            gate,
+            index_query,
+            self.cache.keys,
+            self.cache.values,
+            self.cache.index_rows,
+            self.units,
+            self.page_rows,
+            self.positions,
+            norm_weight,
+            block_cos,
+            block_sin,
+            layer,
+            scale=geometry.softmax_scale,
+            block=geometry.block,
+            top_blocks=geometry.top_blocks,
+            eps=eps,
+            pdl=pdl,
+            out=out,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class QsaPromptPart:
@@ -407,34 +489,62 @@ class QsaPromptPart:
 
 
 class QsaPromptRun:
-    """Every QSA query of one packed prompt forward under one FlashInfer plan.
+    """Every QSA query of one packed prompt forward.
 
-    The parts' queries are laid end to end in part order. A query's page-list length
-    depends only on its position, so the CSR is computed on the host
-    (:func:`stack_page_lists`) and planned once per forward. Each layer selects
-    blocks per part and rewrites the page ids in place (as the dense prefill plan
-    does), so no layer copies anything from the device to the host.
+    In reference mode (``fused=False``), every part shares one FlashInfer plan: the CSR
+    is computed on the host (:func:`stack_page_lists`) and planned once per forward, and
+    each layer selects blocks per part and rewrites page ids in place.
+
+    In fused mode (``fused=True``), single-query-per-row parts run ``decode_gated``
+    (split-KV) and multi-query parts run ``prefill_gated`` (SM90 adaptive block-sparse
+    prefill) with fused sigmoid gating, skipping the CSR, ``sparse_pages`` and FlashInfer.
     """
 
-    def __init__(self, parts: list[QsaPromptPart], geometry: QsaGeometry, wrapper: Any) -> None:
+    def __init__(
+        self,
+        parts: list[QsaPromptPart],
+        geometry: QsaGeometry,
+        wrapper: Any,
+        *,
+        fused: bool = False,
+        pdl: bool = False,
+    ) -> None:
         if not parts:
             raise ValueError("a QSA prompt run needs at least one part")
         if any(part.run.positions.numel() != len(part.host_positions) for part in parts):
             raise ValueError("QSA part's host and device positions disagree")
         self.parts, self.geometry, self.wrapper = parts, geometry, wrapper
-        self.lists = stack_page_lists(
-            [(part.host_positions, part.run.top) for part in parts], geometry.block
-        )
-        device = parts[0].run.positions.device
-        self.pages = torch.empty(self.lists.entries, dtype=torch.int32, device=device)
-        _plan(wrapper, self.lists.indptr, self.pages, self.lists.last, geometry)
-        self.keys4, self.values4 = parts[0].run.keys4, parts[0].run.values4
+        self.fused = fused
+        self.pdl = pdl
+        spans: list[tuple[int, int]] = []
+        offset = 0
+        for part in parts:
+            count = len(part.host_positions)
+            spans.append((offset, offset + count))
+            offset += count
+        self.query_spans = tuple(spans)
+        self.total_queries = offset
+        if fused:
+            self.lists = None
+            self.pages = None
+            self.keys4 = self.values4 = None
+        else:
+            self.lists = stack_page_lists(
+                [(part.host_positions, part.run.top) for part in parts], geometry.block
+            )
+            device = parts[0].run.positions.device
+            self.pages = torch.empty(self.lists.entries, dtype=torch.int32, device=device)
+            _plan(wrapper, self.lists.indptr, self.pages, self.lists.last, geometry)
+            self.keys4, self.values4 = parts[0].run.keys4, parts[0].run.values4
 
     def run(
         self, layer: int, query: Tensor, index_query: Tensor, norm_weight: Tensor, eps: float
     ) -> Tensor:
         """query [N, H, D]; index_query [N, H_idx, d] in part order. Returns [N, H, D]."""
+        if self.fused:
+            raise RuntimeError("fused QsaPromptRun requires run_gated")
         lists = self.lists
+        assert lists is not None and self.pages is not None
         if query.shape[0] != lists.queries:
             raise ValueError("QSA prompt queries disagree with the planned parts")
         geometry = self.geometry
@@ -450,6 +560,95 @@ class QsaPromptRun:
             place_part_pages(self.pages, base, span, layer_pages)
         return self.wrapper.run(query, (self.keys4, self.values4))
 
+    def run_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        *,
+        out: Tensor | None = None,
+    ) -> Tensor:
+        """query and gate [N, H, D]; index_query [N, H_idx, d]. Returns [N, H * D]."""
+        if query.shape[0] != self.total_queries:
+            raise ValueError("QSA prompt queries disagree with the planned parts")
+        if not self.fused:
+            attended = self.run(layer, query, index_query, norm_weight, eps)
+            gated = sigmoid_gate(attended[None], gate[None])[0]
+            if out is not None:
+                out.copy_(gated)
+                return out
+            return gated
+        if len(self.parts) == 1:
+            part = self.parts[0]
+            run = part.run
+            if run.cache.groups[0].slab_ids.shape[0] == self.total_queries and run.num_blocks > 0:
+                gated = run.decode_gated(
+                    layer,
+                    query if query.is_contiguous() else query.contiguous(),
+                    gate,
+                    index_query,
+                    norm_weight,
+                    eps,
+                    *part.rotary,
+                    pdl=self.pdl,
+                )
+                if out is not None:
+                    out.copy_(gated)
+                    return out
+                return gated
+            return run.prefill_gated(
+                layer,
+                query,
+                gate,
+                index_query,
+                norm_weight,
+                eps,
+                *part.rotary,
+                pdl=self.pdl,
+                out=out,
+            )
+        target = (
+            out
+            if out is not None
+            else torch.empty(
+                (self.total_queries, query.shape[1] * query.shape[2]),
+                dtype=query.dtype,
+                device=query.device,
+            )
+        )
+        for part, (first, stop) in zip(self.parts, self.query_spans, strict=True):
+            run = part.run
+            q_part = query[first:stop]
+            g_part = gate[first:stop]
+            iq_part = index_query[first:stop]
+            if run.cache.groups[0].slab_ids.shape[0] == stop - first and run.num_blocks > 0:
+                target[first:stop] = run.decode_gated(
+                    layer,
+                    q_part if q_part.is_contiguous() else q_part.contiguous(),
+                    g_part,
+                    iq_part,
+                    norm_weight,
+                    eps,
+                    *part.rotary,
+                    pdl=self.pdl,
+                )
+            else:
+                run.prefill_gated(
+                    layer,
+                    q_part,
+                    g_part,
+                    iq_part,
+                    norm_weight,
+                    eps,
+                    *part.rotary,
+                    pdl=self.pdl,
+                    out=target[first:stop],
+                )
+        return target
+
 
 class QsaShiftedPromptRun:
     """Sparse prompt queries against shifted storage (``MTP_GROUP``), run via ``qsa_decode``.
@@ -457,12 +656,13 @@ class QsaShiftedPromptRun:
     FlashInfer's 4-token paged decode assumes unshifted 4-token alignment; ``qsa_decode``
     addresses each token directly and applies ``sigmoid(gate)`` in its merge kernel."""
 
-    def __init__(self, parts: list[QsaPromptPart]) -> None:
+    def __init__(self, parts: list[QsaPromptPart], *, fused: bool = False) -> None:
         if not parts:
             raise ValueError("a shifted QSA prompt run needs at least one part")
         if any(part.run.positions.numel() != len(part.host_positions) for part in parts):
             raise ValueError("QSA part's host and device positions disagree")
         self.parts = parts
+        self.fused = bool(fused)
         spans, cursor = [], 0
         for part in parts:
             count = len(part.host_positions)
@@ -498,7 +698,7 @@ class QsaShiftedPromptRun:
                 eps,
                 *part.rotary,
                 pdl=False,
-                force_splits=1,
+                force_splits=None if (self.fused and query.is_cuda and (stop - first) <= 64) else 1,
             )
         return out
 

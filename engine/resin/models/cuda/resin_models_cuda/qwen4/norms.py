@@ -47,7 +47,7 @@ def _round_bf16(x):
     return tl.where(x != x, x, bits.to(tl.float32, bitcast=True))
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("rows", "x_stride", "gate_tok_stride", "gate_head_stride"))
 def _gated_rms_norm_kernel(
     x_ptr,
     gate_ptr,
@@ -55,8 +55,10 @@ def _gated_rms_norm_kernel(
     out_ptr,
     rows,
     x_stride,
-    gate_stride,
+    gate_tok_stride,
+    gate_head_stride,
     eps,
+    HEADS: tl.constexpr,
     DIM: tl.constexpr,
     ROWS: tl.constexpr,
     ROUND_PRODUCT: tl.constexpr,
@@ -71,9 +73,15 @@ def _gated_rms_norm_kernel(
     scaled = tl.load(weight_ptr + columns).to(tl.float32)[None, :] * normed
     if ROUND_PRODUCT:
         scaled = _round_bf16(scaled)
-    logits = tl.load(
-        gate_ptr + row_ids[:, None] * gate_stride + columns[None, :], mask=live, other=0.0
-    ).to(tl.float32)
+    if HEADS == 1:
+        gate_off = row_ids[:, None] * gate_tok_stride + columns[None, :]
+    else:
+        gate_off = (
+            (row_ids // HEADS)[:, None] * gate_tok_stride
+            + (row_ids % HEADS)[:, None] * gate_head_stride
+            + columns[None, :]
+        )
+    logits = tl.load(gate_ptr + gate_off, mask=live, other=0.0).to(tl.float32)
     gate = libdevice.div_rn(1.0, 1.0 + libdevice.exp(-logits))
     tl.store(
         out_ptr + row_ids[:, None] * DIM + columns[None, :],
@@ -88,7 +96,8 @@ _GATED_ROWS = 4  # 32 GDN value heads x 16 decode rows = 512 rows -> 128 program
 def gated_rms_norm(
     x: Tensor, gate: Tensor, weight: Tensor, eps: float, *, interpreted: bool = False
 ) -> Tensor:
-    """``x``, ``gate`` [rows, dim] BF16 CUDA (unit column stride), ``weight`` [dim].
+    """``x`` [rows, dim] BF16 CUDA, ``gate`` [rows, dim] or [tokens, heads, dim] with
+    ``tokens * heads == rows`` and unit column stride, ``weight`` [dim].
 
     ``interpreted``: the caller runs Triton's interpreter, so CPU tensors are accepted.
     """
@@ -98,11 +107,23 @@ def gated_rms_norm(
         raise ValueError(f"gated RMSNorm takes BF16 inputs, got {x.dtype} and {gate.dtype}")
     if weight.dtype not in (torch.bfloat16, torch.float32):
         raise ValueError(f"gated RMSNorm weight must be BF16 or FP32, got {weight.dtype}")
-    if tuple(gate.shape) != (rows, dim) or tuple(weight.shape) != (dim,):
-        raise ValueError(
-            f"gate {tuple(gate.shape)} and weight {tuple(weight.shape)} do not match x {(rows, dim)}"
-        )
-    if x.stride(1) != 1 or gate.stride(1) != 1 or not weight.is_contiguous():
+    if tuple(weight.shape) != (dim,):
+        raise ValueError(f"weight {tuple(weight.shape)} does not match x {(rows, dim)}")
+    if gate.ndim == 2:
+        if tuple(gate.shape) != (rows, dim) or gate.stride(1) != 1:
+            raise ValueError(f"gate {tuple(gate.shape)} stride {gate.stride()} invalid for {(rows, dim)}")
+        gate_heads = 1
+        gate_tok_stride = gate.stride(0)
+        gate_head_stride = 0
+    elif gate.ndim == 3:
+        if gate.shape[0] * gate.shape[1] != rows or gate.shape[2] != dim or gate.stride(2) != 1:
+            raise ValueError(f"gate {tuple(gate.shape)} stride {gate.stride()} invalid for {(rows, dim)}")
+        gate_heads = gate.shape[1]
+        gate_tok_stride = gate.stride(0)
+        gate_head_stride = gate.stride(1)
+    else:
+        raise ValueError(f"gate {tuple(gate.shape)} must be 2D or 3D")
+    if x.stride(1) != 1 or not weight.is_contiguous():
         raise ValueError("gated RMSNorm needs unit column strides")
     if dim & (dim - 1):
         raise ValueError(f"gated RMSNorm needs a power-of-two width, got {dim}")
@@ -115,8 +136,10 @@ def gated_rms_norm(
             out,
             rows,
             x.stride(0),
-            gate.stride(0),
+            gate_tok_stride,
+            gate_head_stride,
             eps,
+            HEADS=gate_heads,
             DIM=dim,
             ROWS=_GATED_ROWS,
             ROUND_PRODUCT=weight.dtype == torch.bfloat16,

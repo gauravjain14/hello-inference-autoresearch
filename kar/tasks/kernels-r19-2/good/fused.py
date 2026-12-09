@@ -1,15 +1,10 @@
-"""Fused Hopper SM90 QSA prefill kernel candidate for kar/tasks/kernels-r19-2.
+"""Fused Hopper SM90 QSA prefill candidate (v2) for kar/tasks/kernels-r19-2.
 
-Pipeline per layer:
-1. _block_keys_kernel (Triton): single-launch 4-token FP32 mean -> BF16 -> one-centered RMSNorm -> BF16 -> partial NeoX RoPE -> BF16.
-2. _qsa_score_wgmma_kernel (Triton): adaptive BM=16/32 BF16-TC (FP32 accum) Q@K^T + ReLU + 4-head sum, L2-resident <=16MB score chunks, runtime num_splits targeting >=264 CTAs.
-3. qsa_topk512_radix (NVRTC CUDA): 512-thread float4-vectorized exact FP32 radix top-512 emitting strictly ascending deterministic block ids (no torch.sort needed, improves L2 locality).
-4. Adaptive block-sparse attention + fused BF16 sigmoid(gate) epilogue:
-   - N <= 64: Direct-unit Split-KV (_qsa_direct_split_kernel + _qsa_direct_merge_kernel), 264 CTAs across 132 SMs, zero union overhead.
-   - 64 < N <= 512: Direct-unit Single-Pass (_qsa_direct_fused_kernel), 132..1024 CTAs, zero union/merge overhead.
-   - N > 512: Q-grouped SM90 WGMMA (qsa_build_union_16 + _qsa_union_attn_kernel).
-
-All Triton kernels mark runtime integer/stride args in do_not_specialize to prevent live JIT recompiles.
+Uses the exact winning v2 kernels from qsa_prefill.py:
+- _block_keys_kernel (single-launch BF16 pooled+RMSNorm+partial-RoPE block keys)
+- _qsa_score_wgmma_kernel (adaptive BM=16/32 BF16-TC FP32-accum, L2-resident <=16MB chunks, runtime num_splits)
+- qsa_topk512_radix (512-thread float4 2-pass exact FP32 radix top-k) + sorted variant for direct-unit
+- causal-bounded qsa_build_union_8/16 + adaptive 4-tier attention (Direct Split <=16, BQ=8 Split <=32, BQ=8 <=512, BQ=16 >512)
 """
 import ctypes
 import math
@@ -32,8 +27,9 @@ EPS = 1e-6
 SCALE = HEAD_DIM**-0.5
 LOG2E = 1.4426950408889634
 
-DIRECT_SPLIT_MAX_Q = 64
-DIRECT_FUSED_MAX_Q = 512
+DIRECT_SPLIT_MAX_Q = 16
+BQ8_SPLIT_MAX_Q = 32
+BQ8_MAX_Q = 512
 ENTRIES = 8
 QUERY_ROWS = 16
 TARGET_PROGRAMS = 264
@@ -117,8 +113,6 @@ struct TopkParams {
     int32_t block;
 };
 
-// Exact FP32 radix top-k with 512 threads, float4 coalesced loads, and deterministic
-// strictly-ascending block-id output (lowest-index-first tie-breaking).
 extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkParams p) {
     const int row_idx = blockIdx.x;
     if (row_idx >= p.M) return;
@@ -132,9 +126,237 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
     int* out_row = reinterpret_cast<int*>(p.out_selected) + (size_t)(p.q_offset + row_idx) * top;
 
     if (complete <= top) {
-        for (int j = tid; j < top; j += 512) {
-            out_row[j] = (j < complete) ? j : 0x7FFFFFFF;
+        for (int j = tid; j < top; j += 512) out_row[j] = (j < complete) ? j : 0x7FFFFFFF;
+        return;
+    }
+
+    const float* row = reinterpret_cast<const float*>(p.scores) + (size_t)row_idx * p.score_stride;
+    const int vec_n = complete >> 2;
+    const int tail_start = vec_n << 2;
+    const float4* row4 = reinterpret_cast<const float4*>(row);
+
+    __shared__ uint32_t s_hist[2048];
+    __shared__ uint32_t s_cand_val[4096];
+    __shared__ int s_cand_idx[4096];
+    __shared__ int s_warp_tot[16];
+    __shared__ int s_warp_base[16];
+    __shared__ int s_T1, s_gt1, s_T2, s_gt2, s_T3, s_gt3;
+    __shared__ int s_out_cnt, s_cand_cnt, s_chunk_tot;
+
+    for (int i = tid; i < 2048; i += 512) s_hist[i] = 0u;
+    if (tid == 0) { s_out_cnt = 0; s_cand_cnt = 0; }
+    __syncthreads();
+
+    for (int i = tid; i < vec_n; i += 512) {
+        float4 v = row4[i];
+        atomicAdd(&s_hist[float_to_ord(v.x) >> 20], 1u);
+        atomicAdd(&s_hist[float_to_ord(v.y) >> 20], 1u);
+        atomicAdd(&s_hist[float_to_ord(v.z) >> 20], 1u);
+        atomicAdd(&s_hist[float_to_ord(v.w) >> 20], 1u);
+    }
+    for (int b = tail_start + tid; b < complete; b += 512) atomicAdd(&s_hist[float_to_ord(row[b]) >> 20], 1u);
+    __syncthreads();
+
+    find_radix_threshold_512<2048>(s_hist, top, tid, s_warp_tot, s_warp_base, &s_T1, &s_gt1);
+    const uint32_t T1 = (uint32_t)s_T1;
+    const int rem1 = top - s_gt1;
+    const int eq1 = (int)s_hist[T1];
+    __syncthreads();
+
+    for (int i = tid; i < 1024; i += 512) s_hist[i] = 0u;
+    __syncthreads();
+
+    const bool use_smem_cand = (eq1 <= 4096);
+    for (int i = tid; i < vec_n; i += 512) {
+        float4 v = row4[i];
+        uint32_t us[4] = {float_to_ord(v.x), float_to_ord(v.y), float_to_ord(v.z), float_to_ord(v.w)};
+        int b0 = i << 2;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            uint32_t u = us[k];
+            uint32_t b1 = u >> 20;
+            if (b1 > T1) {
+                int dst = atomicAdd(&s_out_cnt, 1);
+                if (dst < top) out_row[dst] = b0 + k;
+            } else if (b1 == T1) {
+                atomicAdd(&s_hist[(u >> 10) & 0x3FFu], 1u);
+                if (use_smem_cand) {
+                    int c = atomicAdd(&s_cand_cnt, 1);
+                    s_cand_val[c] = u;
+                    s_cand_idx[c] = b0 + k;
+                }
+            }
         }
+    }
+    for (int b = tail_start + tid; b < complete; b += 512) {
+        uint32_t u = float_to_ord(row[b]);
+        uint32_t b1 = u >> 20;
+        if (b1 > T1) {
+            int dst = atomicAdd(&s_out_cnt, 1);
+            if (dst < top) out_row[dst] = b;
+        } else if (b1 == T1) {
+            atomicAdd(&s_hist[(u >> 10) & 0x3FFu], 1u);
+            if (use_smem_cand) {
+                int c = atomicAdd(&s_cand_cnt, 1);
+                s_cand_val[c] = u;
+                s_cand_idx[c] = b;
+            }
+        }
+    }
+    __syncthreads();
+
+    find_radix_threshold_512<1024>(s_hist, rem1, tid, s_warp_tot, s_warp_base, &s_T2, &s_gt2);
+    const uint32_t T2 = (uint32_t)s_T2;
+    const int rem2 = rem1 - s_gt2;
+    __syncthreads();
+
+    for (int i = tid; i < 1024; i += 512) s_hist[i] = 0u;
+    __syncthreads();
+
+    if (use_smem_cand) {
+        const int n_cand = s_cand_cnt;
+        for (int c = tid; c < n_cand; c += 512) {
+            uint32_t u = s_cand_val[c];
+            uint32_t b2 = (u >> 10) & 0x3FFu;
+            if (b2 > T2) {
+                int dst = atomicAdd(&s_out_cnt, 1);
+                if (dst < top) out_row[dst] = s_cand_idx[c];
+            } else if (b2 == T2) {
+                atomicAdd(&s_hist[u & 0x3FFu], 1u);
+            }
+        }
+        __syncthreads();
+
+        find_radix_threshold_512<1024>(s_hist, rem2, tid, s_warp_tot, s_warp_base, &s_T3, &s_gt3);
+        const uint32_t T3 = (uint32_t)s_T3;
+        const int rem3 = rem2 - s_gt3;
+        const int eq3 = (int)s_hist[T3];
+        __syncthreads();
+
+        if (rem3 >= eq3) {
+            for (int c = tid; c < n_cand; c += 512) {
+                uint32_t u = s_cand_val[c];
+                if (((u >> 10) & 0x3FFu) == T2 && (u & 0x3FFu) >= T3) {
+                    int dst = atomicAdd(&s_out_cnt, 1);
+                    if (dst < top) out_row[dst] = s_cand_idx[c];
+                }
+            }
+            return;
+        }
+        for (int c = tid; c < n_cand; c += 512) {
+            uint32_t u = s_cand_val[c];
+            if (((u >> 10) & 0x3FFu) == T2 && (u & 0x3FFu) > T3) {
+                int dst = atomicAdd(&s_out_cnt, 1);
+                if (dst < top) out_row[dst] = s_cand_idx[c];
+            }
+        }
+        __syncthreads();
+
+        int rem_left = rem3;
+        const uint32_t thresh = (T1 << 20) | (T2 << 10) | T3;
+        for (int base = 0; base < complete && rem_left > 0; base += 512) {
+            int b = base + tid;
+            bool is_tie = (b < complete) && (float_to_ord(row[b]) == thresh);
+            unsigned int bal = __ballot_sync(0xFFFFFFFFu, is_tie);
+            int lane_off = __popc(bal & ((1u << lane) - 1u));
+            if (lane == 0) s_warp_tot[warp] = __popc(bal);
+            __syncthreads();
+            if (warp == 0) {
+                int v = (lane < 16) ? s_warp_tot[lane] : 0;
+                int w_incl = v;
+                #pragma unroll
+                for (int off = 1; off < 16; off <<= 1) {
+                    int up = __shfl_up_sync(0xFFFFFFFFu, w_incl, off);
+                    if (lane >= off) w_incl += up;
+                }
+                if (lane < 16) s_warp_base[lane] = w_incl - v;
+                if (lane == 15) s_chunk_tot = w_incl;
+            }
+            __syncthreads();
+            if (is_tie) {
+                int rank = s_warp_base[warp] + lane_off;
+                if (rank < rem_left) {
+                    int dst = atomicAdd(&s_out_cnt, 1);
+                    if (dst < top) out_row[dst] = b;
+                }
+            }
+            rem_left -= s_chunk_tot;
+            __syncthreads();
+        }
+    } else {
+        for (int b = tid; b < complete; b += 512) {
+            uint32_t u = float_to_ord(row[b]);
+            if ((u >> 20) == T1) {
+                uint32_t b2 = (u >> 10) & 0x3FFu;
+                if (b2 > T2) {
+                    int dst = atomicAdd(&s_out_cnt, 1);
+                    if (dst < top) out_row[dst] = b;
+                } else if (b2 == T2) {
+                    atomicAdd(&s_hist[u & 0x3FFu], 1u);
+                }
+            }
+        }
+        __syncthreads();
+        find_radix_threshold_512<1024>(s_hist, rem2, tid, s_warp_tot, s_warp_base, &s_T3, &s_gt3);
+        const uint32_t T3 = (uint32_t)s_T3;
+        const int rem3 = rem2 - s_gt3;
+        __syncthreads();
+        for (int b = tid; b < complete; b += 512) {
+            uint32_t u = float_to_ord(row[b]);
+            if ((u >> 20) == T1 && ((u >> 10) & 0x3FFu) == T2 && (u & 0x3FFu) > T3) {
+                int dst = atomicAdd(&s_out_cnt, 1);
+                if (dst < top) out_row[dst] = b;
+            }
+        }
+        __syncthreads();
+        int rem_left = rem3;
+        const uint32_t thresh = (T1 << 20) | (T2 << 10) | T3;
+        for (int base = 0; base < complete && rem_left > 0; base += 512) {
+            int b = base + tid;
+            bool is_tie = (b < complete) && (float_to_ord(row[b]) == thresh);
+            unsigned int bal = __ballot_sync(0xFFFFFFFFu, is_tie);
+            int lane_off = __popc(bal & ((1u << lane) - 1u));
+            if (lane == 0) s_warp_tot[warp] = __popc(bal);
+            __syncthreads();
+            if (warp == 0) {
+                int v = (lane < 16) ? s_warp_tot[lane] : 0;
+                int w_incl = v;
+                #pragma unroll
+                for (int off = 1; off < 16; off <<= 1) {
+                    int up = __shfl_up_sync(0xFFFFFFFFu, w_incl, off);
+                    if (lane >= off) w_incl += up;
+                }
+                if (lane < 16) s_warp_base[lane] = w_incl - v;
+                if (lane == 15) s_chunk_tot = w_incl;
+            }
+            __syncthreads();
+            if (is_tie) {
+                int rank = s_warp_base[warp] + lane_off;
+                if (rank < rem_left) {
+                    int dst = atomicAdd(&s_out_cnt, 1);
+                    if (dst < top) out_row[dst] = b;
+                }
+            }
+            rem_left -= s_chunk_tot;
+            __syncthreads();
+        }
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix_sorted(const TopkParams p) {
+    const int row_idx = blockIdx.x;
+    if (row_idx >= p.M) return;
+    const int tid = threadIdx.x;
+    const int warp = tid >> 5;
+    const int lane = tid & 31;
+    const int top = p.top;
+    const long long pos = reinterpret_cast<const long long*>(p.positions)[p.q_offset + row_idx];
+    int complete = (int)((pos + 1LL) / (long long)p.block);
+    if (complete > p.NB) complete = p.NB;
+    int* out_row = reinterpret_cast<int*>(p.out_selected) + (size_t)(p.q_offset + row_idx) * top;
+
+    if (complete <= top) {
+        for (int j = tid; j < top; j += 512) out_row[j] = (j < complete) ? j : 0x7FFFFFFF;
         return;
     }
 
@@ -150,9 +372,8 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
     __shared__ int s_T1, s_gt1, s_T2, s_gt2, s_T3, s_gt3;
     __shared__ int s_cand_cnt, s_chunk_tot, s_chunk_ties;
 
-    // Pass 1: top 11 bits [30:20] -> 2048 bins
     for (int i = tid; i < 2048; i += 512) s_hist[i] = 0u;
-    if (tid == 0) { s_cand_cnt = 0; }
+    if (tid == 0) s_cand_cnt = 0;
     __syncthreads();
 
     for (int i = tid; i < vec_n; i += 512) {
@@ -162,9 +383,7 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
         atomicAdd(&s_hist[float_to_ord(v.z) >> 20], 1u);
         atomicAdd(&s_hist[float_to_ord(v.w) >> 20], 1u);
     }
-    for (int b = tail_start + tid; b < complete; b += 512) {
-        atomicAdd(&s_hist[float_to_ord(row[b]) >> 20], 1u);
-    }
+    for (int b = tail_start + tid; b < complete; b += 512) atomicAdd(&s_hist[float_to_ord(row[b]) >> 20], 1u);
     __syncthreads();
 
     find_radix_threshold_512<2048>(s_hist, top, tid, s_warp_tot, s_warp_base, &s_T1, &s_gt1);
@@ -173,16 +392,13 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
     const int eq1 = (int)s_hist[T1];
     __syncthreads();
 
-    // Pass 2: histogram middle 10 bits [19:10] for == T1, buffer values in SMEM if eq1 <= 4096
     for (int i = tid; i < 1024; i += 512) s_hist[i] = 0u;
     __syncthreads();
 
     const bool use_smem_cand = (eq1 <= 4096);
     for (int i = tid; i < vec_n; i += 512) {
         float4 v = row4[i];
-        uint32_t us[4] = {
-            float_to_ord(v.x), float_to_ord(v.y), float_to_ord(v.z), float_to_ord(v.w)
-        };
+        uint32_t us[4] = {float_to_ord(v.x), float_to_ord(v.y), float_to_ord(v.z), float_to_ord(v.w)};
         #pragma unroll
         for (int k = 0; k < 4; ++k) {
             uint32_t u = us[k];
@@ -212,7 +428,6 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
     const int rem2 = rem1 - s_gt2;
     __syncthreads();
 
-    // Pass 3: histogram bottom 10 bits [9:0] for == T1 && == T2
     for (int i = tid; i < 1024; i += 512) s_hist[i] = 0u;
     __syncthreads();
 
@@ -220,29 +435,12 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
         const int n_cand = s_cand_cnt;
         for (int c = tid; c < n_cand; c += 512) {
             uint32_t u = s_cand_val[c];
-            if (((u >> 10) & 0x3FFu) == T2) {
-                atomicAdd(&s_hist[u & 0x3FFu], 1u);
-            }
+            if (((u >> 10) & 0x3FFu) == T2) atomicAdd(&s_hist[u & 0x3FFu], 1u);
         }
     } else {
-        for (int i = tid; i < vec_n; i += 512) {
-            float4 v = row4[i];
-            uint32_t us[4] = {
-                float_to_ord(v.x), float_to_ord(v.y), float_to_ord(v.z), float_to_ord(v.w)
-            };
-            #pragma unroll
-            for (int k = 0; k < 4; ++k) {
-                uint32_t u = us[k];
-                if ((u >> 20) == T1 && ((u >> 10) & 0x3FFu) == T2) {
-                    atomicAdd(&s_hist[u & 0x3FFu], 1u);
-                }
-            }
-        }
-        for (int b = tail_start + tid; b < complete; b += 512) {
+        for (int b = tid; b < complete; b += 512) {
             uint32_t u = float_to_ord(row[b]);
-            if ((u >> 20) == T1 && ((u >> 10) & 0x3FFu) == T2) {
-                atomicAdd(&s_hist[u & 0x3FFu], 1u);
-            }
+            if ((u >> 20) == T1 && ((u >> 10) & 0x3FFu) == T2) atomicAdd(&s_hist[u & 0x3FFu], 1u);
         }
     }
     __syncthreads();
@@ -253,14 +451,11 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
     const uint32_t thresh = (T1 << 20) | (T2 << 10) | T3;
     __syncthreads();
 
-    // Pass 4: single coalesced ordered emit in strictly ascending block-id order
     int out_cnt = 0;
     for (int base = 0; base < complete && out_cnt < top; base += 512) {
         int b = base + tid;
         uint32_t u = (b < complete) ? float_to_ord(row[b]) : 0u;
-        bool is_gt = (b < complete) && (u > thresh);
-        bool take = is_gt;
-
+        bool take = (b < complete) && (u > thresh);
         if (tie_rem > 0) {
             bool is_eq = (b < complete) && (u == thresh);
             unsigned int eq_bal = __ballot_sync(0xFFFFFFFFu, is_eq);
@@ -279,15 +474,11 @@ extern "C" __global__ void __launch_bounds__(512) qsa_topk512_radix(const TopkPa
                 if (lane == 15) s_chunk_ties = w_incl;
             }
             __syncthreads();
-            if (is_eq) {
-                int rank = s_warp_base[warp] + eq_lane;
-                if (rank < tie_rem) take = true;
-            }
-            int chunk_ties = s_chunk_ties;
-            tie_rem = (tie_rem > chunk_ties) ? (tie_rem - chunk_ties) : 0;
+            if (is_eq && (s_warp_base[warp] + eq_lane < tie_rem)) take = true;
+            int ct = s_chunk_ties;
+            tie_rem = (tie_rem > ct) ? (tie_rem - ct) : 0;
             __syncthreads();
         }
-
         unsigned int bal = __ballot_sync(0xFFFFFFFFu, take);
         int lane_off = __popc(bal & ((1u << lane) - 1u));
         if (lane == 0) s_warp_tot[warp] = __popc(bal);
@@ -353,29 +544,33 @@ __device__ __forceinline__ void build_union_impl(const UnionParams p, uint32_t* 
     const int blocks_per_page = p.page / p.block;
 
     __shared__ int s_limits[BQ];
+    __shared__ int s_group_nb;
     __shared__ int s_total;
     __shared__ int s_warp_tot[8];
     __shared__ int s_warp_base[8];
     __shared__ int s_chunk_tot;
 
+    if (tid == 0) { s_total = 0; s_group_nb = 0; }
+    __syncthreads();
     if (tid < BQ) {
         if (tid < nq) {
             int comp = (int)((pos_arr[q_base + tid] + 1LL) / (long long)p.block);
             if (comp > p.NB) comp = p.NB;
             s_limits[tid] = (comp < p.top) ? comp : p.top;
+            atomicMax(&s_group_nb, comp);
         } else {
             s_limits[tid] = 0;
         }
     }
-    if (tid == 0) s_total = 0;
     __syncthreads();
 
+    const int group_nb = s_group_nb;
     const int warp = tid >> 5;
     const int lane = tid & 31;
     const int total_pairs = nq * p.top;
 
-    for (int s0 = 0; s0 < p.NB; s0 += stripe) {
-        int s_len = p.NB - s0;
+    for (int s0 = 0; s0 < group_nb; s0 += stripe) {
+        int s_len = group_nb - s0;
         if (s_len > stripe) s_len = stripe;
         int w_len = (s_len + blocks_per_word - 1) / blocks_per_word;
         for (int i = tid; i < w_len; i += 256) smem_words[i] = 0u;
@@ -390,8 +585,7 @@ __device__ __forceinline__ void build_union_impl(const UnionParams p, uint32_t* 
                 if ((unsigned int)rel < (unsigned int)s_len) {
                     int w = rel / blocks_per_word;
                     int slot = rel - w * blocks_per_word;
-                    uint32_t bit = 1u << (slot * (1 << mask_shift) + q);
-                    atomicOr(&smem_words[w], bit);
+                    atomicOr(&smem_words[w], 1u << (slot * (1 << mask_shift) + q));
                 }
             }
         }
@@ -427,8 +621,7 @@ __device__ __forceinline__ void build_union_impl(const UnionParams p, uint32_t* 
                 int blk = s0 + rel;
                 int page_idx = blk / blocks_per_page;
                 int blk_in_page = blk - page_idx * blocks_per_page;
-                int base_row = (units[page_idx] + p.layer) * p.rows_per_unit + blk_in_page * p.block;
-                out_kv_rows[dst] = base_row;
+                out_kv_rows[dst] = (units[page_idx] + p.layer) * p.rows_per_unit + blk_in_page * p.block;
                 out_masks[dst] = (MaskT)m;
             }
             __syncthreads();
@@ -487,6 +680,7 @@ class _CudaMod:
         self._mod = None
         self._ctx = None
         self._fn_topk = None
+        self._fn_topk_sorted = None
         self._fn_union8 = None
         self._fn_union16 = None
 
@@ -516,6 +710,7 @@ class _CudaMod:
         _nvrtc_check(nvrtc, nvrtc.nvrtcDestroyProgram(prog))
         self._mod = _cu_check(driver, driver.cuModuleLoadData(ptx))
         self._fn_topk = _cu_check(driver, driver.cuModuleGetFunction(self._mod, b"qsa_topk512_radix"))
+        self._fn_topk_sorted = _cu_check(driver, driver.cuModuleGetFunction(self._mod, b"qsa_topk512_radix_sorted"))
         self._fn_union8 = _cu_check(driver, driver.cuModuleGetFunction(self._mod, b"qsa_build_union_8"))
         self._fn_union16 = _cu_check(driver, driver.cuModuleGetFunction(self._mod, b"qsa_build_union_16"))
         for fn in (self._fn_union8, self._fn_union16):
@@ -528,16 +723,14 @@ class _CudaMod:
                 ),
             )
 
-    def launch_topk(self, grid_x, scores_ptr, pos_ptr, out_ptr, score_stride, M, q_offset, NB, top, block):
+    def launch_topk(self, grid_x, scores_ptr, pos_ptr, out_ptr, score_stride, M, q_offset, NB, top, block, *, sorted_output=False):
         self._ensure()
         raw = struct.pack("<QQQqiiiii", scores_ptr, pos_ptr, out_ptr, score_stride, M, q_offset, NB, top, block)
         buf = ctypes.create_string_buffer(raw)
         arg_ptrs = (ctypes.c_void_p * 1)(ctypes.addressof(buf))
         stream = torch.cuda.current_stream().cuda_stream
-        _cu_check(
-            self._driver,
-            self._driver.cuLaunchKernel(self._fn_topk, grid_x, 1, 1, 512, 1, 1, 0, stream, arg_ptrs, 0),
-        )
+        fn = self._fn_topk_sorted if sorted_output else self._fn_topk
+        _cu_check(self._driver, self._driver.cuLaunchKernel(fn, grid_x, 1, 1, 512, 1, 1, 0, stream, arg_ptrs, 0))
 
     def launch_union(
         self, bq, grid_x, sel_ptr, pos_ptr, units_ptr, ukv_ptr, um_ptr, uc_ptr,
@@ -554,10 +747,7 @@ class _CudaMod:
         smem_bytes = stripe if bq == 8 else stripe * 2
         fn = self._fn_union8 if bq == 8 else self._fn_union16
         stream = torch.cuda.current_stream().cuda_stream
-        _cu_check(
-            self._driver,
-            self._driver.cuLaunchKernel(fn, grid_x, 1, 1, 256, 1, 1, smem_bytes, stream, arg_ptrs, 0),
-        )
+        _cu_check(self._driver, self._driver.cuLaunchKernel(fn, grid_x, 1, 1, 256, 1, 1, smem_bytes, stream, arg_ptrs, 0))
 
 
 _MOD = _CudaMod()
@@ -572,20 +762,8 @@ def _round_bf16(x):
 
 @triton.jit(do_not_specialize=("layer_rows", "num_blocks"))
 def _block_keys_kernel(
-    index_rows_ptr,
-    page_rows_ptr,
-    layer_rows,
-    norm_w_ptr,
-    cos_ptr,
-    sin_ptr,
-    out_ptr,
-    num_blocks,
-    eps,
-    BLOCK: tl.constexpr,
-    PAGE: tl.constexpr,
-    DIM: tl.constexpr,
-    ROTARY: tl.constexpr,
-    TILE: tl.constexpr,
+    index_rows_ptr, page_rows_ptr, layer_rows, norm_w_ptr, cos_ptr, sin_ptr, out_ptr, num_blocks, eps,
+    BLOCK: tl.constexpr, PAGE: tl.constexpr, DIM: tl.constexpr, ROTARY: tl.constexpr, TILE: tl.constexpr,
 ):
     tile = tl.program_id(0)
     blocks = tile * TILE + tl.arange(0, TILE)
@@ -609,14 +787,11 @@ def _block_keys_kernel(
     p0 = _round_bf16(p0 * (1.0 / BLOCK))
     p1 = _round_bf16(p1 * (1.0 / BLOCK))
     pr = _round_bf16(pr * (1.0 / BLOCK))
-
-    sq = tl.sum(p0 * p0, axis=1) + tl.sum(p1 * p1, axis=1) + tl.sum(pr * pr, axis=1)
-    inv = tl.rsqrt(sq * (1.0 / DIM) + eps)
+    inv = tl.rsqrt((tl.sum(p0 * p0, axis=1) + tl.sum(p1 * p1, axis=1) + tl.sum(pr * pr, axis=1)) * (1.0 / DIM) + eps)
 
     w0 = 1.0 + tl.load(norm_w_ptr + d0).to(tl.float32)
     w1 = 1.0 + tl.load(norm_w_ptr + d1).to(tl.float32)
     wr = 1.0 + tl.load(norm_w_ptr + dr).to(tl.float32)
-
     n0 = _round_bf16(p0 * inv[:, None] * w0[None, :])
     n1 = _round_bf16(p1 * inv[:, None] * w1[None, :])
     nr = _round_bf16(pr * inv[:, None] * wr[None, :])
@@ -639,31 +814,16 @@ def _block_keys_kernel(
 
 @triton.jit(do_not_specialize=("score_stride", "q_offset", "M_chunk", "NB", "num_splits"))
 def _qsa_score_wgmma_kernel(
-    iq_ptr,
-    k_block_ptr,
-    positions_ptr,
-    scores_ptr,
-    score_stride,
-    q_offset,
-    M_chunk,
-    NB,
-    num_splits,
-    inv_sqrt,
-    BM: tl.constexpr,
-    BN: tl.constexpr,
-    IDX_H: tl.constexpr,
-    IDX_D: tl.constexpr,
-    BLOCK: tl.constexpr,
-    STAGES: tl.constexpr,
+    iq_ptr, k_block_ptr, positions_ptr, scores_ptr,
+    score_stride, q_offset, M_chunk, NB, num_splits, inv_sqrt,
+    BM: tl.constexpr, BN: tl.constexpr, IDX_H: tl.constexpr, IDX_D: tl.constexpr, BLOCK: tl.constexpr, STAGES: tl.constexpr,
 ):
     pid_m = tl.program_id(0)
     pid_s = tl.program_id(1)
     m_ids = pid_m * BM + tl.arange(0, BM)
     m_valid = m_ids < M_chunk
-
     pos_q = tl.load(positions_ptr + q_offset + m_ids, mask=m_valid, other=0)
-    comp_q = (pos_q + 1) // BLOCK
-    max_comp = tl.minimum(tl.max(tl.where(m_valid, comp_q, 0), axis=0), NB)
+    max_comp = tl.minimum(tl.max(tl.where(m_valid, (pos_q + 1) // BLOCK, 0), axis=0), NB)
 
     q_rows = tl.arange(0, BM * IDX_H)
     q_m = pid_m * BM + q_rows // IDX_H
@@ -677,57 +837,18 @@ def _qsa_score_wgmma_kernel(
     for tile_idx in tl.range(pid_s, n_tiles, num_splits, num_stages=STAGES):
         b_ids = tile_idx * BN + tl.arange(0, BN)
         b_valid = b_ids < max_comp
-        k_tile = tl.load(
-            k_block_ptr + b_ids.to(tl.int64)[:, None] * IDX_D + d_idx[None, :],
-            mask=b_valid[:, None],
-            other=0.0,
-        )
-        s4 = tl.dot(q_tile, tl.trans(k_tile))
-        s4 = tl.maximum(s4, 0.0)
+        k_tile = tl.load(k_block_ptr + b_ids.to(tl.int64)[:, None] * IDX_D + d_idx[None, :], mask=b_valid[:, None], other=0.0)
+        s4 = tl.maximum(tl.dot(q_tile, tl.trans(k_tile)), 0.0)
         s = tl.sum(tl.reshape(s4, [BM, IDX_H, BN]), axis=1) * inv_sqrt
         tl.store(scores_ptr + m_row_base + b_ids[None, :], s, mask=m_valid[:, None] & b_valid[None, :])
 
 
-@triton.jit(
-    do_not_specialize=(
-        "selected_stride",
-        "layer",
-        "top",
-        "num_splits",
-        "split_entries",
-        "q_row_stride",
-        "q_head_stride",
-        "unit_stride",
-        "token_stride",
-    )
-)
+@triton.jit(do_not_specialize=("selected_stride", "layer", "top", "num_splits", "split_entries", "q_row_stride", "q_head_stride", "unit_stride", "token_stride"))
 def _qsa_direct_split_kernel(
-    query_ptr,
-    keys_ptr,
-    values_ptr,
-    units_ptr,
-    selected_ptr,
-    selected_stride,
-    positions_ptr,
-    part_out_ptr,
-    part_lse_ptr,
-    layer,
-    scale_log2,
-    q_row_stride,
-    q_head_stride,
-    unit_stride,
-    token_stride,
-    top,
-    num_splits,
-    split_entries,
-    HEADS: tl.constexpr,
-    KV_HEADS: tl.constexpr,
-    DIM: tl.constexpr,
-    BLOCK: tl.constexpr,
-    PAGE: tl.constexpr,
-    ENTRIES_STEP: tl.constexpr,
-    QUERY_ROWS_PAD: tl.constexpr,
-    STAGES: tl.constexpr,
+    query_ptr, keys_ptr, values_ptr, units_ptr, selected_ptr, selected_stride, positions_ptr, part_out_ptr, part_lse_ptr,
+    layer, scale_log2, q_row_stride, q_head_stride, unit_stride, token_stride, top, num_splits, split_entries,
+    HEADS: tl.constexpr, KV_HEADS: tl.constexpr, DIM: tl.constexpr, BLOCK: tl.constexpr, PAGE: tl.constexpr,
+    ENTRIES_STEP: tl.constexpr, QUERY_ROWS_PAD: tl.constexpr, STAGES: tl.constexpr,
 ):
     row = tl.program_id(0)
     kv_head = tl.program_id(1)
@@ -764,8 +885,7 @@ def _qsa_direct_split_kernel(
         addr = unit.to(tl.int64) * unit_stride + (tok % PAGE).to(tl.int64) * token_stride + kv_head * DIM
         k = tl.load(keys_ptr + addr[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
         v = tl.load(values_ptr + addr[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
-        s = tl.dot(q, tl.trans(k)) * scale_log2
-        s = tl.where(valid[None, :], s, float("-inf"))
+        s = tl.where(valid[None, :], tl.dot(q, tl.trans(k)) * scale_log2, float("-inf"))
         m_new = tl.maximum(m_i, tl.max(s, axis=1))
         alpha = tl.math.exp2(m_i - m_new)
         p = tl.math.exp2(s - m_new[:, None])
@@ -780,89 +900,12 @@ def _qsa_direct_split_kernel(
     tl.store(part_out_ptr + slot[:, None] * DIM + dims[None, :], acc / l_i[:, None], mask=head_ok[:, None] & has)
 
 
-@triton.jit(do_not_specialize=("gate_row_stride", "gate_head_stride", "out_row_stride", "num_splits"))
-def _qsa_direct_merge_kernel(
-    part_out_ptr,
-    part_lse_ptr,
-    gate_ptr,
-    out_ptr,
-    gate_row_stride,
-    gate_head_stride,
-    out_row_stride,
-    num_splits,
-    HEADS: tl.constexpr,
-    DIM: tl.constexpr,
-    SPLITS_POW2: tl.constexpr,
-    SLICE: tl.constexpr,
-):
-    program = tl.program_id(0)
-    row = program // HEADS
-    head = program % HEADS
-    dims = tl.program_id(1) * SLICE + tl.arange(0, SLICE)
-    splits = tl.arange(0, SPLITS_POW2)
-
-    lse = tl.load(
-        part_lse_ptr + program.to(tl.int64) * num_splits + splits,
-        mask=splits < num_splits,
-        other=float("-inf"),
-    )
-    live = lse > float("-inf")
-    top_lse = tl.max(lse, axis=0)
-    w = tl.where(live, tl.math.exp2(lse - top_lse), 0.0)
-    partial = tl.load(
-        part_out_ptr + (program.to(tl.int64) * num_splits + splits)[:, None] * DIM + dims[None, :],
-        mask=live[:, None],
-        other=0.0,
-    )
-    acc = tl.sum(w[:, None] * partial, axis=0) / tl.sum(w, axis=0)
-    raw = tl.load(gate_ptr + row.to(tl.int64) * gate_row_stride + head.to(tl.int64) * gate_head_stride + dims)
-    attended = acc.to(raw.dtype).to(tl.float32)
-    sig = (1.0 / (1.0 + tl.exp(-raw.to(tl.float32)))).to(raw.dtype).to(tl.float32)
-    tl.store(out_ptr + row.to(tl.int64) * out_row_stride + head.to(tl.int64) * DIM + dims, (attended * sig).to(raw.dtype))
-
-
-@triton.jit(
-    do_not_specialize=(
-        "selected_stride",
-        "layer",
-        "top",
-        "q_row_stride",
-        "q_head_stride",
-        "g_row_stride",
-        "g_head_stride",
-        "out_row_stride",
-        "unit_stride",
-        "token_stride",
-    )
-)
+@triton.jit(do_not_specialize=("selected_stride", "layer", "top", "q_row_stride", "q_head_stride", "g_row_stride", "g_head_stride", "out_row_stride", "unit_stride", "token_stride"))
 def _qsa_direct_fused_kernel(
-    query_ptr,
-    gate_ptr,
-    keys_ptr,
-    values_ptr,
-    units_ptr,
-    selected_ptr,
-    selected_stride,
-    positions_ptr,
-    out_ptr,
-    layer,
-    scale_log2,
-    q_row_stride,
-    q_head_stride,
-    g_row_stride,
-    g_head_stride,
-    out_row_stride,
-    unit_stride,
-    token_stride,
-    top,
-    HEADS: tl.constexpr,
-    KV_HEADS: tl.constexpr,
-    DIM: tl.constexpr,
-    BLOCK: tl.constexpr,
-    PAGE: tl.constexpr,
-    ENTRIES_STEP: tl.constexpr,
-    QUERY_ROWS_PAD: tl.constexpr,
-    STAGES: tl.constexpr,
+    query_ptr, gate_ptr, keys_ptr, values_ptr, units_ptr, selected_ptr, selected_stride, positions_ptr, out_ptr,
+    layer, scale_log2, q_row_stride, q_head_stride, g_row_stride, g_head_stride, out_row_stride, unit_stride, token_stride, top,
+    HEADS: tl.constexpr, KV_HEADS: tl.constexpr, DIM: tl.constexpr, BLOCK: tl.constexpr, PAGE: tl.constexpr,
+    ENTRIES_STEP: tl.constexpr, QUERY_ROWS_PAD: tl.constexpr, STAGES: tl.constexpr,
 ):
     row = tl.program_id(0)
     kv_head = tl.program_id(1)
@@ -897,8 +940,7 @@ def _qsa_direct_fused_kernel(
         addr = unit.to(tl.int64) * unit_stride + (tok % PAGE).to(tl.int64) * token_stride + kv_head * DIM
         k = tl.load(keys_ptr + addr[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
         v = tl.load(values_ptr + addr[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
-        s = tl.dot(q, tl.trans(k)) * scale_log2
-        s = tl.where(valid[None, :], s, float("-inf"))
+        s = tl.where(valid[None, :], tl.dot(q, tl.trans(k)) * scale_log2, float("-inf"))
         m_new = tl.maximum(m_i, tl.max(s, axis=1))
         alpha = tl.math.exp2(m_i - m_new)
         p = tl.math.exp2(s - m_new[:, None])
@@ -907,56 +949,41 @@ def _qsa_direct_fused_kernel(
         m_i = m_new
 
     g_off = row.to(tl.int64) * g_row_stride + head_global.to(tl.int64) * g_head_stride
-    raw_g = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=head_ok[:, None], other=0.0).to(tl.float32)
-    attended = (acc / l_i[:, None]).to(tl.bfloat16).to(tl.float32)
-    sig = (1.0 / (1.0 + tl.exp(-raw_g))).to(tl.bfloat16).to(tl.float32)
+    raw_g_t = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=head_ok[:, None], other=0.0)
+    attended = (acc / l_i[:, None]).to(raw_g_t.dtype).to(tl.float32)
+    sig = (1.0 / (1.0 + tl.exp(-raw_g_t.to(tl.float32)))).to(raw_g_t.dtype).to(tl.float32)
     out_off = row.to(tl.int64) * out_row_stride + head_global.to(tl.int64) * DIM
-    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(tl.bfloat16), mask=head_ok[:, None])
+    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(raw_g_t.dtype), mask=head_ok[:, None])
 
 
-@triton.jit(
-    do_not_specialize=(
-        "N",
-        "layer",
-        "max_union",
-        "q_row_stride",
-        "q_head_stride",
-        "g_row_stride",
-        "g_head_stride",
-        "kv_unit_stride",
-        "out_row_stride",
-    )
-)
+@triton.jit(do_not_specialize=("gate_row_stride", "gate_head_stride", "out_row_stride", "num_splits"))
+def _qsa_direct_merge_kernel(
+    part_out_ptr, part_lse_ptr, gate_ptr, out_ptr, gate_row_stride, gate_head_stride, out_row_stride, num_splits,
+    HEADS: tl.constexpr, DIM: tl.constexpr, SPLITS_POW2: tl.constexpr, SLICE: tl.constexpr,
+):
+    program = tl.program_id(0)
+    row = program // HEADS
+    head = program % HEADS
+    dims = tl.program_id(1) * SLICE + tl.arange(0, SLICE)
+    splits = tl.arange(0, SPLITS_POW2)
+    lse = tl.load(part_lse_ptr + program.to(tl.int64) * num_splits + splits, mask=splits < num_splits, other=float("-inf"))
+    live = lse > float("-inf")
+    top_lse = tl.max(lse, axis=0)
+    w = tl.where(live, tl.math.exp2(lse - top_lse), 0.0)
+    partial = tl.load(part_out_ptr + (program.to(tl.int64) * num_splits + splits)[:, None] * DIM + dims[None, :], mask=live[:, None], other=0.0)
+    acc = tl.sum(w[:, None] * partial, axis=0) / tl.sum(w, axis=0)
+    raw = tl.load(gate_ptr + row.to(tl.int64) * gate_row_stride + head.to(tl.int64) * gate_head_stride + dims)
+    attended = acc.to(raw.dtype).to(tl.float32)
+    sig = (1.0 / (1.0 + tl.exp(-raw.to(tl.float32)))).to(raw.dtype).to(tl.float32)
+    tl.store(out_ptr + row.to(tl.int64) * out_row_stride + head.to(tl.int64) * DIM + dims, (attended * sig).to(raw.dtype))
+
+
+@triton.jit(do_not_specialize=("N", "layer", "max_union", "q_row_stride", "q_head_stride", "g_row_stride", "g_head_stride", "kv_unit_stride", "out_row_stride"))
 def _qsa_union_attn_kernel(
-    query_ptr,
-    gate_ptr,
-    keys_ptr,
-    values_ptr,
-    units_ptr,
-    union_kv_rows_ptr,
-    union_masks_ptr,
-    union_counts_ptr,
-    positions_ptr,
-    out_ptr,
-    N,
-    layer,
-    max_union,
-    q_row_stride,
-    q_head_stride,
-    g_row_stride,
-    g_head_stride,
-    kv_unit_stride,
-    out_row_stride,
-    scale_log2,
-    HEADS: tl.constexpr,
-    KV_HEADS: tl.constexpr,
-    DIM: tl.constexpr,
-    KV_TOK_STRIDE: tl.constexpr,
-    BLOCK: tl.constexpr,
-    PAGE: tl.constexpr,
-    BQ: tl.constexpr,
-    BN_BLOCKS: tl.constexpr,
-    STAGES: tl.constexpr,
+    query_ptr, gate_ptr, keys_ptr, values_ptr, units_ptr, union_kv_rows_ptr, union_masks_ptr, union_counts_ptr, positions_ptr, out_ptr,
+    N, layer, max_union, q_row_stride, q_head_stride, g_row_stride, g_head_stride, kv_unit_stride, out_row_stride, scale_log2,
+    HEADS: tl.constexpr, KV_HEADS: tl.constexpr, DIM: tl.constexpr, KV_TOK_STRIDE: tl.constexpr, BLOCK: tl.constexpr, PAGE: tl.constexpr,
+    BQ: tl.constexpr, BN_BLOCKS: tl.constexpr, STAGES: tl.constexpr,
 ):
     group = tl.program_id(0)
     kv_head = tl.program_id(1)
@@ -974,7 +1001,6 @@ def _qsa_union_attn_kernel(
 
     q_off = q_global.to(tl.int64) * q_row_stride + head_global.to(tl.int64) * q_head_stride
     q = tl.load(query_ptr + q_off[:, None] + dims[None, :], mask=q_valid[:, None], other=0.0)
-
     m_i = tl.full([M], float("-inf"), dtype=tl.float32)
     l_i = tl.zeros([M], dtype=tl.float32)
     acc = tl.zeros([M, DIM], dtype=tl.float32)
@@ -995,10 +1021,7 @@ def _qsa_union_attn_kernel(
         kv_addr = (kv_base_row + t_off).to(tl.int64) * KV_TOK_STRIDE + kv_head_off
         k = tl.load(keys_ptr + kv_addr[:, None] + dims[None, :])
         v = tl.load(values_ptr + kv_addr[:, None] + dims[None, :])
-
-        s = tl.dot(q, tl.trans(k)) * scale_log2
-        s = tl.where((bmask[None, :] & q_bit[:, None]) != 0, s, float("-inf"))
-
+        s = tl.where((bmask[None, :] & q_bit[:, None]) != 0, tl.dot(q, tl.trans(k)) * scale_log2, float("-inf"))
         row_max = tl.max(s, axis=1)
         has_any = row_max > float("-inf")
         m_new = tl.where(has_any, tl.maximum(m_i, row_max), m_i)
@@ -1017,11 +1040,8 @@ def _qsa_union_attn_kernel(
         kv_addr = (kv_base_row + t_off).to(tl.int64) * KV_TOK_STRIDE + kv_head_off
         k = tl.load(keys_ptr + kv_addr[:, None] + dims[None, :], mask=u_valid[:, None], other=0.0)
         v = tl.load(values_ptr + kv_addr[:, None] + dims[None, :], mask=u_valid[:, None], other=0.0)
-
-        s = tl.dot(q, tl.trans(k)) * scale_log2
         keep = ((bmask[None, :] & q_bit[:, None]) != 0) & u_valid[None, :]
-        s = tl.where(keep, s, float("-inf"))
-
+        s = tl.where(keep, tl.dot(q, tl.trans(k)) * scale_log2, float("-inf"))
         row_max = tl.max(s, axis=1)
         has_any = row_max > float("-inf")
         m_new = tl.where(has_any, tl.maximum(m_i, row_max), m_i)
@@ -1038,18 +1058,14 @@ def _qsa_union_attn_kernel(
     t_q_global = group * BQ + t_q
     t_q_valid = t_q_global < N
     t_pos = tl.load(positions_ptr + t_q_global, mask=t_q_valid, other=0)
-    t_tail = (t_pos + 1) % BLOCK
-    t_blk = (t_pos + 1) // BLOCK
-    t_valid = t_q_valid & (t_off_t < t_tail)
+    t_valid = t_q_valid & (t_off_t < ((t_pos + 1) % BLOCK))
     if tl.max(t_valid.to(tl.int32), axis=0) > 0:
-        t_tok = t_blk * BLOCK + t_off_t
+        t_tok = ((t_pos + 1) // BLOCK) * BLOCK + t_off_t
         t_unit = tl.load(units_ptr + t_tok // PAGE, mask=t_valid, other=0) + layer
         t_addr = t_unit.to(tl.int64) * kv_unit_stride + (t_tok % PAGE).to(tl.int64) * KV_TOK_STRIDE + kv_head_off
         kt = tl.load(keys_ptr + t_addr[:, None] + dims[None, :], mask=t_valid[:, None], other=0.0)
         vt = tl.load(values_ptr + t_addr[:, None] + dims[None, :], mask=t_valid[:, None], other=0.0)
-        st = tl.dot(q, tl.trans(kt)) * scale_log2
-        t_keep = (q_local[:, None] == t_q[None, :]) & t_valid[None, :]
-        st = tl.where(t_keep, st, float("-inf"))
+        st = tl.where((q_local[:, None] == t_q[None, :]) & t_valid[None, :], tl.dot(q, tl.trans(kt)) * scale_log2, float("-inf"))
         row_max = tl.max(st, axis=1)
         has_any = row_max > float("-inf")
         m_new = tl.where(has_any, tl.maximum(m_i, row_max), m_i)
@@ -1061,11 +1077,127 @@ def _qsa_union_attn_kernel(
         m_i = m_new
 
     g_off = q_global.to(tl.int64) * g_row_stride + head_global.to(tl.int64) * g_head_stride
-    raw_g = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=q_valid[:, None], other=0.0).to(tl.float32)
-    attended = (acc / l_i[:, None]).to(tl.bfloat16).to(tl.float32)
-    sig = (1.0 / (1.0 + tl.exp(-raw_g))).to(tl.bfloat16).to(tl.float32)
+    raw_g_t = tl.load(gate_ptr + g_off[:, None] + dims[None, :], mask=q_valid[:, None], other=0.0)
+    attended = (acc / l_i[:, None]).to(raw_g_t.dtype).to(tl.float32)
+    sig = (1.0 / (1.0 + tl.exp(-raw_g_t.to(tl.float32)))).to(raw_g_t.dtype).to(tl.float32)
     out_off = q_global.to(tl.int64) * out_row_stride + head_global.to(tl.int64) * DIM
-    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(tl.bfloat16), mask=q_valid[:, None])
+    tl.store(out_ptr + out_off[:, None] + dims[None, :], (attended * sig).to(raw_g_t.dtype), mask=q_valid[:, None])
+
+
+@triton.jit(do_not_specialize=("N", "layer", "max_union", "num_splits", "q_row_stride", "q_head_stride", "kv_unit_stride"))
+def _qsa_union_split_kernel(
+    query_ptr, keys_ptr, values_ptr, units_ptr, union_kv_rows_ptr, union_masks_ptr, union_counts_ptr, positions_ptr,
+    part_out_ptr, part_lse_ptr, N, layer, max_union, num_splits, q_row_stride, q_head_stride, kv_unit_stride, scale_log2,
+    HEADS: tl.constexpr, KV_HEADS: tl.constexpr, DIM: tl.constexpr, KV_TOK_STRIDE: tl.constexpr, BLOCK: tl.constexpr, PAGE: tl.constexpr,
+    BQ: tl.constexpr, BN_BLOCKS: tl.constexpr, STAGES: tl.constexpr,
+):
+    group = tl.program_id(0)
+    kv_head = tl.program_id(1)
+    split = tl.program_id(2)
+    G: tl.constexpr = HEADS // KV_HEADS
+    M: tl.constexpr = BQ * G
+    BN: tl.constexpr = BN_BLOCKS * BLOCK
+
+    q_lanes = tl.arange(0, M)
+    q_local = q_lanes // G
+    h_local = q_lanes % G
+    q_global = group * BQ + q_local
+    q_valid = q_global < N
+    head_global = kv_head * G + h_local
+    dims = tl.arange(0, DIM)
+
+    q_off = q_global.to(tl.int64) * q_row_stride + head_global.to(tl.int64) * q_head_stride
+    q = tl.load(query_ptr + q_off[:, None] + dims[None, :], mask=q_valid[:, None], other=0.0)
+
+    u_count = tl.load(union_counts_ptr + group)
+    tiles_total = tl.cdiv(u_count, BN_BLOCKS)
+    tiles_per_split = tl.cdiv(tiles_total, num_splits)
+    t_start = split * tiles_per_split
+    t_end = tl.minimum(t_start + tiles_per_split, tiles_total)
+    u_start = t_start * BN_BLOCKS
+    u_end = tl.minimum(t_end * BN_BLOCKS, u_count)
+
+    m_i = tl.full([M], float("-inf"), dtype=tl.float32)
+    l_i = tl.zeros([M], dtype=tl.float32)
+    acc = tl.zeros([M, DIM], dtype=tl.float32)
+
+    q_bit = (1 << q_local).to(tl.int32)
+    lanes = tl.arange(0, BN)
+    blk_lane = lanes // BLOCK
+    t_off = lanes % BLOCK
+    ub_base = group.to(tl.int64) * max_union
+    kv_head_off = kv_head * DIM
+    full_end = (u_end // BN_BLOCKS) * BN_BLOCKS
+
+    if u_start < full_end:
+        for u0 in tl.range(u_start, full_end, BN_BLOCKS, num_stages=STAGES):
+            u_idx = u0 + blk_lane
+            kv_base_row = tl.load(union_kv_rows_ptr + ub_base + u_idx)
+            bmask = tl.load(union_masks_ptr + ub_base + u_idx).to(tl.int32) & 0xFFFF
+            kv_addr = (kv_base_row + t_off).to(tl.int64) * KV_TOK_STRIDE + kv_head_off
+            k = tl.load(keys_ptr + kv_addr[:, None] + dims[None, :])
+            v = tl.load(values_ptr + kv_addr[:, None] + dims[None, :])
+            s = tl.where((bmask[None, :] & q_bit[:, None]) != 0, tl.dot(q, tl.trans(k)) * scale_log2, float("-inf"))
+            row_max = tl.max(s, axis=1)
+            has_any = row_max > float("-inf")
+            m_new = tl.where(has_any, tl.maximum(m_i, row_max), m_i)
+            m_safe = tl.where(m_new > float("-inf"), m_new, 0.0)
+            alpha = tl.where(has_any & (m_i > float("-inf")), tl.math.exp2(m_i - m_safe), 1.0)
+            p = tl.math.exp2(s - m_safe[:, None])
+            l_i = l_i * alpha + tl.sum(p, axis=1)
+            acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+            m_i = m_new
+
+    if full_end < u_end and u_start <= full_end:
+        u_idx = full_end + blk_lane
+        u_valid = u_idx < u_end
+        kv_base_row = tl.load(union_kv_rows_ptr + ub_base + u_idx, mask=u_valid, other=0)
+        bmask = tl.load(union_masks_ptr + ub_base + u_idx, mask=u_valid, other=0).to(tl.int32) & 0xFFFF
+        kv_addr = (kv_base_row + t_off).to(tl.int64) * KV_TOK_STRIDE + kv_head_off
+        k = tl.load(keys_ptr + kv_addr[:, None] + dims[None, :], mask=u_valid[:, None], other=0.0)
+        v = tl.load(values_ptr + kv_addr[:, None] + dims[None, :], mask=u_valid[:, None], other=0.0)
+        keep = ((bmask[None, :] & q_bit[:, None]) != 0) & u_valid[None, :]
+        s = tl.where(keep, tl.dot(q, tl.trans(k)) * scale_log2, float("-inf"))
+        row_max = tl.max(s, axis=1)
+        has_any = row_max > float("-inf")
+        m_new = tl.where(has_any, tl.maximum(m_i, row_max), m_i)
+        m_safe = tl.where(m_new > float("-inf"), m_new, 0.0)
+        alpha = tl.where(has_any & (m_i > float("-inf")), tl.math.exp2(m_i - m_safe), 1.0)
+        p = tl.math.exp2(s - m_safe[:, None])
+        l_i = l_i * alpha + tl.sum(p, axis=1)
+        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+        m_i = m_new
+
+    if split == 0:
+        t_lanes = tl.arange(0, BQ * BLOCK)
+        t_q = t_lanes // BLOCK
+        t_off_t = t_lanes % BLOCK
+        t_q_global = group * BQ + t_q
+        t_q_valid = t_q_global < N
+        t_pos = tl.load(positions_ptr + t_q_global, mask=t_q_valid, other=0)
+        t_valid = t_q_valid & (t_off_t < ((t_pos + 1) % BLOCK))
+        if tl.max(t_valid.to(tl.int32), axis=0) > 0:
+            t_tok = ((t_pos + 1) // BLOCK) * BLOCK + t_off_t
+            t_unit = tl.load(units_ptr + t_tok // PAGE, mask=t_valid, other=0) + layer
+            t_addr = t_unit.to(tl.int64) * kv_unit_stride + (t_tok % PAGE).to(tl.int64) * KV_TOK_STRIDE + kv_head_off
+            kt = tl.load(keys_ptr + t_addr[:, None] + dims[None, :], mask=t_valid[:, None], other=0.0)
+            vt = tl.load(values_ptr + t_addr[:, None] + dims[None, :], mask=t_valid[:, None], other=0.0)
+            st = tl.where((q_local[:, None] == t_q[None, :]) & t_valid[None, :], tl.dot(q, tl.trans(kt)) * scale_log2, float("-inf"))
+            row_max = tl.max(st, axis=1)
+            has_any = row_max > float("-inf")
+            m_new = tl.where(has_any, tl.maximum(m_i, row_max), m_i)
+            m_safe = tl.where(m_new > float("-inf"), m_new, 0.0)
+            alpha = tl.where(has_any & (m_i > float("-inf")), tl.math.exp2(m_i - m_safe), 1.0)
+            pt = tl.math.exp2(st - m_safe[:, None])
+            l_i = l_i * alpha + tl.sum(pt, axis=1)
+            acc = acc * alpha[:, None] + tl.dot(pt.to(vt.dtype), vt)
+            m_i = m_new
+
+    has = l_i > 0.0
+    lse = tl.where(has, m_i + tl.math.log2(tl.where(has, l_i, 1.0)), float("-inf"))
+    slot = (q_global.to(tl.int64) * HEADS + head_global.to(tl.int64)) * num_splits + split
+    tl.store(part_lse_ptr + slot, lse, mask=q_valid)
+    tl.store(part_out_ptr + slot[:, None] * DIM + dims[None, :], acc / tl.where(has, l_i, 1.0)[:, None], mask=q_valid[:, None] & has[:, None])
 
 
 def _split_plan(rows: int, kv_heads: int, top: int) -> tuple[int, int]:
@@ -1088,7 +1220,7 @@ def kernel_fn(
 
     positions_i64 = positions if positions.dtype == torch.int64 and positions.is_contiguous() else positions.to(torch.int64).contiguous()
     units_i32 = units if units.dtype == torch.int32 and units.is_contiguous() else units.to(torch.int32).contiguous()
-    page_rows_c = page_rows if page_rows.is_contiguous() else page_rows.contiguous()
+    page_rows_c = page_rows if page_rows.dtype == torch.int64 and page_rows.is_contiguous() else page_rows.to(torch.int64).contiguous()
     index_query_c = index_query if index_query.is_contiguous() else index_query.contiguous()
     k_norm_c = k_norm_w if k_norm_w.is_contiguous() else k_norm_w.contiguous()
     cos_c = block_cos if block_cos.is_contiguous() else block_cos.contiguous()
@@ -1097,6 +1229,7 @@ def kernel_fn(
     kv_tok_stride = keys.stride(1)
     rows_per_unit = keys.stride(0) // kv_tok_stride
     top = min(TOP_BLOCKS, nb)
+    use_direct = n <= DIRECT_SPLIT_MAX_Q
 
     if nb > 0:
         k_block = torch.empty((nb, IDX_DIM), dtype=query.dtype, device=device)
@@ -1125,13 +1258,12 @@ def kernel_fn(
             )
             _MOD.launch_topk(
                 m_cur, scores_buf.data_ptr(), positions_i64.data_ptr(), selected.data_ptr(),
-                score_stride, m_cur, q0, nb, top, BLOCK,
+                score_stride, m_cur, q0, nb, top, BLOCK, sorted_output=use_direct,
             )
     else:
         selected = torch.empty((n, 1), dtype=torch.int32, device=device)
 
-    # Path A1: Short cached tails (N <= 64) -> Direct-unit Split-KV
-    if n <= DIRECT_SPLIT_MAX_Q:
+    if use_direct:
         split_entries, splits = _split_plan(n, kv_heads, top)
         if splits == 1:
             _qsa_direct_fused_kernel[(n, kv_heads)](
@@ -1158,26 +1290,22 @@ def kernel_fn(
         )
         return out
 
-    # Path A2: Medium cached tails (64 < N <= 512) -> Direct-unit single-pass fused gate
-    if n <= DIRECT_FUSED_MAX_Q:
-        _qsa_direct_fused_kernel[(n, kv_heads)](
-            query, gate, keys, values, units_i32, selected, selected.stride(0), positions_i64, out,
-            layer, SCALE * LOG2E, query.stride(0), query.stride(1), gate.stride(0), gate.stride(1),
-            out.stride(0), keys.stride(0), kv_tok_stride, top,
-            HEADS=heads, KV_HEADS=kv_heads, DIM=dim, BLOCK=BLOCK, PAGE=PAGE,
-            ENTRIES_STEP=ENTRIES, QUERY_ROWS_PAD=QUERY_ROWS, STAGES=2, num_warps=4,
-        )
-        return out
+    if n <= BQ8_MAX_Q:
+        bq, bn_blocks, num_warps = 8, 16, 4
+        mask_dtype = torch.uint8
+        max_stripe = 65536
+    else:
+        bq, bn_blocks, num_warps = 16, 16, 8
+        mask_dtype = torch.int16
+        max_stripe = 32768
 
-    # Path B: Large Q (N > 512) -> Q-grouped SM90 WGMMA block-sparse prefill
-    bq, bn_blocks, num_warps = 16, 16, 8
     num_groups = triton.cdiv(n, bq)
     if nb > 0:
         max_union = min(nb, bq * top)
         union_kv_rows = torch.empty((num_groups, max_union), dtype=torch.int32, device=device)
-        union_masks = torch.empty((num_groups, max_union), dtype=torch.int16, device=device)
+        union_masks = torch.empty((num_groups, max_union), dtype=mask_dtype, device=device)
         union_counts = torch.empty((num_groups,), dtype=torch.int32, device=device)
-        stripe_blocks = min(max(triton.cdiv(nb, 128) * 128, 128), 32768)
+        stripe_blocks = min(max(triton.cdiv(nb, 128) * 128, 128), max_stripe)
         _MOD.launch_union(
             bq, num_groups, selected.data_ptr(), positions_i64.data_ptr(), units_i32.data_ptr(),
             union_kv_rows.data_ptr(), union_masks.data_ptr(), union_counts.data_ptr(),
@@ -1186,8 +1314,24 @@ def kernel_fn(
     else:
         max_union = 1
         union_kv_rows = torch.empty((num_groups, 1), dtype=torch.int32, device=device)
-        union_masks = torch.empty((num_groups, 1), dtype=torch.int16, device=device)
+        union_masks = torch.empty((num_groups, 1), dtype=mask_dtype, device=device)
         union_counts = torch.zeros((num_groups,), dtype=torch.int32, device=device)
+
+    attn_splits = 8 if (nb > 0 and n <= BQ8_SPLIT_MAX_Q) else 1
+    if attn_splits > 1:
+        part_out = torch.empty((n, heads, attn_splits, dim), dtype=torch.float32, device=device)
+        part_lse = torch.empty((n, heads, attn_splits), dtype=torch.float32, device=device)
+        _qsa_union_split_kernel[(num_groups, kv_heads, attn_splits)](
+            query, keys, values, units_i32, union_kv_rows, union_masks, union_counts, positions_i64, part_out, part_lse,
+            n, layer, max_union, attn_splits, query.stride(0), query.stride(1), keys.stride(0), SCALE * LOG2E,
+            HEADS=heads, KV_HEADS=kv_heads, DIM=dim, KV_TOK_STRIDE=kv_tok_stride, BLOCK=BLOCK, PAGE=PAGE,
+            BQ=bq, BN_BLOCKS=bn_blocks, STAGES=2, num_warps=num_warps,
+        )
+        _qsa_direct_merge_kernel[(n * heads, dim // MERGE_SLICE)](
+            part_out, part_lse, gate, out, gate.stride(0), gate.stride(1), out.stride(0), attn_splits,
+            HEADS=heads, DIM=dim, SPLITS_POW2=triton.next_power_of_2(attn_splits), SLICE=MERGE_SLICE, num_warps=2,
+        )
+        return out
 
     _qsa_union_attn_kernel[(num_groups, kv_heads)](
         query, gate, keys, values, units_i32, union_kv_rows, union_masks, union_counts, positions_i64, out,
