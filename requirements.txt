@@ -4,5 +4,11 @@ uvicorn[standard]>=0.30,<1.0
 pydantic>=2.7,<3.0
 httpx>=0.27,<1.0
 
+# Planner, feasibility check and job signing (imported when the APIs start or a run launches)
+numpy>=1.26
+scipy>=1.11
+huggingface_hub>=0.23
+cryptography>=42
+
 # Optional cloud GPU runner (installed automatically when choosing Modal in ./scripts/setup.sh)
 modal>=0.64
