@@ -230,15 +230,15 @@ def test_mtp_group_kv_index_and_storage_buffers_are_disjoint(cache_modules):
     assert total_mtp_bytes == geom.mtp_block_bytes
 
 
-def test_state_group_512_alignment_and_live_state_invariance(cache_modules):
+def test_state_group_4096_alignment_and_live_state_invariance(cache_modules):
     config_mod, cache_mod = cache_modules
     cfg = _tiny_config(config_mod)
     geom = cache_mod.Qwen4CacheGeometry.from_config(cfg, include_mtp=True)
     layout = geom.layout(8)
 
-    assert cache_mod.STATE_BLOCK_TOKENS == 512
-    assert layout.groups[cache_mod.STATE_GROUP].block_tokens == 512
-    assert math.lcm(*(g.block_tokens for g in layout.groups), 256) == 512
+    assert cache_mod.STATE_BLOCK_TOKENS == 4096
+    assert layout.groups[cache_mod.STATE_GROUP].block_tokens == 4096
+    assert math.lcm(*(g.block_tokens for g in layout.groups), 256) == 4096
 
     arena = cache_mod.Qwen4CacheArena("cpu", layout, geom, max_batch_size=2)
     cache = arena.graph_cache(batch_size=2, sequence_capacity=4096)
@@ -260,7 +260,7 @@ def test_state_group_512_alignment_and_live_state_invariance(cache_modules):
             (1, [(3, 0)]),
             (2, [(4, 0), (4, 1), (4, 2), (4, 3)]),
         ),
-        prefix_length=512,
+        prefix_length=4096,
     )
     assert len(buffers) == 9
     assert "recurrent_states" in buffers[4] and "target_hidden_states" in buffers[4]

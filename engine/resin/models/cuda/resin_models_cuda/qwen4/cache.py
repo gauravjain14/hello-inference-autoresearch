@@ -47,7 +47,7 @@ from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.packing import packed_slab_locations
 
 PAGE_TOKENS = 128
-STATE_BLOCK_TOKENS = 512
+STATE_BLOCK_TOKENS = 4096
 TARGET_GROUP = 0
 STATE_GROUP = 1
 MTP_GROUP = 2
