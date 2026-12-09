@@ -20,12 +20,9 @@ toy model with exact integer state:
   position: a wrong seed (``next_seed`` gather), a stale drafter KV (rewrite pass) or
   a wrong stored stream (``target_hidden_states``) changes acceptance, which lossless
   verification would otherwise hide from the tokens.
-* Drafting policy & prefix-cache persistence: every prompt and ordinary decode
-  step maintains shifted ``MTP_GROUP`` KV (physical slot ``p + 1``, never
-  writing shared read-only prefix slots ``< context`` or past the step's lease)
-  and ``target_hidden_states``, so prefix-cache hits and sequences that
-  temporarily shared a batch over ``speculative_max_batch`` draft cleanly once
-  their decode batch fits the limit.
+* Drafting policy: a decode batch over ``speculative_max_batch`` rows, or with a row
+  that ever took an ordinary step or skipped the drafter's prompt pass, never drafts
+  (counted at ``_draft_step``), and its tokens still match.
 
 The toy target's next token depends on a recurrent state (committed by a stand-in
 for ``gdn_commit`` with the kernel's contract: apply the first ``accepted`` pending
@@ -42,7 +39,6 @@ itself. Engine modules this code imports besides ``indexing``, ``packing`` and
 
 from __future__ import annotations
 
-import contextlib
 import enum
 import importlib.util
 import sys
@@ -141,38 +137,14 @@ class ToyCache:
         self.ngram_context = torch.zeros(slots, NGRAM, dtype=torch.long)
         self.ple_conv_states = torch.zeros(slots, 1, 1, PLE, dtype=torch.float64)
         self.target_hidden_states = torch.zeros(slots, MULTI, dtype=torch.bfloat16)
-        # Shifted MTP_GROUP storage: logical position p lives at physical slot p + 1.
-        self.draft_kv = torch.full((SEQUENCES, LENGTH + 2), -1.0, dtype=torch.float64)
-        self.readonly_prefix = [0] * SEQUENCES  # shared read-only prefix slots [0 .. n-1]
-        self.lease_end = [LENGTH + 2] * SEQUENCES  # exclusive upper bound on writable physical slot
+        self.draft_kv = torch.full((SEQUENCES, LENGTH), -1.0, dtype=torch.float64)
         self.sequences = torch.arange(ROWS_MAX)
 
-    def bind(self, sequences, rows, *, lease_ends: dict[int, int] | None = None):
+    def bind(self, sequences, rows):
         """Rows 0..len(sequences)-1 are these sequences; padding rows up to ``rows``
         get scratch sequences (as graph padding gets scratch slabs)."""
         padding = list(range(ROWS_MAX, ROWS_MAX + rows - len(sequences)))
         self.sequences = torch.tensor(list(sequences) + padding)
-        if lease_ends is not None:
-            for sequence, limit in lease_ends.items():
-                self.lease_end[sequence] = limit
-        for pad in padding:
-            self.readonly_prefix[pad] = 0
-            self.lease_end[pad] = LENGTH + 2
-
-    def select(self, rows: torch.Tensor) -> ToyCache:
-        """A view over a subset of bound rows (mirrors ``qwen4.cache.select_rows``)."""
-        view = object.__new__(ToyCache)
-        view.__dict__.update(self.__dict__)
-        view.sequences = self.sequences.index_select(0, rows)
-        return view
-
-    def row(self, row: int) -> ToyCache:
-        """A 1-row view (mirrors ``Qwen4DeviceCache.row``)."""
-        return self.select(torch.tensor([row], dtype=torch.long))
-
-    def mtp_view(self) -> ToyCache:
-        """Identity view for stubbed dense MTP attention in packed-attention tests."""
-        return self
 
     def state_slots(self, positions):
         if positions.ndim != 1 or len(positions) > len(self.sequences):
@@ -212,8 +184,6 @@ def toy_gdn_commit(pool, linear_layers, stored, committed, accepted, **_):
 
 
 class ToyLanguageModel:
-    hc_prefill = "reference"
-
     def embed_tokens(self, token_ids):
         return token_ids.to(torch.bfloat16)[..., None]
 
@@ -223,7 +193,6 @@ class ToyLanguageModel:
     def __call__(
         self, token_ids, positions, *, cache, attention, recurrent_states=None,
         convolution_states=None, ple_states=None, recurrent_pool=None, packing=None,
-        prefill_region=None,
     ):
         if recurrent_pool is not None:
             return self._decode(token_ids, positions, cache, recurrent_pool), None, None, None, None
@@ -279,7 +248,6 @@ class ToyLanguageModel:
             cache.convolution_states[write[row], 0, 0] = torch.tensor(conv, dtype=torch.float64)
             cache.ngram_context[write[row]] = torch.tensor(history)
             cache.ple_conv_states[write[row], 0, 0] = torch.tensor(window, dtype=torch.float64)
-            cache.target_hidden_states[write[row]] = _row(encode(state))
             hidden[row, 0] = _row([next_token(state), SHARP])
         return hidden
 
@@ -314,11 +282,10 @@ class ToyLanguageModel:
 
 
 class ToyMTP:
-    """The drafter: the pass at logical p takes token p + 1 and the stream at p
-    (encoded state S_p), writes shifted MTP_GROUP physical slot p + 1 (asserting
-    it never overwrites shared read-only prefix slots or writes past the step's
-    lease), and returns S_{p+1} and its guess for token p + 2. A pass whose
-    previous shifted KV slot p disagrees with its input stream guesses wrong."""
+    """The drafter: the pass at p takes token p + 1 and the stream at p (encoded
+    state S_p) and returns S_{p+1} and its guess for token p + 2. Its KV at p holds
+    S_{p+1}'s recurrent part; a pass whose KV at p - 1 disagrees with its input
+    stream (a stale drafter KV) guesses wrong."""
 
     def __call__(self, embeddings, multi, positions, cos, sin, cache, attention):
         rows, tokens = positions.shape
@@ -334,23 +301,13 @@ class ToyMTP:
         for row, column in entries:  # the block's KV is written before it is read
             given[row, column] = decode(multi[row, column])
             made[row, column] = advance(given[row, column], embeddings[row, column, 0].round())
-            seq = int(kv_rows[row, column])
-            physical = int(positions[row, column]) + 1
-            assert physical >= store.readonly_prefix[seq], (
-                f"MTP overwrote shared read-only prefix slot {physical} < {store.readonly_prefix[seq]} for seq {seq}"
-            )
-            assert physical < store.lease_end[seq], (
-                f"MTP wrote physical slot {physical} >= lease {store.lease_end[seq]} for seq {seq}"
-            )
-            store.draft_kv[seq, physical] = made[row, column][0]
+            store.draft_kv[kv_rows[row, column], positions[row, column]] = made[row, column][0]
         hidden = torch.zeros(rows, tokens, H, dtype=torch.bfloat16)
         multi_out = torch.zeros(rows, tokens, MULTI, dtype=torch.bfloat16)
         for row, column in entries:
             position = int(positions[row, column])
-            seq = int(kv_rows[row, column])
-            # Logical position p - 1 lives at physical slot p.
             stale = position > 0 and (
-                float(store.draft_kv[seq, position]) != given[row, column][0]
+                float(store.draft_kv[kv_rows[row, column], position - 1]) != given[row, column][0]
             )
             token = drafter_token(made[row, column], position + 2)
             if stale:
@@ -413,53 +370,6 @@ class _Qwen35Runner:
             self._draft_hidden.pop(sequence, None)
 
 
-class _FakeQsaPromptPart:
-    def __init__(self, run, host_positions, rotary) -> None:
-        self.run, self.host_positions, self.rotary = run, host_positions, rotary
-
-
-class _FakeQsaShiftedPromptRun:
-    """Mirrors ``qwen4.attention.QsaShiftedPromptRun`` over stubbed ``part.run``."""
-
-    def __init__(self, parts) -> None:
-        if not parts:
-            raise ValueError("a shifted QSA prompt run needs at least one part")
-        self.parts = parts
-        spans, cursor = [], 0
-        for part in parts:
-            count = len(part.host_positions)
-            spans.append((cursor, cursor + count))
-            cursor += count
-        self.query_spans = tuple(spans)
-        self.queries = cursor
-
-    def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
-        assert query.shape[0] == self.queries
-        out = torch.empty(
-            (self.queries, query.shape[1] * query.shape[2]),
-            dtype=query.dtype,
-            device=query.device,
-        )
-        for part, (first, stop) in zip(self.parts, self.query_spans, strict=True):
-            out[first:stop] = part.run.decode_gated(
-                layer,
-                query[first:stop],
-                gate[first:stop],
-                index_query[first:stop],
-                norm_weight,
-                eps,
-                *part.rotary,
-                pdl=False,
-                force_splits=1,
-            )
-        return out
-
-
-def _fake_sigmoid_gate(output: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
-    batch, tokens = output.shape[:2]
-    return output.reshape(batch, tokens, -1) * torch.sigmoid(gate.reshape(batch, tokens, -1))
-
-
 def _module(name, **attributes):
     module = types.ModuleType(name)
     module.__dict__.update(attributes)
@@ -516,24 +426,19 @@ def runner_module(monkeypatch):
         ),
         "resin_models_cuda.qwen3_5.gdn_decode": _module("g", gdn_commit=toy_gdn_commit),
         "resin_models_cuda.qwen4.attention": _module(
-            "a", QsaGeometry=_unused, QsaPromptPart=_FakeQsaPromptPart, QsaPromptRun=_unused,
-            QsaShiftedPromptRun=_FakeQsaShiftedPromptRun,
-            QsaSparseRun=_unused, eager_decode_wrapper=_unused, sigmoid_gate=_fake_sigmoid_gate,
+            "a", QsaGeometry=_unused, QsaPromptPart=_unused, QsaPromptRun=_unused,
+            QsaSparseRun=_unused, eager_decode_wrapper=_unused, sigmoid_gate=_unused,
             graph_buffers=lambda queries, blocks, geometry, workspace: None,
         ),
         "resin_models_cuda.qwen4.cache": _module(
-            "c", MTP_GROUP=2, PAGE_TOKENS=128, TARGET_GROUP=0, Qwen4CacheArena=_unused,
+            "c", PAGE_TOKENS=128, TARGET_GROUP=0, Qwen4CacheArena=_unused,
             Qwen4CacheGeometry=_unused, Qwen4DeviceCache=object, packed_cache=PackedView,
-            select_rows=lambda cache, rows: cache.select(rows),
+            select_rows=_unused,
         ),
         "resin_models_cuda.qwen4.checkpoint": _module(
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
         ),
         "resin_models_cuda.qwen4.pdl": _module("p", decode_pdl=_unused),
-        "resin_models_cuda.qwen4.prefill_graphs": _module(
-            "p", PrefillLayerGraphs=_unused, activation_reserve_use=_unused,
-            region_buffer_bytes=_unused,
-        ),
         "resin_models_cuda.qwen4.qsa_decode": _module(
             "q", decode_mode=_unused, split_max_rows=_unused
         ),
@@ -567,15 +472,15 @@ class Session:
             linear_num_value_heads=1, linear_key_head_dim=1, linear_value_head_dim=1,
         )
         runner.cache_geometry = SimpleNamespace(
-            conv_state_length=CONV, ngram_context=NGRAM, ple_state_length=PLE,
-            include_mtp=bool(k),
+            conv_state_length=CONV, ngram_context=NGRAM, ple_state_length=PLE
         )
-        runner.cache_layout = SimpleNamespace(decode_write_extra_tokens=int(bool(k)))
+        runner.cache_layout = SimpleNamespace(decode_write_extra_tokens=0)
         runner._model = SimpleNamespace(
             language_model=ToyLanguageModel(), mtp=ToyMTP() if k else None, logits=toy_logits
         )
         runner.speculative_draft_tokens = k
         runner.speculative_max_batch = max_batch if k else None
+        runner._drafting = set()
         runner._seed_width = H + MULTI
         runner._pending = torch.zeros(1, max_batch, k, dtype=torch.float64) if k else None
         runner._verify_offsets = torch.arange(k + 1)
@@ -590,8 +495,6 @@ class Session:
         runner._spec_acceptance, runner._spec_logits = {}, {}
         runner._spec_next_seed, runner._spec_feedback_inputs = {}, {}
         runner._graph_rotary = {}
-        runner._qsa_split = False
-        runner._qsa_split_rows = None
         runner._continuation = module.CudaContinuation()
         cache = self.cache
         runner._cache = SimpleNamespace(
@@ -606,12 +509,10 @@ class Session:
             graph_inputs=lambda sampling: {},
             sample_block=lambda logits, sampling, start_step: logits.argmax(-1),
         )
-        runner._prefill_graphs = lambda: contextlib.nullcontext()
-        runner._prefill_layers = SimpleNamespace(run=_unused)
         runner._sample = lambda logits, plan, step=0: logits.argmax(-1)
         runner._sparse = lambda *args, **kwargs: None
         runner._block_rotary = lambda num_blocks: None
-        runner._packed_attention = lambda *args, **kwargs: None
+        runner._packed_attention = lambda *args: None
         # The deployment's catalogs: ordinary graphs up to the batch limit, drafting
         # graphs up to the drafting limit.
         self.shapes = {
@@ -688,11 +589,7 @@ class Session:
                 num_sequences=len(sequences),
             )
             self.batch = sequences
-            self.cache.bind(
-                sequences,
-                len(sequences),
-                lease_ends={s: contexts[s] + len(chunk[s]) for s in sequences},
-            )
+            self.cache.bind(sequences, len(sequences))
             sampled = self.runner._eager_forward(
                 plan, spans, self.cache, torch.tensor(ids), torch.tensor(positions)
             )
@@ -715,12 +612,7 @@ class Session:
             needs_logprobs=False,
         )
         self.batch = sequences
-        extra = self.runner.cache_layout.decode_write_extra_tokens
-        self.cache.bind(
-            sequences,
-            len(sequences),
-            lease_ends={s: self.position[s] + 1 + self.k + extra for s in sequences},
-        )  # eager reads, and a graph step's reseed
+        self.cache.bind(sequences, len(sequences))  # eager reads, and a graph step's reseed
         if self.mode == "graph":
             cache_plan = SimpleNamespace(
                 groups=[SimpleNamespace(block_indptr=np.arange(len(sequences) + 1))]
@@ -740,21 +632,6 @@ class Session:
             self.position[sequence] += len(emitted[row])
             self.anchor[sequence] = emitted[row][-1]
         return drafted
-
-    def restore_prefix(self, source_seq: int, target_seq: int, cached: int) -> None:
-        """Simulate a prefix-cache hit of length ``cached`` from ``source_seq`` to ``target_seq``:
-        copies the state atom at ``cached - 1`` (including ``target_hidden_states``) and shares
-        shifted ``MTP_GROUP`` physical slots ``0 .. cached - 1`` as read-only."""
-        cache = self.cache
-        src_slot = source_seq * LENGTH + (cached - 1)
-        dst_slot = target_seq * LENGTH + (cached - 1)
-        for states in (
-            cache.recurrent_states, cache.convolution_states, cache.ngram_context,
-            cache.ple_conv_states, cache.target_hidden_states,
-        ):
-            states[dst_slot] = states[src_slot]
-        cache.draft_kv[target_seq, :cached] = cache.draft_kv[source_seq, :cached]
-        cache.readonly_prefix[target_seq] = cached
 
     def release(self, sequences):
         self.runner.release(sequences)
@@ -841,12 +718,11 @@ def test_speculative_decode_matches_plain_decode(runner_module, k, mode):
 @torch.inference_mode()
 def test_a_sequence_without_a_seed_reseeds_from_its_stored_stream(runner_module, mode):
     """``_initialize_drafts`` (MTP pass on the anchor and the target stream stored
-    at P - 1) gives the same seed the previous step's repair pass gave: same acceptance."""
+    at P - 1) gives the seed the prompt's drafter pass gave: same acceptance."""
     logs = []
     for drop in (False, True):
         session = Session(runner_module, 2, 3, mode)
         session.prefill(PROMPTS, FIRST_CHUNK)
-        session.decode(list(PROMPTS))
         if drop:
             del session.runner._draft_hidden[1]
         _run(session, list(PROMPTS))
@@ -856,33 +732,32 @@ def test_a_sequence_without_a_seed_reseeds_from_its_stored_stream(runner_module,
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_batch_over_the_limit_maintains_mtp_and_resumes_drafting(runner_module, mode):
-    """Three rows over a limit of 2 maintain shifted MTP KV and target_hidden_states
-    during prefill and ordinary decode; once one leaves, the remaining two fit the
-    limit and resume drafting with exact acceptance."""
+def test_a_batch_over_the_limit_never_drafts_again(runner_module, mode):
+    """Three rows over a limit of 2 skip the drafter's prompt pass and decode
+    ordinarily; after one leaves, the two left (within the limit) still never
+    draft: their drafter KV has holes. Tokens match plain decode throughout."""
     session = Session(runner_module, 2, 2, mode)
+    passes = []
+    prefill_draft = session.runner._prefill_draft
+    session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
     session.prefill(PROMPTS, FIRST_CHUNK)
+    assert not passes and session.runner._draft_hidden == {}
     for _ in range(3):
         assert not session.decode([0, 1, 2])
-    assert session.drafting_steps == 0
     session.release([2])
     _run(session, [0, 1])
-    assert session.drafting_steps > 0
+    assert session.drafting_steps == 0
     for sequence in (0, 1):
         assert session.output[sequence][:GENERATE] == _reference(sequence)
-    truth = {s: _true_sequence(PROMPTS[s], LENGTH) for s in (0, 1)}
-    drafted_log = [(s, anchor, kept) for s, anchor, kept, drafted in session.log if drafted]
-    assert drafted_log == [
-        (s, anchor, _expected_accepted(*truth[s], anchor, 2)) for s, anchor, _ in drafted_log
-    ]
+    assert session.runner._drafting == set()
 
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
 @torch.inference_mode()
-def test_a_drafting_row_resumes_after_sharing_an_ordinary_step(runner_module, mode):
+def test_a_drafting_row_stops_for_good_once_it_shares_a_step(runner_module, mode):
     """Limit 1: sequence 0 drafts alone; once sequence 1 joins (two rows), both
-    decode ordinarily while maintaining MTP KV and target_hidden_states; after
-    sequence 1 leaves, sequence 0 resumes drafting with exact acceptance."""
+    decode ordinarily, and after sequence 1 leaves, sequence 0 stays ordinary.
+    A new sequence prompted alone afterwards drafts. Tokens match throughout."""
     session = Session(runner_module, 3, 1, mode)
     session.prefill({0: PROMPTS[0]})
     for _ in range(3):
@@ -891,260 +766,41 @@ def test_a_drafting_row_resumes_after_sharing_an_ordinary_step(runner_module, mo
     for _ in range(2):
         assert not session.decode([0, 1])
     session.release([1])
+    assert session.runner._drafting == set()
     for _ in range(3):
-        assert session.decode([0])
-    _run(session, [0])
-    truth0 = _true_sequence(PROMPTS[0], LENGTH)
-    drafted_log = [(s, anchor, kept) for s, anchor, kept, drafted in session.log if drafted]
-    assert drafted_log == [
-        (s, anchor, _expected_accepted(*truth0, anchor, 3)) for s, anchor, _ in drafted_log
-    ]
+        assert not session.decode([0])
+    session.prefill({2: PROMPTS[2]})
+    assert session.decode([2])
+    _run(session, [2])
     for sequence, generated in session.output.items():
         count = len(generated)
         assert generated == _reference(sequence, count), sequence
 
 
 @pytest.mark.parametrize("mode", ["eager", "graph"])
-@pytest.mark.parametrize("cached", [4, 8])
 @torch.inference_mode()
-def test_a_prompt_starting_on_a_prefix_hit_drafts_with_exact_acceptance(
-    runner_module, mode, cached
-):
-    """Sequence 3 starts on a prefix-cache hit (including a 1-token uncached suffix
-    when cached == 8 on a 9-token prompt): shifted MTP KV and target_hidden_states
-    are restored from sequence 0's checkpoint, the suffix writes only physical slots
-    >= cached (never touching shared read-only prefix slots), and sequence 3 drafts
-    with exact acceptance and tokens matching plain decode."""
+def test_a_prompt_starting_on_a_prefix_hit_never_drafts(runner_module, mode):
+    """Sequence 3 starts on a prefix-cache hit: its first prompt step has context
+    4, the target state there copied from sequence 0 (which drafted its own
+    prompt). The drafter never wrote sequence 3's KV before position 4, so
+    sequence 3 skips the drafter's prompt pass and decodes ordinarily, alone and
+    within the limit. Tokens match plain decode."""
     session = Session(runner_module, 3, 1, mode)
-    session.prefill({0: PROMPTS[0]}, first_chunk={0: cached})
-    session.restore_prefix(0, 3, cached)
+    session.prefill({0: PROMPTS[0]}, first_chunk={0: 4})
+    passes = []
+    prefill_draft = session.runner._prefill_draft
+    session.runner._prefill_draft = lambda *args: passes.append(args) or prefill_draft(*args)
+    cache, cached = session.cache, 4
+    source = torch.arange(cached)  # sequence 0's slots, then sequence 3's
+    target = 3 * LENGTH + source
+    for states in (
+        cache.recurrent_states, cache.convolution_states, cache.ngram_context,
+        cache.ple_conv_states, cache.target_hidden_states,
+    ):
+        states[target] = states[source]
     session.prefill({3: PROMPTS[0]}, cached={3: cached})
-    before = session.drafting_steps
+    assert not passes and 3 not in session.runner._draft_hidden
     _run(session, [3])
-    assert session.drafting_steps > before
+    assert session.drafting_steps == 0
     assert session.output[3][:GENERATE] == _reference(0)
-    truth0 = _true_sequence(PROMPTS[0], LENGTH)
-    seq3_log = [(anchor, kept, drafted) for s, anchor, kept, drafted in session.log if s == 3]
-    assert seq3_log == [
-        (anchor, _expected_accepted(*truth0, anchor, 3), True) for anchor, _, _ in seq3_log
-    ]
-
-
-@pytest.mark.parametrize("mode", ["eager", "graph"])
-@torch.inference_mode()
-def test_prefix_hit_from_ordinary_decode_checkpoint_drafts_with_exact_acceptance(
-    runner_module, mode
-):
-    """A prefix checkpoint formed after an over-limit prefill and ordinary decode
-    steps still holds complete shifted MTP KV and target_hidden_states, so a
-    follow-up request resuming at that decode boundary drafts with exact acceptance."""
-    session = Session(runner_module, 2, 1, mode)
-    session.prefill({0: PROMPTS[0], 1: PROMPTS[1]})
-    for _ in range(3):
-        assert not session.decode([0, 1])
-    # Sequence 0 has processed len(PROMPTS[0]) + 3 tokens through ordinary decode.
-    cached = session.position[0]
-    prefix_tokens = PROMPTS[0] + tuple(session.output[0][:3])
-    followup = prefix_tokens + (4, 1)
-    session.restore_prefix(0, 3, cached)
-    session.prefill({3: followup}, cached={3: cached})
-    before = session.drafting_steps
-    _run(session, [3])
-    assert session.drafting_steps > before
-    truth = _true_sequence(followup, LENGTH)
-    assert session.output[3][:GENERATE] == truth[0][len(followup) : len(followup) + GENERATE]
-    seq3_log = [(anchor, kept, drafted) for s, anchor, kept, drafted in session.log if s == 3]
-    assert seq3_log == [
-        (anchor, _expected_accepted(*truth, anchor, 2), True) for anchor, _, _ in seq3_log
-    ]
-
-
-@pytest.mark.parametrize("mode", ["eager", "graph"])
-@torch.inference_mode()
-def test_single_token_fresh_prompt_drafts_cleanly(runner_module, mode):
-    """A 1-token fresh prompt skips _prefill_draft (no pair exists yet) and seeds
-    logical position 0 at physical slot 1 on its first decode step via _initialize_drafts."""
-    session = Session(runner_module, 2, 1, mode)
-    prompt = (7,)
-    session.prefill({0: prompt})
-    _run(session, [0])
-    assert session.drafting_steps > 0
-    truth = _true_sequence(prompt, LENGTH)
-    assert session.output[0][:GENERATE] == truth[0][1 : 1 + GENERATE]
-    log = [(anchor, kept, drafted) for s, anchor, kept, drafted in session.log if s == 0]
-    assert log == [(anchor, _expected_accepted(*truth, anchor, 2), True) for anchor, _, _ in log]
-
-
-@torch.inference_mode()
-def test_packed_attention_run_gated_all_sparse_mixed_multi_and_single_rows(
-    runner_module, monkeypatch
-):
-    """An all-sparse packed MTP prefill batch with multi-token rows before single-token rows:
-    ``_packed_attention`` places single-token sparse rows before multi-token rows in
-    ``parts``/``sparse_tokens``, so ``_PackedAttention.run_gated`` must still gather
-    queries/gates/index_queries by ``tokens`` and scatter outputs back by ``tokens``."""
-    recorded: list[tuple[int, int, torch.Tensor, torch.Tensor, torch.Tensor]] = []
-
-    class _StubQsaSparseRun:
-        def __init__(self, cache, geometry, positions, num_blocks, *, group=0, shift=0, **_):
-            assert group == runner_module.MTP_GROUP and shift == 1
-            self.cache = cache
-            self.positions = positions
-
-        def decode_gated(
-            self, layer, query, gate, index_query, norm_weight, eps, *rotary, pdl, force_splits
-        ):
-            assert layer == 0 and pdl is False and force_splits == 1
-            n = query.shape[0]
-            assert self.positions.shape == (n,)
-            seqs = self.cache.sequences
-            per_query_seq = seqs if len(seqs) == n else seqs[:1].expand(n)
-            out = torch.empty((n, query.shape[1] * query.shape[2]), dtype=query.dtype)
-            for i in range(n):
-                seq = int(per_query_seq[i])
-                pos = int(self.positions[i])
-                recorded.append((seq, pos, query[i].clone(), gate[i].clone(), index_query[i].clone()))
-                iq_tag = index_query[i].float().mean()
-                val = query[i].float().reshape(-1) * torch.sigmoid(gate[i].float().reshape(-1))
-                out[i] = (val + iq_tag * 10.0 + seq * 100.0 + pos * 0.25).to(query.dtype)
-            return out
-
-    monkeypatch.setattr(runner_module, "QsaSparseRun", _StubQsaSparseRun)
-
-    runner = object.__new__(runner_module.Qwen4CudaRunner)
-    runner.device = torch.device("cpu")
-    runner.qsa = SimpleNamespace(block=4, dense_limit=lambda: 10)
-    runner._block_rotary = lambda num_blocks: (None, None)
-    runner._qsa_eager = None
-
-    cache = ToyCache()
-    # 4 all-sparse rows (all contexts > dense_limit=10): multi, single, multi, single.
-    cache.bind([0, 1, 2, 3], 4)
-    spans = [(0, 3), (3, 4), (4, 6), (6, 7)]
-    contexts = [20, 30, 40, 50]
-    positions = torch.tensor([20, 21, 22, 30, 40, 41, 50], dtype=torch.long)
-    packing = runner_module.PackedRows(spans, runner.device)
-
-    packed = runner._packed_attention(
-        cache, packing, contexts, positions, group=runner_module.MTP_GROUP, shift=1
-    )
-    assert packed.dense is None
-    assert packed.sparse is not None
-    # Single-token rows (tokens 3, 6) are ordered ahead of multi-token rows (0, 1, 2, 4, 5).
-    assert packed.sparse[0].tolist() == [3, 6, 0, 1, 2, 4, 5]
-
-    g = torch.Generator().manual_seed(17)
-    total, heads, dim, idx_heads, idx_dim = 7, 2, 4, 2, 4
-    query = torch.randn((1, total, heads, dim), generator=g, dtype=torch.float32)
-    gate = torch.randn((1, total, heads, dim), generator=g, dtype=torch.float32)
-    index_query = torch.randn((1, total, idx_heads, idx_dim), generator=g, dtype=torch.float32)
-    norm_weight = torch.zeros(idx_dim, dtype=torch.float32)
-
-    got = packed.run_gated(0, query, gate, index_query, norm_weight, 1e-6)
-    assert got.shape == (1, total, heads * dim)
-
-    # Verify every token was routed to its own row/position cache with its own inputs.
-    token_meta = [
-        (0, 20), (0, 21), (0, 22), (1, 30), (2, 40), (2, 41), (3, 50)
-    ]
-    by_seq_pos = {(seq, pos): tok for tok, (seq, pos) in enumerate(token_meta)}
-    assert len(recorded) == total
-    seen = set()
-    for seq, pos, rq, rg, riq in recorded:
-        tok = by_seq_pos[seq, pos]
-        seen.add(tok)
-        torch.testing.assert_close(rq, query[0, tok], rtol=0, atol=0)
-        torch.testing.assert_close(rg, gate[0, tok], rtol=0, atol=0)
-        torch.testing.assert_close(riq, index_query[0, tok], rtol=0, atol=0)
-    assert seen == set(range(total))
-
-    # Verify outputs are scattered back to the original packed token order.
-    expected = torch.empty((1, total, heads * dim), dtype=torch.float32)
-    for tok, (seq, pos) in enumerate(token_meta):
-        iq_tag = index_query[0, tok].mean()
-        val = query[0, tok].reshape(-1) * torch.sigmoid(gate[0, tok].reshape(-1))
-        expected[0, tok] = val + iq_tag * 10.0 + seq * 100.0 + pos * 0.25
-    torch.testing.assert_close(got, expected, rtol=0, atol=0)
-
-
-@torch.inference_mode()
-def test_packed_attention_run_gated_mixed_dense_and_sparse_rows(runner_module, monkeypatch):
-    """A packed MTP prefill batch mixing dense heads with both multi-token and single-token
-    sparse tails routes every token to the right path and scatters outputs back in order."""
-
-    class _StubDense:
-        def __init__(self, expected_tokens: int) -> None:
-            self.expected_tokens = expected_tokens
-
-        def run(self, q, layer):
-            assert layer == 0 and q.shape[1] == self.expected_tokens
-            return q * 2.0 + 1.0
-
-    class _StubQsaSparseRun:
-        def __init__(self, cache, geometry, positions, num_blocks, *, group=0, shift=0, **_):
-            assert group == runner_module.MTP_GROUP and shift == 1
-            self.cache = cache
-            self.positions = positions
-
-        def decode_gated(
-            self, layer, query, gate, index_query, norm_weight, eps, *rotary, pdl, force_splits
-        ):
-            n = query.shape[0]
-            seqs = self.cache.sequences
-            per_query_seq = seqs if len(seqs) == n else seqs[:1].expand(n)
-            out = torch.empty((n, query.shape[1] * query.shape[2]), dtype=query.dtype)
-            for i in range(n):
-                seq = int(per_query_seq[i])
-                pos = int(self.positions[i])
-                iq_tag = index_query[i].float().mean()
-                val = query[i].float().reshape(-1) * torch.sigmoid(gate[i].float().reshape(-1))
-                out[i] = (val + iq_tag * 10.0 + seq * 100.0 + pos * 0.25).to(query.dtype)
-            return out
-
-    monkeypatch.setattr(runner_module, "QsaSparseRun", _StubQsaSparseRun)
-
-    runner = object.__new__(runner_module.Qwen4CudaRunner)
-    runner.device = torch.device("cpu")
-    runner.qsa = SimpleNamespace(block=4, dense_limit=lambda: 10)
-    runner.softmax_scale = 0.5
-    runner._block_rotary = lambda num_blocks: (None, None)
-    runner._qsa_eager = None
-    runner._attention = SimpleNamespace(
-        prepare=lambda dense_cache, *, tokens, **kwargs: _StubDense(tokens)
-    )
-
-    cache = ToyCache()
-    cache.bind([0, 1, 2], 3)
-    # Row 0: pos 8, 9, 10 (dense) + pos 11 (single-token sparse);
-    # Row 1: pos 20, 21 (multi-token sparse);
-    # Row 2: pos 30 (single-token sparse).
-    spans = [(0, 4), (4, 6), (6, 7)]
-    contexts = [8, 20, 30]
-    positions = torch.tensor([8, 9, 10, 11, 20, 21, 30], dtype=torch.long)
-    packing = runner_module.PackedRows(spans, runner.device)
-
-    packed = runner._packed_attention(
-        cache, packing, contexts, positions, group=runner_module.MTP_GROUP, shift=1
-    )
-    assert packed.dense is not None
-    assert packed.dense_tokens.tolist() == [0, 1, 2]
-    assert packed.sparse[0].tolist() == [3, 6, 4, 5]
-
-    g = torch.Generator().manual_seed(23)
-    total, heads, dim, idx_heads, idx_dim = 7, 2, 4, 2, 4
-    query = torch.randn((1, total, heads, dim), generator=g, dtype=torch.float32)
-    gate = torch.randn((1, total, heads, dim), generator=g, dtype=torch.float32)
-    index_query = torch.randn((1, total, idx_heads, idx_dim), generator=g, dtype=torch.float32)
-    norm_weight = torch.zeros(idx_dim, dtype=torch.float32)
-
-    got = packed.run_gated(0, query, gate, index_query, norm_weight, 1e-6)
-    expected = torch.empty((1, total, heads * dim), dtype=torch.float32)
-    for tok in (0, 1, 2):
-        expected[0, tok] = (query[0, tok] * 2.0 + 1.0).reshape(-1) * torch.sigmoid(
-            gate[0, tok].reshape(-1)
-        )
-    for tok, (seq, pos) in ((3, (0, 11)), (4, (1, 20)), (5, (1, 21)), (6, (2, 30))):
-        iq_tag = index_query[0, tok].mean()
-        val = query[0, tok].reshape(-1) * torch.sigmoid(gate[0, tok].reshape(-1))
-        expected[0, tok] = val + iq_tag * 10.0 + seq * 100.0 + pos * 0.25
-    torch.testing.assert_close(got, expected, rtol=0, atol=0)
+    assert session.runner._drafting == {0}

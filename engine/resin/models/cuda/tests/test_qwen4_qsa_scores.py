@@ -47,9 +47,9 @@ class _FakeCache:
         return pages * ROWS_PER_UNIT + layer * PAGE + positions % PAGE
 
 
-def _case(rows, num_blocks, *, heads, dim, rotary, device, seed=0, shift=0):
+def _case(rows, num_blocks, *, heads, dim, rotary, device, seed=0):
     generator = torch.Generator().manual_seed(seed)
-    pages = -(-(num_blocks * BLOCK + shift) // PAGE)
+    pages = num_blocks * BLOCK // PAGE
     table = torch.randperm(rows * pages + 3, generator=generator)[: rows * pages].view(rows, pages)
     arena = (rows * pages + 3) * ROWS_PER_UNIT
     index_rows = torch.randn(arena, dim, generator=generator).to(torch.bfloat16)
@@ -64,10 +64,10 @@ def _case(rows, num_blocks, *, heads, dim, rotary, device, seed=0, shift=0):
     return tuple(t.to(device) for t in tensors)
 
 
-def _reference_keys(cache, layer, num_blocks, weight, cos, sin, *, shift=0):
+def _reference_keys(cache, layer, num_blocks, weight, cos, sin):
     """attention.block_keys, transcribed: token-by-token addressing."""
     rows = cache.table.shape[0]
-    positions = (torch.arange(num_blocks * BLOCK) + shift).expand(rows, -1)
+    positions = torch.arange(num_blocks * BLOCK).expand(rows, -1)
     raw = cache.index_rows[cache.index_key_rows(layer, positions)]
     pooled = raw.view(rows, num_blocks, BLOCK, -1).float().mean(2).to(raw.dtype)
     x = pooled.float()
@@ -80,21 +80,18 @@ def _reference_keys(cache, layer, num_blocks, weight, cos, sin, *, shift=0):
     return torch.cat((head * cos + torch.cat((-second, first), dim=-1) * sin, rest), dim=-1)
 
 
-@pytest.mark.parametrize("shift", [0, 1])
 @pytest.mark.parametrize("layer", [0, 3])
-def test_scores_and_selection_match_reference(layer, shift):
+def test_scores_and_selection_match_reference(layer):
     heads, dim, rotary, num_blocks, top = 2, 16, 8, 96, 8
     table, index_rows, queries, positions, weight, cos, sin = _case(
-        3, num_blocks, heads=heads, dim=dim, rotary=rotary, device="cpu", seed=layer + 10 * shift,
-        shift=shift,
+        3, num_blocks, heads=heads, dim=dim, rotary=rotary, device="cpu", seed=layer
     )
     cache = _FakeCache(table, index_rows)
-    page_rows = scores_ops.index_page_rows(cache, 3, num_blocks, BLOCK, shift=shift)
+    page_rows = scores_ops.index_page_rows(cache, 3, num_blocks, BLOCK)
     scores = scores_ops.block_scores(
-        index_rows, page_rows, layer, queries, positions, weight, EPS, cos, sin, BLOCK,
-        shift=shift,
+        index_rows, page_rows, layer, queries, positions, weight, EPS, cos, sin, BLOCK
     )
-    keys = _reference_keys(cache, layer, num_blocks, weight, cos, sin, shift=shift)
+    keys = _reference_keys(cache, layer, num_blocks, weight, cos, sin)
     want = torch.relu(torch.bmm(queries.float(), keys.float().transpose(1, 2))).sum(1)
     want = want * (1.0 / math.sqrt(dim))
     complete = torch.div(positions + 1, BLOCK, rounding_mode="floor")
@@ -111,21 +108,18 @@ def test_scores_and_selection_match_reference(layer, shift):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernel needs a GPU")
-@pytest.mark.parametrize("shift", [0, 1])
 @pytest.mark.parametrize("rows", [1, 16])
-def test_triton_matches_torch_at_model_geometry(rows, shift):
+def test_triton_matches_torch_at_model_geometry(rows):
     heads, dim, rotary, num_blocks = 4, 128, 64, 1024
     table, index_rows, queries, positions, weight, cos, sin = _case(
-        rows, num_blocks, heads=heads, dim=dim, rotary=rotary, device="cuda", seed=rows + 10 * shift,
-        shift=shift,
+        rows, num_blocks, heads=heads, dim=dim, rotary=rotary, device="cuda", seed=rows
     )
-    pages = -(-(num_blocks * BLOCK + shift) // PAGE)
     page_rows = _FakeCache(table, index_rows).index_key_rows(
-        0, (torch.arange(pages, device="cuda") * PAGE).expand(rows, -1)
+        0, (torch.arange(num_blocks * BLOCK // PAGE, device="cuda") * PAGE).expand(rows, -1)
     )
     args = (index_rows, page_rows, 2, queries, positions, weight, EPS, cos, sin, BLOCK)
-    got = scores_ops.block_scores(*args, shift=shift)
-    want = scores_ops.block_scores_reference(*args, shift=shift)
+    got = scores_ops.block_scores(*args)
+    want = scores_ops.block_scores_reference(*args)
     assert torch.equal(torch.isinf(got), torch.isinf(want))
     finite = torch.isfinite(want)
     torch.testing.assert_close(got[finite], want[finite], atol=5e-2, rtol=2e-2)

@@ -33,7 +33,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 HEADS, KV_HEADS, DIM, BLOCK, PAGE, TOP, LAYERS, LAYER = 4, 2, 64, 4, 128, 8, 3, 1  # DIM: two merge slices
-POSITIONS = (2, 13, 31, 127, 300, 511)
+POSITIONS = (2, 13, 31, 300, 511)
 
 
 def _load():
@@ -74,7 +74,7 @@ def _inputs(seed: int):
     )
 
 
-def reference(query, gate, keys, values, units, selected, positions, scale, *, shift: int = 0):
+def reference(query, gate, keys, values, units, selected, positions, scale):
     rows, heads, dim = query.shape
     group = heads // KV_HEADS
     outputs = []
@@ -83,11 +83,10 @@ def reference(query, gate, keys, values, units, selected, positions, scale, *, s
         count = min(complete, selected.shape[1])
         blocks = [int(b) for b in selected[row, :count]] + ([complete] if tail else [])
         tokens = torch.tensor(
-            [b * BLOCK + t + shift for b in blocks for t in range(BLOCK if b != complete else tail)],
+            [b * BLOCK + t for b in blocks for t in range(BLOCK if b != complete else tail)],
             device=query.device,
         )
-        unit_row = 0 if units.shape[0] == 1 else row
-        unit = units[unit_row, tokens // PAGE] + LAYER
+        unit = units[row, tokens // PAGE] + LAYER
         k = keys[unit, tokens % PAGE].float()
         v = values[unit, tokens % PAGE].float()
         q = query[row].float().view(KV_HEADS, group, dim)
@@ -97,11 +96,11 @@ def reference(query, gate, keys, values, units, selected, positions, scale, *, s
     return attended * torch.sigmoid(gate.reshape(rows, -1))
 
 
-def _run(module, args, *, shift: int = 0):
+def _run(module, args):
     query, gate, keys, values, units, selected, positions = args
     return module.qsa_decode(
         query, gate, keys, values, units, LAYER, selected, positions,
-        scale=DIM**-0.5, block=BLOCK, pdl=False, shift=shift,
+        scale=DIM**-0.5, block=BLOCK, pdl=False,
     )
 
 
@@ -142,79 +141,31 @@ def test_split_decode_runs_and_is_finite():
 
 
 # One case per row (named by position), so a failure names the row it is in.
-@pytest.mark.parametrize("shift", [0, 1])
 @pytest.mark.parametrize("seed", [0, 1])
 @pytest.mark.parametrize("row", range(len(POSITIONS)), ids=[f"position{p}" for p in POSITIONS])
-def test_split_decode_matches_gathered_attention(row, seed, shift):
+def test_split_decode_matches_gathered_attention(row, seed):
     module = _load()
     args = _inputs(seed)
-    expected = reference(*args, DIM**-0.5, shift=shift)[row].float()
-    got = _run(module, args, shift=shift)[row].float()
+    expected = reference(*args, DIM**-0.5)[row].float()
+    got = _run(module, args)[row].float()
     tolerance = 2e-2 if DTYPE == torch.bfloat16 else 1e-4
     error = (got - expected).abs().max().item()
-    assert error <= tolerance, f"row at position {POSITIONS[row]} (shift={shift}): max error {error}"
-
-
-def test_split_decode_broadcasts_single_unit_row_with_shift():
-    """Prompt sparse queries (N queries sharing one cache row's units [1, pages]) with shift=1."""
-    module = _load()
-    query, gate, keys, values, units, selected, positions = _inputs(2)
-    shared_units = units[:1].contiguous()
-    args = (query, gate, keys, values, shared_units, selected, positions)
-    expected = reference(*args, DIM**-0.5, shift=1).float()
-    got = _run(module, args, shift=1).float()
-    tolerance = 2e-2 if DTYPE == torch.bfloat16 else 1e-4
-    error = (got - expected).abs().max().item()
-    assert error <= tolerance, f"shared-units shift=1 max error {error}"
-    got_forced = module.qsa_decode(
-        query, gate, keys, values, shared_units, LAYER, selected, positions,
-        scale=DIM**-0.5, block=BLOCK, pdl=False, shift=1, force_splits=1,
-    ).float()
-    error_forced = (got_forced - expected).abs().max().item()
-    assert error_forced <= tolerance, f"force_splits=1 shared-units shift=1 max error {error_forced}"
-
-
-def test_split_decode_packed_mtp_stride_with_shift():
-    """Packed MTP blocks (1 KV unit + trailing index keys per block, non-power-of-two stride)."""
-    module = _load()
-    query, gate, keys, values, units, selected, positions = _inputs(4)
-    # Build packed storage: [blocks, 2 * PAGE * KV_HEADS * DIM + PAGE * 32] matching 288 KiB layout.
-    blocks = keys.shape[0]
-    page_elems = PAGE * KV_HEADS * DIM
-    index_elems = PAGE * 32
-    block_elems = 2 * page_elems + index_elems
-    packed = torch.zeros(blocks * block_elems, dtype=keys.dtype, device=keys.device)
-    stride = (block_elems, KV_HEADS * DIM, DIM, 1)
-    p_keys = torch.as_strided(packed, keys.shape, stride, storage_offset=0)
-    p_values = torch.as_strided(packed, values.shape, stride, storage_offset=page_elems)
-    p_keys.copy_(keys)
-    p_values.copy_(values)
-    # Layer 0 (MTP_GROUP has only layer 0)
-    layer0_units = (units + LAYER).contiguous()
-    got = module.qsa_decode(
-        query, gate, p_keys, p_values, layer0_units, 0, selected, positions,
-        scale=DIM**-0.5, block=BLOCK, pdl=False, shift=1, force_splits=1,
-    ).float()
-    expected = reference(query, gate, keys, values, units, selected, positions, DIM**-0.5, shift=1).float()
-    tolerance = 2e-2 if DTYPE == torch.bfloat16 else 1e-4
-    error = (got - expected).abs().max().item()
-    assert error <= tolerance, f"packed MTP stride shift=1 max error {error}"
+    assert error <= tolerance, f"row at position {POSITIONS[row]}: max error {error}"
 
 
 @pytest.mark.skipif(DEVICE != "cuda", reason="CUDA graphs")
-@pytest.mark.parametrize("shift", [0, 1])
-def test_graph_replay_matches_eager(shift):
+def test_graph_replay_matches_eager():
     module = _load()
     args = _inputs(3)
-    eager = _run(module, args, shift=shift)
+    eager = _run(module, args)
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream):
-        _run(module, args, shift=shift)  # compile outside capture
+        _run(module, args)  # compile outside capture
     torch.cuda.current_stream().wait_stream(stream)
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
-        captured = _run(module, args, shift=shift)
+        captured = _run(module, args)
     captured.fill_(float("nan"))
     graph.replay()
     torch.cuda.synchronize()

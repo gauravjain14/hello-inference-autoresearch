@@ -71,16 +71,7 @@ def split_max_rows() -> int | None:
     return int(raw)
 
 
-@triton.jit(
-    do_not_specialize=(
-        "units_stride",
-        "selected_stride",
-        "layer",
-        "top",
-        "num_splits",
-        "split_entries",
-    )
-)
+@triton.jit
 def _qsa_split_kernel(
     query,
     keys,
@@ -96,19 +87,18 @@ def _qsa_split_kernel(
     scale,
     unit_stride,
     token_stride,
-    top,
-    num_splits,
-    split_entries,
     HEADS: tl.constexpr,
     KV_HEADS: tl.constexpr,
     DIM: tl.constexpr,
     BLOCK: tl.constexpr,
     PAGE: tl.constexpr,
+    TOP: tl.constexpr,
+    SPLITS: tl.constexpr,
+    SPLIT_ENTRIES: tl.constexpr,
     ENTRIES: tl.constexpr,
     QUERY_ROWS: tl.constexpr,
     STAGES: tl.constexpr,
     USE_PDL: tl.constexpr,
-    SHIFT: tl.constexpr,
 ):
     row = tl.program_id(0)
     kv_head = tl.program_id(1)
@@ -123,10 +113,10 @@ def _qsa_split_kernel(
     reach = tl.load(positions + row) + 1
     complete = reach // BLOCK
     tail = reach % BLOCK
-    count = tl.minimum(complete, top)
+    count = tl.minimum(complete, TOP)
     entries = count + (tail > 0).to(count.dtype)
-    first = split * split_entries
-    stop = tl.minimum(first + split_entries, entries)
+    first = split * SPLIT_ENTRIES
+    stop = tl.minimum(first + SPLIT_ENTRIES, entries)
     query_rows = row * HEADS + kv_head * group + heads
     q = tl.load(query + query_rows[:, None] * DIM + dims[None, :], mask=head_ok[:, None], other=0.0)
     m_i = tl.full([QUERY_ROWS], float("-inf"), tl.float32)
@@ -141,7 +131,7 @@ def _qsa_split_kernel(
         block = tl.load(selected + row * selected_stride + entry, mask=chosen, other=0)
         block = tl.where(chosen, block, complete)  # the entry after the selected ones is the tail
         valid = (entry < stop) & (chosen | (offset < tail))
-        token = block * BLOCK + offset + SHIFT
+        token = block * BLOCK + offset
         unit = tl.load(units + row * units_stride + token // PAGE, mask=valid, other=0) + layer
         address = unit.to(tl.int64) * unit_stride + (token % PAGE) * token_stride + kv_head * DIM
         k = tl.load(keys + address[:, None] + dims[None, :], mask=valid[:, None], other=0.0)
@@ -158,7 +148,7 @@ def _qsa_split_kernel(
         tl.extra.cuda.gdc_launch_dependents()
     has = stop > first
     lse = tl.where(has, m_i + tl.log(l_i), float("-inf"))
-    slot = (row * HEADS + kv_head * group + heads) * num_splits + split
+    slot = (row * HEADS + kv_head * group + heads) * SPLITS + split
     tl.store(part_lse + slot, lse, mask=head_ok)
     tl.store(
         part_out + slot[:, None] * DIM + dims[None, :],
@@ -167,7 +157,7 @@ def _qsa_split_kernel(
     )
 
 
-@triton.jit(do_not_specialize=("gate_row_stride", "gate_head_stride", "num_splits"))
+@triton.jit
 def _qsa_merge_kernel(
     part_out,
     part_lse,
@@ -175,9 +165,9 @@ def _qsa_merge_kernel(
     gate_row_stride,
     gate_head_stride,
     out,
-    num_splits,
     HEADS: tl.constexpr,
     DIM: tl.constexpr,
+    SPLITS: tl.constexpr,
     SPLITS_POW2: tl.constexpr,
     SLICE: tl.constexpr,
     USE_PDL: tl.constexpr,
@@ -190,16 +180,12 @@ def _qsa_merge_kernel(
     splits = tl.arange(0, SPLITS_POW2)
     if USE_PDL:
         tl.extra.cuda.gdc_wait()
-    lse = tl.load(
-        part_lse + program * num_splits + splits, mask=splits < num_splits, other=float("-inf")
-    )
+    lse = tl.load(part_lse + program * SPLITS + splits, mask=splits < SPLITS, other=float("-inf"))
     live = lse > float("-inf")  # empty splits wrote no output
     top = tl.max(lse, axis=0)
     weight = tl.where(live, tl.exp(lse - top), 0.0)
     partial = tl.load(
-        part_out + (program * num_splits + splits)[:, None] * DIM + dims[None, :],
-        mask=live[:, None],
-        other=0.0,
+        part_out + (program * SPLITS + splits)[:, None] * DIM + dims[None, :], mask=live[:, None], other=0.0
     )
     acc = tl.sum(weight[:, None] * partial, axis=0) / tl.sum(weight, axis=0)
     raw = tl.load(gate + row * gate_row_stride + head * gate_head_stride + dims)
@@ -225,18 +211,12 @@ def launch_config(rows: int) -> tuple[int, int]:
     return SMALL_BATCH_CONFIG if rows <= SMALL_BATCH else LARGE_BATCH_CONFIG
 
 
-def unit_rows(
-    cache, rows: int, num_blocks: int, block: int, *, group: int = 0, shift: int = 0
-) -> Tensor:
+def unit_rows(cache, rows: int, num_blocks: int, block: int) -> Tensor:
     """[rows, pages] layer 0's KV unit of each 128-token page, covering the tail block after ``num_blocks``
     complete blocks (columns past a row's page table resolve to unit 0 and are never read)."""
-    if shift < 0:
-        raise ValueError(f"unit_rows shift must be non-negative, got {shift}")
-    pages = triton.cdiv((num_blocks + 1) * block + shift, PAGE_TOKENS)
+    pages = triton.cdiv((num_blocks + 1) * block, PAGE_TOKENS)
     starts = torch.arange(pages, device=cache.keys.device) * PAGE_TOKENS
-    if group == 0:
-        return cache.kv_unit_pages(starts.expand(rows, -1), 0).contiguous()
-    return cache.kv_unit_pages(starts.expand(rows, -1), 0, group=group).contiguous()
+    return cache.kv_unit_pages(starts.expand(rows, -1), 0).contiguous()
 
 
 def qsa_decode(
@@ -252,21 +232,14 @@ def qsa_decode(
     scale: float,
     block: int,
     pdl: bool,
-    shift: int = 0,
-    force_splits: int | None = None,
 ) -> Tensor:
     """Gated QSA decode attention: [rows, heads * dim] = attention(query) * sigmoid(gate), in query's dtype.
 
     query [rows, heads, dim] (normed, rotated); gate [rows, heads, dim] (unit stride on dim); keys / values
-    [units, PAGE, kv_heads, dim] views of the KV arena with equal strides; units [rows, pages] or [1, pages]
-    layer 0's unit per page (``unit_rows``); selected [rows, top] block ids, best first, of which the first
-    min(complete, top) are read; positions [rows] each query's position; ``shift`` is the physical token-offset
-    shift in the cache (1 for MTP_GROUP); ``force_splits`` fixes the split count (e.g. 1 for prompt chunks).
+    [units, PAGE, kv_heads, dim] views of the KV arena with equal strides; units [rows, pages] layer 0's unit per
+    page (``unit_rows``); selected [rows, top] block ids, best first, of which the first min(complete, top) are
+    read; positions [rows] each query's position.
     """
-    if shift < 0:
-        raise ValueError(f"qsa_decode shift must be non-negative, got {shift}")
-    if force_splits is not None and force_splits < 1:
-        raise ValueError(f"qsa_decode force_splits must be >= 1, got {force_splits}")
     rows, heads, dim = query.shape
     _, page, kv_heads, key_dim = keys.shape
     if key_dim != dim or dim & (dim - 1) or dim < MERGE_SLICE or heads % kv_heads or heads // kv_heads > QUERY_ROWS:
@@ -281,29 +254,23 @@ def qsa_decode(
         raise ValueError("query must be contiguous and gate [rows, heads, dim] with unit dim stride")
     if query.dtype != keys.dtype or gate.dtype != query.dtype or values.dtype != keys.dtype:
         raise ValueError("query, gate, keys and values must share one dtype")
-    if units.shape[0] not in (1, rows) or units.stride(1) != 1 or selected.shape[0] != rows or selected.stride(1) != 1:
-        raise ValueError("units and selected must be [rows, ...] (or [1, ...] for units) with unit column stride")
+    if units.shape[0] != rows or units.stride(1) != 1 or selected.shape[0] != rows or selected.stride(1) != 1:
+        raise ValueError("units and selected must be [rows, ...] with unit column stride")
     if positions.shape != (rows,):
         raise ValueError("one position per query row")
     top = selected.shape[1]
-    if force_splits is not None:
-        splits = force_splits
-        split_entries = triton.cdiv(triton.cdiv(top + 1, splits), ENTRIES) * ENTRIES
-        warps, stages = LARGE_BATCH_CONFIG
-    else:
-        split_entries, splits = split_plan(rows, kv_heads, top)
-        warps, stages = launch_config(rows)
+    split_entries, splits = split_plan(rows, kv_heads, top)
+    warps, stages = launch_config(rows)
     part_out = torch.empty((rows, heads, splits, dim), dtype=torch.float32, device=query.device)
     part_lse = torch.empty((rows, heads, splits), dtype=torch.float32, device=query.device)
     out = torch.empty((rows, heads * dim), dtype=query.dtype, device=query.device)
     launch = {"launch_pdl": True} if pdl else {}
-    units_stride = 0 if units.shape[0] == 1 else units.stride(0)
     _qsa_split_kernel[(rows, kv_heads, splits)](
         query,
         keys,
         values,
         units,
-        units_stride,
+        units.stride(0),
         selected,
         selected.stride(0),
         positions,
@@ -313,19 +280,18 @@ def qsa_decode(
         scale,
         keys.stride(0),
         keys.stride(1),
-        top,
-        splits,
-        split_entries,
         HEADS=heads,
         KV_HEADS=kv_heads,
         DIM=dim,
         BLOCK=block,
         PAGE=PAGE_TOKENS,
+        TOP=top,
+        SPLITS=splits,
+        SPLIT_ENTRIES=split_entries,
         ENTRIES=ENTRIES,
         QUERY_ROWS=QUERY_ROWS,
         STAGES=stages,
         USE_PDL=pdl,
-        SHIFT=shift,
         num_warps=warps,
         **launch,
     )
@@ -336,9 +302,9 @@ def qsa_decode(
         gate.stride(0),
         gate.stride(1),
         out,
-        splits,
         HEADS=heads,
         DIM=dim,
+        SPLITS=splits,
         SPLITS_POW2=triton.next_power_of_2(splits),
         SLICE=MERGE_SLICE,
         USE_PDL=pdl,
