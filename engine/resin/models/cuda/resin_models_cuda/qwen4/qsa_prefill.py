@@ -1743,7 +1743,7 @@ def qsa_select_blocks_fused(
         return torch.empty((n, max(top, 1)), dtype=torch.int32, device=device)
 
     positions_i64 = positions if positions.dtype == torch.int64 and positions.is_contiguous() else positions.to(torch.int64).contiguous()
-    page_rows_c = page_rows if page_rows.is_contiguous() else page_rows.contiguous()
+    page_rows_c = page_rows if page_rows.dtype == torch.int64 and page_rows.is_contiguous() else page_rows.to(torch.int64).contiguous()
     index_query_c = index_query if index_query.is_contiguous() else index_query.contiguous()
     k_norm_c = k_norm_weight if k_norm_weight.is_contiguous() else k_norm_weight.contiguous()
     cos_c = block_cos if block_cos.is_contiguous() else block_cos.contiguous()
