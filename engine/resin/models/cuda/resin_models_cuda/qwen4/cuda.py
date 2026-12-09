@@ -111,7 +111,10 @@ if TYPE_CHECKING:
 
 _LOG = logging.getLogger(__name__)
 _CACHE_WORKSPACE_BYTES = 512 * 1024**2
-_ACTIVATION_RESERVE_BYTES = int(2.5 * 1024**3)
+# Breakable prompt graphs capture MoE/HC intermediates up to prefill_chunk_size in a
+# shared graph pool; eager prefill only needs reserve for decode/speculative graphs.
+_ACTIVATION_RESERVE_BYTES = 6 * 1024**3
+_EAGER_PREFILL_ACTIVATION_RESERVE_BYTES = int(2.5 * 1024**3)
 _QSA_WORKSPACE_BYTES = 128 * 1024**2
 SPEC_MAX_BATCH_ENV = "RESIN_QWEN4_SPEC_MAX_BATCH"
 
@@ -445,6 +448,11 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             if cuda_graph_prefill == "breakable"
             else 0
         )
+        self._activation_reserve_bytes = (
+            _ACTIVATION_RESERVE_BYTES
+            if cuda_graph_prefill == "breakable"
+            else _EAGER_PREFILL_ACTIVATION_RESERVE_BYTES
+        )
         capacity = plan_cache_capacity(
             total_memory,
             free_memory,
@@ -453,7 +461,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             reserved_parent_count=reserved,
             overhead_bytes=_CACHE_WORKSPACE_BYTES
             + _QSA_WORKSPACE_BYTES
-            + _ACTIVATION_RESERVE_BYTES
+            + self._activation_reserve_bytes
             + region_bytes,
         )
         slab_capacity = capacity.parent_capacity
@@ -493,7 +501,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             self.cache_capacity_plan.parent_capacity,
             self.cache_capacity_plan.reserved_parent_count,
             self.cache_capacity_plan.allocation_bytes / 1e9,
-            _ACTIVATION_RESERVE_BYTES / 1024**3,
+            self._activation_reserve_bytes / 1024**3,
             ple_summary,
         )
         self.cache_layout = self.cache_geometry.layout(slab_capacity)
@@ -777,13 +785,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         torch.cuda.empty_cache()
         free_after, _ = torch.cuda.mem_get_info(self.device)
         used = activation_reserve_use(
-            self._free_at_plan, free_after, self._planned_bytes, _ACTIVATION_RESERVE_BYTES
+            self._free_at_plan, free_after, self._planned_bytes, self._activation_reserve_bytes
         )
         _LOG.warning(
             "Qwen4 graph capture memory: %.2f GiB of the %.2f GiB activation reserve "
             "(prompt graphs up to %d rows; torch peak reserved %.2f GiB)",
             used / 1024**3,
-            _ACTIVATION_RESERVE_BYTES / 1024**3,
+            self._activation_reserve_bytes / 1024**3,
             max(self._prefill_layers.buckets, default=0),
             torch.cuda.max_memory_reserved(self.device) / 1024**3,
         )

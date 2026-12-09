@@ -240,7 +240,7 @@ def test_activation_reserve_use_rejects_negative_accounting():
 def test_ple_layer_prefetched_matches_inline_cpu():
     stack = _load_qwen4_stack()
     cfg = _tiny_config(stack["config"], ple_embed_dim=128)
-    layer = stack["model"].Qwen4PLELayer(cfg, ple_index=0).float()
+    layer = stack["model"].Qwen4PLELayer(cfg, ple_index=0).to(torch.bfloat16)
     emb = layer.ple_embedding
     torch.manual_seed(7)
     table = torch.randn(emb.padded_rows, emb.head_dim).to(torch.float8_e4m3fn)
@@ -251,8 +251,8 @@ def test_ple_layer_prefetched_matches_inline_cpu():
     packing = stack["packing"].PackedRows([(0, 5), (5, 9)], "cpu")
     token_ids = torch.randint(0, cfg.vocab_size, (1, 9))
     context = torch.randint(0, cfg.vocab_size, (2, 2))
-    conv_state = torch.randn(2, cfg.hc_hidden_size, cfg.ple_conv_state_length)
-    hyper = torch.randn(1, 9, cfg.hc_hidden_size)
+    conv_state = torch.randn(2, cfg.hc_hidden_size, cfg.ple_conv_state_length, dtype=torch.bfloat16)
+    hyper = torch.randn(1, 9, cfg.hc_hidden_size, dtype=torch.bfloat16)
 
     with torch.no_grad():
         # Reference inline lookup
@@ -409,6 +409,7 @@ def test_ple_uva_cuda_graph_equals_eager_bit_exact_gpu(batch, seq):
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph):
             static_out = emb(static_tok, static_ctx)
+        graph.replay()
         torch.cuda.synchronize()
         assert torch.equal(static_out, warm)
 
