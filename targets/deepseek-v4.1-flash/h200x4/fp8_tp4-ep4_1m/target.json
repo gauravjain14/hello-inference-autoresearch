@@ -1,7 +1,7 @@
 {
   "target_id": "deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m",
   "release_status": "ready",
-  "display_order": 1,
+  "display_order": 3,
   "model": "deepseek-ai/DeepSeek-V4.1-Flash",
   "hardware": {
     "gpu": "H200",
