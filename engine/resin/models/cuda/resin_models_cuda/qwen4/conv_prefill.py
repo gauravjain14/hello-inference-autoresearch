@@ -105,8 +105,8 @@ def _varlen_conv1d_silu_kernel(
         x0 = tl.load(x_ptr + (t_ids - 3 * DILATION).to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0).to(tl.float32)
         x1 = tl.load(x_ptr + (t_ids - 2 * DILATION).to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0).to(tl.float32)
         x2 = tl.load(x_ptr + (t_ids - 1 * DILATION).to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0).to(tl.float32)
-        x3 = tl.load(x_ptr + t_ids.to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0).to(tl.float32)
-        acc = x0 * w0[None, :] + x1 * w1[None, :] + x2 * w2[None, :] + x3 * w3[None, :]
+        x3_raw = tl.load(x_ptr + t_ids.to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0)
+        acc = x0 * w0[None, :] + x1 * w1[None, :] + x2 * w2[None, :] + x3_raw.to(tl.float32) * w3[None, :]
     else:
         st_base = row_ids.to(tl.int64)[:, None] * state_row_stride + c_i64 * state_ch_stride
         # Tap 0: offset -3 * DILATION
@@ -134,18 +134,18 @@ def _varlen_conv1d_silu_kernel(
         acc += tl.where(in_x2[:, None], vx2, vs2) * w2[None, :]
 
         # Tap 3: offset 0 (always inside x)
-        x3 = tl.load(x_ptr + t_ids.to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0).to(tl.float32)
-        acc += x3 * w3[None, :]
+        x3_raw = tl.load(x_ptr + t_ids.to(tl.int64)[:, None] * x_row_stride + c_i64, mask=mask_2d, other=0.0)
+        acc += x3_raw.to(tl.float32) * w3[None, :]
 
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
 
-    if x_ptr.dtype.element_ty == tl.bfloat16:
+    if x3_raw.dtype == tl.bfloat16:
         acc = _round_bf16(acc)
     if APPLY_SILU:
-        out_val = (acc * (1.0 / (1.0 + tl.exp(-acc)))).to(x_ptr.dtype.element_ty)
+        out_val = (acc * (1.0 / (1.0 + tl.exp(-acc)))).to(x3_raw.dtype)
     else:
-        out_val = acc.to(x_ptr.dtype.element_ty)
+        out_val = acc.to(x3_raw.dtype)
 
     if SPLIT_QKV:
         if c0 < key_dim:
@@ -195,19 +195,20 @@ def _varlen_conv1d_tail_kernel(
 
     for s in tl.static_range(S):
         ext_pos = length + s
-        from_state = ext_pos < S
-        tok_idx = end - S + s
-        v_x = tl.load(
-            x_ptr + tl.where(from_state, 0, tok_idx).to(tl.int64) * x_row_stride + c_i64,
-            mask=c_valid & (~from_state),
-            other=0,
-        )
-        v_s = tl.load(
-            state_ptr + in_st_base + tl.where(from_state, ext_pos, 0).to(tl.int64),
-            mask=c_valid & from_state,
-            other=0,
-        )
-        tl.store(out_state_ptr + out_st_base + s, tl.where(from_state, v_s, v_x), mask=c_valid)
+        if ext_pos < S:
+            v = tl.load(
+                state_ptr + in_st_base + ext_pos.to(tl.int64),
+                mask=c_valid,
+                other=0.0,
+            )
+        else:
+            tok_idx = end - S + s
+            v = tl.load(
+                x_ptr + tok_idx.to(tl.int64) * x_row_stride + c_i64,
+                mask=c_valid,
+                other=0.0,
+            )
+        tl.store(out_state_ptr + out_st_base + s, v, mask=c_valid)
 
     if USE_PDL:
         tl.extra.cuda.gdc_launch_dependents()
