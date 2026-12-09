@@ -1,4 +1,4 @@
-import { ms, when } from '../lib/format'
+import { displayIter, ms, when } from '../lib/format'
 import { solTrend, type AcctSnap, type Sol } from '../lib/model'
 import { regimeName } from '../lib/vocab'
 import { Tip } from './ui'
@@ -50,7 +50,7 @@ export function SolCard({ s, history, onClick, selected }: { s: Sol; history: Ac
           {s.phases === 1 ? (s.atFloor ? 'At its floor' : 'Not yet at its floor') : `${s.atFloor} of ${s.phases} parts at their floor`}
         </div>
         {first && trend.length > 1 && (
-          <Tip text={trend.map((t) => `${t.tag === 'engine' ? 'start' : t.tag.replace('integration-r', 'round ')} (${when(t.at)}): ${Math.round(t.frac * 100)}% · ${ms(t.measured)}`).join('\n')}>
+          <Tip text={trend.map((t) => `${displayIter(t.tag, 'short')} (${when(t.at)}): ${Math.round(t.frac * 100)}% · ${ms(t.measured)}`).join('\n')}>
             <div className="faint" style={{ fontSize: 12 }}>
               {Math.round(first.frac * 100)}% at the start → {Math.round(s.frac * 100)}% now
             </div>

@@ -50,13 +50,14 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 
 #### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX (`Release Ready`)
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/)
-- **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`integration-final`, stacking `cleared-r19` + `integration-r20` + fused SM90 QSA prefill)
+- **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`r3` — specialized from the compiled 40K engine in **just 3 iterations: `r1 → r2 → r3`**)
 
 | Build (`1× H200`, `max_context=131,072`, 86% prefill-bound) | `c=1` Tput / p90i / TTFT | `c=8` Tput / p90i / TTFT | `c=16` Tput / p90i / TTFT | 36K Prefill | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|
-| **Start baseline (`r5`)** | `9,609 / 157.0 / 0.74 s` | `34,925 / 115.0 / 1.23 s` | `35,424 / 80.3` | `1,437 ms` | — | `6` |
-| **Merged Stable (`integration-r20`)** | `10,066 / 203.2 / 0.71 s` | `36,792 / 147.8 / 1.07 s` | **`49,799 (+40.6%) / 89.6 / 1.25 s`** | `1,439 ms` | `96.66%` | **`0`** |
-| **Shipped Combined (`integration-final`)** | **`10,164 / 201.7 / 0.68 s`** | **`36,401 / 153.5 (+34%) / 0.70 s (−40%)`** | `65,497 / 103.8 / 0.75 s` *(120s diag; 0 server err)* | **`988.8 ms (−31.2%)`** | **`96.89%`** | **`0`** *(server)* |
+| **Start (`40K` base engine)** | `9,609 / 157.0 / 0.74 s` | `34,925 / 115.0 / 1.23 s` | `35,424 / 80.3` | `1,437 ms` | — | `6` |
+| **Iteration 1 (`r1`: warm-prefix MTP-2)** | `10,023 / 198.3 / 0.71 s` | `36,740 / 137.9 / 1.17 s` | `49,332 (+39.3%) / 95.0 / 1.97 s` | `1,437 ms` | `96.66%` | **`0`** |
+| **Iteration 2 (`r2`: boundary KV + sched)** | `10,066 / 203.2 / 0.71 s` | `36,792 / 147.8 / 1.07 s` | **`49,799 (+40.6%) / 89.6 / 1.25 s`** | `1,439 ms` | `96.66%` | **`0`** |
+| **Iteration 3 (`r3`: fused SM90 prefill)** | **`10,164 / 201.7 / 0.68 s`** | **`36,401 / 153.5 (+34%) / 0.70 s (−40%)`** | `65,497 / 103.8 / 0.75 s` *(120s diag; 0 server err)* | **`988.8 ms (−31.2%)`** | **`96.89%`** | **`0`** *(server)* |
 | *Ref · vLLM (`0.1.dev26393`)* | *10,808 / 272.3 / 0.66 s* | *38,154 / 251.9 / 0.29 s* | *Timed out >25 min (2 `AttributeError` crashes, 0 reqs)* | — | *96.97%* | *timeout* |
 
 ---

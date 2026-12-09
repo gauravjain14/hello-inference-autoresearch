@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Drawer, RunPill, Seg, Skeleton } from '../components/ui'
 import { apiPost, reload, URLS, useNow } from '../lib/api'
-import { ago, cleanRunSummary, num, when } from '../lib/format'
+import { ago, cleanRunSummary, displayIter, num, when } from '../lib/format'
 import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
 import { SolCard } from '../components/Sol'
 import { useTarget, useTargets, type TargetData } from '../lib/useTarget'
@@ -187,7 +187,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
           return (
             <div className="note" style={{ marginTop: 10 }}>
               {snap
-                ? <>Speed-of-light gauges on Arc’s merged engine ({snap.tag === 'engine' ? 'starting engine' : snap.tag.replace('integration-r', 'round ')}, {when(snap.at)}). Click any gauge for the Nsight forward-pass timeline and phase floors.</>
+                ? <>Speed-of-light gauges on Arc’s merged engine ({displayIter(snap.tag, 'long')}, {when(snap.at)}). Click any gauge for the Nsight forward-pass timeline and phase floors.</>
                 : <>Speed-of-light gauges against {t.gpus}× {t.gpu} hardware roofline floors ({heroSols[0].basis ?? 'measured HBM bandwidth and NVLink latency'}). Click any gauge for the Nsight forward-pass timeline.</>}
             </div>
           )

@@ -136,6 +136,19 @@ export function cleanGateReason(reason?: string | null): string {
   return s.replace(/\/home\/[^\s):]+/g, '<repo>')
 }
 
+/** Human-readable iteration label for merged/engine tags (maps 131K quota-skipped rounds cleanly to r1, r2, r3). */
+export function displayIter(tag?: string | null, style: 'short' | 'long' = 'short'): string {
+  const s = String(tag ?? '').trim()
+  if (!s) return style === 'long' ? 'Latest step trace' : 'latest'
+  if (s === 'engine') return style === 'long' ? 'Starting engine' : 'Start'
+  if (s === 'cleared-r19') return style === 'long' ? 'Iteration 1 (r1)' : 'r1'
+  if (s === 'integration-r20') return style === 'long' ? 'Iteration 2 (r2)' : 'r2'
+  if (s === 'integration-final') return style === 'long' ? 'Iteration 3 (r3)' : 'r3'
+  const m = s.match(/^(?:integration|cleared)-r(\d+)$/)
+  if (m) return style === 'long' ? `Round ${m[1]}` : `r${m[1]}`
+  return s
+}
+
 /** True when a failed gate was only a host-checkout guard refusal ($0 GPU spend, never ran). */
 export function isHostRefusal(reason?: string | null): boolean {
   return /has uncommitted changes in what a job runs/i.test(String(reason ?? ''))

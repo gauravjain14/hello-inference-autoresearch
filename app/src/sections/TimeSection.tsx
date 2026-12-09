@@ -3,7 +3,7 @@ import { Lines } from '../charts/Small'
 import { ForwardPassTimeline } from '../components/ForwardPassTimeline'
 import { Disclosure, Info, SectionHead, Seg, StatusGlyph } from '../components/ui'
 import { useCtx } from '../pages/Target'
-import { ms, num, when } from '../lib/format'
+import { displayIter, ms, num, when } from '../lib/format'
 import { val, type Exp } from '../lib/model'
 import { subsystemProfiles } from '../lib/profiles'
 import { phaseName, PHASES, regimeName, STATUS, SUBSYSTEMS, type Status } from '../lib/vocab'
@@ -96,7 +96,7 @@ export function TimeSection() {
               <span className="row gap-8"><span style={{ width: 12, height: 10, borderRadius: 3, background: 'repeating-linear-gradient(135deg, var(--amber) 0 3px, var(--amber-soft) 3px 7px)' }} />Runway left to win</span>
               <span className="row gap-8"><span style={{ width: 2, height: 12, background: 'var(--ink)' }} />Floor mark</span>
             </div>
-            <div className="note" style={{ marginTop: 12 }}>Profiled on {latest.tag.replace('integration-r', 'Stable merged round ')} · {when(latest.at)}. Floors: {String(parts.find((p: any) => /TB\/s/.test(p.basis))?.basis ?? '').replace(/\(KB[^)]*\)/g, '').trim() || 'per phase'}.</div>
+            <div className="note" style={{ marginTop: 12 }}>Profiled on {displayIter(latest.tag, 'long')} · {when(latest.at)}. Floors: {String(parts.find((p: any) => /TB\/s/.test(p.basis))?.basis ?? '').replace(/\(KB[^)]*\)/g, '').trim() || 'per phase'}.</div>
           </div>
 
           {sel && <PhaseDetail phase={sel.phase} regime={regime} row={sel} />}
@@ -250,7 +250,7 @@ function PhaseDetail({ phase, regime, row }: { phase: string; regime: string; ro
           <div className="stack gap-4" style={{ marginTop: 10 }}>
             {hist.map((h) => (
               <div key={h.tag} className="row gap-12" style={{ fontSize: 12.5 }}>
-                <span style={{ width: 110 }} className="muted">{h.tag === 'engine' ? 'Start' : h.tag.replace('integration-r', 'Round ')}</span>
+                <span style={{ width: 110 }} className="muted">{displayIter(h.tag, 'short')}</span>
                 <div className="bar-track" style={{ flex: 1 }}><div className="bar-fill" style={{ width: `${(h.v! / Math.max(...hist.map((x) => x.v!))) * 100}%` }} /></div>
                 <span className="tnum" style={{ width: 64, textAlign: 'right' }}>{ms(h.v)}</span>
               </div>

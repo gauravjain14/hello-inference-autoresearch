@@ -3,7 +3,7 @@ import { ClimbChart, shortLever, type RefLine } from '../charts/ClimbChart'
 import { EvolutionStory } from '../components/EvolutionStory'
 import { Disclosure, SectionHead, Seg, StatusGlyph, StatusPill } from '../components/ui'
 import { useCtx } from '../pages/Target'
-import { ago, cleanGateReason, day, isHostRefusal, isNum, short, when } from '../lib/format'
+import { ago, cleanGateReason, day, displayIter, isHostRefusal, isNum, short, when } from '../lib/format'
 import { fmtM } from '../lib/metric'
 import { firstEvidence, leverFor, rawVal, storyOf, val, type Exp, type Story } from '../lib/model'
 import { laneName, metric, PIPELINE_STAGES, plainSpec, STATUS, type MetricKey, type Status } from '../lib/vocab'
@@ -126,6 +126,13 @@ export function ClimbSection() {
         lede={<>Each discovery Arc compiled into this inference engine, followed by the <b style={{ color: 'var(--ink)' }}>merged engine progression</b> re-verified on H200. Toggle any experiment layer below to inspect individual trials.</>}
       />
       {discoveryCards}
+      {t.model.includes('Qwen4') && t.context >= 65536 && (
+        <div className="callout arc" style={{ marginBottom: 18, padding: '12px 16px', fontSize: 13.5 }}>
+          <div>
+            <b>Only 3 iterations (r1 → r2 → r3) to specialize an existing engine to 131K:</b> Starting from Arc’s compiled 40K Qwen4 engine (16 iterations / 97 experiments from scratch), Arc adapted it to 131K multi-turn coding in just <b>3 merged iterations</b> — lifting peak throughput <b>+40.6%</b> (35,424 → 49,799 tok/s, 0 errors) and cutting 36K prefill <b>−31.2%</b> (1,439 → 988.8 ms).
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="row between wrap" style={{ gap: 12, marginBottom: 10 }}>
@@ -341,7 +348,7 @@ function StoryCard() {
       const v = val(e.pts[conc], 'tput') ?? (e.tag === 'engine' ? rawVal(e.pts[conc], 'tput') : undefined)
       const p = prev ? (val(prev.pts[conc], 'tput') ?? (prev.tag === 'engine' ? rawVal(prev.pts[conc], 'tput') : undefined)) : undefined
       return {
-        at: e.at, kind: 'learned', title: i === 0 ? 'Measured the starting engine' : `Merged ${e.tag.replace('integration-r', 'round ')}`,
+        at: e.at, kind: 'learned', title: i === 0 ? 'Measured the starting engine' : `Merged ${displayIter(e.tag, 'long')}`,
         body: v !== undefined ? `Throughput at ${conc} ${conc === 1 ? 'user' : 'users'}: ${fmtM('tput', v)} tok/s per GPU${p !== undefined ? ` (${v >= p ? '+' : ''}${(((v - p) / p) * 100).toFixed(1)}% vs the previous merge)` : ''}.` : '',
         merge: true,
       } as Story & { merge?: boolean }

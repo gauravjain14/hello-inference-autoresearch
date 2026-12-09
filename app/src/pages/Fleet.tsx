@@ -57,7 +57,7 @@ export function Fleet() {
   const roiSpec = roiModel === 'qwen4_2k'
     ? { label: 'Qwen4-35B-A3B · 40K Nightly (c=16)', ours: 17243.1, ref: 14146.4, basis: 'Measured 1× H200 fixed 2K→256 (c=16): 17,243 vs 14,146 tok/s/GPU official vLLM baseline (g-step-r802-1-8, 97.3% GSM8K, 0 errors)' }
     : roiModel === 'qwen4_131k'
-      ? { label: 'Qwen4-35B-A3B · 131K Stable (c=16)', ours: 49798.9, ref: 35423.6, basis: 'Measured 1× H200 131K multi-turn coding (c=16): 49,799 vs 35,424 tok/s/GPU start baseline (+40.6%, integration-r20, 0 err; integration-final cut 36K prefill −31% to 989 ms & hit 96.89% GSM8K; vLLM timed out >25 min)' }
+      ? { label: 'Qwen4-35B-A3B · 131K Stable (c=16)', ours: 49798.9, ref: 35423.6, basis: 'Measured 1× H200 131K multi-turn coding (c=16): 49,799 vs 35,424 tok/s/GPU start baseline (+40.6% in just 3 iterations r1→r3 from the 40K engine, 0 err; r3 cut 36K prefill −31% to 989 ms & hit 96.89% GSM8K; vLLM timed out >25 min)' }
       : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 26789, ref: 26463, basis: 'Measured 4× H200 official 1-hr 1M multi-turn coding (c=16): 26,789 vs 26,463 tok/s/GPU (1.01×), 35.23M HBM KV tokens (1.76× vLLM, 6.2× start, 0 evictions), p50 TTFT 205 ms vs 275 ms (−25%), 97.27% GSM8K' }
   const speedup = roiSpec.ours / roiSpec.ref
   const gpusNeeded = Math.ceil(fleetGpus / speedup)

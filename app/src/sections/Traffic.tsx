@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Ring } from '../charts/Small'
 import { Info, SectionHead, Seg } from '../components/ui'
 import { useCtx } from '../pages/Target'
-import { isNum, ms, num, pct, when } from '../lib/format'
+import { displayIter, isNum, ms, num, pct, when } from '../lib/format'
 
 const CAUSE: Record<string, { title: string; body: (t: any) => string }> = {
   interference: {
@@ -106,7 +106,8 @@ export function TrafficSection() {
   })
 
   const latestEngineTag = d.builds.find((b) => b.kind === 'engine')?.label
-  const snapLabel = snap?.tag === 'engine' ? 'Starting engine' : (snap?.tag ?? 'Latest step trace').replace('integration-r', 'Round ')
+  const latestEngineLabel = latestEngineTag ? displayIter(latestEngineTag, 'short') : undefined
+  const snapLabel = displayIter(snap?.tag, 'long')
   const isOlderThanStable = Boolean(latestEngineTag && snap?.tag && snap.tag !== latestEngineTag)
 
   return (
@@ -114,13 +115,13 @@ export function TrafficSection() {
       <SectionHead n="05" title="The traffic it serves"
         lede={
           isOlderThanStable
-            ? <>Step-level telemetry recorded on <b style={{ color: 'var(--ink)' }}>{snapLabel}</b> (showing the raw workload bottlenecks Arc is optimizing; latest merged build is <span className="mono">{latestEngineTag}</span>).</>
+            ? <>Step-level telemetry recorded on <b style={{ color: 'var(--ink)' }}>{snapLabel}</b> (showing the raw workload bottlenecks Arc is optimizing; latest merged build is <span className="mono">{latestEngineLabel}</span>).</>
             : <>What the engine saw during its step-traced measurement (<b style={{ color: 'var(--ink)' }}>{snapLabel}</b>): GPU busy share, prefix cache hits, KV pressure, and why requests waited.</>
         }
         right={snaps.length > 1 ? (
           <div className="stack gap-4" style={{ alignItems: 'flex-end' }}>
             <span className="label">Measured with</span>
-            <Seg size="sm" value={snap?.tag ?? ''} onChange={setTag} options={snaps.map((x) => ({ value: x.tag, label: x.tag === 'engine' ? 'start' : x.tag.replace('integration-r', 'round ') }))} />
+            <Seg size="sm" value={snap?.tag ?? ''} onChange={setTag} options={snaps.map((x) => ({ value: x.tag, label: displayIter(x.tag, 'short') }))} />
           </div>
         ) : (
           <span className="pill outline">Source: {snapLabel}</span>
@@ -132,7 +133,7 @@ export function TrafficSection() {
           <div className="callout amber" style={{ marginBottom: 16, padding: '10px 14px', fontSize: 13 }}>
             <div>
               <b>Baseline diagnostic trace ({snapLabel}):</b> This step log captures the raw workload bottlenecks before{' '}
-              <span className="mono">{latestEngineTag}</span> merged
+              <span className="mono">{latestEngineLabel}</span> merged
               {engPt && isNum(engPt.hit) && isNum(engPt.p90ttft)
                 ? <> (where {conc} users now hit <b>{pct(engPt.hit, 1)}</b> prefix cache reuse and <b>{ms(engPt.p90ttft)}</b> p90 TTFT)</>
                 : null}
@@ -275,7 +276,7 @@ export function TrafficSection() {
                 <tbody>
                   {snaps.map((x) => (
                     <tr key={x.tag} style={x.tag === snap?.tag ? { background: 'var(--panel-2)' } : undefined}>
-                      <td>{x.tag === 'engine' ? 'Starting engine' : x.tag.replace('integration-r', 'Round ')} <span className="faint" style={{ fontSize: 11.5 }}>{when(x.at)}</span></td>
+                      <td>{displayIter(x.tag, 'long')} <span className="faint" style={{ fontSize: 11.5 }}>{when(x.at)}</span></td>
                       <td>{pct(x.signals?.prefix_hit_rate, 0)}</td>
                       <td>{pct(x.signals?.kv?.live_max, 0)}</td>
                       <td>{num(x.signals?.kv?.evictions)}</td>
