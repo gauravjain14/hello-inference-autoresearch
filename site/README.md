@@ -15,13 +15,13 @@ The public site is the same console UI built with `VITE_ARC_PUBLIC=1`:
 
 1. **Request Worker** (see `site/request-worker/README.md`): create the D1 database, load the
    schema, set the `TURNSTILE_SECRET`, `IP_SALT` and `ADMIN_TOKEN` secrets, deploy, and optionally
-   route it to a subdomain (e.g. `requests.gauravjain.dev`).
+   route it to a subdomain (e.g. `inference-autoresearch.gauravjain.dev`).
 2. **Turnstile**: in the Cloudflare dashboard → Turnstile, add a widget for the site's hostname
    (`gauravjain14.github.io`, plus any custom domain). Copy the site key; the secret key goes to
    the Worker (step 1).
 3. **Site settings**, in `~/.config/arc/public.env` (outside git):
    ```sh
-   export ARC_PUBLIC_REQUEST_API=https://requests.gauravjain.dev   # or the workers.dev URL
+   export ARC_PUBLIC_REQUEST_API=https://inference-autoresearch.gauravjain.dev   # or the workers.dev URL
    export ARC_PUBLIC_TURNSTILE_SITEKEY=<site key>
    export ARC_PUBLIC_REPO_URL=https://github.com/gauravjain14/hello-inference-autoresearch   # only if public
    ```
@@ -57,8 +57,8 @@ replaces local paths with `~`. Dismissed and dry runs are not exported.
 ## Reading requests and launching the winner
 
 ```sh
-curl -s https://requests.gauravjain.dev/v1/requests/top?limit=20 | python3 -m json.tool
-curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://requests.gauravjain.dev/v1/admin/requests?format=csv"
+curl -s https://inference-autoresearch.gauravjain.dev/v1/requests/top?limit=20 | python3 -m json.tool
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://inference-autoresearch.gauravjain.dev/v1/admin/requests?format=csv"
 ```
 
 Launch the top entry from your local app (Optimize page) as usual; its climb appears on the public

@@ -7,8 +7,9 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 # The default workers.dev URL. Set to false once the custom domain below is in use. The Cache API (60 s cache of
 # the top list) only works on a custom domain; on workers.dev every read goes to D1, which is fine at this size.
-workers_dev = true
-# routes = [{ pattern = "requests.<domain>", custom_domain = true }]
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "inference-autoresearch.gauravjain.dev", custom_domain = true }]
 
 # Logs: only the Worker's own lines (accepted votes, errors), never request metadata with client IPs.
 [observability]
@@ -26,7 +27,8 @@ binding = "DB"
 database_name = "inference-autoresearch-requests"
 # Placeholder: replace with the database_id printed by `npx wrangler d1 create inference-autoresearch-requests`.
 # Local dev (`wrangler dev --local`, `wrangler d1 execute --local`) works with the placeholder as is.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "9b4dfdf8-24b8-4830-a3d7-5bb49c8cd272"
+
 
 # Secrets (wrangler secret put NAME; locally in .dev.vars):
 #   TURNSTILE_SECRET  Turnstile secret key for the site's widget
