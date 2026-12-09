@@ -263,48 +263,6 @@ export function ConfigSection() {
         )}
       </div>
 
-      {t.specs.length > 0 && (
-        <>
-          <h3 style={{ marginTop: 40 }}>What makes this build fast</h3>
-          <p className="muted" style={{ margin: '6px 0 16px' }}>Each discovery Arc compiled into this build — click any provenance badge to jump straight to the step where the profiler exposed it.</p>
-          <div className={`grid ${t.specs.length === 4 ? 'spec-grid-2' : ''}`} style={{ gridTemplateColumns: t.specs.length === 4 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(380px, 1fr))' }}>
-            {t.specs.map((s, i) => {
-              const ps = plainSpec(s)
-              return (
-                <div key={i} className="card" style={{ padding: 22 }}>
-                  <div className="row between wrap" style={{ gap: 8 }}>
-                    <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>{ps.area}</div>
-                    {ps.discoveredIn && ps.chapterId && (
-                      <button
-                        type="button"
-                        onClick={() => jumpToChapter(ps.chapterId!)}
-                        className="chip"
-                        style={{ cursor: 'pointer', fontSize: 11.5, padding: '2px 8px', color: 'var(--arc-ink)', border: '1px solid var(--line)' }}
-                        title="Jump to the step-by-step discovery trace in section 04"
-                      >
-                        Discovered in {ps.discoveredIn} · see trace →
-                      </button>
-                    )}
-                  </div>
-                  <h3 style={{ marginTop: 6, fontSize: 18 }}>{ps.title}</h3>
-                  {ps.figure && (
-                    <div className="row gap-8" style={{ alignItems: 'baseline', marginTop: 10 }}>
-                      <span style={{ fontSize: 30, fontWeight: 580, letterSpacing: '-0.025em', color: 'var(--arc-ink)' }}>{ps.figure}</span>
-                      <span className="muted" style={{ fontSize: 13 }}>{ps.figureLabel}</span>
-                    </div>
-                  )}
-                  {ps.plain && <p className="muted" style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.55 }}>{ps.plain}</p>}
-                  <div style={{ marginTop: 12 }}>
-                    <Disclosure summary={<span className="faint" style={{ fontSize: 12.5 }}>Technical detail</span>}>
-                      <div className="mono" style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.6 }}>{s}</div>
-                    </Disclosure>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </>
-      )}
       {t.model.includes('Qwen4') && <RegimeDiffCard currentContext={t.context} />}
     </section>
   )

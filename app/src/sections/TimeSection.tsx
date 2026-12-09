@@ -43,7 +43,7 @@ export function TimeSection() {
   return (
     <section className="section" id="time">
       <SectionHead
-        n="03"
+        n="04"
         title="Forward pass & distance to speed of light"
         lede={<>Start with the high-level <b style={{ color: 'var(--ink)' }}>Decode and Prefill operator timeline</b> from H200 CUPTI traces, then inspect each phase against its <b style={{ color: 'var(--ink)' }}>hardware speed-of-light floor</b> (measured memory bandwidth and tensor compute).</>}
         right={regimes.length > 0 && <Seg size="sm" value={regime} onChange={setRegime} options={regimes.map((r) => ({ value: r, label: regimeName(r).replace('Decode · ', '').replace('Prefill · ', 'Prefill ') }))} />}

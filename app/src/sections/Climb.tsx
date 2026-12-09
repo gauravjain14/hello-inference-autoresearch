@@ -6,7 +6,7 @@ import { useCtx } from '../pages/Target'
 import { ago, cleanGateReason, day, isHostRefusal, isNum, short, when } from '../lib/format'
 import { fmtM } from '../lib/metric'
 import { firstEvidence, leverFor, rawVal, storyOf, val, type Exp, type Story } from '../lib/model'
-import { laneName, metric, PIPELINE_STAGES, STATUS, type MetricKey, type Status } from '../lib/vocab'
+import { laneName, metric, PIPELINE_STAGES, plainSpec, STATUS, type MetricKey, type Status } from '../lib/vocab'
 import { useNow } from '../lib/api'
 
 const CLIMB_METRICS: MetricKey[] = ['tput', 'p90i', 'p50ttft', 'p90ttft', 'p50itl', 'hit', 'al']
@@ -52,14 +52,60 @@ export function ClimbSection() {
   const firstHadErrors = Boolean(first && first.tag === 'engine' && first.pts[conc]?.valid === false && (first.pts[conc]?.err ?? 0) > 0)
   const bestNow = build ? val(build.pts[conc], 'tput') : undefined
 
+  const discoveryCards = t.specs.length > 0 && (
+    <div
+      className={`grid ${t.specs.length === 4 ? 'spec-grid-2' : ''}`}
+      style={{
+        gridTemplateColumns: t.specs.length === 4 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fill, minmax(380px, 1fr))',
+        marginBottom: 22,
+      }}
+    >
+      {t.specs.map((s, i) => {
+        const ps = plainSpec(s)
+        return (
+          <div key={i} className="card" style={{ padding: 22 }}>
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>{ps.area}</div>
+              {ps.discoveredIn && ps.chapterId && (
+                <button
+                  type="button"
+                  onClick={() => jumpToChapter(ps.chapterId!)}
+                  className="chip"
+                  style={{ cursor: 'pointer', fontSize: 11.5, padding: '2px 8px', color: 'var(--arc-ink)', border: '1px solid var(--line)' }}
+                  title="Jump to the step-by-step discovery trace below"
+                >
+                  Discovered in {ps.discoveredIn} · see trace →
+                </button>
+              )}
+            </div>
+            <h3 style={{ marginTop: 6, fontSize: 18 }}>{ps.title}</h3>
+            {ps.figure && (
+              <div className="row gap-8" style={{ alignItems: 'baseline', marginTop: 10 }}>
+                <span style={{ fontSize: 30, fontWeight: 580, letterSpacing: '-0.025em', color: 'var(--arc-ink)' }}>{ps.figure}</span>
+                <span className="muted" style={{ fontSize: 13 }}>{ps.figureLabel}</span>
+              </div>
+            )}
+            {ps.plain && <p className="muted" style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.55 }}>{ps.plain}</p>}
+            <div style={{ marginTop: 12 }}>
+              <Disclosure summary={<span className="faint" style={{ fontSize: 12.5 }}>Technical detail</span>}>
+                <div className="mono" style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.6 }}>{s}</div>
+              </Disclosure>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+
   if (!t.runId) {
     return (
       <section className="section" id="climb">
         <SectionHead
-          n="04"
-          title="How Arc made it faster"
-          lede={<>Complete step-by-step discovery trace from <b style={{ color: 'var(--ink)' }}>Day-0 baseline (v1)</b> through <b style={{ color: 'var(--ink)' }}>shipped build (v15)</b> — including the real regressions caught and reverted along the way.</>}
+          n="03"
+          title="Iterative Improvement Timeline"
+          lede={<>Each optimization Arc compiled into this build, followed by the full progression from <b style={{ color: 'var(--ink)' }}>Day-0 baseline (v1)</b> through <b style={{ color: 'var(--ink)' }}>shipped build (v15)</b>.</>}
         />
+        {discoveryCards}
         <EvolutionStory
           data={d.evolution}
           loading={d.evolutionLoading}
@@ -75,10 +121,11 @@ export function ClimbSection() {
   return (
     <section className="section" id="climb">
       <SectionHead
-        n="04"
-        title="How Arc made it faster"
-        lede={<>The green step line tracks the <b style={{ color: 'var(--ink)' }}>merged engine</b> over time — every accepted optimization combined and re-verified on H200. Toggle any experiment layer below to inspect individual trials.</>}
+        n="03"
+        title="Iterative Improvement Timeline"
+        lede={<>Each discovery Arc compiled into this inference engine, followed by the <b style={{ color: 'var(--ink)' }}>merged engine progression</b> re-verified on H200. Toggle any experiment layer below to inspect individual trials.</>}
       />
+      {discoveryCards}
 
       <div className="card">
         <div className="row between wrap" style={{ gap: 12, marginBottom: 10 }}>

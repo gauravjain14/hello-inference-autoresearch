@@ -33,8 +33,8 @@ export const useCtx = () => useContext(C)!
 const SECTIONS = [
   { id: 'now', label: 'Now' },
   { id: 'config', label: 'Config' },
+  { id: 'climb', label: 'Timeline' },
   { id: 'time', label: 'Profiler & SoL' },
-  { id: 'climb', label: 'Climb' },
   { id: 'traffic', label: 'Traffic' },
   { id: 'compare', label: 'Ref check' },
   { id: 'trust', label: 'Trust' },
@@ -197,8 +197,8 @@ export function TargetPage({ tkey }: { tkey: string }) {
 
         <NowSection />
         <ConfigSection />
-        <TimeSection />
         <ClimbSection />
+        <TimeSection />
         <TrafficSection />
         <CompareSection />
         <TrustSection />
