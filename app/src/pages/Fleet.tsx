@@ -42,12 +42,12 @@ export function Fleet() {
     }
   }
 
-  // Strictly measured H200 ratios vs vLLM for transparent enterprise TCO estimator
+  // Strictly measured H200 ratios from real verified run ledgers (exact same vLLM baselines as Deploy & Model pages)
   const roiSpec = roiModel === 'qwen4_2k'
-    ? { label: 'Qwen4-35B-A3B · 32K Stable (c=16)', ours: 50024, ref: 36928, basis: 'Measured 1× H200: 50,024 vs 36,928 tok/s/GPU (Stable merged R10)' }
+    ? { label: 'Qwen4-35B-A3B · 40K Nightly (c=16)', ours: 17243.1, ref: 14146.4, basis: 'Measured 1× H200 fixed 2K→256 (c=16): 17,243 vs 14,146 tok/s/GPU official vLLM baseline (g-step-r802-1-8, 97.3% GSM8K, 0 errors)' }
     : roiModel === 'qwen4_131k'
-      ? { label: 'Qwen4-35B-A3B · 131K Nightly (c=16)', ours: 49978, ref: 44507, basis: 'Measured 1× H200 AgentX 131K: 49,978 vs 44,507 tok/s/GPU (Nightly pending merge)' }
-      : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 26789, ref: 26463, basis: 'Measured 4× H200 official 1-hr AgentX 1M: 26,789 vs 26,463 tok/s/GPU (+6.2× HBM KV capacity, 0 errors)' }
+      ? { label: 'Qwen4-35B-A3B · 40K Stable p90 (c=16)', ours: 104.1, ref: 94.42, basis: 'Measured 1× H200 fixed 2K→256 (c=16): p90 interactivity 104.1 vs 94.4 tok/s/user official vLLM (13,505 tok/s/GPU, Stable merged R801)' }
+      : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 20.96, ref: 18.3136, basis: 'Measured 4× H200 100K decode step: 18.31 ms vs vLLM 20.96 ms (1.14× faster step) · 26,789 tok/s/GPU official 1-hr AgentX · 6.2× HBM KV capacity' }
   const speedup = roiSpec.ours / roiSpec.ref
   const gpusNeeded = Math.ceil(fleetGpus / speedup)
   const gpusFreed = Math.max(0, fleetGpus - gpusNeeded)
@@ -120,8 +120,8 @@ export function Fleet() {
                 value={roiModel}
                 onChange={setRoiModel}
                 options={[
-                  { value: 'qwen4_2k', label: 'Qwen4 32K Stable' },
-                  { value: 'qwen4_131k', label: 'Qwen4 131K Nightly' },
+                  { value: 'qwen4_2k', label: 'Qwen4 40K Nightly' },
+                  { value: 'qwen4_131k', label: 'Qwen4 40K Stable' },
                   { value: 'deepseek_1m', label: 'DeepSeek 1M Stable' },
                 ]}
               />

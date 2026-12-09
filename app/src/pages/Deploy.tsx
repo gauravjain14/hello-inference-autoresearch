@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Info, Skeleton } from '../components/ui'
+import { Info, Seg, Skeleton } from '../components/ui'
 import { apiPost, reload, URLS, useApi } from '../lib/api'
 import { when, num } from '../lib/format'
 import { buildExps, buildsFor, ctxLabel, val, type Target } from '../lib/model'
 import { plainSpec } from '../lib/vocab'
 import { useTargets } from '../lib/useTarget'
-import { log, useWidth } from '../charts/scale'
 
 export function Deploy() {
   const { targets, loading } = useTargets()
@@ -78,11 +77,11 @@ export function Deploy() {
       <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-end' }}>
         <div>
           <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Deploy &amp; Traffic Governor</div>
-          <h1 style={{ marginTop: 8, maxWidth: 940 }}>Independent static builds per traffic regime.</h1>
+          <h1 style={{ marginTop: 8, maxWidth: 920 }}>Ship verified static engines per traffic regime.</h1>
           <p className="lede" style={{ maxWidth: 780 }}>
-            No single binary compromises between short prompts and 131K–1M multi-turn sessions. Arc compiles independent static builds per
-            (model, GPU topology, traffic regime), watches live traffic over window <b style={{ color: 'var(--ink)' }}>X</b>,
-            and promotes or compiles the matching build automatically when traffic shifts.
+            Deploy <b style={{ color: 'var(--ink)' }}>Stable</b> (last merged mainline) for guaranteed production SLA performance, or preview{' '}
+            <b style={{ color: 'var(--ink)' }}>Nightly</b> (verified on H200, pending merge) for the newest autonomous speedups.
+            No single binary compromises between short prompts and 128K–1M coding sessions.
           </p>
         </div>
         <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px' }}>
@@ -90,14 +89,19 @@ export function Deploy() {
         </a>
       </div>
 
-      {/* 1. Static Compiled Builds Map */}
-      <h2 id="static-builds" style={{ marginTop: 40, scrollMarginTop: 90 }}>Compiled static builds by traffic regime</h2>
-      <p className="muted" style={{ marginTop: 6, maxWidth: 740 }}>
-        Deploy <b>Stable</b> (merged mainline) for production SLA guarantees, or test <b>Nightly</b> (verified, pending merge) for the latest autonomous gains.
-      </p>
-      <div className="stack gap-16" style={{ marginTop: 18 }}>
-        {loading && <Skeleton h={180} />}
-        {families.map((ts) => <Family key={ts[0].id} ts={ts} />)}
+      {/* 1. Production Deployment Matrix (replaces the old horizontal context bars) */}
+      <div id="static-builds" style={{ marginTop: 40, scrollMarginTop: 90 }}>
+        <div className="row between wrap" style={{ marginBottom: 16, gap: 12 }}>
+          <div>
+            <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Compiled Static Engines</div>
+            <h2 style={{ marginTop: 4, fontSize: 22 }}>Ready-to-serve builds by model &amp; traffic regime</h2>
+          </div>
+          <span className="faint" style={{ fontSize: 13 }}>Every metric below is read live from verified H200 ledgers</span>
+        </div>
+        <div className="stack gap-24">
+          {loading && <Skeleton h={220} />}
+          {families.map((ts) => <FamilyDeployCard key={ts[0].id} ts={ts} />)}
+        </div>
       </div>
 
       {/* 2. Interactive Traffic-Drift Window X Policy */}
@@ -105,9 +109,9 @@ export function Deploy() {
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
             <div className="eyebrow">Traffic-regime governor</div>
-            <h2 style={{ fontSize: 21, marginTop: 4 }}>Observation window X &amp; static-build switching policy</h2>
+            <h2 style={{ fontSize: 21, marginTop: 4 }}>Observation window X &amp; automatic static-build switching</h2>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-              When live traffic drifts by {shift}× for {hyst} consecutive {winMin}-minute windows, Arc switches to the matching compiled static build or compiles a new regime target.
+              When live traffic drifts by {shift}× for {hyst} consecutive {winMin}-minute windows, Arc loads the matching compiled static build or compiles a new regime target.
             </p>
           </div>
           <button className="btn primary" disabled={savingPolicy} onClick={savePolicy}>
@@ -141,6 +145,193 @@ export function Deploy() {
   )
 }
 
+function FamilyDeployCard({ ts }: { ts: Target[] }) {
+  const switchSpec = ts.flatMap((t) => t.specs).find((s) => /Independent static build/i.test(s))
+  return (
+    <div className="card" style={{ padding: 26 }}>
+      <div className="row between wrap" style={{ gap: 12, paddingBottom: 16, borderBottom: '1px solid var(--line)' }}>
+        <div>
+          <div className="faint" style={{ fontSize: 12.5 }}>{ts[0].org}</div>
+          <div className="row gap-10 wrap" style={{ marginTop: 2 }}>
+            <h3 style={{ fontSize: 22, letterSpacing: '-0.02em' }}>{ts[0].name}</h3>
+            <span className="chip"><b>{ts[0].gpus}× {ts[0].gpu}</b></span>
+            <span className="chip">{ts[0].precision}</span>
+            <span className="chip">{ts[0].parLabel}</span>
+          </div>
+        </div>
+        <span className="pill outline">
+          {ts.length} {ts.length === 1 ? 'static build' : 'independent regime builds'}
+        </span>
+      </div>
+
+      <div className="grid opt-grid" style={{ gridTemplateColumns: ts.length > 1 ? 'repeat(2, minmax(0, 1fr))' : '1fr', gap: 16, marginTop: 18 }}>
+        {ts.map((t) => <TargetDeployTile key={t.id} t={t} />)}
+      </div>
+
+      {switchSpec && (
+        <div className="callout arc" style={{ marginTop: 16, padding: '11px 14px', fontSize: 13 }}>
+          <div><b>Automatic regime switching:</b> {plainSpec(switchSpec).plain}</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TargetDeployTile({ t }: { t: Target }) {
+  const pts = useApi<any>(t.runId ? URLS.stream(t.runId, 'points') : null, 60000)
+  const gates = useApi<any>(t.runId ? URLS.stream(t.runId, 'gate') : null, 60000)
+  const exps = useMemo(() => (t.runId && pts.data ? buildExps(t.runId, pts.data, gates.data) : undefined), [t.runId, pts.data, gates.data])
+  const builds = useMemo(() => buildsFor(t, exps), [t, exps])
+  const stable = builds.find((b) => b.kind === 'engine') ?? builds[0]
+  const nightly = builds.find((b) => b.kind === 'best')
+
+  const [channel, setChannel] = useState<'stable' | 'nightly'>('stable')
+  const [deployMode, setDeployMode] = useState<'cli' | 'docker' | 'modal'>('cli')
+  const [copied, setCopied] = useState(false)
+
+  const activeChan = channel === 'nightly' && nightly ? 'nightly' : 'stable'
+  const activeBuild = activeChan === 'nightly' && nightly ? nightly : stable
+  const branch = activeChan === 'nightly' && t.gitNightlyBranch ? t.gitNightlyBranch : (t.gitBranch ?? 'main')
+
+  // Pick the highest concurrency measured for Stable and Nightly independently (never hide c=16!)
+  const pickTop = (b?: typeof stable) => {
+    if (!b) return undefined
+    const cs = Object.keys(b.pts).map(Number).filter((c) => val(b.pts[c], 'tput') !== undefined).sort((a, b2) => b2 - a)
+    return cs[0]
+  }
+  const sTop = pickTop(stable)
+  const nTop = pickTop(nightly)
+  const sTp = sTop !== undefined ? val(stable?.pts[sTop], 'tput') : undefined
+  const sP90 = sTop !== undefined ? val(stable?.pts[sTop], 'p90i') : undefined
+  const sRef = sTop !== undefined ? val(t.vllm[sTop], 'tput') : undefined
+  const nTp = nTop !== undefined ? val(nightly?.pts[nTop], 'tput') : undefined
+  const nP90 = nTop !== undefined ? val(nightly?.pts[nTop], 'p90i') : undefined
+  const nRef = nTop !== undefined ? val(t.vllm[nTop], 'tput') : undefined
+
+  const serveCmd = useMemo(() => {
+    if (deployMode === 'docker') {
+      return `docker run --gpus all -p 8000:8000 \\\n  ghcr.io/arc-compiler/resin:${branch.replace(/^builds\//, '')} \\\n  --model ${t.model} --target targets/${t.id}`
+    }
+    if (deployMode === 'modal') {
+      return `modal deploy infra/launcher/serve_app.py \\\n  --model ${t.model} --target targets/${t.id} --branch ${branch}`
+    }
+    return `git checkout ${branch}\npython -m resin.serve --model ${t.model} --target targets/${t.id}`
+  }, [deployMode, branch, t.model, t.id])
+
+  const copyCmd = () => {
+    navigator.clipboard?.writeText(serveCmd).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  return (
+    <div className="card inset" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Header */}
+      <div className="row between wrap" style={{ gap: 8 }}>
+        <div className="row gap-8 wrap">
+          <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
+            {t.releaseStatus === 'ready' ? 'Stable ready' : 'Preview · Climbing'}
+          </span>
+          <span style={{ fontWeight: 620, fontSize: 15 }}>
+            {ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX Multi-Turn' : 'Fixed Short Prompts'}
+          </span>
+        </div>
+        <a href={`#/m/${encodeURIComponent(t.key)}`} className="faint" style={{ fontSize: 12.5, fontWeight: 560, color: 'var(--arc-ink)' }}>
+          Profiler &amp; trace →
+        </a>
+      </div>
+
+      {/* Stable vs Nightly Verified Metrics Side-by-Side */}
+      <div className="grid" style={{ gridTemplateColumns: nightly ? '1fr 1fr' : '1fr', gap: 10 }}>
+        <button
+          type="button"
+          onClick={() => setChannel('stable')}
+          className="card clickable"
+          style={{
+            padding: '13px 14px', textAlign: 'left',
+            borderColor: activeChan === 'stable' ? 'var(--arc)' : 'var(--line)',
+            boxShadow: activeChan === 'stable' ? '0 0 0 1px var(--arc)' : 'none',
+          }}
+        >
+          <div className="row between" style={{ gap: 6 }}>
+            <span className="eyebrow" style={{ color: 'var(--ink)' }}>Stable · Merged</span>
+            {sTp !== undefined && sRef !== undefined && sRef > 0 && (
+              <span className={`delta ${sTp >= sRef ? 'up' : 'flat'}`} style={{ fontSize: 11 }}>
+                {(sTp / sRef).toFixed(2)}× vLLM
+              </span>
+            )}
+          </div>
+          <div className="tnum" style={{ fontSize: 22, fontWeight: 620, marginTop: 6 }}>
+            {sTp !== undefined ? num(sTp) : '—'}
+            <span className="faint" style={{ fontSize: 11.5, fontWeight: 450, marginLeft: 4 }}>tok/s/GPU</span>
+          </div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+            {sTop !== undefined ? `c=${sTop}` : '—'}
+            {sP90 !== undefined ? ` · ${num(sP90, 0)} p90/usr` : ''}
+            {stable?.gsm8k ? ` · ${stable.gsm8k.toFixed(1)}% GSM8K` : ''}
+          </div>
+        </button>
+
+        {nightly && (
+          <button
+            type="button"
+            onClick={() => setChannel('nightly')}
+            className="card clickable"
+            style={{
+              padding: '13px 14px', textAlign: 'left',
+              borderColor: activeChan === 'nightly' ? 'var(--violet)' : 'var(--line)',
+              boxShadow: activeChan === 'nightly' ? '0 0 0 1px var(--violet)' : 'none',
+            }}
+          >
+            <div className="row between" style={{ gap: 6 }}>
+              <span className="eyebrow" style={{ color: 'var(--violet)' }}>Nightly · Preview</span>
+              {nTp !== undefined && nRef !== undefined && nRef > 0 ? (
+                <span className="delta up" style={{ fontSize: 11 }}>{(nTp / nRef).toFixed(2)}× vLLM</span>
+              ) : nTp !== undefined && sTp !== undefined && sTp > 0 && nTop === sTop ? (
+                <span className="delta up" style={{ fontSize: 11 }}>+{(((nTp - sTp) / sTp) * 100).toFixed(0)}%</span>
+              ) : (
+                <span className="pill violet" style={{ height: 18, fontSize: 10.5, padding: '0 6px' }}>Verified</span>
+              )}
+            </div>
+            <div className="tnum" style={{ fontSize: 22, fontWeight: 620, marginTop: 6 }}>
+              {nTp !== undefined ? num(nTp) : '—'}
+              <span className="faint" style={{ fontSize: 11.5, fontWeight: 450, marginLeft: 4 }}>tok/s/GPU</span>
+            </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+              {nTop !== undefined ? `c=${nTop}` : '—'}
+              {nP90 !== undefined ? ` · ${num(nP90, 0)} p90/usr` : ''}
+              {nightly?.gsm8k ? ` · ${nightly.gsm8k.toFixed(1)}% GSM8K` : ''}
+            </div>
+          </button>
+        )}
+      </div>
+
+      {/* Clean 1-Click Deploy Snippet */}
+      <div>
+        <div className="row between wrap" style={{ gap: 8, marginBottom: 8 }}>
+          <Seg
+            size="sm"
+            value={deployMode}
+            onChange={setDeployMode}
+            options={[
+              { value: 'cli', label: 'CLI' },
+              { value: 'docker', label: 'Docker' },
+              { value: 'modal', label: 'Modal' },
+            ]}
+          />
+          <button type="button" className="btn" onClick={copyCmd} style={{ height: 28, fontSize: 12, padding: '0 11px' }}>
+            {copied ? '✓ Copied' : `Copy ${activeChan === 'nightly' ? 'Nightly' : 'Stable'}`}
+          </button>
+        </div>
+        <div className="code" style={{ fontSize: 11.5, padding: '10px 12px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{serveCmd}</div>
+        <div className="faint mono" style={{ fontSize: 11, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={branch}>
+          branch: {branch}{activeBuild?.label ? ` · ${activeBuild.label}` : ''}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function NumField({ label, value, min, max, step, onChange, help }: { label: string; value: number; min: number; max: number; step: number; onChange: (n: number) => void; help: string }) {
   return (
     <div className="card inset" style={{ padding: 14 }}>
@@ -165,109 +356,6 @@ function CheckToggle({ checked, onChange, label }: { checked: boolean; onChange:
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: 'var(--arc)', width: 15, height: 15 }} />
       <span>{label}</span>
     </label>
-  )
-}
-
-function Family({ ts }: { ts: Target[] }) {
-  const [ref, w] = useWidth<HTMLDivElement>(900)
-  const [copied, setCopied] = useState<string | null>(null)
-  const L = 160
-  const R = 24
-  const X = log(1024, 1048576, L, w - R)
-  const ticks = [1024, 4096, 16384, 65536, 131072, 262144, 1048576]
-
-  const copyText = (key: string, cmd: string) => {
-    navigator.clipboard?.writeText(cmd).catch(() => {})
-    setCopied(key)
-    setTimeout(() => setCopied(null), 2000)
-  }
-
-  return (
-    <div className="card">
-      <div className="row between wrap" style={{ gap: 12 }}>
-        <div>
-          <div className="faint" style={{ fontSize: 13 }}>{ts[0].org}</div>
-          <h3 style={{ fontSize: 20 }}>{ts[0].name} <span className="faint" style={{ fontWeight: 450 }}>· {ts[0].gpus}× {ts[0].gpu}</span></h3>
-        </div>
-        <span className="pill">{ts.length} {ts.length === 1 ? 'static build' : 'independent static builds'}</span>
-      </div>
-
-      <div ref={ref} style={{ position: 'relative', marginTop: 20 }}>
-        <svg width={w} height={ts.length * 58 + 34} style={{ display: 'block' }}>
-          {ticks.map((t) => (
-            <g key={t}>
-              <line x1={X(t)} x2={X(t)} y1={0} y2={ts.length * 58} stroke="var(--grid)" />
-              <text x={X(t)} y={ts.length * 58 + 22} textAnchor="middle" style={{ fontSize: 11.5, fill: 'var(--ink-3)' }}>{ctxLabel(t)}</text>
-            </g>
-          ))}
-          {ts.map((t, i) => <BuildBand key={t.id} t={t} y={i * 58 + 10} X={X} L={L} />)}
-        </svg>
-        <div className="faint" style={{ fontSize: 11.5, textAlign: 'right' }}>context length, tokens (log scale)</div>
-      </div>
-
-      <div className="stack gap-10" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-        {ts.map((t) => {
-          const stableCmd = `git checkout ${t.gitBranch ?? 'main'} && python -m resin.serve --model ${t.model} --target targets/${t.id}`
-          const nightlyCmd = `git checkout ${t.gitNightlyBranch} && python -m resin.serve --model ${t.model} --target targets/${t.id}`
-          return (
-            <div key={t.id} className="row between wrap" style={{ gap: 12, fontSize: 13 }}>
-              <div className="row gap-8 wrap">
-                <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
-                  {t.releaseStatus === 'ready' ? 'Stable ready' : 'Preview'}
-                </span>
-                <a href={`#/m/${encodeURIComponent(t.key)}`} style={{ fontWeight: 600 }}>{ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX' : 'Fixed prompts'}</a>
-                {t.gitBranch && <span className="mono muted" style={{ fontSize: 12 }}>stable: {t.gitBranch}</span>}
-                {t.gitNightlyBranch && <span className="mono muted" style={{ fontSize: 12 }}>· nightly: {t.gitNightlyBranch}</span>}
-              </div>
-              <div className="row gap-8">
-                <button className="btn ghost" style={{ height: 28, fontSize: 12 }} onClick={() => copyText(t.id, stableCmd)}>
-                  {copied === t.id ? 'Copied Stable serve cmd' : 'Copy Stable serve'}
-                </button>
-                {t.gitNightlyBranch && (
-                  <button
-                    className="btn ghost"
-                    style={{ height: 28, fontSize: 12, color: 'var(--arc-ink)' }}
-                    onClick={() => copyText(`${t.id}-nightly`, nightlyCmd)}
-                  >
-                    {copied === `${t.id}-nightly` ? 'Copied Nightly serve cmd' : 'Copy Nightly serve'}
-                  </button>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-
-      {ts.some((t) => t.specs.some((s) => /Independent static build/i.test(s))) && (
-        <div className="callout arc" style={{ marginTop: 14 }}>
-          <div><b>Switch rule:</b> {plainSpec(ts.flatMap((t) => t.specs).find((s) => /Independent static build/i.test(s))!).plain}</div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function BuildBand({ t, y, X, L }: { t: Target; y: number; X: (v: number) => number; L: number }) {
-  const pts = useApi<any>(t.runId ? URLS.stream(t.runId, 'points') : null, 60000)
-  const gates = useApi<any>(t.runId ? URLS.stream(t.runId, 'gate') : null, 60000)
-  const exps = useMemo(() => (t.runId && pts.data ? buildExps(t.runId, pts.data, gates.data) : undefined), [t.runId, pts.data, gates.data])
-  const b = buildsFor(t, exps)[0]
-  const concs = Object.keys(t.vllm).map(Number).sort((a, b) => a - b)
-  const all = [...new Set([...concs, ...Object.keys(b?.pts ?? {}).map(Number)])].sort((a, b) => a - b)
-  const c = [...all].reverse().find((cc) => val(b?.pts[cc], 'tput') !== undefined)
-  const x1 = X(Math.min(1048576, Math.max(1024, t.context)))
-  const label = t.workloadKind === 'agentx' ? 'AgentX sessions' : 'Short prompts'
-  return (
-    <g>
-      <text x={0} y={y + 15} style={{ fontSize: 13, fontWeight: 600, fill: 'var(--ink)' }}>{label}</text>
-      <text x={0} y={y + 32} style={{ fontSize: 11.5, fill: 'var(--ink-3)' }}>{ctxLabel(t.context)} build · {t.parLabel}</text>
-      <rect x={L} y={y} width={Math.max(4, x1 - L)} height={36} rx={10} fill={t.workloadKind === 'agentx' ? 'var(--violet-soft)' : 'var(--arc-soft)'} />
-      <rect x={x1 - 3} y={y} width={3} height={36} rx={1.5} fill={t.workloadKind === 'agentx' ? 'var(--violet)' : 'var(--arc)'} />
-      <text x={L + 14} y={y + 23} style={{ fontSize: 13, fontWeight: 600, fill: 'var(--ink)' }}>
-        {c !== undefined ? `${num(val(b?.pts[c], 'tput'))} tok/s per GPU at ${c} users` : b ? 'measured' : 'not measured'}
-        <tspan style={{ fontWeight: 450, fill: 'var(--ink-2)' }}>{c !== undefined ? `  ·  ${b?.title.toLowerCase()}` : ''}</tspan>
-      </text>
-    </g>
   )
 }
 
