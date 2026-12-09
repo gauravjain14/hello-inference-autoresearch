@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 WT = HERE.parent
 os.environ.setdefault("ARC_ENGINE_ROOT", str(WT / "engine" / "resin"))
 sys.path.insert(0, str(WT))
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import modal  # noqa: E402
 

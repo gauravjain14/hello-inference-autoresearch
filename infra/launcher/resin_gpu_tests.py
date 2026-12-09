@@ -1,7 +1,7 @@
 """Resin's model GPU tests on the product image (infra/launcher/resin_app.py), for qualifying the template engine on
 an architecture its presets did not cover. A lane runs it from its own worktree; the GPU lease is main's.
 
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.resin_gpu_tests --label lane-i-attn --gpu H200 \
+    python3 -m infra.launcher.resin_gpu_tests --label lane-i-attn --gpu H200 \
         models/cuda/tests/test_inkling2_attention.py [-k selector]
     ... --on cpu tests/test_http_server.py      CPU only, the image's compiled modules (no GPU, no lease)
     ... --on cargo resin-http                  CPU only, `cargo test` of those crates in the image's sources

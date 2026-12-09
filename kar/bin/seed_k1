@@ -1,8 +1,10 @@
 #!/bin/sh
 # Once K1-r3's workspace exists, put the lead's Triton seed in it; once the team's lanes exist, tell them.
-RUN=/home/gaurav/Work/Compilers/autoresearch-claude-lane-k/kar/runs/K1-r5
+WT="$(cd "$(dirname "$0")/../.." && pwd)"
+PY="${ARC_PYTHON:-python3}"
+RUN="${1:-$WT/kar/runs/K1-r5}"
 until [ -d "$RUN/ws/notes" ]; do sleep 20; done
-mkdir -p "$RUN/ws/seeds" && cp /home/gaurav/Work/Compilers/autoresearch-claude-lane-k/kar/seeds/K1_triton.py "$RUN/ws/seeds/K1_triton.py"
-until /home/gaurav/anaconda3/bin/python -c "import json,sys; sys.exit(0 if json.load(open('$RUN/state.json')).get('lanes') else 1)" 2>/dev/null; do sleep 20; done
+mkdir -p "$RUN/ws/seeds" && cp "$WT/kar/seeds/K1_triton.py" "$RUN/ws/seeds/K1_triton.py"
+until "$PY" -c "import json,sys; sys.exit(0 if json.load(open('$RUN/state.json')).get('lanes') else 1)" 2>/dev/null; do sleep 20; done
 cd "$RUN/ws" && ./kar post all "From the lane-K lead: seeds/K1_triton.py (in this workspace) is a Triton kernel for this task written outside the run. It passed every scored and nearby shape on a local sm_89 GPU (mean error ratio 1.19-1.29, max <= 1.88 on the sink edge) but has never run on an H200. Builders: measure it early and submit it if it beats the current best, then optimize from whichever is faster (its notes list the knobs: key tile 32/64, register cap, split model; the sm_90a build spilled ~1 KB/thread under Triton 3.3, recheck under 3.9). It is a floor to beat, not a design to copy: the aggressive target is a warp-specialized WGMMA kernel with producer-side dequant."
 echo posted

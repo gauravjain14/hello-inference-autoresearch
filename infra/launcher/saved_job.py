@@ -3,7 +3,7 @@ low-priority GPU lease (arc.lease_low.run_yielding: lanes and launch runs first,
 as stopped), outside an orchestrator. The params file is written and committed before the run, with its prediction;
 the result is written beside it (<tag>.result.json), and the job's own records where the job puts them (ARC_HOME).
 
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.saved_job profile profile-dsv41-h200x4-1203 \
+    python3 -m infra.launcher.saved_job profile profile-dsv41-h200x4-1203 \
         runs/profile-dsv41-h200x4-1203/jobs/P-2.json --gpus 4
 
 The lease log is the shared one (arc.gpu_lease: ARC_HOME's state/), so start it with ARC_HOME unset or set to the main

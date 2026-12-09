@@ -3,9 +3,9 @@
 # GPU through kar/run_yielding.py: one driver per run folder (flock; adopts a driver that is already running), yields
 # (kar stop, resumable) when a lane A gate or a lane-m-* want would fit only without lane K's GPU, resumes after.
 # Each search ends at kar's plateau rule (two plateaus) or its budget, whichever comes first.
-WT=/home/gaurav/Work/Compilers/autoresearch-claude-lane-k
-PY=/home/gaurav/anaconda3/bin/python
-cd $WT
+WT="$(cd "$(dirname "$0")/../.." && pwd)"
+PY="${ARC_PYTHON:-python3}"
+cd "$WT"
 set -e
 $PY kar/run_yielding.py kar/runs/K2-r2 lane-k-K2 -- kar/bin/karl run kar/runs/K2-r2 --agent claude >> kar/logs/K2-r2-resume.log 2>&1
 $PY kar/run_yielding.py kar/runs/K4-r4 lane-k-K4 -- kar/bin/karl run kar/runs/K4-r4 --agent claude >> kar/logs/K4-r4-resume.log 2>&1

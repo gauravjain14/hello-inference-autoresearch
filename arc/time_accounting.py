@@ -22,7 +22,7 @@ Input: one load's harness files (aiperf_artifacts: profile_export.jsonl, and ser
   server             prefix-cache hit rate and acceptance length (arc.agentx_metrics.server_numbers), and each
                      engine's own time counters when it exports them
 
-  /home/gaurav/anaconda3/bin/python -m arc.time_accounting OURS_ARTIFACTS GPUS REF_ARTIFACTS GPUS [--out FILE]
+  python3 -m arc.time_accounting OURS_ARTIFACTS GPUS REF_ARTIFACTS GPUS [--out FILE]
 """
 from __future__ import annotations
 

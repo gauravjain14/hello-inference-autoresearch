@@ -33,17 +33,18 @@ import sys
 import uuid
 from pathlib import Path
 
+from arc import env as arc_env
 from arc import sandbox
 from arc.anchor import anchor_home
 from arc.gpu_lease import ROOT
 
-PY = "/home/gaurav/anaconda3/bin/python"
-CLAUDE = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
-AGY = os.environ.get("ARC_AGY", "/home/gaurav/.local/bin/agy")
+PY = arc_env.python_bin()
+CLAUDE = arc_env.cli_bin("claude", "ARC_CLAUDE")
+AGY = arc_env.cli_bin("agy", "ARC_AGY")
 AGENT_BACKEND = os.environ.get("ARC_AGENT_BACKEND", "agy").strip().lower() or "agy"
 WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / f"{ROOT.name}-runs")))
 LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
-KAR_REPO = Path("/home/gaurav/Work/Compilers/kernel-autoresearch-public")
+KAR_REPO: Path | None = arc_env.kar_repo()
 BRIEFS = ROOT / "arc" / "briefs"
 LANES = {
     "port": "Port the model onto the template engine for this hardware",
@@ -67,8 +68,10 @@ def allowed_tools() -> list[str]:
 def denied_tools(clone: Path | None = None) -> list[str]:
     """Agents never edit the shared checkout, kar or their clone's .git, never read the operator's state (its secret
     signs review acceptances) or the anchor repository, and never reach the web."""
-    out = [f"Edit(/{ROOT}/**)", f"Write(/{ROOT}/**)", f"Edit(/{KAR_REPO}/**)", f"Write(/{KAR_REPO}/**)",
+    out = [f"Edit(/{ROOT}/**)", f"Write(/{ROOT}/**)",
            f"Read(/{ROOT}/state/**)", f"Read(/{anchor_home()}/**)", "WebFetch", "WebSearch"]
+    if KAR_REPO is not None:
+        out += [f"Edit(/{KAR_REPO}/**)", f"Write(/{KAR_REPO}/**)"]
     if clone:
         out += [f"Edit(/{clone}/.git/**)", f"Write(/{clone}/.git/**)"]
     return out
@@ -121,7 +124,7 @@ def agy_binary() -> str:
 
 
 def active_backend() -> str:
-    """Which autonomous worker CLI backend to use: defaults to 'agy' (Neon)."""
+    """Which autonomous worker CLI backend to use for coding lanes: defaults to 'agy' (Neon)."""
     want = os.environ.get("ARC_AGENT_BACKEND", AGENT_BACKEND).strip().lower() or "agy"
     if want in ("neon", "antigravity"):
         want = "agy"
@@ -132,6 +135,23 @@ def active_backend() -> str:
     if Path(agy_binary()).is_file():
         return "agy"
     return "claude"
+
+
+def orchestrator_backend() -> str:
+    """Which CLI backend powers the Chief Architect / Researcher orchestrator brain.
+
+    Supports mixed mode ('Neon as orchestrator + Claude Code as coding agents') via:
+      ARC_ORCHESTRATOR_BACKEND=agy
+      ARC_AGENT_BACKEND=claude
+    """
+    want = os.environ.get("ARC_ORCHESTRATOR_BACKEND", "").strip().lower()
+    if want in ("neon", "antigravity"):
+        want = "agy"
+    if want == "agy" and Path(agy_binary()).is_file():
+        return "agy"
+    if want == "claude" and Path(CLAUDE).exists():
+        return "claude"
+    return active_backend()
 
 
 def gemini_api_key() -> str | None:
@@ -163,7 +183,7 @@ def agy_settings_file(path: Path, *, read_only: bool, clone: Path | None = None,
         f"write_file({ROOT}/app/**)",
         f"write_file({ROOT}/state/**)",
         f"write_file({ROOT}/runs/*/ledger/**)",
-        f"write_file({KAR_REPO}/**)",
+        *([f"write_file({KAR_REPO}/**)"] if KAR_REPO is not None else []),
         f"read_file({ROOT}/state/**)",
         f"read_file({anchor_home()}/**)",
         "command(modal *)",
@@ -502,7 +522,7 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
             [p for p in sandbox.object_stores(cwd, main_objects()) if p != (cwd / ".git" / "objects").resolve()]
         if (run / "checkpoint_meta").is_dir():
             ro.append(run / "checkpoint_meta")  # read-only model config/modeling/tokenizer/template metadata for port lanes
-        if lane == "kernels" and KAR_REPO.is_dir():
+        if lane == "kernels" and KAR_REPO is not None and KAR_REPO.is_dir():
             ro.append(KAR_REPO)  # kar's driver runs inside the sandbox and sends GPU work as job requests
         rw.append(spool)
     env = {"HOME": str(home), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent, **AGENT_ENV}
@@ -591,12 +611,15 @@ def kar_driver_argv(rid: str, agent: str, run_dir: Path, cmd: list[str], model_s
     spool.mkdir(parents=True, exist_ok=True)
     for d in (run / "keys", run / "results" / agent):
         d.mkdir(parents=True, exist_ok=True)
-    ro: list[Path | str] = [ROOT / "arc", KAR_REPO, run / "keys", run / "results" / agent, run / "spec.json",
-                            run / "ledger"]
+    ro: list[Path | str] = [ROOT / "arc", *([KAR_REPO] if KAR_REPO is not None else []),
+                            run / "keys", run / "results" / agent, run / "spec.json", run / "ledger"]
     if model_socket:
         ro.append(claude_binary())
-    env = {"HOME": str(run_dir), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent, "KAR_REPO": str(KAR_REPO),
-           "PYTHONPATH": f"{ROOT}:{KAR_REPO}", "PYTHONDONTWRITEBYTECODE": "1", **AGENT_ENV}
+    kar_str = str(KAR_REPO) if KAR_REPO is not None else ""
+    env = {"HOME": str(run_dir), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent,
+           **({"KAR_REPO": kar_str} if kar_str else {}),
+           "PYTHONPATH": f"{ROOT}:{kar_str}" if kar_str else str(ROOT),
+           "PYTHONDONTWRITEBYTECODE": "1", **AGENT_ENV}
     return sandbox.argv(ro, [run_dir, spool], run_dir, sandbox.through_proxy(cmd) if model_socket else cmd, env,
                         model_socket=model_socket, userns=True)
 

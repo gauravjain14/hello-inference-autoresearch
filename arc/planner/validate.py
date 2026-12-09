@@ -3,7 +3,7 @@
 For each accelerator: InferenceX's measured frontier (best throughput per GPU at or above each interactivity level,
 any engine and layout), the planner's prediction for that same frontier configuration, and the planner's own picks.
 
-    /home/gaurav/anaconda3/bin/python -m arc.planner.validate H200 B300 GB300-NVL72
+    python3 -m arc.planner.validate H200 B300 GB300-NVL72
 """
 from __future__ import annotations
 

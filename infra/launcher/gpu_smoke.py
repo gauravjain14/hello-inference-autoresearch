@@ -2,9 +2,9 @@
 Each ends in PASS (exit 0) or FAIL (exit 1) under the rules in arc/smoke.py, and writes its verdict, with every check
 and what it saw, to state/gpu_smoke/<label>-<time>.json in the canonical checkout (ARC_HOME).
 
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.gpu_smoke product --label nightly-product
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.gpu_smoke engine-tests --label nightly-engine [--src WORKTREE]
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.gpu_smoke check <run id>     # the product rule again, later
+    python3 -m infra.launcher.gpu_smoke product --label nightly-product
+    python3 -m infra.launcher.gpu_smoke engine-tests --label nightly-engine [--src WORKTREE]
+    python3 -m infra.launcher.gpu_smoke check <run id>     # the product rule again, later
 
 `product` sends the settings' spec (infra/launcher/gpu_smoke.json) to the running launcher's POST /v1/runs, waits for
 the run to end, and checks it. It never stops the run or signals a job: the spec's max_rounds ends it. Before it

@@ -39,10 +39,12 @@ FORGE_RUNS_DIR = ROOT / "runs" / "forge-cycles"
 FORGE_LOOPS_DIR = ROOT / "runs" / "forge-loops"
 KERNEL_FACTORY_PATH = ROOT / "state" / "kernel_factory.json"
 
+from arc import env as arc_env
+
 # Pluggable headless coding agent backends (detected automatically on host; never locked to one vendor)
 AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "agy": {
-        "candidates": [os.environ.get("ARC_AGY", ""), "/home/gaurav/.local/bin/agy", shutil.which("agy") or ""],
+        "candidates": [os.environ.get("ARC_AGY", ""), arc_env.cli_bin("agy", "ARC_AGY"), shutil.which("agy") or ""],
         "build_cmd": lambda bin_path, prompt, cwd: [
             bin_path, "--dangerously-skip-permissions", "--effort", "high", f"--print={prompt}"
         ],
@@ -50,7 +52,7 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
     "codex": {
         "candidates": [
             os.environ.get("ARC_CODEX", ""),
-            "/home/gaurav/.nvm/versions/node/v22.14.0/bin/codex",
+            arc_env.cli_bin("codex", "ARC_CODEX"),
             shutil.which("codex") or "",
         ],
         "build_cmd": lambda bin_path, prompt, cwd: [
@@ -60,7 +62,7 @@ AGENT_BACKENDS: dict[str, dict[str, Any]] = {
         ],
     },
     "claude": {
-        "candidates": [os.environ.get("ARC_CLAUDE", ""), "/home/gaurav/.local/bin/claude", shutil.which("claude") or ""],
+        "candidates": [os.environ.get("ARC_CLAUDE", ""), arc_env.cli_bin("claude", "ARC_CLAUDE"), shutil.which("claude") or ""],
         "build_cmd": lambda bin_path, prompt, cwd: [
             bin_path, "-p", prompt, "--dangerously-skip-permissions", "--max-turns", "64", "--output-format", "text"
         ],
@@ -745,7 +747,7 @@ def list_forge_loops(limit: int = 20) -> list[dict[str, Any]]:
 
 def _run_tier2_profile_setting(setting_name: str, timeout_s: int = 1800) -> dict[str, Any]:
     """Invoke Tier-2 full-model 4x H200 CUPTI step profile for `setting_name` and return parsed decode timings."""
-    py = "/home/gaurav/anaconda3/bin/python" if Path("/home/gaurav/anaconda3/bin/python").is_file() else shutil.which("python3") or "python3"
+    py = arc_env.python_bin()
     proc = subprocess.run(
         [py, "-m", "infra.bench.neon_ds_profile", "--setting", setting_name, "--mode", "profile"],
         cwd=str(ROOT), capture_output=True, text=True, timeout=timeout_s,

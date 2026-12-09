@@ -5,7 +5,7 @@ job's artifacts (fidelity/ = Resin's per-row scores of the same ids), and report
   - KL k3 / top-K KL / top-1 for A-vs-B (the band) and A-vs-Resin, per position class and per hypothesis bucket
   - the positions that dominate A-vs-Resin, decoded, with their context and all three logprobs
 
-    /home/gaurav/anaconda3/bin/python -m arc.fidelity_report runs/lanep-fid/artifacts/reference \
+    python3 -m arc.fidelity_report runs/lanep-fid/artifacts/reference \
         runs/lanep-fid/artifacts/resin [--top 25] [--json out.json]
 """
 from __future__ import annotations

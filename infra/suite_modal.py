@@ -6,7 +6,7 @@ What it runs: every arc/tests/test_*.py and infra/h200/tests/test_*.py of `git a
 only, nothing from any working tree). Files are split into N shards (default 24) by their recorded duration (longest
 first, each to the least loaded shard; a file longer than one shard's share is cut into slices, every k-th test of it).
 Each shard is an 8-CPU container with the packages pinned in infra/suite_requirements.txt (the workstation's test
-environment, /home/gaurav/anaconda3). The container mirrors the workstation where tests depend on it:
+environment). The container mirrors the workstation where tests depend on it:
   - the repository is unpacked at the main checkout's path and made a one-commit git repository (tests clone it);
   - the Python the code names (arc.agents.PY) is a real installation at that path (the bwrap sandbox runs it by path);
   - pytest runs as an unprivileged user of the same name and id (a test that locks a folder down would pass as root),
@@ -92,8 +92,8 @@ app = modal.App("arc-suite")
 # The workstation's user and the Python installation the code names (arc.agents.PY's): the image has both, at the same
 # path, a real installation rather than a link. The sandbox (arc/sandbox.py) mounts the folder PY resolves into and runs
 # PY by its own path, so a link to /usr/local would be missing inside it.
-USER, UID = "gaurav", 1000
-PY_HOME = "/home/gaurav/anaconda3"
+USER, UID = os.environ.get("ARC_SUITE_USER", "arc"), 1000
+PY_HOME = os.environ.get("ARC_SUITE_PY_HOME", "/opt/arc-python")
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("git", "bubblewrap", "procps")
@@ -281,7 +281,8 @@ def outside_checkouts(sha: str) -> list[dict]:
     """The checkouts outside this repository that the code names and the tests use: kernel-autoresearch (KAR_REPO,
     the kernel lane's driver). Each goes to the shards as a `git archive` of its HEAD (what is committed there)."""
     out = []
-    path = named_path(sha, r'^KAR_REPO = Path\("([^"]+)"\)', "/home/gaurav/Work/Compilers/kernel-autoresearch-public")
+    default_kar = str(os.environ.get("ARC_KAR_REPO") or (HERE.parents[1] / "kernel-autoresearch-public"))
+    path = named_path(sha, r'^KAR_REPO = Path\("([^"]+)"\)', default_kar)
     try:
         head = _git("rev-parse", "HEAD", cwd=Path(path))
     except (subprocess.CalledProcessError, OSError):
@@ -312,7 +313,7 @@ def run_local_only(sha: str, files: list[str], out: Path) -> dict | None:
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             tar.extractall(tmp, filter="tar")
         junit = Path(tmp) / "junit-local.xml"
-        py = named_path(sha, r'^PY = "([^"]+)"', "/home/gaurav/anaconda3/bin/python")
+        py = named_path(sha, r'^PY = "([^"]+)"', os.environ.get("ARC_PYTHON") or sys.executable)
         proc = subprocess.run(["nice", "-n", "10", py, "-m", "pytest", "-q", "-rfEs", "-p", "no:cacheprovider",
                                "-o", "junit_family=xunit1", f"--junitxml={junit}", *nodes],
                               cwd=tmp, capture_output=True, text=True, timeout=900,
@@ -627,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
             upload(o["commit"], o["archive"], Path(o["path"]))
         print(f"source uploaded ({time.time() - t0:.0f} s)", flush=True)
     who = getpass.getuser()
-    agents_py = named_path(sha, r'^PY = "([^"]+)"', "/home/gaurav/anaconda3/bin/python")  # arc.agents.PY
+    agents_py = named_path(sha, r'^PY = "([^"]+)"', os.environ.get("ARC_PYTHON") or sys.executable)  # arc.agents.PY
     extras = [[o["archive"], o["path"]] for o in outside]
     with (contextlib.nullcontext() if args.here_only else app.run()):
         calls = [(sha, i, s, str(root), agents_py, who, os.getuid(), extras) for i, s in enumerate(shards)]

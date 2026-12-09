@@ -30,7 +30,21 @@ import modal
 
 ROOT = Path(__file__).resolve().parents[2]
 RESIN = ROOT / "engine" / "resin"
-IO = Path("/home/gaurav/Work/inference/inference-observe")
+def _resolve_io_repo() -> Path | None:
+    if env := os.environ.get("ARC_IO_REPO", "").strip():
+        p = Path(env).expanduser()
+        return p if p.is_dir() else None
+    for cand in (
+        ROOT / "vendor" / "inference-observe",
+        ROOT.parent / "inference-observe",
+        ROOT.parent.parent / "inference" / "inference-observe",
+    ):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+IO: Path | None = _resolve_io_repo()
 DEPS = "/opt/resin-deps"
 SRC = "/opt/resin"
 LIVE = "/opt/arc"
@@ -67,7 +81,7 @@ def _runtime_env() -> dict[str, str]:
 
 def _build_image() -> modal.Image:
     ign = ["**/__pycache__", "**/*.py[co]"]
-    return (
+    img = (
         # --- identical to lane A's first layers (infra/h200/resin_app.py) so Modal's layer cache is shared ---
         modal.Image.from_registry("nvidia/cuda:13.3.1-devel-ubuntu22.04", add_python="3.12")
         .apt_install("build-essential", "curl", "git", "ninja-build", "pciutils",
@@ -125,10 +139,14 @@ def _build_image() -> modal.Image:
         .add_local_dir(RESIN / "models/cuda/resin_models_cuda", f"{LIVE}/models_cuda/resin_models_cuda", ignore=ign)
         .add_local_dir(RESIN / "deploy", f"{LIVE}/resin_deploy/deploy", ignore=ign)
         .add_local_dir(ROOT / "infra" / "io", f"{LIVE}/io", ignore=ign)
-        .add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
-        .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
-        .add_local_dir(IO / "traces", f"{OBS}/traces", ignore=["ghcp/**", "demo.jsonl", "mooncake-*"])
     )
+    if IO is not None and (IO / "harness").is_dir():
+        img = (
+            img.add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
+            .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
+            .add_local_dir(IO / "traces", f"{OBS}/traces", ignore=["ghcp/**", "demo.jsonl", "mooncake-*"])
+        )
+    return img
 
 
 image = _build_image()

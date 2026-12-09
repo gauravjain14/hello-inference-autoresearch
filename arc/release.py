@@ -357,7 +357,9 @@ def alert(kind: str, level: str, version: str, title: str, summary: str, **field
 
 
 # ---- Modal: deploy and stop one release's app (real runs only; never delete) -----------------------------------
-MODAL = "/home/gaurav/anaconda3/bin/modal"
+from arc import env as arc_env  # noqa: E402
+
+MODAL = arc_env.modal_bin()
 SERVE_MODULE = "infra.launcher.serve_app"
 SERVER_NAME = "engine"  # serve_app's Modal Server
 URL = r"https://[\w.-]+\.modal\.(?:direct|run)"

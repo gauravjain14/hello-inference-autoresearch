@@ -10,10 +10,10 @@ import pytest
 from arc import step_structure as S
 from arc import switch_audit as A
 
+import os
 ROOT = Path(__file__).resolve().parents[2]
 DSV = "deepseek-ai/DeepSeek-V4.1-Flash"
-D_NSYS_2 = Path("/home/gaurav/Work/Compilers/autoresearch-claude/runs/profile-dsv41-h200x4-1203/profile/D-nsys-2/"
-                "step_structure.json")
+D_NSYS_2 = Path(os.environ.get("ARC_CANON_REPO") or ROOT) / "runs/profile-dsv41-h200x4-1203/profile/D-nsys-2/step_structure.json"
 
 
 def _rec():

@@ -3,11 +3,20 @@
   python -m infra.h200.spend
 """
 import json
+import os
+import shutil
 import subprocess
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 LANE_A_APPS = ("arc-resin-h200", "arc-inspect-ckpt", "arc-fetch-ckpt-text", "arc-vllm-fidelity")
-MODAL = "/home/gaurav/anaconda3/bin/modal"
+MODAL = (
+    os.environ.get("ARC_MODAL")
+    or (str(Path(sys.executable).parent / "modal") if (Path(sys.executable).parent / "modal").is_file() else None)
+    or shutil.which("modal")
+    or "modal"
+)
 
 
 def report(period: str = "today") -> dict:

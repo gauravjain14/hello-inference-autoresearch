@@ -8,7 +8,7 @@ floor from bound probes.
    inputs, shapes, tolerance from the checkpoint's numerics, rules stating the accumulation precision: FP32 wherever the
    reference accumulates in FP32), reference.py (the engine's current op, unchanged), inputs.py, shapes.py (the shapes
    this regime actually runs), baseline.py. kar's own docs are read-only at
-   /home/gaurav/Work/Compilers/kernel-autoresearch-public/README.md and its docs/.
+   Use `kar` when installed (set `ARC_KAR_REPO` to a local `kernel-autoresearch-public` checkout, if available).
 2. `$LT kar ... --cmd init` (proves the evaluator and canaries) and `--cmd gap` (speed-of-light roofline table on this GPU).
    Then iterate directly on your candidate kernel using fast `arc-gpu` (`$LT job`) microbenchmarks and `--cmd eval` / `--cmd profile`
    (or `--cmd run` when delegating a parallel kernel search). Each GPU job runs under the orchestrator's H200 lease.

@@ -33,7 +33,7 @@ Compared: total tok/s per GPU, p90 interactivity and TTFT (each arm against its 
 engine's own step_ms (telemetry) per phase and rows between ours-engine and ours-full. Fast mode is not the fixed
 benchmark: these numbers only compare the arms.
 
-  /home/gaurav/anaconda3/bin/python -m infra.launcher.capture_ab [--arms recorder|e2e-ours,e2e-vllm]
+  python3 -m infra.launcher.capture_ab [--arms recorder|e2e-ours,e2e-vllm]
 
 Each arm waits for one GPU at a launcher run's priority (its want never makes another job yield), holding back while a
 4-GPU job waits (it never takes GPUs a launch-critical job needs).
@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -63,7 +64,7 @@ MODEL = "thinkingmachines/Inkling-2-Mini"
 SPEC = {"model": MODEL, "revision": "ed40e7da625f594fc9c4990f5f66be24873c22d7", "hardware": {"gpu": "H200", "count": 1},
         "workload": {"kind": "agentx", "mode": "fast", "conc": [16]}}
 SECONDS = 1200
-ENGINE_TREE = "/home/gaurav/Work/Compilers/autoresearch-claude-release-b49eb730"  # the launch pair's engine (b49eb730)
+ENGINE_TREE = os.environ.get("ARC_ENGINE_TREE") or str(Path(__file__).resolve().parents[2])
 TEXT = "runs/inkling-2-mini-h200x1-1202-184257/artifacts/reference/oracle.json"  # its gsm8k.json: the text shapes read
 OVERHEAD_AB = {"rounds": 2, "batches": [1, 4, 8, 16, 32], "mixed": [4, 16], "steps": 60, "mixed_steps": 20}
 RECORDER_PREDICTION = {

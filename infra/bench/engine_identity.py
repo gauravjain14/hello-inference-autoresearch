@@ -28,7 +28,7 @@ BENCH = "/opt/bench"
 REPO, REV = "thinkingmachines/Inkling-2-Mini", "ed40e7da625f594fc9c4990f5f66be24873c22d7"
 PROMPTS = "/results/prompts/agentx/thinkingmachines--Inkling-2-Mini-e79cf496ad948e0c.json"  # the far-check's, t16k
 ENGINE = {"context": 1048576, "max_batch": 32, "chunk": 8192, "draft_tokens": 7, "gmu": 0.9}  # the far-check's
-MAIN = Path("/home/gaurav/Work/Compilers/autoresearch-claude")
+MAIN = Path(__file__).resolve().parents[2]
 
 
 app = modal.App("arc-bench-engine-identity")

@@ -17,7 +17,7 @@
  "engine_config": {
   "chunk": 4096
  },
- "roofline": "/home/gaurav/Work/Compilers/autoresearch-claude/runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
+ "roofline": "runs/deepseek-v4-1-flash-h200x4-1203-124154/artifacts/parallelism.json",
  "about": "job B, P2 only: one 184,320-token prompt of the benchmark's own requests read in 4,096-token chunks on frozen-1203, three one-step windows (early, middle, late: about 46k, 92k and 138k of history), every rank recorded by the torch profiler: the per-rank time before each MoE all-to-all, for the 40-60 ms per chunk run 143750's P1/P2 windows spent in moeA2ADispatch + SanitizeExpertIds on rank 0 (docs/v2_deepseek.md section 13); saved before the run",
  "job_suffix": "P-skew",
  "prompts": "agentx",

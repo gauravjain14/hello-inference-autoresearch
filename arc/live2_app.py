@@ -11,9 +11,10 @@ import re
 import subprocess
 from pathlib import Path
 
+import os
 from arc import ledger, spend
 
-HOME = ledger.ROOT.parent / "autoresearch-claude-live2"
+HOME = Path(os.environ.get("ARC_LIVE2_HOME") or (ledger.ROOT.parent / "autoresearch-claude-live2"))
 LINE = "live2-inkling-1203"
 DOC = ("lane-live2", "docs/live_loop.md")
 # each event is told once: alerts and decisions that repeat a release record are left out here, and stay in the ledger
@@ -23,6 +24,8 @@ SPEED = re.compile(r"p90 (?:interactivity|TTFT|first token) (?:[+-]?\d[\d.,]*%|x
 
 def _rows(stream: str) -> list[dict]:
     f = HOME / "runs" / LINE / "ledger" / f"{stream}.jsonl"
+    if not f.is_file():
+        return []
     return [json.loads(x) for x in f.read_text().splitlines() if x.strip()]
 
 

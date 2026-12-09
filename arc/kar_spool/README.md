@@ -153,7 +153,7 @@ check only looks at whether they are present; it never reads their contents.
 ## Tests
 
 ```sh
-/home/gaurav/anaconda3/bin/python -m pytest -q arc/tests/test_kar_spool.py
+python3 -m pytest -q arc/tests/test_kar_spool.py
 ```
 
 The tests run on the CPU against a fake orchestrator (`arc/tests/kar_spool_fake.py`) and need no Modal account and

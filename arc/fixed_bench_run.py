@@ -1,9 +1,9 @@
 """Run a named benchmark (docs/benchmark_fixed.md) for one engine, from a run's saved spec: one job per load, in the
 file's order, each a fresh server, each under its own GPU lease whose label says what it is for.
 
-  /home/gaurav/anaconda3/bin/python -m arc.fixed_bench_run <run id> --engine vllm --benchmark fixed --loads 16,1,64
-  /home/gaurav/anaconda3/bin/python -m arc.fixed_bench_run <run id> --engine resin --setting NAME --loads 16
-  /home/gaurav/anaconda3/bin/python -m arc.fixed_bench_run <run id> --quality --setting NAME --resin-src TREE
+  python3 -m arc.fixed_bench_run <run id> --engine vllm --benchmark fixed --loads 16,1,64
+  python3 -m arc.fixed_bench_run <run id> --engine resin --setting NAME --loads 16
+  python3 -m arc.fixed_bench_run <run id> --quality --setting NAME --resin-src TREE
 
 The run's spec (runs/<rid>/spec.json) is the saved job. Nothing here changes a setting: the loads must be the file's,
 the time is the file's, and the job refuses again before it starts and checks the command after it ran. Every load's

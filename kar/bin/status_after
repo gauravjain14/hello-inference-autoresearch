@@ -1,6 +1,7 @@
 #!/bin/sh
 # Print RUN's status after SECONDS, or as soon as its driver exits.
 RUN=$1; SECS=$2; t=0
+KARL="$(cd "$(dirname "$0")" && pwd)/karl"
 while [ $t -lt $SECS ] && pgrep -f "kar run $RUN( |$)" > /dev/null; do sleep 30; t=$((t+30)); done
-/home/gaurav/Work/Compilers/autoresearch-claude-lane-k/kar/bin/karl status $RUN 2>&1 | head -14
+"$KARL" status "$RUN" 2>&1 | head -14
 pgrep -f "kar run $RUN( |$)" > /dev/null && echo "driver: running" || echo "driver: exited"

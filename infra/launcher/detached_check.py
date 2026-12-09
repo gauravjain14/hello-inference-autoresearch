@@ -9,7 +9,7 @@
   session   a quality session (infra/bench/launch.py) whose launcher is killed: its lease's keeper, in its own systemd
             scope, holds the lease while the app runs; `attach` adopts it and collects; the keeper then releases it
 
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.detached_check [--seconds 120] [--only killed,volume,stopped]
+    python3 -m infra.launcher.detached_check [--seconds 120] [--only killed,volume,stopped]
 
 The verdict is printed and written to runs/detached-check-<time>/detached_check.json; each case is its own run
 (runs/detached-check-<time>-<case>/).

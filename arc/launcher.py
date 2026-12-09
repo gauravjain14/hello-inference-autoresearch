@@ -1,6 +1,6 @@
 """The launcher: start an inference-optimization run from a spec, list runs, follow one.
 
-    /home/gaurav/anaconda3/bin/python -m arc.launcher            # http://127.0.0.1:8431
+    python3 -m arc.launcher            # http://127.0.0.1:8431
     curl -s -X POST 127.0.0.1:8431/runs -H 'content-type: application/json' \
          -d '{"model": "openai/gpt-oss-20b", "hardware": {"gpu": "H200", "count": 1}, "budget_usd": 20}'
 
@@ -30,6 +30,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from arc import env as _arc_env  # noqa: F401  (auto-load ~/.config/arc/env)
 from arc import accounts, feasibility, ledger, runs, spend
 from arc.gpu_lease import cap, in_use, over_cap
 from arc.spec import GPUS, PRICE_SOURCE, STOP_RULE, RunSpec

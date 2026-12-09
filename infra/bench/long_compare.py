@@ -1,5 +1,5 @@
 import json, sys, statistics as st
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude-bench/infra/bench")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
 import grading as g
 D = sys.argv[1]
 suite = {r["id"]: r for r in json.load(open(f"{D}/suite.json"))["long"]}

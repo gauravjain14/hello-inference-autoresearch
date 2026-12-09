@@ -9,7 +9,7 @@ the first's kernels minus the second's are the step that reads 8,192 tokens at D
 same sampling and draft step). The prompts are the profile job's own (its prompt file on the volume: the same
 benchmark text our engine read), sliced to length.
 
-    /home/gaurav/anaconda3/bin/python infra/bench/step_profile_vllm.py <tag> <prompt file on the volume> 16384,81920
+    python3 infra/bench/step_profile_vllm.py <tag> <prompt file on the volume> 16384,81920
 """
 from __future__ import annotations
 

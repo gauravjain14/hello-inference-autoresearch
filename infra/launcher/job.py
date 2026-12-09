@@ -1,6 +1,6 @@
 """One Modal job of a launcher run. Called by arc.orchestrator (which holds the GPU lease around GPU jobs).
 
-  /home/gaurav/anaconda3/bin/python -m infra.launcher.job <fetch|reference|agentx|resin|check> \
+  python3 -m infra.launcher.job <fetch|reference|agentx|resin|check> \
       --run <rid> --params <params.json> --out <result.json>
 
 Exit 0 with the result JSON in --out; on failure {"error": ...} (+ a log tail) and exit 1. Progress goes to stdout.

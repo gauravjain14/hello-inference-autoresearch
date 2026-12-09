@@ -1,7 +1,7 @@
 """One lane GPU job (docs/gpu_jobs.md): the orchestrator's driver, run on the host with its credentials.
 
-  /home/gaurav/anaconda3/bin/python -m infra.launcher.gpu_job --params <params.json> --out <result.json>
-  /home/gaurav/anaconda3/bin/python -m infra.launcher.gpu_job --stop-orphans <rid>   (after an orchestrator restart)
+  python3 -m infra.launcher.gpu_job --params <params.json> --out <result.json>
+  python3 -m infra.launcher.gpu_job --stop-orphans <rid>   (after an orchestrator restart)
 
 The job's command is untrusted. It runs in a box with no network and no credentials:
   modal  a Modal Sandbox (block_network=True, no secrets, no Modal client inside), GPU and time limit as given

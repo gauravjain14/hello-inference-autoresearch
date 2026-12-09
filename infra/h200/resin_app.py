@@ -44,7 +44,21 @@ REVS = {
     "lm_eval": "b315ef3b05176acc9732bb7fdec116abe1ecc476",
 }
 
-IO = Path("/home/gaurav/Work/inference/inference-observe")  # lane D's tap and bridge (read only)
+def _resolve_io_repo() -> Path | None:
+    if env := os.environ.get("ARC_IO_REPO", "").strip():
+        p = Path(env).expanduser()
+        return p if p.is_dir() else None
+    for cand in (
+        ROOT / "vendor" / "inference-observe",
+        ROOT.parent / "inference-observe",
+        ROOT.parent.parent / "inference" / "inference-observe",
+    ):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+IO: Path | None = _resolve_io_repo()  # optional: lane D's tap and bridge (read only)
 OBS = "/opt/io"
 BRIDGE_DICT = "arc-io-bridge"
 OBS_PORTS = {"tap": 18201, "bridge": 18250}
@@ -84,11 +98,12 @@ def _runtime_env() -> dict[str, str]:
 def _observe_layers(image: modal.Image) -> modal.Image:
     """Lane D's inference-observe tap + bridge (non-scored runs) and the shared `arc` package (agentx_metrics)."""
     ign = ["**/__pycache__", "**/*.py[co]"]
-    return (
-        image.add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
-        .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
-        .add_local_dir(ROOT / "arc", f"{LIVE}/arcpkg/arc", ignore=ign)
-    )
+    if IO is not None and (IO / "harness").is_dir() and (IO / "taps" / "io_taps").is_dir():
+        image = (
+            image.add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
+            .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
+        )
+    return image.add_local_dir(ROOT / "arc", f"{LIVE}/arcpkg/arc", ignore=ign)
 
 
 def _build_image() -> modal.Image:

@@ -1,6 +1,6 @@
 """Completeness audit of what the app shows against every record the app holds (the lead, 2026-12-03 19:30).
 
-    /home/gaurav/anaconda3/bin/python -m arc.audit [--base http://127.0.0.1:8450] [--strict] [--out DIR]
+    python3 -m arc.audit [--base http://127.0.0.1:8450] [--strict] [--out DIR]
 
 An independent check of the pages, written apart from them: for every run the data service lists (/app/stage-runs and
 /app/runs), it

@@ -74,7 +74,7 @@ def main(argv: list[str]) -> int:
         with modal.enable_output(), app.run():
             res = repro.remote(tag, modes, tokens, prompt_file, target,
                                env=json.loads(os.environ.get("ARC_REPRO_ENV", "{}")))
-    out = f"/home/gaurav/Work/Compilers/autoresearch-claude/state/far_fa_repro-{tag}.json"
+    out = str(Path(__file__).resolve().parents[2] / "state" / f"far_fa_repro-{tag}.json")
     Path(out).write_text(json.dumps(res, indent=1))
     print(json.dumps({k: res[k] for k in ("rc", "minutes", "progress")}, indent=1))
     print(res["tail"][-4000:])

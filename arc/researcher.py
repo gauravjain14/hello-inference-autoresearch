@@ -28,8 +28,10 @@ from urllib.parse import urlparse
 from arc import agents, ledger
 
 ROOT = Path(__file__).resolve().parents[1]
-CLAUDE_BIN = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
-AGY_BIN = os.environ.get("ARC_AGY", "/home/gaurav/.local/bin/agy")
+from arc import env as arc_env
+
+CLAUDE_BIN = arc_env.cli_bin("claude", "ARC_CLAUDE")
+AGY_BIN = arc_env.cli_bin("agy", "ARC_AGY")
 
 PREFERRED_DOMAINS = (
     "docs.nvidia.com",
@@ -226,7 +228,7 @@ def research_bottleneck(
     if mock:
         parsed = _mock_research_brief(topic, bottleneck_summary, feats, hw_name)
     else:
-        backend = agents.active_backend()
+        backend = agents.orchestrator_backend()
         bin_path = Path(agents.agy_binary()) if backend == "agy" else Path(CLAUDE_BIN)
         if not bin_path.exists():
             raw_error = f"{backend} binary not found at {bin_path}"
@@ -237,12 +239,16 @@ def research_bottleneck(
                 model_features=feats,
                 hw_name=hw_name,
             )
+            gkey = agents.gemini_api_key() if backend == "agy" else None
             with tempfile.TemporaryDirectory(prefix="arc_research_") as tmpdir:
                 if backend == "agy":
                     settings_p = Path(tmpdir) / "web_only_settings.json"
-                    settings_p.write_text(json.dumps({
+                    rcfg: dict[str, Any] = {
                         "permissions": {"deny": ["write_file(*)", "command(*)", "mcp(*)"]}
-                    }))
+                    }
+                    if gkey:
+                        rcfg["modelProvider"] = "gemini"
+                    settings_p.write_text(json.dumps(rcfg))
                     cmd = [
                         str(bin_path.resolve()),
                         "--dangerously-skip-permissions",
@@ -268,13 +274,14 @@ def research_bottleneck(
                         "--max-budget-usd",
                         f"{max_budget_usd:.2f}",
                     ]
-                env = {
-                    k: v
-                    for k, v in os.environ.items()
-                    if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "ANTHROPIC_API_KEY")
-                }
+                drop_keys = {"ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}
+                if backend == "agy":
+                    drop_keys.add("ANTHROPIC_API_KEY")
+                env = {k: v for k, v in os.environ.items() if k not in drop_keys}
                 env["DISABLE_AUTOUPDATER"] = "1"
                 env["DISABLE_TELEMETRY"] = "1"
+                if gkey:
+                    env["GEMINI_API_KEY"] = gkey
                 try:
                     proc = subprocess.run(
                         cmd,

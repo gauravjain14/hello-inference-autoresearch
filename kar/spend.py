@@ -1,14 +1,15 @@
 """Lane K Modal spend from `modal billing report` (apps arc-kar-lane-k, arc-lane-k-bench). Budget $100.
 
-    /home/gaurav/anaconda3/bin/python kar/spend.py [--for 'this month']
+    python3 kar/spend.py [--for 'this month']
 """
 import json
+import os
 import subprocess
 import sys
 from collections import defaultdict
 
 APPS = ("arc-kar-lane-k", "arc-lane-k-bench")
-MODAL = "/home/gaurav/anaconda3/bin/modal"
+MODAL = os.environ.get("ARC_MODAL") or __import__("shutil").which("modal") or "modal"
 
 
 def report(period="this month"):

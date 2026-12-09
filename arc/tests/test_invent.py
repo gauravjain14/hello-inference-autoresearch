@@ -9,7 +9,8 @@ import pytest
 
 from arc import invent, ledger, sched_loop
 
-CANON = Path("/home/gaurav/Work/Compilers/autoresearch-claude")
+import os
+CANON = Path(os.environ.get("ARC_CANON_REPO") or Path(__file__).resolve().parents[2])
 BENCH = CANON / "runs" / "bench-1203"
 SMOKE_REF = BENCH / "speed-inkling-vllm-c16-1203-033248" / "c16__aiperf_artifacts__profile_export.jsonl"
 INKLING = "thinkingmachines/Inkling-2-Mini"

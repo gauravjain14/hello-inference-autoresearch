@@ -3,7 +3,7 @@
 CPU only, like infra/fetch_weights.py. Only the files Resin's checkpoint loader reads are fetched (top-level
 config/tokenizer/safetensors); the repo's duplicate `original/` and `metal/` weight sets are skipped.
 
-    /home/gaurav/anaconda3/bin/modal run infra/io/fetch_dev_model.py
+    modal run infra/io/fetch_dev_model.py
 """
 import os
 import time

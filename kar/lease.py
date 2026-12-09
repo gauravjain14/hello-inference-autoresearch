@@ -5,8 +5,9 @@
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from arc import ledger  # noqa: E402
 from arc.gpu_lease import gpu_lease  # noqa: E402
 

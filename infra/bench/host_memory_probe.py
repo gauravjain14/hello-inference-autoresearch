@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-OUT = Path("/home/gaurav/Work/Compilers/autoresearch-claude/runs/analysis/modal-h200-host-memory.json")
+OUT = Path(__file__).resolve().parents[2] / "runs/analysis/modal-h200-host-memory.json"
 REPORT = ("python3 -c \"import json,os;m=dict(l.split(':',1) for l in open('/proc/meminfo'));"
           "c=next((open(p).read().strip() for p in ('/sys/fs/cgroup/memory.max','/sys/fs/cgroup/memory/memory.limit_in_bytes')"
           " if os.path.exists(p)),None);print(json.dumps({'MemTotal':m['MemTotal'].strip(),'MemAvailable':m['MemAvailable'].strip(),"

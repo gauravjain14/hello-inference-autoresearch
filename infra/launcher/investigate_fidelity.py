@@ -4,7 +4,7 @@
 2. resin job, fidelity only (no accuracy, no load), saving Resin's per-row scores    -> runs/lanep-fid/artifacts/resin
 Both under arc.lease_low (launcher priority: lanes first). Then arc/fidelity_report.py reads the three sets per position.
 
-    /home/gaurav/anaconda3/bin/python -m infra.launcher.investigate_fidelity
+    python3 -m infra.launcher.investigate_fidelity
 """
 import json
 import sys

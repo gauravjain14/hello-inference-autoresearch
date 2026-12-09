@@ -21,7 +21,22 @@ import time as _time
 from pathlib import Path
 from typing import Any
 
-IO_ROOTS = ("/opt/io", "/home/gaurav/Work/inference/inference-observe")
+import os
+
+
+def _io_roots() -> tuple[str, ...]:
+    roots = ["/opt/io"]
+    if env := os.environ.get("ARC_IO_REPO", "").strip():
+        roots.append(str(Path(env).expanduser()))
+    here = Path(__file__).resolve().parents[2]
+    for cand in (here / "vendor" / "inference-observe", here.parent / "inference-observe",
+                 here.parent.parent / "inference" / "inference-observe"):
+        if cand.is_dir():
+            roots.append(str(cand))
+    return tuple(roots)
+
+
+IO_ROOTS = _io_roots()
 
 
 def _io() -> None:

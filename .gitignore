@@ -1,6 +1,8 @@
 third_party/
 logs/
-data/
+data/*
+!data/infx/
+.venv/
 __pycache__/
 state/
 runs/*/artifacts/

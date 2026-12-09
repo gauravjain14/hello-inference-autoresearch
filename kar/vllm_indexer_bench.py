@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 WT = HERE.parent
 os.environ.setdefault("ARC_ENGINE_ROOT", str(WT / "engine" / "resin"))
 sys.path.insert(0, str(WT))
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
     from infra.h200 import resin_app  # noqa: E402

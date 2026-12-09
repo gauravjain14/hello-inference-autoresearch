@@ -21,7 +21,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-PY = "/home/gaurav/anaconda3/bin/python"
+from arc import env as arc_env
+
+PY = arc_env.python_bin()
 MODEL_SOCKET = "/run/arc/model.sock"
 MERGED_USR = ("/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
 SYSTEM_RO = ("/usr", "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/alternatives", "/etc/passwd",

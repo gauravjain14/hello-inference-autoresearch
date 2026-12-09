@@ -17,7 +17,9 @@ from arc.gpu_lease import gpu_lease, mine
 from arc.ledger import ROOT
 from arc.spec import RunSpec, app_job, app_name
 
-PY = "/home/gaurav/anaconda3/bin/python"
+from arc import env as arc_env
+
+PY = arc_env.python_bin()
 CODE = Path(__file__).resolve().parents[2]  # the checkout this code runs from
 
 

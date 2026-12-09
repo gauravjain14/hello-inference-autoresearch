@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gate_wait  # noqa: E402
 
-PY = "/home/gaurav/anaconda3/bin/python"
+PY = os.environ.get("ARC_PYTHON") or sys.executable
 KARL = os.path.join(HERE, "bin", "karl")
 
 

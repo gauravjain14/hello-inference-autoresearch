@@ -42,10 +42,8 @@ from infra.launcher import gateway as G  # noqa: E402
 LINE = "launch-inkling-2-mini-h200x1"
 MODEL = "thinkingmachines/Inkling-2-Mini"
 REVISION = "ed40e7da625f594fc9c4990f5f66be24873c22d7"
-ENGINE_TREE = Path("/home/gaurav/Work/Compilers/autoresearch-claude-release-b49eb730")  # the launch pair's engine
-# The fixed benchmark's 16-user load on the launch pair (engine b49eb730, setting release): its job and its record
-MEASURED_JOB = Path("/home/gaurav/Work/Compilers/autoresearch-claude-fbrun2/runs/fixedbench-inkling-2-mini-h200x1-1203/"
-                    "jobs/fixed-resin-release-c16/result.json")
+ENGINE_TREE = Path(os.environ.get("ARC_ENGINE_TREE") or ROOT)
+MEASURED_JOB = Path(os.environ.get("ARC_MEASURED_JOB") or (ROOT / "runs/fixedbench-inkling-2-mini-h200x1-1203/jobs/fixed-resin-release-c16/result.json"))
 MEASURED_BY = ("runs/fixedbench-inkling-2-mini-h200x1-1203/ledger/benchmark.jsonl record 13 (load_done, engine resin, "
                "16 users, 2026-12-03T21:10:32; job fixed-resin-release-c16): 4,889.6 total tokens/s per GPU, 35.6 output")
 QUALITY = ("release re-gated on its own serving config, engine b49eb730, 2026-12-03 20:09-21:05: GSM8K 96.74 vs vLLM "

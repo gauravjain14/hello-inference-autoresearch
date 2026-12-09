@@ -12,7 +12,7 @@ Indexer top-k (vllm/model_executor/layers/indexer_topk.py, backend "auto" on sm9
 persistent_topk above): FP32 logits [rows, width] with lengths near the context (six verify rows per sequence), top
 512, per call.
 
-    ARC_LEASE_MAX_S=2400 /home/gaurav/anaconda3/bin/python infra/bench/ds_router_indexer_vllm.py <out.json>
+    ARC_LEASE_MAX_S=2400 python3 infra/bench/ds_router_indexer_vllm.py <out.json>
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """Did the product bring a new model up by itself? The port lane's acceptance check, from a run's own records
 (docs/port_lane_real_run.md). The dry-run test and the real run use the same check.
 
-    /home/gaurav/anaconda3/bin/python -m arc.bringup <run id>      (exit 0: every criterion passed)
+    python3 -m arc.bringup <run id>      (exit 0: every criterion passed)
 
 Criteria:
   port_gate       a port-lane gate verdict, signed, confirmed or neutral, its review clear to merge

@@ -534,7 +534,7 @@ def main() -> None:
             f = Path("arc_levers") / f"winner-{a.agent}.json"
             f.parent.mkdir(exist_ok=True)
             f.write_text(json.dumps(cat, indent=1))
-            tool(["/home/gaurav/anaconda3/bin/python", str(ROOT / "arc" / "lane_tools.py"), "propose", "--run", a.run,
+            tool([sys.executable, str(ROOT / "arc" / "lane_tools.py"), "propose", "--run", a.run,
                   "--agent", a.agent, "--file", str(f)])
             summary = f"{len(cat)} levers proposed for the open gaps (mock)"
         elif a.lane == "port":

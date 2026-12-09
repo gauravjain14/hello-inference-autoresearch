@@ -3,7 +3,7 @@ sandbox: it reads the ledger, runs a vetted subset of git in the agent's own clo
 agent's spool (runs/<rid>/spool/<agent>/requests.jsonl), which the orchestrator validates into the ledger.
 
 Run by absolute path, so every agent uses the canonical copy whatever its clone's commit:
-    /home/gaurav/anaconda3/bin/python /home/gaurav/Work/Compilers/autoresearch-claude/arc/lane_tools.py <cmd> ...
+    python3 arc/lane_tools.py <cmd> ...
 
   context  --run R --agent A                         the run's spec, measurements, time accounting, levers, your history
   git      --run R --agent A <status|diff|log|show|add|commit> [args]

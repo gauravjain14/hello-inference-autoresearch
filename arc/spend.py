@@ -12,11 +12,11 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from arc import canonical, gpu_lease
+from arc import canonical, env as arc_env, gpu_lease
 from arc.gpu_lease import LOG as LEASE_LOG, ROOT, _alive
 from arc.spec import GPUS, app_prefix
 
-MODAL = "/home/gaurav/anaconda3/bin/modal"
+MODAL = arc_env.modal_bin()
 CACHE = canonical.state("billing_cache.json", ROOT)  # one cache for every checkout
 REFRESH_S = 600.0
 START = "2026-12-01"

@@ -16,7 +16,8 @@ from arc.spec import GPUS, RunSpec
 
 PROBE = {"source": "measured", "dram_gbs": 4000.0, "l2_gbs": 8000.0, "l2_bytes": 10_000_000, "launch_us": 0.5,
          "bf16_tflops": 800.0, "fp8_tflops": 1600.0}
-KAR = Path("/home/gaurav/Work/Compilers/kernel-autoresearch-public")
+from arc import env as arc_env
+KAR = arc_env.kar_repo() or (Path(__file__).resolve().parents[3] / "kernel-autoresearch-public")
 
 
 def _site(**kw):

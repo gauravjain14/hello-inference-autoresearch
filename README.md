@@ -63,48 +63,46 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 
 ---
 
-## Quickstart: Build & Launch Locally
+## Quickstart (3 Steps)
 
-### Prerequisites
-- **Python 3.11+** with FastAPI / Uvicorn / Pydantic (`pip install fastapi uvicorn pydantic`)
-- **Node.js 20+** and `npm`
-- Optional (to run live H200 GPU climbs): Modal / GPU runner credentials configured for `infra/launcher/` and an agent backend (`ARC_AGENT_BACKEND=agy`).
-
-### 1. Clone & Launch Everything in One Command
+Clone, walk through the guided setup wizard, and launch:
 
 ```bash
 git clone https://github.com/gauravjain14/hello-inference-autoresearch.git
 cd hello-inference-autoresearch
 
-# Installs UI deps (first time), builds the production console, and starts:
-#   - Launcher API   → http://127.0.0.1:8465
-#   - Live App API   → http://127.0.0.1:8461
-#   - Arc Console UI → http://127.0.0.1:8460/#/
+# Step 1: Interactive setup wizard (installs deps, configures agent auth & GPU compute)
+./scripts/setup.sh
+
+# Step 2: Launch the Arc Console & APIs (http://127.0.0.1:8460/#/)
 ./scripts/launch.sh
 ```
 
-For Vite hot-reload development while editing UI code:
+### What `./scripts/setup.sh` Walks You Through
+
+1. **Runtime & Dependencies** — Checks Python 3.11+ (offers an isolated `.venv/` or your active Python) and installs Console UI packages (`app/node_modules`).
+2. **Autonomous Agent Stack & Authentication** — Choose how Arc plans and writes code, then authenticate interactively (credentials are saved outside git in `~/.config/arc/env` with `chmod 600`):
+   - **Neon as orchestrator & coding agents** (`ARC_ORCHESTRATOR_BACKEND=agy`, `ARC_AGENT_BACKEND=agy`) — Google AI Studio `GEMINI_API_KEY` ([get key](https://aistudio.google.com/apikey)) or `agy login`.
+   - **Neon as orchestrator + Claude Code as coding agents** (`ARC_ORCHESTRATOR_BACKEND=agy`, `ARC_AGENT_BACKEND=claude`) — Neon for Chief Architect / planning + Claude Code (`claude login` or `ANTHROPIC_API_KEY`, [get key](https://console.anthropic.com/settings/keys)) for sandboxed coding lanes.
+   - **Claude Code as orchestrator & coding agents** (`claude` for both).
+   - **Console / Read-Only mode** — Skip credentials and immediately explore compiled engines, CUPTI timelines, and benchmarks.
+3. **GPU Compute Setup** — Choose where GPU profiling, engine compilation, and benchmarks run:
+   - **Local NVIDIA GPUs** — Detects `nvidia-smi` and skips cloud setup.
+   - **Modal Serverless GPUs (H200 / B200 — Recommended)** — Installs the Modal SDK and runs `modal token new` ([tokens](https://modal.com/settings/tokens) · [GPU guide](https://modal.com/docs/guide/gpu)).
+   - **Dedicated Cloud GPU Box (SSH)** — Guided setup links & optional live `nvidia-smi` SSH check for [Lambda Labs](https://cloud.lambdalabs.com/instances), [RunPod](https://www.runpod.io/console/gpu-cloud), or [Prime Intellect](https://app.primeintellect.ai/).
+   - **Skip for now** — Re-run `./scripts/setup.sh` anytime (or check status non-interactively via `./scripts/setup.sh --check`).
+
+### Launch Options
+
 ```bash
-./scripts/launch.sh --dev
+./scripts/launch.sh              # Production build → Console :8460, App API :8461, Launcher API :8465
+./scripts/launch.sh --dev        # Vite hot-reload dev server on :8460
+./scripts/setup.sh --check       # Non-interactive environment & credentials check
 ```
 
 Custom ports or Python interpreter:
 ```bash
 ARC_PYTHON=/path/to/python ARC_UI_PORT=8460 ARC_APP_API_PORT=8461 ARC_LAUNCHER_PORT=8465 ./scripts/launch.sh
-```
-
-### 2. Manual Build & Service Commands
-
-```bash
-# Build & typecheck the React/TypeScript console
-npm --prefix app install
-npm --prefix app run typecheck
-npm --prefix app run build
-
-# Start each service individually (three terminals)
-ARC_HOME=$PWD PYTHONPATH=$PWD ARC_LAUNCHER_PORT=8465 python -m arc.launcher
-ARC_HOME=$PWD PYTHONPATH=$PWD ARC_APP_API_PORT=8461 python -m arc.app_api
-ARC_UI_PORT=8460 ARC_APP_API=http://127.0.0.1:8461 ARC_LAUNCHER=http://127.0.0.1:8465 npm --prefix app run preview
 ```
 
 ---
@@ -179,5 +177,6 @@ curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/resume
 ├── targets/                 # Self-contained per-(model, GPU, regime) manifests & policies
 ├── engine/resin/            # Forked & extended Resin substrate (Apache-2.0, orig. Eric Zhang)
 ├── infra/launcher/          # GPU harness, CUPTI profiler, GSM8K & top-K KL fidelity gates
+├── scripts/setup.sh         # Interactive 4-step installer (deps, Neon/Claude auth, GPU compute)
 └── scripts/launch.sh        # One-command build & launch script
 ```

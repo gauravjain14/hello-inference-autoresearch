@@ -1,6 +1,6 @@
 """Read-only endpoints the product app (app/, lane U) needs beyond lane P's /v1 API. Port 8441.
 
-    /home/gaurav/anaconda3/bin/python -m arc.app_api          # http://127.0.0.1:8441
+    python3 -m arc.app_api          # http://127.0.0.1:8461
 
 The app reads launcher runs from /v1 (arc/api_v1.py, docs/api.md). This module adds only what /v1 can't serve:
   GET /app/health                  liveness
@@ -33,6 +33,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from arc import env as _arc_env  # noqa: F401  (auto-load ~/.config/arc/env)
 from arc import accounts, inflections, inkling_app, ledger, live2_app, oneuser_app, quality_app, spend, stages_app
 from arc.spec import PHASE_TITLES, PHASES
 
@@ -146,7 +147,10 @@ def _verify(rid: str) -> dict:
 # ---- the lead's DeepSeek run (dsv41-h200) in the v1 shape --------------------------------------------------------
 def _published() -> dict:
     """InferenceX's published curves on the same 4x H200 (TP4), from data/infx: the bar for this run."""
-    rows = json.loads((ROOT / "data/infx/dsv41flash_benchmarks.json").read_text())
+    infx_p = ROOT / "data/infx/dsv41flash_benchmarks.json"
+    if not infx_p.is_file():
+        return {}
+    rows = json.loads(infx_p.read_text())
     out: dict[str, dict] = {}
     for r in rows:
         if r["hardware"] != "h200" or not r["benchmark_type"].startswith("agentic") or r.get("num_decode_gpu") != 4:

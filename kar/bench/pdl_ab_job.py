@@ -23,7 +23,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-SOURCE_RUN = Path("/home/gaurav/Work/Compilers/autoresearch-claude-v2/runs/deepseek-v4-1-flash-h200x4-1203-143750")
+SOURCE_RUN = Path(__file__).resolve().parents[2] / "runs/deepseek-v4-1-flash-h200x4-1203-143750"
 RID = "pdl-ab-dsv41-1204"
 WINDOWS = [[1, 110000], [2, 110000], [4, 110000], [8, 110000], [16, 110000]]
 

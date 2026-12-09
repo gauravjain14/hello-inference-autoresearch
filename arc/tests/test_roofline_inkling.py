@@ -49,7 +49,8 @@ def test_runs_today_is_the_registrys_own_verdict():
 
 
 def test_the_measured_rows_match_their_files():
-    live = Path("/home/gaurav/Work/Compilers/autoresearch-claude")
+    import os
+    live = Path(os.environ.get("ARC_CANON_REPO") or (Path(__file__).resolve().parents[2]))
     for x in json.loads((R.FIX / "inkling_measured.json").read_text())["rows"]:
         f = live / x["source"].split(" ")[0]
         if not f.exists():

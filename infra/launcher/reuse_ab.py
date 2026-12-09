@@ -5,7 +5,7 @@ another (each a fresh server; the two jobs' spread is the noise), the engines si
 A/B's own off arms on the release engine (b49eb730): runs/capture-ab-e2e-1203-220335, jobs e2e-ours-0-off and
 e2e-vllm-0-off. Fast mode is not the fixed benchmark: these numbers compare the arms only.
 
-  /home/gaurav/anaconda3/bin/python -m infra.launcher.reuse_ab --engine-tree <a clean checkout of the fix> [--run RID]
+  python3 -m infra.launcher.reuse_ab --engine-tree <a clean checkout of the fix> [--run RID]
 
 Then the sched lane's diagnosis of the pair (arc.sched_loop pair) is recorded in the run's levers stream. Each job
 waits for one GPU at a launcher run's priority and holds back while a 4-GPU job waits, as the capture A/B does.

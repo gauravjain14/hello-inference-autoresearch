@@ -9,7 +9,7 @@ Each observation is predicted with the row's own workload shape (input/output to
 so the fit is about hardware and software efficiency, not about the traffic. Points whose prefix cache had collapsed
 (hit < 0.9) are predicted and reported but not fitted: they test whether the model *predicts* the collapse.
 
-    /home/gaurav/anaconda3/bin/python -m arc.planner.calibrate            # fit, write calibration.json, print the report
+    python3 -m arc.planner.calibrate            # fit, write calibration.json, print the report
 """
 from __future__ import annotations
 

@@ -22,7 +22,9 @@ from arc import remote_end
 from arc.gpu_lease import gpu_lease
 from arc.ledger import ROOT
 
-PY = "/home/gaurav/anaconda3/bin/python"
+from arc import env as arc_env
+
+PY = arc_env.python_bin()
 POLL_S = 15.0
 
 

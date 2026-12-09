@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-MAIN = Path("/home/gaurav/Work/Compilers/autoresearch-claude")
+MAIN = Path(__file__).resolve().parents[3]
 run, out = sys.argv[1], Path(sys.argv[2])
 os.environ.update(ARC_JOB_APP="arc-lane-i-vllm-self", ARC_JOB_GPU="H200:1", ARC_JOB_TIMEOUT="2400",
                   ARC_REF_IMAGE="vllm/vllm-openai:nightly@sha256:206f242402932fa9b6d1a9f8887a52f0ff591c9764ed6f06177ff211d8b5f02a")

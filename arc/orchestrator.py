@@ -1,6 +1,6 @@
 """The orchestrator: one launcher run, start to finish, with the lead's whole job inside it.
 
-    /home/gaurav/anaconda3/bin/python -m arc.orchestrator <run id>        (the launcher starts it detached)
+    python3 -m arc.orchestrator <run id>        (the launcher starts it detached)
 
 Phases (arc.spec.PHASES), each recorded in the run's ledger (stream `phases`) and skipped on resume once done:
   feasibility  weights + KV against the hardware; refuses clearly when it can't fit
@@ -64,7 +64,8 @@ from arc.runs import all_limits, interventions, reload_pending  # the report's s
 from arc.spec import GPUS, PHASES, STAGE_PHASES, STOP_RULE, RunSpec, app_job, app_name, v0_engine
 from infra.launcher import detached
 
-PY = "/home/gaurav/anaconda3/bin/python"
+from arc import env as arc_env
+PY = arc_env.python_bin()
 REATTACH = 3  # times a job's process may die with its detached call open before the job is given up
 CONFIG_RETRY_S = (0, 5, 20, 60)  # seconds before each try to read the model config
 # Profilers the profile phase does not start yet, each with the measurement that holds it back. A job that is known to

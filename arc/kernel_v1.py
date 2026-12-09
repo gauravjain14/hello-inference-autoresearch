@@ -23,8 +23,10 @@ import statistics
 import subprocess
 from pathlib import Path
 
+from arc import env as arc_env
+
 VOLUME = "arc-results"  # where the profile phase's recordings are (infra/launcher/resin_app.py RESULTS)
-MODAL = "/home/gaurav/anaconda3/bin/modal"
+MODAL = arc_env.modal_bin()
 
 
 class V1Error(ValueError):

@@ -25,7 +25,7 @@ from pathlib import Path
 import modal
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 VLLM_IMAGE = ("vllm/vllm-openai:v0.33.0@sha256:"
               "d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e")

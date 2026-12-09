@@ -39,7 +39,22 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = Path(os.environ.get("ARC_RESIN_SRC") or ROOT)
 RESIN = SRC_ROOT / "engine" / "resin"
 HERE = Path(__file__).resolve().parent
-IO = Path("/home/gaurav/Work/inference/inference-observe")  # branch arc: harness (proxy, bridge, collector, advisor), taps
+def _resolve_io_repo() -> Path | None:
+    """Optional inference-observe checkout (ARC_IO_REPO or sibling dir); never required to build or run."""
+    if env := os.environ.get("ARC_IO_REPO", "").strip():
+        p = Path(env).expanduser()
+        return p if p.is_dir() else None
+    for cand in (
+        ROOT / "vendor" / "inference-observe",
+        ROOT.parent / "inference-observe",
+        ROOT.parent.parent / "inference" / "inference-observe",
+    ):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+IO: Path | None = _resolve_io_repo()  # optional: harness (proxy, bridge, collector, advisor), taps
 DEPS = "/opt/resin-deps"
 SRC = "/opt/resin"
 LIVE = "/opt/arc"
@@ -165,7 +180,7 @@ def _build_image() -> modal.Image:
         .run_commands(f"uv pip install --python {VENV_PY} setuptools wheel ninja pytest==8.4.2")
         .run_commands(f"uv pip install --python {VENV_PY} 'aiohttp>=3.13' 'uvloop>=0.21' 'nvidia-ml-py>=12'")
     )
-    return (
+    img = (
         _hopper_kernels(base)
         .add_local_file(RESIN / "Cargo.toml", f"{SRC}/Cargo.toml", copy=True)
         .add_local_file(RESIN / "Cargo.lock", f"{SRC}/Cargo.lock", copy=True)
@@ -203,9 +218,13 @@ def _build_image() -> modal.Image:
         .add_local_file(ROOT / "arc" / "comm_accounting.py", f"{LIB}/comm_accounting.py")
         .add_local_file(ROOT / "infra" / "launcher" / "route_counts.py", f"{LIB}/route_counts.py")
         .add_local_file(ROOT / "arc" / "profile_groups.json", f"{LIB}/profile_groups.json")
-        .add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
-        .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
     )
+    if IO is not None and (IO / "harness").is_dir() and (IO / "taps" / "io_taps").is_dir():
+        img = (
+            img.add_local_dir(IO / "harness", f"{OBS}/harness", ignore=ign)
+            .add_local_dir(IO / "taps" / "io_taps", f"{OBS}/taps/io_taps", ignore=ign)
+        )
+    return img
 
 
 image = _build_image()
@@ -523,6 +542,9 @@ def _diagnostic(base_cfg: dict, work: str, concs: list[int], diag_s: int, mode: 
 
     import diag as diag_mod
     import loadgen
+
+    if not Path(f"{OBS}/harness").is_dir():
+        return {"skipped": "inference-observe not bundled in this image (set ARC_IO_REPO to enable diagnostic tap)"}
 
     d = f"{work}/diag"
     os.makedirs(d, exist_ok=True)

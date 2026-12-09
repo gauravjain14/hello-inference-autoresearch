@@ -2,12 +2,12 @@
 # Lead's order (2026-12-02 ~01:35): K1 ahead of K4 on lane K's one lease.
 # 1 K1 interim kernel bench (all K1 shapes) + the runner's prefill path at 8k/32k/64k/114k, 2 K1+K4 engine op tests,
 # 3 the K1 kar run, 4 the K2 kar run, 5 resume the paused K4 kar run. Each step takes its own 1-GPU lease when the previous one ends.
-WT=/home/gaurav/Work/Compilers/autoresearch-claude-lane-k
-PY=/home/gaurav/anaconda3/bin/python
-cd $WT
+WT="$(cd "$(dirname "$0")/../.." && pwd)"
+PY="${ARC_PYTHON:-python3}"
+cd "$WT"
 $PY kar/engine_bench.py K1_sparse_mla standins:k1_native --seeds 2 --reps 20 --tag native-seed > kar/logs/bench_k1_native_seed.log 2>&1
 $PY kar/engine_bench.py K1_sparse_mla standins:k1_standin_prefill_runner --shapes prefill_2048_c1_8k,prefill_2048_c2_32k,prefill_2048_c1_64k,prefill_2048_c1_114k --seeds 1 --reps 10 --tag runner-prefill > kar/logs/bench_k1_runner_prefill.log 2>&1
-(cd /home/gaurav/Work/Compilers/autoresearch-claude && ARC_ENGINE_ROOT=$WT/engine/resin $PY -m infra.h200.launch optests -k "index_q_rope or fp4_paged or topk_and or k1_native or k4_native or hopper_attention or flash_mla or w4a16") > kar/logs/optests_k1k4.log 2>&1
+(cd "$WT" && ARC_ENGINE_ROOT="$WT/engine/resin" $PY -m infra.h200.launch optests -k "index_q_rope or fp4_paged or topk_and or k1_native or k4_native or hopper_attention or flash_mla or w4a16") > kar/logs/optests_k1k4.log 2>&1
 $PY kar/lease.py lane-k-K1 -- kar/bin/krun kar/tasks/K1_sparse_mla kar/runs/K1-r4 --lanes 4 --agent-usd 40 --wall-h 5 --gpu-h 3 > kar/logs/K1-r4.log 2>&1
 # K2 (lead 2026-12-02: K1, then K2, then resume K4)
 $PY kar/lease.py lane-k-K2 -- kar/bin/krun kar/tasks/K2_indexer kar/runs/K2-r1 --lanes 4 --agent-usd 40 --wall-h 5 --gpu-h 3 > kar/logs/K2-r1.log 2>&1

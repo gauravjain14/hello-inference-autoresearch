@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SHARED = Path("/home/gaurav/Work/Compilers/autoresearch-claude/state")  # the machine's GPU lease file and cap
+SHARED = Path(os.environ.get("ARC_HOME") or Path(__file__).resolve().parents[2]) / "state"  # the machine's GPU lease file and cap
 AGENT = "kt-smoke"
 REL = "arc_kernels/tasks/kt-smoke"
 

@@ -1,0 +1,8 @@
+# Core Arc API, launcher, and telemetry server dependencies (Python 3.11+)
+fastapi>=0.111,<1.0
+uvicorn[standard]>=0.30,<1.0
+pydantic>=2.7,<3.0
+httpx>=0.27,<1.0
+
+# Optional cloud GPU runner (installed automatically when choosing Modal in ./scripts/setup.sh)
+modal>=0.64

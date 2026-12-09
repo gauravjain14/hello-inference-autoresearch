@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 WT = HERE.parents[1] if len(HERE.parents) > 1 else HERE   # in the container this file sits at /root
 os.environ.setdefault("ARC_ENGINE_ROOT", str(WT / "engine" / "resin"))
 sys.path.insert(0, str(WT))
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import modal  # noqa: E402
 

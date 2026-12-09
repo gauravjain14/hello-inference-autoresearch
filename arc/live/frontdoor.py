@@ -25,10 +25,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from arc import ledger
+from arc import env as arc_env, ledger
 from infra.launcher import router as R
 
-PY = "/home/gaurav/anaconda3/bin/python"
+PY = arc_env.python_bin()
 PORT = 18600
 
 

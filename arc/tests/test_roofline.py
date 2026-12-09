@@ -46,8 +46,9 @@ def test_every_measured_number_names_its_file_and_is_in_the_record(d):
 
 
 def test_the_measured_values_are_the_ones_in_the_records():
+    import os
     from arc.planner.roofline_collect import collect
-    live = Path("/home/gaurav/Work/Compilers/autoresearch-claude")
+    live = Path(os.environ.get("ARC_CANON_REPO") or (Path(__file__).resolve().parents[2]))
     if not (live / "runs/dsv41-h200/ledger/stack.jsonl").exists() or not (live / "state/gpu_smoke/ds-proofb2-1203-072836.json").exists():
         pytest.skip("the run records are not in git, and not on this machine")
     assert collect(live)["rows"] == json.loads((R.FIX / "roofline_measured.json").read_text())["rows"]  # the ledger grows; the values may not change
@@ -113,7 +114,9 @@ def test_the_built_file_and_the_page_agree(tmp_path, d):
 
 
 def test_the_checkpoint_header_file_matches_its_summary():
-    f = Path("/home/gaurav/Work/Compilers/autoresearch-claude/runs/dsv41-h200/artifacts/lane_a/tensors.json")
+    import os
+    base = Path(os.environ.get("ARC_CANON_REPO") or (Path(__file__).resolve().parents[2]))
+    f = base / "runs/dsv41-h200/artifacts/lane_a/tensors.json"
     if not f.exists():
         pytest.skip("the tensor headers are an artifact, not in git")
     import hashlib

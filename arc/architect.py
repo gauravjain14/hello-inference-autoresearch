@@ -39,8 +39,10 @@ from arc import agents, ledger, researcher, rule_engine
 from arc.live import sol_watch
 
 ROOT = Path(__file__).resolve().parents[1]
-AGY_BIN = os.environ.get("ARC_AGY", "/home/gaurav/.local/bin/agy")
-CLAUDE_BIN = os.environ.get("ARC_CLAUDE", "/home/gaurav/.local/bin/claude")
+from arc import env as arc_env
+
+AGY_BIN = arc_env.cli_bin("agy", "ARC_AGY")
+CLAUDE_BIN = arc_env.cli_bin("claude", "ARC_CLAUDE")
 
 
 def diagnose_full_stack(
@@ -447,7 +449,7 @@ def plan_round(
     architect_error: str | None = None
 
     if use_llm_architect and not mock and diagnosis.get("needs_architect_intervention"):
-        backend = agents.active_backend()
+        backend = agents.orchestrator_backend()
         bin_path = Path(agents.agy_binary()) if backend == "agy" else Path(CLAUDE_BIN)
         if bin_path.exists() and Path(checkout).is_dir():
             prompt = _build_architect_prompt(
@@ -457,15 +459,14 @@ def plan_round(
                 existing_levers=list(existing_set),
                 rejected_summary=rejected_summary or [],
             )
-            env = {
-                k: v
-                for k, v in os.environ.items()
-                if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "ANTHROPIC_API_KEY")
-            }
+            drop_keys = {"ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}
+            if backend == "agy":
+                drop_keys.add("ANTHROPIC_API_KEY")
+            env = {k: v for k, v in os.environ.items() if k not in drop_keys}
             env["DISABLE_AUTOUPDATER"] = "1"
             env["DISABLE_TELEMETRY"] = "1"
             gkey = agents.gemini_api_key()
-            if gkey:
+            if gkey and backend == "agy":
                 env["GEMINI_API_KEY"] = gkey
             try:
                 with tempfile.TemporaryDirectory(prefix="arc_arch_") as tmpdir:

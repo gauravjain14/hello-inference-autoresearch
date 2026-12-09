@@ -5,8 +5,8 @@
 # user's Claude Code and Modal credentials.
 LANEK="$(cd "$(dirname "$0")/.." && pwd)"
 export HOME="$LANEK/home"
-export KAR_PYTHON=/home/gaurav/anaconda3/bin/python
-export PATH="/home/gaurav/.local/bin:/home/gaurav/anaconda3/bin:$PATH"
+export KAR_PYTHON="${ARC_PYTHON:-$(command -v python3 || command -v python)}"
 export DISABLE_AUTOUPDATER=1
 export KAR_MODAL_QUIET=1
-exec /home/gaurav/Work/Compilers/kernel-autoresearch-public/bin/kar "$@"
+KAR_REPO="${ARC_KAR_REPO:-$(cd "$LANEK/../.." && pwd)/kernel-autoresearch-public}"
+exec "$KAR_REPO/bin/kar" "$@"

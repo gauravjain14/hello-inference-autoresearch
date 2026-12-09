@@ -9,8 +9,9 @@ without lane K's GPU but does not fit with it. A gate that already holds its GPU
 import json
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, "/home/gaurav/Work/Compilers/autoresearch-claude")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from arc.gpu_lease import CAP, LOG, _active, _alive  # noqa: E402
 
 

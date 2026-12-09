@@ -24,7 +24,9 @@ from arc.lease_low import wait_state
 from arc.spec import PHASE_TITLES, PHASES, STAGE_PHASES, STOP_RULE, RunSpec, run_id
 from arc.spend import _ts
 
-PY = "/home/gaurav/anaconda3/bin/python"
+from arc import env as arc_env
+
+PY = arc_env.python_bin()
 RUNS = ROOT / "runs"
 HF_HUB = Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub"
 LIVE_RUN = "dsv41-h200"  # the lead's live run: listed read-only, never started or stopped from here
