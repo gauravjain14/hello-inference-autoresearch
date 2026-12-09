@@ -27,7 +27,8 @@ imports from ``resin`` so the rule is testable without the compiled extension.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,14 @@ def choose_phase(
     return prefill
 
 
+def turns_from_environment(turns: DecodeTurns) -> DecodeTurns:
+    """``RESIN_STACK_TURN_OVERLAP=1`` adds ``overlap_while_prefilling`` to turns
+    that run decoders beside prompts (default off)."""
+    if os.environ.get("RESIN_STACK_TURN_OVERLAP") != "1":
+        return turns
+    return replace(turns, overlap_while_prefilling=turns.decode_on_prefilling_ranks)
+
+
 class EngineTurns:
     """Decode turns on ONE engine (one GPU: no other replica to vote with).
 
@@ -147,6 +156,7 @@ class EngineTurns:
     def __init__(self, engine, turns: DecodeTurns, *, prefill, decode):
         if not isinstance(turns, DecodeTurns):
             raise TypeError("decode turns must be a DecodeTurns")
+        turns = turns_from_environment(turns)
         self.local, self._turns = engine, turns
         self._prefill, self._decode = prefill, decode
         self._last_phase, self._decode_run = None, 0

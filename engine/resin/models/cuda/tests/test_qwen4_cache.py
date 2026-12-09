@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import enum
 import importlib.util
+import math
 import sys
 import types
 from dataclasses import dataclass
@@ -227,3 +228,40 @@ def test_mtp_group_kv_index_and_storage_buffers_are_disjoint(cache_modules):
     assert set(buffers[2]) == {"keys/0", "values/0", "index/0"}
     total_mtp_bytes = sum(tensor.numel() for tensor in buffers[2].values())
     assert total_mtp_bytes == geom.mtp_block_bytes
+
+
+def test_state_group_512_alignment_and_live_state_invariance(cache_modules):
+    config_mod, cache_mod = cache_modules
+    cfg = _tiny_config(config_mod)
+    geom = cache_mod.Qwen4CacheGeometry.from_config(cfg, include_mtp=True)
+    layout = geom.layout(8)
+
+    assert cache_mod.STATE_BLOCK_TOKENS == 512
+    assert layout.groups[cache_mod.STATE_GROUP].block_tokens == 512
+    assert math.lcm(*(g.block_tokens for g in layout.groups), 256) == 512
+
+    arena = cache_mod.Qwen4CacheArena("cpu", layout, geom, max_batch_size=2)
+    cache = arena.graph_cache(batch_size=2, sequence_capacity=4096)
+    state_group = cache.groups[cache_mod.STATE_GROUP]
+    assert state_group.live_state is True
+    assert state_group.slab_ids.shape == (2, 1)
+    state_group.slab_ids.copy_(torch.tensor([[3], [5]], dtype=torch.int32))
+    state_group.slotnums.copy_(torch.tensor([[0], [1]], dtype=torch.int32))
+    state_group.first_blocks.zero_()
+
+    for pos in (0, 127, 511, 512, 1024, 4095):
+        slabs, slots = cache.state_slots(torch.tensor([pos, pos], dtype=torch.long))
+        assert slabs.tolist() == [3, 5]
+        assert slots.tolist() == [0, 1]
+
+    buffers = arena.cache_storage_buffers(
+        (
+            (0, [(1, 0), (1, 1), (1, 2), (1, 3)]),
+            (1, [(3, 0)]),
+            (2, [(4, 0), (4, 1), (4, 2), (4, 3)]),
+        ),
+        prefix_length=512,
+    )
+    assert len(buffers) == 9
+    assert "recurrent_states" in buffers[4] and "target_hidden_states" in buffers[4]
+    assert sum(tensor.numel() for tensor in buffers[5].values()) == geom.mtp_block_bytes

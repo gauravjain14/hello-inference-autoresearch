@@ -1,0 +1,10 @@
+--- a/engine/resin/resin/backend/decode_turns.py
++++ b/engine/resin/resin/backend/decode_turns.py
+@@ -156,7 +156,6 @@ class EngineTurns:
+     def __init__(self, engine, turns: DecodeTurns, *, prefill, decode):
+         if not isinstance(turns, DecodeTurns):
+             raise TypeError("decode turns must be a DecodeTurns")
+-        turns = turns_from_environment(turns)
+         self.local, self._turns = engine, turns
+         self._prefill, self._decode = prefill, decode
+         self._last_phase, self._decode_run = None, 0

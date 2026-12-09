@@ -1,13 +1,29 @@
 {
- "chunk": 36864,
+ "checkpoint_interval": 32768,
+ "chunk": 8192,
+ "decode_turns": [
+  2,
+  true
+ ],
  "draft_tokens": 2,
  "env": {
+  "RESIN_HOST_TIER_EVICTION_HINT": "1",
+  "RESIN_HOST_TIER_REFRESH": "1",
+  "RESIN_PROMPT_BOUNDARY_WRITE_THROUGH": "1",
   "RESIN_QWEN4_DECODE_PDL": "1",
   "RESIN_QWEN4_GDN_FUSED": "1",
   "RESIN_QWEN4_HC_PREFILL": "fused",
   "RESIN_QWEN4_MOE_DECODE": "fused",
   "RESIN_QWEN4_PREFILL_GRAPH": "breakable",
   "RESIN_QWEN4_QSA_DECODE": "split",
-  "RESIN_QWEN4_SPEC_MAX_BATCH": "8"
+  "RESIN_QWEN4_SPEC_MAX_BATCH": "8",
+  "RESIN_STACK_SHORT_FIRST": "1",
+  "RESIN_STACK_TURN_EVICTION": "1",
+  "RESIN_STACK_TURN_OVERLAP": "1"
+ },
+ "gmu": 0.92,
+ "prefix_cache_storage_gb": 64,
+ "scheduler": {
+  "prefill_budget_while_decoding": 4096
  }
 }
