@@ -126,7 +126,7 @@ export function Fleet() {
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
             <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>
-              Measured H200 Economics · {isQwen131k ? '131K official 3,600 s soak (r4 vs r3 · active climb)' : isDeepSeek ? '1M context capacity & latency vs vLLM' : 'vs vLLM on H200 ($4.99/GPU-hr)'}
+              Measured H200 Economics · {isQwen131k ? '131K official 3,600 s soak (r4 vs r3 · Ongoing)' : isDeepSeek ? '1M context capacity & latency vs vLLM' : 'vs vLLM on H200 ($4.99/GPU-hr)'}
             </div>
             <div className="row wrap gap-12" style={{ marginTop: 8 }}>
               <Seg
@@ -135,7 +135,7 @@ export function Fleet() {
                 onChange={setRoiModel}
                 options={[
                   { value: 'qwen4_2k', label: 'Qwen4 40K Nightly' },
-                  { value: 'qwen4_131k', label: 'Qwen4 131K r4 (3,600 s)' },
+                  { value: 'qwen4_131k', label: 'Qwen4 131K · Ongoing' },
                   { value: 'deepseek_1m', label: 'DeepSeek 1M Stable' },
                 ]}
               />
@@ -251,10 +251,10 @@ export function Fleet() {
         <div style={{ marginTop: 48 }}>
           <div className="row between wrap" style={{ marginBottom: 14, gap: 10 }}>
             <div>
-              <div className="eyebrow" style={{ color: 'var(--amber-ink)' }}>Preview · Still climbing</div>
-              <h2 style={{ marginTop: 4, fontSize: 22 }}>In active optimization</h2>
+              <div className="eyebrow" style={{ color: 'var(--amber-ink)' }}>Ongoing</div>
+              <h2 style={{ marginTop: 4, fontSize: 22 }}>Ongoing runs</h2>
             </div>
-            <span className="faint" style={{ fontSize: 13 }}>Measured H200 checkpoints; continuing toward hardware speed of light</span>
+            <span className="faint" style={{ fontSize: 13 }}>Official 3,600 s H200 checkpoints; continuing toward hardware speed of light</span>
           </div>
           <div className="stack gap-16">
             {improvingTargets.map((t) => <TargetCard key={t.id} t={t} />)}
@@ -355,15 +355,18 @@ function TargetCard({ t }: { t: Target }) {
   const head = stableB
   const spark = useMemo(() => {
     const ex = d.exps ?? []
+    const headMode = Object.values(head?.pts ?? {})[0]?.mode
+    const sameMode = (m?: string) => !headMode || !m || m === headMode
     const forConc = (cc: number) => {
       const eng = ex
-        .filter((e) => e.status === 'engine')
+        .filter((e) => e.status === 'engine' && sameMode(e.pts[cc]?.mode))
         .map((e) => ({ t: e.at, v: val(e.pts[cc], 'tput') ?? (e.tag === 'engine' ? rawVal(e.pts[cc], 'tput') : undefined) }))
         .filter((p) => p.v !== undefined) as { t: number; v: number }[]
       let bestSoFar = 0
       const bst: { t: number; v: number }[] = []
       for (const e of ex) {
         if (e.status !== 'kept' && e.status !== 'held') continue
+        if (!sameMode(e.pts[cc]?.mode)) continue
         const v = val(e.pts[cc], 'tput')
         if (v !== undefined && v > bestSoFar) {
           bestSoFar = v
@@ -378,10 +381,10 @@ function TargetCard({ t }: { t: Target }) {
       if (s.engine.length >= 2) return s
     }
     return forConc(rev[0] ?? 16)
-  }, [d.exps, d.concs])
+  }, [d.exps, d.concs, head])
   const sols = solOf(latestSnap(d.history))
   const cardSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])
-  const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
+  const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine' && e.tag !== 'engine').length
   const top = [...d.concs].reverse().find((c) => val(head?.pts[c], 'tput') !== undefined)
   const lastGate = d.exps
     ?.filter((e) => e.status !== 'engine' && e.status !== 'reference' && !isHostRefusal(e.reason))
@@ -396,7 +399,7 @@ function TargetCard({ t }: { t: Target }) {
           {t.releaseStatus === 'ready' ? (
             <span className="pill arc">Release ready</span>
           ) : (
-            <span className="pill amber">Active climb</span>
+            <span className="pill amber">Ongoing</span>
           )}
           <RunPill run={d.runMeta} merges={mergeCount} />
         </div>
@@ -445,7 +448,8 @@ function TargetCard({ t }: { t: Target }) {
         {head && top !== undefined && val(head.pts[top], 'tput') !== undefined && (
           <div className="stack gap-4" style={{ fontSize: 12.5, marginTop: 14 }}>
             <div className="muted">
-              <b style={{ color: 'var(--ink)' }}>Stable: {num(val(head.pts[top], 'tput'))} tok/s/GPU</b> at {top} users
+              <b style={{ color: 'var(--ink)' }}>{t.releaseStatus === 'ready' ? 'Stable' : 'Ongoing'}: {num(val(head.pts[top], 'tput'))} tok/s/GPU</b> at {top} users
+              {head.pts[top]?.mode === 'official' && head.pts[top]?.dur === 3600 ? ' (3,600 s)' : ''}
               {head.gsm8k ? ` · GSM8K ${head.gsm8k.toFixed(2)}%` : ''}
             </div>
             {nightlyB && (() => {

@@ -21,7 +21,29 @@ export function ClimbSection() {
   const [showRef, setShowRef] = useState(true)
   const [sel, setSel] = useState<string | undefined>()
   const [filter, setFilter] = useState<'all' | Status>('all')
+  const [benchMode, setBenchMode] = useState<'official' | 'fast'>('official')
   const exps = d.exps ?? []
+
+  // Detect mixed fast-mode (300-900 s) + official (3,600 s) points so we NEVER plot fast-mode runs against official vLLM.
+  const hasOfficial = useMemo(
+    () => exps.some((e) => e.status === 'engine' && Object.values(e.pts).some((p) => p.mode === 'official' && p.valid !== false)),
+    [exps],
+  )
+  const hasFast = useMemo(
+    () => exps.some((e) => e.status !== 'reference' && Object.values(e.pts).some((p) => p.mode !== 'official' && p.valid !== false)),
+    [exps],
+  )
+  const hasMixedModes = hasOfficial && hasFast
+  const activeMode: 'official' | 'fast' | 'all' = hasMixedModes ? benchMode : 'all'
+
+  const chartExps = useMemo(() => {
+    if (activeMode === 'all') return exps
+    return exps.filter((e) => {
+      const m = e.pts[conc]?.mode ?? Object.values(e.pts)[0]?.mode
+      if (!m) return false
+      return activeMode === 'official' ? m === 'official' : m !== 'official'
+    })
+  }, [exps, conc, activeMode])
 
   const show = Object.fromEntries(TOGGLEABLE.map((s) => [s, onSet.has(s)]))
   const toggleStatus = (s: Status) =>
@@ -34,23 +56,27 @@ export function ClimbSection() {
 
   const refs: RefLine[] = []
   const vref = val(t.vllm[conc], k)
-  if (showRef && vref !== undefined) refs.push({ label: 'Ref · vLLM', value: vref, tone: 'ref' })
+  // Only show the official 3,600 s vLLM reference line on like-for-like official points (never over fast dev runs).
+  if (showRef && vref !== undefined && activeMode !== 'fast') refs.push({ label: 'Ref · vLLM', value: vref, tone: 'ref' })
 
   const runs = useMemo(() => {
-    const ids = [...new Set(exps.map((e) => e.run))]
-    return ids.map((id, i) => ({ id, label: i === 0 ? '' : `Run ${i + 1} continues · ${day(exps.find((e) => e.run === id)?.at)}` }))
-  }, [exps])
+    const ids = [...new Set(chartExps.map((e) => e.run))]
+    return ids.map((id, i) => ({ id, label: i === 0 ? '' : `Run ${i + 1} continues · ${day(chartExps.find((e) => e.run === id)?.at)}` }))
+  }, [chartExps])
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {}
-    for (const e of exps) c[e.status] = (c[e.status] ?? 0) + 1
+    for (const e of chartExps) c[e.status] = (c[e.status] ?? 0) + 1
     return c
-  }, [exps])
+  }, [chartExps])
   const nExp = exps.filter((e) => e.status !== 'engine' && e.status !== 'reference' && !isHostRefusal(e.reason)).length
-  const first = exps.find((e) => e.status === 'engine' && (val(e.pts[conc], 'tput') !== undefined || (e.tag === 'engine' && rawVal(e.pts[conc], 'tput') !== undefined)))
+  const first = chartExps.find((e) => e.status === 'engine' && (val(e.pts[conc], 'tput') !== undefined || (e.tag === 'engine' && rawVal(e.pts[conc], 'tput') !== undefined)))
   const firstV = first ? (val(first.pts[conc], 'tput') ?? (first.tag === 'engine' ? rawVal(first.pts[conc], 'tput') : undefined)) : undefined
   const firstHadErrors = Boolean(first && first.tag === 'engine' && first.pts[conc]?.valid === false && (first.pts[conc]?.err ?? 0) > 0)
-  const bestNow = build ? val(build.pts[conc], 'tput') : undefined
+  const latestInMode = [...chartExps].reverse().find((e) => e.status === 'engine' && val(e.pts[conc], 'tput') !== undefined)
+  const bestNow = activeMode === 'fast'
+    ? (latestInMode ? val(latestInMode.pts[conc], 'tput') : undefined)
+    : (build ? val(build.pts[conc], 'tput') : undefined)
 
   const discoveryCards = t.specs.length > 0 && (
     <div
@@ -139,9 +165,25 @@ export function ClimbSection() {
           <div className="row wrap gap-12">
             <Seg size="sm" value={k} onChange={setK} options={CLIMB_METRICS.map((m) => ({ value: m, label: metric(m).short }))} />
             <Seg size="sm" value={xMode} onChange={setXMode} options={[{ value: 'time', label: 'Over time' }, { value: 'index', label: 'By experiment' }]} />
+            {hasMixedModes && (
+              <Seg
+                size="sm"
+                value={benchMode}
+                onChange={setBenchMode}
+                options={[
+                  { value: 'official', label: 'Official 3,600 s' },
+                  { value: 'fast', label: 'Fast 300–900 s (dev)' },
+                ]}
+              />
+            )}
           </div>
           <div className="faint" style={{ fontSize: 12.5 }}>{metric(k).label} at {conc} {conc === 1 ? 'user' : 'users'} · {metric(k).better === 'up' ? 'higher is better' : 'lower is better'}</div>
         </div>
+        {hasMixedModes && benchMode === 'fast' && (
+          <div className="note" style={{ marginBottom: 10 }}>
+            Fast-mode (300–900 s) development gates are not like-for-like with the official 3,600 s vLLM benchmark — the official vLLM reference line is hidden in this view. Switch to <b>Official 3,600 s</b> for apples-to-apples comparison.
+          </div>
+        )}
 
         {/* Interactive toggleable layer chips: Merged engine always ON, secondary statuses OFF by default */}
         <div className="row between wrap" style={{ gap: 10, margin: '8px 0 8px' }}>
@@ -196,22 +238,22 @@ export function ClimbSection() {
         </div>
 
         {d.exps ? (
-          <ClimbChart exps={exps} k={k} conc={conc} xMode={xMode} refs={refs} show={show} selected={sel} onSelect={(tag) => { setSel(tag); openExp(tag) }} runs={runs} />
+          <ClimbChart exps={chartExps} k={k} conc={conc} xMode={xMode} refs={refs} show={show} selected={sel} onSelect={(tag) => { setSel(tag); openExp(tag) }} runs={runs} />
         ) : (
           <div className="skeleton" style={{ height: 400 }} />
         )}
 
         <div className="row wrap gap-24" style={{ marginTop: 8, paddingTop: 16, borderTop: '1px solid var(--line)' }}>
           <Fact k="Experiments measured" v={nExp} />
-          <Fact k="Merged rounds" v={counts.engine ?? 0} />
-          <Fact k="Passed speed & accuracy" v={(counts.kept ?? 0) + (counts.held ?? 0)} />
+          <Fact k="Merged rounds" v={exps.filter((e) => e.status === 'engine' && e.tag !== 'engine').length || (counts.engine ?? 0)} />
+          <Fact k="Passed speed & accuracy" v={exps.filter((e) => e.status === 'kept' || e.status === 'held').length} />
           {firstV !== undefined && bestNow !== undefined && (
             <Fact
-              k={`Throughput, start → ${build?.title.toLowerCase()}`}
+              k={activeMode === 'official' ? 'Official 3,600 s, r3 → r4' : `Throughput, start → ${build?.title.toLowerCase()}`}
               v={<>{fmtM('tput', firstV)} → {fmtM('tput', bestNow)}{firstHadErrors ? <span className="faint" style={{ fontSize: 12, fontWeight: 450, marginLeft: 6 }}>(start had {first?.pts[conc]?.err} err → 0 err)</span> : null}</>}
             />
           )}
-          {firstV !== undefined && bestNow !== undefined && firstV > 0 && <Fact k="Total gain" v={`${(bestNow / firstV).toFixed(2)}×`} />}
+          {firstV !== undefined && bestNow !== undefined && firstV > 0 && <Fact k={activeMode === 'official' ? 'Official 3,600 s gain' : 'Total gain'} v={`${(bestNow / firstV).toFixed(2)}×`} />}
         </div>
       </div>
 
@@ -322,9 +364,17 @@ function ExpList({ exps, onOpen }: { exps: Exp[]; onOpen: (t: string) => void })
 }
 
 function baseline(e: Exp, exps: Exp[]) {
-  let b: Exp | undefined
-  for (const x of exps) if (x.status === 'engine' && x.run === e.run && x.at <= e.at && x !== e) b = x
-  return b
+  const em = Object.values(e.pts)[0]?.mode
+  let same: Exp | undefined
+  let anyB: Exp | undefined
+  for (const x of exps) {
+    if (x.status === 'engine' && x.run === e.run && x.at <= e.at && x !== e) {
+      anyB = x
+      const xm = Object.values(x.pts)[0]?.mode
+      if (!em || !xm || xm === em) same = x
+    }
+  }
+  return same ?? anyB
 }
 
 function StoryCard() {
@@ -344,12 +394,18 @@ function StoryCard() {
     const own = (d.exps ?? []).filter((e) => e.run === d.run?.id)
     const engines = own.filter((e) => e.status === 'engine')
     const merges: Story[] = engines.map((e, i) => {
-      const prev = engines[i - 1]
+      const m = e.pts[conc]?.mode ?? Object.values(e.pts)[0]?.mode
+      const dur = e.pts[conc]?.dur ?? Object.values(e.pts)[0]?.dur
+      const prev = [...engines.slice(0, i)].reverse().find((x) => {
+        const xm = x.pts[conc]?.mode ?? Object.values(x.pts)[0]?.mode
+        return !m || !xm || xm === m
+      })
       const v = val(e.pts[conc], 'tput') ?? (e.tag === 'engine' ? rawVal(e.pts[conc], 'tput') : undefined)
       const p = prev ? (val(prev.pts[conc], 'tput') ?? (prev.tag === 'engine' ? rawVal(prev.pts[conc], 'tput') : undefined)) : undefined
+      const modeTag = m ? ` · ${m}${dur ? ` ${Number(dur).toLocaleString()} s` : ''}` : ''
       return {
         at: e.at, kind: 'learned', title: i === 0 ? 'Measured the starting engine' : `Merged ${displayIter(e.tag, 'long')}`,
-        body: v !== undefined ? `Throughput at ${conc} ${conc === 1 ? 'user' : 'users'}: ${fmtM('tput', v)} tok/s per GPU${p !== undefined ? ` (${v >= p ? '+' : ''}${(((v - p) / p) * 100).toFixed(1)}% vs the previous merge)` : ''}.` : '',
+        body: v !== undefined ? `Throughput at ${conc} ${conc === 1 ? 'user' : 'users'}: ${fmtM('tput', v)} tok/s per GPU${p !== undefined ? ` (${v >= p ? '+' : ''}${(((v - p) / p) * 100).toFixed(1)}% vs previous same-mode merge)` : ''}${modeTag}.` : '',
         merge: true,
       } as Story & { merge?: boolean }
     })

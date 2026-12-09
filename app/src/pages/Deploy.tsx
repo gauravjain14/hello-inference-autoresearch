@@ -183,7 +183,7 @@ export function Deploy() {
                       <td style={{ textAlign: 'left' }} className="mono">{t.gitBranch ?? 'main'}</td>
                       <td style={{ textAlign: 'left' }}>
                         <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 20, fontSize: 11, padding: '0 8px' }}>
-                          {t.releaseStatus === 'ready' ? 'Release ready' : 'Active climb'}
+                          {t.releaseStatus === 'ready' ? 'Release ready' : 'Ongoing'}
                         </span>
                       </td>
                     </tr>
@@ -296,7 +296,7 @@ function TargetDeployTile({ t }: { t: Target }) {
       <div className="row between wrap" style={{ gap: 8 }}>
         <div className="row gap-8 wrap">
           <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
-            {t.releaseStatus === 'ready' ? 'Release ready' : 'Active climb'}
+            {t.releaseStatus === 'ready' ? 'Release ready' : 'Ongoing'}
           </span>
           <span style={{ fontWeight: 620, fontSize: 15 }}>
             {ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX Multi-Turn' : 'Fixed Short Prompts'}
@@ -320,7 +320,7 @@ function TargetDeployTile({ t }: { t: Target }) {
           }}
         >
           <div className="row between" style={{ gap: 6 }}>
-            <span className="eyebrow" style={{ color: 'var(--ink)' }}>Stable · Merged</span>
+            <span className="eyebrow" style={{ color: 'var(--ink)' }}>{t.releaseStatus === 'ready' ? 'Stable · Merged' : 'Ongoing · Merged'}</span>
             {sTp !== undefined && sRef !== undefined && sRef > 0 && (
               <span className={`delta ${sTp >= sRef ? 'up' : 'flat'}`} style={{ fontSize: 11 }}>
                 {(sTp / sRef).toFixed(2)}× vLLM

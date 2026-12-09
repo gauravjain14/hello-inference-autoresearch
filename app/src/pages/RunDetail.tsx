@@ -199,6 +199,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
       <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 320 }}>
           <div className="row gap-8 wrap" style={{ marginBottom: 12 }}>
+            {matchedTarget?.releaseStatus === 'improving' && <span className="pill amber">Ongoing</span>}
             <RunPill run={run} />
             <span className="pill outline">{run.hardware?.count ?? spec.hardware?.count}× {run.hardware?.gpu ?? spec.hardware?.gpu}</span>
             <span className="pill outline">

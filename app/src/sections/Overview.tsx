@@ -3,7 +3,7 @@ import { Delta, Disclosure, Info, NotMeasured, SectionHead, StatusPill } from '.
 import { RegimeDiffCard } from '../components/RegimeDiffCard'
 import { useCtx, useBuildColors } from '../pages/Target'
 import { fmtM, goodRatio } from '../lib/metric'
-import { cleanRunSummary, isNum, num, pct } from '../lib/format'
+import { cleanRunSummary, displayIter, isNum, num, pct } from '../lib/format'
 import { metric, PARAMS, plainSpec, type MetricKey } from '../lib/vocab'
 import { ctxLabel, rawVal, val } from '../lib/model'
 
@@ -19,7 +19,8 @@ export function NowSection() {
   const mix = snap?.signals?.step_mix_by_conc?.[conc]
   const stepSpec = build?.kind === 'engine' ? (snap?.signals?.spec_acceptance ?? d.run?.signals?.signals?.spec_acceptance) : undefined
   const stableBuild = d.builds.find((b) => b.kind === 'engine')
-  const startExp = d.exps?.find((e) => e.tag === 'engine')
+  const buildMode = build?.pts[conc]?.mode
+  const startExp = d.exps?.find((e) => e.status === 'engine' && (!buildMode || e.pts[conc]?.mode === buildMode))
   const startPt = startExp?.pts[conc]
   const isRunning = d.runMeta?.status === 'running'
   const showLiveCompanion = d.builds.length === 1 && isRunning && !!t.runId
@@ -54,7 +55,7 @@ export function NowSection() {
                     <span className="delta up" style={{ fontSize: 11.5 }}>+{vsStablePct.toFixed(1)}% vs Stable</span>
                   )}
                   {vsStartPct !== undefined && vsStartPct > 0.5 && (
-                    <span className="delta up" style={{ fontSize: 11.5 }}>+{vsStartPct.toFixed(1)}% vs Start</span>
+                    <span className="delta up" style={{ fontSize: 11.5 }}>+{vsStartPct.toFixed(1)}% vs {startExp?.tag === 'engine' ? 'Start' : displayIter(startExp?.tag)}</span>
                   )}
                   {b.status && b.status !== 'engine' && <StatusPill status={b.status} small />}
                 </div>

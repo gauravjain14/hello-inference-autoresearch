@@ -76,7 +76,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
   const ctx: Ctx = { t, d, conc: c, setConc, build, setBuild, openExp: setSel, regime, setRegime, focusChapter, jumpToChapter, profilerVar, jumpToProfiler }
   const sols = solOf(latestSnap(d.history))
   const heroSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])
-  const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
+  const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine' && e.tag !== 'engine').length
   const selExp = d.exps?.find((e) => e.id === sel)
   const isRunning = d.runMeta?.status === 'running'
   const isHeld = Boolean(d.runMeta?.held || d.runMeta?.gpus?.held)
@@ -116,7 +116,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
               {t.releaseStatus === 'ready' ? (
                 <span className="pill arc">Release ready</span>
               ) : (
-                <span className="pill amber">Active climb</span>
+                <span className="pill amber">Ongoing</span>
               )}
               <RunPill run={d.runMeta} merges={mergeCount} />
               <span className="pill outline">{t.gpus}× {t.gpu}</span>
