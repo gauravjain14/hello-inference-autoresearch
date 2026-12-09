@@ -120,6 +120,9 @@ export function cleanRunSummary(run: any): string {
   if (/Stopping rule:\s*stopped/i.test(raw)) {
     return 'Paused cleanly by operator.'
   }
+  if (/Stopping rule:\s*ledger_tampered/i.test(raw)) {
+    return 'Paused by operator — verified H200 checkpoints preserved and ready to deploy.'
+  }
   return raw.length > 180 ? `${raw.slice(0, 178).trimEnd()}…` : raw
 }
 

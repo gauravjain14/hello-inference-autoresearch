@@ -78,7 +78,7 @@ export function Deploy() {
       <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-end' }}>
         <div>
           <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Deploy &amp; Traffic Governor</div>
-          <h1 style={{ marginTop: 8, maxWidth: 920 }}>Ship verified static engines per traffic regime.</h1>
+          <h1 style={{ marginTop: 8, maxWidth: 920 }}>Ship verified inference engines per traffic regime.</h1>
           <p className="lede" style={{ maxWidth: 780 }}>
             Deploy <b style={{ color: 'var(--ink)' }}>Stable</b> (last merged mainline) for guaranteed production SLA performance, or preview{' '}
             <b style={{ color: 'var(--ink)' }}>Nightly</b> (verified on H200, pending merge) for the newest autonomous speedups.
@@ -94,7 +94,7 @@ export function Deploy() {
       <div id="static-builds" style={{ marginTop: 40, scrollMarginTop: 90 }}>
         <div className="row between wrap" style={{ marginBottom: 16, gap: 12 }}>
           <div>
-            <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Compiled Static Engines</div>
+            <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Compiled Inference Engines</div>
             <h2 style={{ marginTop: 4, fontSize: 22 }}>Ready-to-serve builds by model &amp; traffic regime</h2>
           </div>
           <span className="faint" style={{ fontSize: 13 }}>Every metric below is read live from verified H200 ledgers</span>
@@ -127,7 +127,7 @@ export function Deploy() {
               {requireHuman
                 ? 'Cutover proposals wait for operator approval before switching production traffic.'
                 : autoSwitch
-                  ? 'Matching static builds can cut over automatically once a live gateway endpoint is attached.'
+                  ? 'Matching compiled engines can cut over automatically once a live gateway endpoint is attached.'
                   : 'Drift alerts notify operators without switching builds automatically.'}
             </p>
           </div>
@@ -144,8 +144,8 @@ export function Deploy() {
         </div>
 
         <div className="row wrap gap-24" style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--line)' }}>
-          <CheckToggle checked={autoSwitch} onChange={setAutoSwitch} label="Stage matching compiled static build on drift" />
-          <CheckToggle checked={autoCompile} onChange={setAutoCompile} label="Queue new static climb if no build matches" />
+          <CheckToggle checked={autoSwitch} onChange={setAutoSwitch} label="Stage matching compiled engine on drift" />
+          <CheckToggle checked={autoCompile} onChange={setAutoCompile} label="Queue new optimization climb if no build matches" />
           <CheckToggle checked={requireHuman} onChange={setRequireHuman} label="Require human sign-off before production cutover" />
         </div>
         {policyNote && <div className={`callout ${policyNote.tone}`} style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote.text}</div>}
@@ -160,7 +160,7 @@ export function Deploy() {
         {targets.length > 0 && (
           <div className="card" style={{ padding: 20 }}>
             <div className="row between wrap" style={{ marginBottom: 12, gap: 8 }}>
-              <h3 style={{ fontSize: 16 }}>Verified static build branches</h3>
+              <h3 style={{ fontSize: 16 }}>Verified inference engine branches</h3>
               <span className="faint" style={{ fontSize: 12 }}>Pinned per model, topology &amp; context regime</span>
             </div>
             <div style={{ overflowX: 'auto' }}>
@@ -201,7 +201,7 @@ export function Deploy() {
 }
 
 function FamilyDeployCard({ ts }: { ts: Target[] }) {
-  const switchSpec = ts.flatMap((t) => t.specs).find((s) => /Independent static build/i.test(s))
+  const switchSpec = ts.flatMap((t) => t.specs).find((s) => /Independent (static build|inference engine)/i.test(s))
   return (
     <div className="card" style={{ padding: 26 }}>
       <div className="row between wrap" style={{ gap: 12, paddingBottom: 16, borderBottom: '1px solid var(--line)' }}>
@@ -215,7 +215,7 @@ function FamilyDeployCard({ ts }: { ts: Target[] }) {
           </div>
         </div>
         <span className="pill outline">
-          {ts.length} {ts.length === 1 ? 'static build' : 'independent regime builds'}
+          {ts.length} {ts.length === 1 ? 'compiled engine' : 'independent regime builds'}
         </span>
       </div>
 
@@ -271,17 +271,17 @@ function TargetDeployTile({ t }: { t: Target }) {
     if (deployMode === 'modal') {
       return rid
         ? `# Build & deploy the gated release behind Modal auth (${gpuSpec}):\npython -m arc.release list ${rid}\nARC_RELEASE_FILE=runs/${rid}/releases/<release-id>/release.json \\\n  ARC_RESIN_SRC=. ARC_JOB_GPU=${gpuSpec} \\\n  modal deploy -m infra.launcher.serve_app`
-        : `# Checkout verified static build branch and deploy on ${gpuSpec}:\ngit checkout ${branch}\nARC_RELEASE_FILE=<release.json> ARC_RESIN_SRC=. ARC_JOB_GPU=${gpuSpec} \\\n  modal deploy -m infra.launcher.serve_app`
+        : `# Checkout verified engine branch and deploy on ${gpuSpec}:\ngit checkout ${branch}\nARC_RELEASE_FILE=<release.json> ARC_RESIN_SRC=. ARC_JOB_GPU=${gpuSpec} \\\n  modal deploy -m infra.launcher.serve_app`
     }
     if (deployMode === 'git') {
-      return `git checkout ${branch}\n# Verified static target policy (${t.gpus}× ${t.gpu} · ${ctxLabel(t.context)}):\ncat targets/${t.id}/target.json`
+      return `git checkout ${branch}\n# Verified target policy (${t.gpus}× ${t.gpu} · ${ctxLabel(t.context)}):\ncat targets/${t.id}/target.json`
     }
     if (deployMode === 'openai') {
       return `curl "$ARC_ENDPOINT_URL/v1/chat/completions" \\\n  -H "Authorization: Bearer $ARC_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${t.model}","messages":[{"role":"user","content":"Refactor this CUDA kernel."}],"max_tokens":512}'`
     }
     return rid
       ? `# Inspect or deploy the verified release artifact for this run:\npython -m arc.release list ${rid}\npython -m arc.release deploy ${rid}`
-      : `# Checkout verified static build branch (${branch}):\ngit checkout ${branch}\npython -m infra.launcher.launch smoke`
+      : `# Checkout verified engine branch (${branch}):\ngit checkout ${branch}\npython -m infra.launcher.launch smoke`
   }, [deployMode, branch, t.model, t.id, t.runId, t.gpu, t.gpus, t.context])
 
   const copyCmd = () => {

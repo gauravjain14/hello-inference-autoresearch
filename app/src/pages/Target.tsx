@@ -128,11 +128,11 @@ export function TargetPage({ tkey }: { tkey: string }) {
             <p className="lede" style={{ marginTop: 12 }}>
               {sols.length
                 ? <>Climbing toward the <b style={{ color: 'var(--ink)' }}>hardware speed of light</b>: the physical floor set by {t.gpu} memory bandwidth and tensor compute. vLLM is tracked solely as a reference check.</>
-                : <>Independent static build tuned for <b style={{ color: 'var(--ink)' }}>{t.gpus}× {t.gpu}</b> and <b style={{ color: 'var(--ink)' }}>{ctxLabel(t.context)}</b> context, optimized directly toward the hardware speed of light.</>}
+                : <>Dedicated inference engine tuned for <b style={{ color: 'var(--ink)' }}>{t.gpus}× {t.gpu}</b> and <b style={{ color: 'var(--ink)' }}>{ctxLabel(t.context)}</b> context, optimized directly toward the hardware speed of light.</>}
             </p>
             <div className="row wrap gap-8" style={{ marginTop: 16 }}>
               <a href={`#/deploy?target=${encodeURIComponent(t.key)}`} className={`btn ${isRunning ? '' : 'primary'}`}>
-                Deploy this static build
+                Deploy this engine
               </a>
               {t.runId && (
                 <a href={`#/r/${encodeURIComponent(t.runId)}`} className={`btn ${isRunning ? 'primary' : ''}`}>

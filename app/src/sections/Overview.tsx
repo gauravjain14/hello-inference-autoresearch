@@ -213,7 +213,7 @@ export function ConfigSection() {
 
   return (
     <section className="section" id="config">
-      <SectionHead n="02" title="Deployment configuration" lede="Active serving parameters compiled into this static build. Expand to inspect full memory budget and engine flags." />
+      <SectionHead n="02" title="Deployment configuration" lede="Active serving parameters compiled into this inference engine. Expand to inspect full memory budget and engine flags." />
       <div className="card" style={{ padding: 0 }}>
         <div className="row between" style={{ padding: '20px 24px', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
           <div className="grid config-grid-6" style={{ gridTemplateColumns: `repeat(${chips.length}, auto)`, gap: 32, flex: 1 }}>

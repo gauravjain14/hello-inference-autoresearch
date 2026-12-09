@@ -71,7 +71,6 @@ export function App() {
         <a href="#/" className="brand">
           <ArcMark />
           Arc
-          <span className="pill arc" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>v1.3</span>
         </a>
         <nav className="nav">
           <a href="#/" className={navSection === 'models' ? 'on' : ''}>Models</a>

@@ -67,55 +67,55 @@ export function Fleet() {
 
   return (
     <main className="page fadein">
-      {/* Editorial Silicon Hero with Nano Banana 2 Artwork */}
-      <section className="hero-banner">
-        <img className="hero-art" src="/arc-silicon-hero.jpg" alt="" />
-        <div className="hero-scrim" />
-        <div className="hero-inner">
-          <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
-            <span className="pill" style={{ background: 'rgba(31, 163, 147, 0.22)', color: '#70e2d3', border: '1px solid rgba(112, 226, 211, 0.25)' }}>
-              Arc Autonomous Compiler · v1.3
-            </span>
-            {climbing > 0 && (
-              <span className="pill" style={{ background: 'rgba(255, 255, 255, 0.08)', color: '#e6ebf2', border: '1px solid rgba(255, 255, 255, 0.14)' }}>
-                <span className="dot pulse" /> {climbing} live {climbing === 1 ? 'climb' : 'climbs'} executing on H200
-              </span>
-            )}
+      {/* Clean typographic header (zero stock imagery) */}
+      <section className="fleet-header">
+        <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-end' }}>
+          <div style={{ maxWidth: 780 }}>
+            <div className="row gap-8 wrap" style={{ marginBottom: 10 }}>
+              <span className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Arc Autonomous Compiler</span>
+              {climbing > 0 && (
+                <span className="pill arc" style={{ height: 22, fontSize: 11.5 }}>
+                  <span className="dot pulse" /> {climbing} live {climbing === 1 ? 'climb' : 'climbs'} on H200
+                </span>
+              )}
+            </div>
+            <h1 style={{ fontSize: 'clamp(28px, 3vw, 37px)', letterSpacing: '-0.03em', lineHeight: 1.08, textWrap: 'balance' }}>
+              Compile a dedicated inference engine for your model, GPU topology, and traffic shape.
+            </h1>
+            <p className="lede" style={{ marginTop: 12, maxWidth: 640 }}>
+              Arc compiles an independent inference engine per model, GPU topology, and traffic regime — fusing kernels,
+              CUDA graphs, and speculative decoding until every forward pass approaches the hardware speed of light.
+            </p>
           </div>
-          <h1>Compile a dedicated static engine for your model, GPU topology, and traffic shape.</h1>
-          <p className="lede" style={{ marginTop: 14 }}>
-            Arc compiles an independent, static inference engine per model, GPU topology, and traffic regime — fusing kernels, CUDA graphs,
-            and speculative decoding until every forward pass hits the physical HBM and tensor floor of your hardware.
-          </p>
-          <div className="row wrap gap-12" style={{ marginTop: 22 }}>
-            <a href="#/optimize" className="btn hero-light" style={{ height: 42, padding: '0 20px', fontSize: 14 }}>
+          <div className="row wrap gap-10">
+            <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px', fontSize: 13.5 }}>
               Optimize a model →
             </a>
-            <a href="#/deploy" className="btn hero-ghost" style={{ height: 42, padding: '0 18px', fontSize: 14 }}>
-              Deploy static builds
+            <a href="#/deploy" className="btn" style={{ height: 40, padding: '0 16px', fontSize: 13.5 }}>
+              Deploy compiled engines
             </a>
           </div>
-          <div className="row wrap gap-12" style={{ marginTop: 28 }}>
-            <div className="hero-kpi">
-              <div className="k">Release-ready builds</div>
-              <div className="v">{readyTargets.length || '—'}</div>
-            </div>
-            <div className="hero-kpi">
-              <div className="k"><span className={`dot ${climbing > 0 ? 'pulse' : 'idle'}`} />Live climbs</div>
-              <div className="v">{climbing}</div>
-            </div>
-            <div className="hero-kpi">
-              <div className="k">Cluster GPU pool</div>
-              <div className="v">{hwQ.data ? `${hwQ.data.in_use ?? 0}/${hwQ.data.cap ?? '—'}` : '—'}</div>
-            </div>
-            <div className="hero-kpi">
-              <div className="k">Verified GPU-hours</div>
-              <div className="v">{gpuh ? num(gpuh, 1) : '—'}</div>
-            </div>
-            <div className="hero-kpi">
-              <div className="k">H200 climb spend</div>
-              <div className="v">{spend ? `$${num(spend, 0)}` : '—'}</div>
-            </div>
+        </div>
+        <div className="fleet-kpi-strip" style={{ marginTop: 24 }}>
+          <div className="fleet-kpi">
+            <div className="k">Release-ready engines</div>
+            <div className="v">{readyTargets.length || '—'}</div>
+          </div>
+          <div className="fleet-kpi">
+            <div className="k"><span className={`dot ${climbing > 0 ? 'pulse' : 'idle'}`} />Live climbs</div>
+            <div className="v">{climbing}</div>
+          </div>
+          <div className="fleet-kpi">
+            <div className="k">Cluster GPU pool</div>
+            <div className="v">{hwQ.data ? `${hwQ.data.in_use ?? 0}/${hwQ.data.cap ?? '—'}` : '—'}</div>
+          </div>
+          <div className="fleet-kpi">
+            <div className="k">Verified GPU-hours</div>
+            <div className="v">{gpuh ? num(gpuh, 1) : '—'}</div>
+          </div>
+          <div className="fleet-kpi">
+            <div className="k">H200 climb spend</div>
+            <div className="v">{spend ? `$${num(spend, 0)}` : '—'}</div>
           </div>
         </div>
       </section>
@@ -220,8 +220,8 @@ export function Fleet() {
         <div style={{ marginTop: 42 }}>
           <div className="row between wrap" style={{ marginBottom: 14, gap: 10 }}>
             <div>
-              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready · v1.3</div>
-              <h2 style={{ marginTop: 4, fontSize: 22 }}>Shipped static builds</h2>
+              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready</div>
+              <h2 style={{ marginTop: 4, fontSize: 22 }}>Shipped inference engines</h2>
             </div>
             <span className="faint" style={{ fontSize: 13 }}>Verified on H200 · 1,319-Q GSM8K gated · 0 serving errors</span>
           </div>

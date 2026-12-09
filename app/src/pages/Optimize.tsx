@@ -376,7 +376,7 @@ export function Optimize() {
               <div>
                 <div className="eyebrow">02 · Traffic Regime &amp; Load Curve</div>
                 <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                  Arc compiles an independent static engine specifically for this traffic shape.
+                  Arc compiles an independent inference engine specifically for this traffic shape.
                 </div>
               </div>
               <Seg

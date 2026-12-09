@@ -50,7 +50,7 @@ export function RegimeDiffCard({
         <div>
           <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Why context length itself changes the compiler</div>
           <h3 style={{ marginTop: 4, fontSize: compact ? 16.5 : 19 }}>
-            Same model (Qwen4-35B-A3B) · Same GPU (1× H200) · Two radically different static builds
+            Same model (Qwen4-35B-A3B) · Same GPU (1× H200) · Two radically different inference engines
           </h3>
         </div>
         <div className="row gap-8 wrap">
