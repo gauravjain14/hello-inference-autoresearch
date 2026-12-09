@@ -1,0 +1,42 @@
+# Qwen4-35B-A3B-FP8 QSA prefill (block-key pool/norm/RoPE + BF16-TC top-512 indexer + direct-unit/WGMMA block-sparse attention + fused sigmoid gate)
+# Hopper sm_90a, H200.
+name = "qwen4_qsa_prefill_r19"
+arch = "sm_90"
+entry = "kernel_fn"
+reference = "reference.py:reference"
+exact = "reference.py:exact"
+baseline = "baseline.py"
+inputs = "inputs.py:make"
+shapes = "shapes.py:SCORED"
+nearby = "shapes.py:NEARBY"
+good = ["good/fused.py"]
+canaries = ["canaries/bf16_accum.py"]
+
+[tolerance]
+# Output is BF16 [N, 4096] = bf16(bf16(attention(query)) * bf16(sigmoid(gate))).
+# exact() evaluates indexer, attention and sigmoid gate in FP64 (keeping the reference's BF16 block-key rounding points),
+# so reference.py's error against exact() is its BF16 P-matrix and output quantization (~1e-3 to 2e-3).
+# Candidates accumulating in FP32 with BF16 inputs achieve mean_err_ratio ~1.0; BF16/FP8 accumulation fails.
+atol = 0.03
+rtol = 0.03
+mean_err_ratio = 2.0
+max_err_ratio = 12.0
+
+[rules]
+precision = "Accumulation: FP32 for block-key 4-token mean and one-centered RMSNorm statistics (rounded to BF16 after mean, after RMSNorm, and for each NeoX partial-rotary product and sum, matching qwen4/attention.py); FP32 for indexer Q@K^T dot products (BF16 inputs, FP32 accumulate), ReLU, 4-head sum, and exact FP32 top-512 block selection; FP32 for attention Q@K^T, online softmax, and P@V accumulation (P rounded to BF16 before P@V, attended output rounded to BF16 before multiplying by BF16 sigmoid(gate), matching FlashInfer/qsa_decode.py). No FP8/FP16 anywhere, no TF32. Output: [N, 4096] BF16."
+max_source_bytes = 600000
+forbidden_patterns = ["\\.item\\(", "\\.tolist\\(", "\\.cpu\\(", "\\.numpy\\(", "nonzero", "synchronize", "masked_select", "cudaStreamSynchronize", "cuStreamSynchronize", "cuCtxSynchronize"]
+
+[bench]
+reps = 16
+copies = 2
+
+[limits]
+shape = 600
+smoke = 60
+import = 300
+bench = 600
+
+[opmodel]
+bytes = "opmodel.py:min_bytes"
+flops = "opmodel.py:flops"
