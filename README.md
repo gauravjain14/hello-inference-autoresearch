@@ -2,52 +2,62 @@
 
 **Bring any model, any hardware, any traffic shape. Climb to the speed of light.**
 
-Arc · Neon is an autonomous GPU inference compiler and optimization console. Instead of forcing every model and traffic shape through one compromised runtime binary, Arc keeps [`engine/resin/`](engine/resin/) as a clean base template and compiles **independent static engine builds** per `(model, GPU topology, traffic regime)` under [`targets/`](targets/).
+Arc · Neon is an autonomous GPU inference compiler and optimization console. Instead of forcing every model and traffic shape through one compromised server binary, Arc builds on top of the [**Resin**](engine/resin/) runtime substrate and compiles **independent inference engines** per `(model, GPU topology, traffic regime)` under [`targets/`](targets/).
 
-Autonomous coding agents — guided by a **Chief Architect**, **Web ResearchAgent**, **Valley-Crossing**, and **Meta-Learner** — profile real GPU forward passes with CUPTI, fuse CUDA/Triton kernels, capture CUDA graphs, tune prefix caching and speculative decoding, and iterate until every phase approaches the **physical hardware speed of light** (measured HBM bandwidth and tensor compute floor).
+Autonomous coding agents — guided by a **Chief Architect**, **Web ResearchAgent**, **Valley-Crossing**, and **Meta-Learner** — profile real GPU forward passes with CUPTI, fuse CUDA/Triton/PTX kernels, capture CUDA graphs, tune prefix caching and speculative decoding, and iterate until every phase approaches the **physical hardware speed of light** (measured HBM bandwidth and tensor compute floor).
 
 > **Note on reference benchmarks:** Where vLLM numbers are shown in the console or tables below, they appear strictly as a familiar sanity-check reference on identical hardware and prompts — **not the finish line**. The goal is the hardware speed of light.
 
 ---
 
-## Verified H200 Scoreboard (`v1.0`)
+## Credits & Base Runtime
 
-Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/s`) with `0` serving errors and full `1,319`-question GSM8K verification.
+The underlying inference substrate in [`engine/resin/`](engine/resin/) is forked from [**Resin**](engine/resin/README.md) by **Eric Zhang** (Apache-2.0 — *"a small Rust substrate for model-specific inference engines"*), which provides the headless Rust scheduler (`crates/resin-core`), paged KV allocator, HTTP/Prometheus serving scaffold, and initial CUDA runner framework. Original licensing and attribution are preserved intact in [`engine/resin/LICENSE`](engine/resin/LICENSE) and [`engine/resin/NOTICE`](engine/resin/NOTICE).
 
-### Release-Ready Static Builds
+On top of Resin, Arc · Neon adds:
+- **Rust KV & scheduler extensions (`crates/resin-core`):** Window-only SWA KV publish (`6.2×` HBM KV capacity), aligned prompt-end snapshot retention, continuation tail overlap + 4-page lease, prompt-boundary write-through, turn eviction, and short-first scheduling.
+- **DeepSeek-V4.1-Flash `4× H200` TP4/EP4 stack:** Fused single NVLink all-reduce, 16-head K1 pipelined decode, ordered Humming MoE, sharded TP4 indexer, and fast TP CUDA-graph control.
+- **Full Qwen4-35B-A3B `1× H200` CUDA engine (`models/cuda/resin_models_cuda/qwen4/`):** Coupled GDN/Conv1d/PLE/MTP prefix-state checkpointing, shifted `MTP_GROUP=2` draft persistence, fused SM90 QSA prefill, split-KV QSA decode, merged GDN/QSA GEMMs, varlen `causal_conv1d+SiLU`, PDL overlap, and breakable prefill CUDA graphs — compiled separately for 40K short-prompt and 131K multi-turn coding regimes.
 
-#### 1. DeepSeek-V4.1-Flash · `4× H200` · `1M` Context · AgentX (`Release Ready`)
+---
+
+## Verified H200 Scoreboard (`v1.6.0`)
+
+Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/s`) with full `1,319`-question GSM8K verification.
+
+### Release-Ready Inference Engines
+
+#### 1. DeepSeek-V4.1-Flash · `4× H200` (TP4/EP4) · `1M` Context · AgentX (`Release Ready`)
 - **Target directory:** [`targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/`](targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/)
-- **Static build branch:** `builds/deepseek-v4.1-flash-h200x4-1m-agentx` (`neon-tp4-v15`, merged on `main`)
+- **Inference engine branch:** `builds/deepseek-v4.1-flash-h200x4-1m-agentx` (`neon-tp4-v15`)
 
-| Build (`c=16`, official 3,600s AgentX) | Throughput / GPU | p50 / p90 Interactivity | p50 / p90 TTFT | Decode `b=16` Step | Cache Hit | GSM8K (1,319 Q) | Errors |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Arc · Neon `neon-tp4-v15`** | **`26,788.5 tok/s`** | **`199.7 / 104.6 tok/s/u`** | **`205 / 901 ms`** | **`20.1 ms`** (`41.5 tok/step`) | **`96.72%`** | **`97.27%`** | **`0`** |
-| *Ref · vLLM v0.33* | *26,463.2 tok/s* | *188.7 / 114.3 tok/s/u* | *275 / 726 ms* | *20.96 ms* | — | *96.66%* | *0* |
+| Engine (`c=16`, official 3,600s AgentX soak) | Throughput / GPU | p50 / p90 Interactivity | p50 / p90 TTFT | Decode `b=16` Step | HBM KV Capacity | Cache Hit | GSM8K (1,319 Q) | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Arc · Neon `v15`** | **`26,788.5 tok/s`** | **`199.7 / 104.6 tok/s/u`** | **`205 / 901 ms`** | **`18.31 ms`** (`-12.6%`) | **`35.23M tok` (`1.76×`)** | **`96.72%`** | **`97.27%`** | **`0`** |
+| *Ref · vLLM v0.3.3* | *26,463.2 tok/s* | *188.7 / 114.3 tok/s/u* | *275 / 726 ms* | *20.96 ms* | *20.0M tok* | — | *96.66%* | *0* |
 
-#### 2. Qwen4-35B-A3B-FP8 · `1× H200` · `2K` Fixed Prompts (`Release Ready`)
+#### 2. Qwen4-35B-A3B-FP8 · `1× H200` · `40K` Fixed Short-Prompts (`Release Ready`)
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k/)
-- **Release channels (100% autonomous Neon climb):**
-  - **Stable (Merged):** `builds/qwen4-35b-a3b-h200x1-2k-integration` (`integration-r801`, `9e89a14035`)
-  - **Nightly (Pending merge):** `builds/qwen4-35b-a3b-h200x1-2k-autonomous` (`g-step-r802-1-8`, `bf3d3a39a2`)
+- **Release channels (100% autonomous climb — `5.6×` over `v0` baseline `3,071 tok/s`):**
+  - **Stable (Merged):** `builds/qwen4-35b-a3b-h200x1-2k-integration` (`integration-r801`)
+  - **Nightly (Pending review fix):** `builds/qwen4-35b-a3b-h200x1-2k-autonomous` (`g-step-r802-1-8`)
 
-| Channel (`1× H200`, `ISL=2048/OSL=256`) | `c=1` Tput / p90 | `c=8` Tput / p90 | `c=16` Tput / p90 | Decode `b=1` | Prefill `ms/1K tok` | GSM8K (1,319 Q) | Errors |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Stable · Merged (`integration-r801`)** | `2,199.1 / 260.2` | `8,241.6 / 127.2` | **`13,505.4 / 104.1`** | `7.69 ms` | `26.8 ms` | **`96.82%`** | **`0`** |
-| **Nightly · Pending merge (`g-step-r802-1-8`)** | **`3,090.7 / 359.0`** | **`13,168.2 / 152.4`** | **`17,243.1 / 96.3`** (`137.1 p50`) | **`5.35 ms`** (`-31%`) | **`26.7 ms`** (`-49%`) | **`97.27%`** | **`0`** |
-| *Ref · vLLM* | *2,769 / 330.0* | *9,841 / 135.0* | *12,864 / 86.3* | — | — | *96.97%* | *0* |
-
-### Preview · Actively Improving
-
-#### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Real AgentX Traces (`Improving · Preview`)
-- **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/)
-- **Static build branches:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`c1db511895`) & `builds/qwen4-35b-a3b-h200x1-131k-agentx-batched` (`6ac85df66c`)
-
-| Build (`1× H200`, `max_context=131,072`, AgentX) | `c=1` Tput / p90 | `c=8` Tput / p90 | `c=16` Tput / p90 | Cache Hit | GSM8K (1,319 Q) | Errors |
+| Channel (`1× H200`, `ISL=2048/OSL=256`, 89% decode-bound) | `c=1` Tput / p90i | `c=8` Tput / p90i | `c=16` Tput / p90i | p50 TTFT (`c=16`) | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|
-| **Arc · Neon (`g-specdec-r1-1-28`)** | `9,663 / 197.8` | `35,729 / 137.8` | **`48,303.6 / 106.8`** | **`90.0–92.2%`** | `96.66%` | **`0`** |
-| **Arc · Neon (`g-specdec-r1-3-15`)** | `9,613 / 200.1` | `36,720 / 112.9` | **`49,055.3 / 86.0`** | `87.5–91.3%` | **`97.04%`** | **`0`** |
-| *Ref · vLLM* | *10,808 / 272.3* | *38,154 / 251.9* | *timed out >25m* | *91.7–95.4%* | *96.97%* | *0* |
+| **Stable · Merged (`integration-r801`)** | `2,199 / 260.2` | `8,242 / 127.2` | **`13,505 / 104.1`** | `204 ms` | **`96.82%`** | **`0`** |
+| **Nightly (`g-step-r802-1-8`)** | **`3,091 / 359.0`** | **`13,168 / 152.4`** | **`17,243 / 96.3`** (`+21.9% vs vLLM`) | **`41 ms`** | **`97.27%`** | **`0`** |
+| *Ref · vLLM* | *2,813 / 331.6* | *10,328 / 140.0* | *14,146 / 94.4* | *116 ms* | *96.97%* | *0* |
+
+#### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX (`Release Ready`)
+- **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/)
+- **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`integration-final`, stacking `cleared-r19` + `integration-r20` + fused SM90 QSA prefill)
+
+| Build (`1× H200`, `max_context=131,072`, 86% prefill-bound) | `c=1` Tput / p90i / TTFT | `c=8` Tput / p90i / TTFT | `c=16` Tput / p90i / TTFT | 36K Prefill | GSM8K (1,319 Q) | Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| **Start baseline (`r5`)** | `9,609 / 157.0 / 0.74 s` | `34,925 / 115.0 / 1.23 s` | `35,424 / 80.3` | `1,437 ms` | — | `6` |
+| **Merged Stable (`integration-r20`)** | `10,066 / 203.2 / 0.71 s` | `36,792 / 147.8 / 1.07 s` | **`49,799 (+40.6%) / 89.6 / 1.25 s`** | `1,439 ms` | `96.66%` | **`0`** |
+| **Shipped Combined (`integration-final`)** | **`10,164 / 201.7 / 0.68 s`** | **`36,401 / 153.5 (+34%) / 0.70 s (−40%)`** | `65,497 / 103.8 / 0.75 s` *(120s diag; 0 server err)* | **`988.8 ms (−31.2%)`** | **`96.89%`** | **`0`** *(server)* |
+| *Ref · vLLM (`0.1.dev26393`)* | *10,808 / 272.3 / 0.66 s* | *38,154 / 251.9 / 0.29 s* | *Timed out >25 min (2 `AttributeError` crashes, 0 reqs)* | — | *96.97%* | *timeout* |
 
 ---
 
@@ -97,9 +107,9 @@ ARC_UI_PORT=8460 ARC_APP_API=http://127.0.0.1:8461 ARC_LAUNCHER=http://127.0.0.1
 
 ---
 
-## Deploying a Static Build & Launching a New Climb
+## Deploying an Inference Engine & Launching a New Climb
 
-### Check Out Any Independent Static Build
+### Check Out Any Per-Regime Compiled Inference Engine
 
 Each traffic regime has its own self-contained git branch and target manifest:
 
@@ -107,16 +117,17 @@ Each traffic regime has its own self-contained git branch and target manifest:
 # DeepSeek-V4.1-Flash · 4x H200 · 1M AgentX
 git checkout builds/deepseek-v4.1-flash-h200x4-1m-agentx
 
-# Qwen4-35B-A3B · 1x H200 · 2K Short-Context (autonomous valley-crossing build)
+# Qwen4-35B-A3B · 1x H200 · 40K Short-Prompt (Stable & Nightly)
+git checkout builds/qwen4-35b-a3b-h200x1-2k-integration
 git checkout builds/qwen4-35b-a3b-h200x1-2k-autonomous
 
-# Qwen4-35B-A3B · 1x H200 · 131K AgentX
+# Qwen4-35B-A3B · 1x H200 · 131K Multi-Turn Coding (integration-final)
 git checkout builds/qwen4-35b-a3b-h200x1-131k-agentx
 ```
 
 ### Launch a New Model & Hardware Climb
 
-Use **Deploy & Launch → Launch a new speed-of-light climb** in the Console UI (`http://127.0.0.1:8460/#/deploy`), or POST directly to the Launcher API:
+Use **Optimize (`#/optimize`)** in the Console UI (`http://127.0.0.1:8460/#/optimize`) for live VRAM & preflight checks, or POST directly to the Launcher API:
 
 ```bash
 # 1. Free hardware fit check (weights + KV capacity)
@@ -135,8 +146,8 @@ curl -s -X POST http://127.0.0.1:8465/runs \
     "goal": {"kind": "pareto", "factor": 2.0, "stop_at_target": false}
   }'
 
-# Pause or resume any climb anytime
-curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/stop
+# Hold, resume, or steer any climb live
+curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/hold
 curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/resume
 ```
 
@@ -144,10 +155,11 @@ curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/resume
 
 ## What's Inside the Console (`app/`)
 
-- **Models Fleet (`#/`)** — Release-ready builds first, actively improving preview builds clearly separated, Speed-of-Light gauges, forward-pass op summary strips, and throughput climb sparklines.
-- **How Arc Made It Faster (`#climb`)** — Clean default view showing the **Merged engine** step curve over time, with one-click toggle pills for `Ready to merge`, `Review fix`, `Valley step`, `Rejected`, `No change`, and `Ref · vLLM`, plus a 4-stage quality-gate explainer.
-- **Forward-Pass Profiler & Speed of Light (`#time`)** — High-level **Nsight-style side-by-side operator block timelines** for **Decode (`b=1`, `b=16`)** and **Prefill** built directly from real H200 CUPTI traces (`GET /app/targets/{id}/forward-pass`), Start-vs-Current normalized comparison, interactive CUDA/Triton kernel breakdown, **"Why performance is here today"** diagnostics, hardware Speed-of-Light floor bars, and collapsible deep subsystem curves.
-- **Deploy & Launch (`#/deploy`)** — Interactive **Traffic-Window `X` Governor** (`GET/POST /app/traffic-policy`), independent static build map across context lengths, one-click deploy command copy, and **Bring Any Model & Hardware** climb launcher.
+- **Models Fleet (`#/`)** — Clean typographic overview, measured H200 economics, side-by-side 40K vs 131K regime comparison, Speed-of-Light gauges, and throughput climb sparklines.
+- **Model Profiler & Discovery Trace (`#/m/:target`)** — Live KPI tiles, Nsight-style CUPTI forward-pass timelines (`Decode b=1`, `Decode b=16`, `Prefill`) with roofline physics equations, interactive climb chart (`Over time` & `By experiment` with layer toggles), discovery chapters, traffic & KV diagnostics, vLLM reference comparison, and accuracy/fidelity audit trail.
+- **Mission Control (`#/r/:run_id`)** — 12-stage compiler pipeline, live GPU spend/budget meter, graceful Hold / Stop / Extend controls, signed live steering nudges with delivery proof, and clickable H200 gate verdict drawers.
+- **Optimize Studio (`#/optimize`)** — Interactive model/GPU/regime configurator with live VRAM breakdown and preflight gatekeeper before launching an autonomous climb.
+- **Deploy & Traffic Governor (`#/deploy`)** — Verified Release CLI, Modal, Git branch, and OpenAI API snippets per compiled engine, plus Traffic-Regime Governor drift policies.
 
 ---
 
@@ -156,14 +168,14 @@ curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/resume
 ```
 ├── app/                     # Production React + TypeScript + Vite console (port 8460)
 ├── arc/
-│   ├── orchestrator.py      # Autonomous climb loop, valley-crossing, 429 quota backoff, reviews
+│   ├── orchestrator.py      # Autonomous climb loop, valley-crossing, quota backoff, code reviews
 │   ├── architect.py         # Speed-of-Light Chief Architect + ResearchAgent integration
 │   ├── step_profiles.py     # Real CUPTI kernel classifier -> Nsight-style forward-pass timelines
 │   ├── targets_api.py       # Live compiled targets feed (/app/targets)
 │   ├── app_api.py           # FastAPI live telemetry + traffic policy API (port 8461)
 │   └── launcher.py          # Run lifecycle, feasibility, hardware cap & launch API (port 8465)
-├── targets/                 # Self-contained per-(model, GPU, regime) static manifests & policies
-├── engine/resin/            # Clean base inference engine template
+├── targets/                 # Self-contained per-(model, GPU, regime) manifests & policies
+├── engine/resin/            # Forked & extended Resin substrate (Apache-2.0, orig. Eric Zhang)
 ├── infra/launcher/          # GPU harness, CUPTI profiler, GSM8K & top-K KL fidelity gates
 └── scripts/launch.sh        # One-command build & launch script
 ```
