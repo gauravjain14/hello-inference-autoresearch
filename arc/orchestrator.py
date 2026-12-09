@@ -4238,7 +4238,21 @@ class Orchestrator:
         if wt is not None:
             switch = engine_settings(wt)
             try:
-                res = self.engine_job(wt, tag=req["request"], diagnostic=False)
+                res = None
+                saved_p = self.dir / "jobs" / req["request"] / "result.json"
+                if not self.dry and saved_p.is_file():
+                    try:
+                        cand_res = json.loads(saved_p.read_text())
+                        eng_commit = (((cand_res.get("code") or {}).get("engine") or {}).get("commit"))
+                        pts = cand_res.get("points") or []
+                        if (eng_commit == req["commit"] and not cand_res.get("error")
+                                and pts and all(p.get("valid") is not False for p in pts)):
+                            res = cand_res
+                            self.log(f"reusing completed H200 gate result for {req['request']} ({req['commit'][:10]})")
+                    except (OSError, ValueError):
+                        res = None
+                if res is None:
+                    res = self.engine_job(wt, tag=req["request"], diagnostic=False)
                 ran = res.get("attention_used") or "not recorded"  # the engine's own report, copied as it is
                 st = self.lever_states().get(req["lever"], {})
                 v = self.judge(res, st.get("phase"), req.get("lane")) if not res.get("error") else \
@@ -4359,6 +4373,19 @@ class Orchestrator:
         text, files = review.diff(ROOT, base, req["commit"])
         hits = review.touches_kv_or_graphs(text, files)
         name = f"review-{req['request']}"
+        # Crash-resume: reuse a finished review on the exact same base & request if orchestrator died right after it
+        prior_start = next((r for r in reversed(self.read("agents"))
+                            if r.get("kind") == "agent_start" and r.get("agent") == name), None)
+        if not self.mock_agents and prior_start and prior_start.get("base_commit") == base:
+            prev_out = agents.outcome(self.rid, name)
+            prev_txt = agents.result_text(self.rid, name)
+            if prev_out.get("subtype") == "success" and prev_txt:
+                verdict = review.parse(prev_txt)
+                if verdict.get("ok"):
+                    self.log(f"reusing completed review {name} (findings={len(verdict.get('findings') or [])})")
+                    return {"reviewer": name, "base": base, "files": len(files), "kv_graph_hits": hits,
+                            "cost_usd": prev_out.get("cost_usd"), **verdict,
+                            "touches_kv_or_graphs": verdict["touches_kv_or_graphs"] or bool(hits)}
         with self._git_lock:
             wt, _ = agents.worktree(self.rid, name, req["commit"], sparse=self.sparse)
         cwd = self.dir / "agents" / name / "cwd"  # empty: no CLAUDE.md, no .claude/ from the candidate
