@@ -626,6 +626,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             u3 = torch.zeros((3, 1), dtype=torch.long, device=device)
             sel1 = torch.zeros((1, 1), dtype=torch.long, device=device)
             sel3 = torch.zeros((3, 1), dtype=torch.long, device=device)
+            sel1_i32 = torch.zeros((1, 1), dtype=torch.int32, device=device)
+            sel3_i32 = torch.zeros((3, 1), dtype=torch.int32, device=device)
             pos3 = torch.zeros((3,), dtype=torch.long, device=device)
             for shift in shifts:
                 if shift == 0 and not self._qsa_split:
@@ -634,22 +636,37 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 values = self._cache.values if shift == 0 else self._cache.mtp_values
                 assert keys is not None and values is not None
                 if shift == 1:
-                    for splits in (1, 2, 4, 8, 16, 32, 64, 128):
-                        qsa_decode(
-                            q3,
-                            q3,
-                            keys,
-                            values,
-                            u1,
-                            0,
-                            sel3,
-                            pos3,
-                            scale=qsa.softmax_scale,
-                            block=qsa.block,
-                            pdl=False,
-                            shift=1,
-                            force_splits=splits,
-                        )
+                    qsa_decode(
+                        q1,
+                        q1,
+                        keys,
+                        values,
+                        u1,
+                        0,
+                        sel1_i32,
+                        positions_1,
+                        scale=qsa.softmax_scale,
+                        block=qsa.block,
+                        pdl=False,
+                        shift=1,
+                    )
+                    for sel_s1 in (sel3, sel3_i32):
+                        for splits in (1, 2, 4, 8, 16, 32, 64, 128):
+                            qsa_decode(
+                                q3,
+                                q3,
+                                keys,
+                                values,
+                                u1,
+                                0,
+                                sel_s1,
+                                pos3,
+                                scale=qsa.softmax_scale,
+                                block=qsa.block,
+                                pdl=False,
+                                shift=1,
+                                force_splits=splits,
+                            )
                 qsa_decode(
                     q1,
                     q1,
@@ -709,8 +726,9 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
             g3_x = torch.zeros((self.config.linear_num_value_heads, self.config.linear_value_head_dim), dtype=torch.bfloat16, device=device)
             g3_g = torch.zeros((1, self.config.linear_num_value_heads, self.config.linear_value_head_dim), dtype=torch.bfloat16, device=device)
-            g3_w = torch.ones((self.config.linear_value_head_dim,), dtype=torch.bfloat16, device=device)
-            gated_rms_norm(g3_x, g3_g, g3_w, self.config.rms_norm_eps)
+            for w_dtype in (torch.bfloat16, torch.float32):
+                g3_w = torch.ones((self.config.linear_value_head_dim,), dtype=w_dtype, device=device)
+                gated_rms_norm(g3_x, g3_g, g3_w, self.config.rms_norm_eps)
             torch.cuda.empty_cache()
 
     def capture_cuda_graphs(self):

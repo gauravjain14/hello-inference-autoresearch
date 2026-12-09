@@ -469,15 +469,18 @@ def warmup_conv_prefill(
     tr = torch.zeros((4,), dtype=torch.long, device=dev)
     varlen_causal_conv1d_silu_qkv(proj, st3, w_gdn, cu, tr, key_dim=key_dim, val_dim=val_dim, pdl=pdl)
     a_log = torch.zeros((num_value_heads,), dtype=torch.float32, device=dev)
-    dt_b = torch.zeros((num_value_heads,), dtype=torch.bfloat16, device=dev)
-    gdn_beta_decay(
-        proj, a_log, dt_b, a_off=conv_dim + val_dim, b_off=conv_dim + val_dim + num_value_heads,
-        num_value_heads=num_value_heads, pdl=pdl,
-    )
+    for dt_dtype in (torch.bfloat16, torch.float32):
+        dt_b = torch.zeros((num_value_heads,), dtype=dt_dtype, device=dev)
+        gdn_beta_decay(
+            proj, a_log, dt_b, a_off=conv_dim + val_dim, b_off=conv_dim + val_dim + num_value_heads,
+            num_value_heads=num_value_heads, pdl=pdl,
+        )
     ple_in = torch.zeros((1, 4, ple_width), dtype=torch.bfloat16, device=dev)
     st9 = torch.zeros((1, ple_width, 9), dtype=torch.bfloat16, device=dev)
     w_ple = torch.zeros((ple_width, 1, 4), dtype=torch.bfloat16, device=dev)
-    varlen_causal_conv1d_silu(ple_in, st9, w_ple, cu, tr, dilation=3, apply_silu=True, pdl=pdl)
+    # Qwen4PLELayer calls varlen_causal_conv1d_silu with pdl=False; warm both if pdl is enabled.
+    for ple_pdl in ((False, True) if pdl else (False,)):
+        varlen_causal_conv1d_silu(ple_in, st9, w_ple, cu, tr, dilation=3, apply_silu=True, pdl=ple_pdl)
 
 
 __all__ = [

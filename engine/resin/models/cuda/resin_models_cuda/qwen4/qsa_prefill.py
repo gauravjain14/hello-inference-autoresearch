@@ -2,8 +2,8 @@
 
 Replaces the reference prompt path (``attention.block_keys``, FP32 ``indexing.select_blocks``,
 ``indexing.sparse_pages`` CSR, FlashInfer FA2 decode wrapper, and separate ``sigmoid_gate``)
-with an adaptive Hopper SM90 pipeline that speeds up BOTH short cached-tail AgentX turns
-(Q=1..512 at 4K..100K context) AND cold long-prompt prefills (Q=4K..36K) monotonically:
+with an adaptive Hopper SM90 pipeline that speeds up both short cached-tail continuations
+and long-prompt prefills monotonically:
 
 1. ``_block_keys_kernel`` (Triton): single-launch 4-token FP32 mean -> BF16 -> one-centered
    RMSNorm -> BF16 -> partial NeoX RoPE -> BF16 (supports ``SHIFT=0`` for target, ``SHIFT=1``
@@ -19,10 +19,10 @@ with an adaptive Hopper SM90 pipeline that speeds up BOTH short cached-tail Agen
 4. Adaptive block-sparse attention + fused BF16 ``sigmoid(gate)`` epilogue:
    - ``N <= 16``: direct-unit Split-KV (``_qsa_direct_split_kernel`` + ``_qsa_direct_merge_kernel``),
      reading ``selected[q, top]`` straight from 128-token KV units with zero union overhead.
-   - ``16 < N <= 128``: causal-bounded ``BQ=8`` (M=64 WGMMA) Split-KV
+   - ``16 < N <= 32``: causal-bounded ``BQ=8`` (M=64 WGMMA) Split-KV
      (``qsa_build_union_8`` + ``_qsa_union_split_kernel`` + ``_qsa_direct_merge_kernel``)
      to saturate all 132 H200 SMs.
-   - ``128 < N <= 512``: causal-bounded ``BQ=8`` (M=64 WGMMA) single-pass
+   - ``32 < N <= 512``: causal-bounded ``BQ=8`` (M=64 WGMMA) single-pass
      (``qsa_build_union_8`` + ``_qsa_union_attn_kernel``) with fused ``sigmoid(gate)``.
    - ``N > 512``: causal-bounded ``BQ=16`` (M=128 WGMMA) single-pass
      (``qsa_build_union_16`` + ``_qsa_union_attn_kernel``) with fused ``sigmoid(gate)``.
@@ -2204,6 +2204,8 @@ def warmup_qsa_prefill(
         (3, 512),
         (6, 512),
         (12, 512),
+        (16, 12),
+        (16, 20),
         (24, 512),
         (48, 512),
         (160, 512),

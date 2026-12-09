@@ -137,7 +137,7 @@ def main():
         ("bq8_split_n24_l6", 24, 2051, 600, 6),
         ("bq8_n64_l4", 64, 2051, 1057, 4),
         ("bq8_n257_l7", 257, 2051, 1057, 7),
-        ("tail_only_nb0_l0", 12, 0, 0, 0),
+        ("tail_only_nb0_l0", 3, 0, 0, 0),
         ("dense_window_l3", 12, 0, 20, 3),
         ("bq16_n520_l1", 520, 2051, 1057, 1),
         ("bq16_n2048_nonaligned_l1", 2048, 2051, 1057, 1),
@@ -163,18 +163,19 @@ def main():
         # Quick H200 latency verification across all 4 tiers after BQ8_SPLIT_MAX_Q=32
         sys.path.insert(0, str(ROOT / "kar/tasks/kernels-r19-2"))
         import inputs as kar_inputs
-        for n, pos_start, nb, label in (
-            (16, 36848, 9216, "q16_ctx36k"),
-            (24, 36840, 9216, "q24_ctx36k"),
-            (64, 36800, 9216, "q64_ctx36k"),
-            (128, 36736, 9216, "q128_ctx36k"),
-            (256, 36608, 9216, "q256_ctx36k"),
-            (1024, 35840, 9216, "q1024_ctx36k"),
-            (4096, 32768, 9216, "q4096_ctx36k"),
-            (34813, 2051, 9216, "q34813_ctx36k"),
+        scale = 256**-0.5
+        for n, context, label in (
+            (16, 36848, "q16_ctx36k"),
+            (24, 36840, "q24_ctx36k"),
+            (64, 36800, "q64_ctx36k"),
+            (128, 36736, "q128_ctx36k"),
+            (256, 36608, "q256_ctx36k"),
+            (1024, 35840, "q1024_ctx36k"),
+            (4096, 32768, "q4096_ctx36k"),
+            (34813, 2051, "q34813_ctx36k"),
         ):
-            args_in = kar_inputs.make((n, pos_start, nb, 0), seed=0)
-            q, g, iq, k, v, idx, u, pr, pos, nw, bcos, bsin, layer, scale = args_in
+            args_in = kar_inputs.make(0, n, context, overlap="realistic", device="cuda")
+            q, g, iq, k, v, idx, u, pr, pos, nw, bcos, bsin, layer = args_in
             # Warmup 3 iters
             for _ in range(3):
                 mod_p.qsa_prefill.qsa_prefill(q, g, iq, k, v, idx, u, pr, pos, nw, bcos, bsin, layer=layer, scale=scale, pdl=True)
