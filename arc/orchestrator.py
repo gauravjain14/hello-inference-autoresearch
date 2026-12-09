@@ -3736,7 +3736,9 @@ class Orchestrator:
             return 1
         cap = max(1, int(gpu_lease.cap()))
         per = max(1, int(self.spec.hardware.count))
-        return max(1, min(int(self.spec.lanes.max_concurrent), cap // per))
+        mc_env = os.environ.get("ARC_MAX_CONCURRENT", "").strip()
+        mc = max(1, int(mc_env)) if mc_env.isdigit() else int(self.spec.lanes.max_concurrent)
+        return max(1, min(mc, cap // per))
 
     def _reap_gates(self) -> None:
         for rq, th in list(self.gate_threads.items()):
@@ -5201,6 +5203,11 @@ class Orchestrator:
                     continue
                 if not any(any(kw in k.lower() for kw in kws) for k, _ in open_states):
                     uncovered_triggers.append(tc)
+            # Crunch fast-path: if plenty of open levers already exist and no structural trigger is uncovered,
+            # skip redundant serial LLM architect passes before staffing.
+            if (os.environ.get("ARC_SKIP_ARCHITECT_IF_OPEN", "").strip().lower() in ("1", "true", "yes")
+                    and not uncovered_triggers and len(open_states) >= 6):
+                return diag
             # Only skip when every structural trigger already has an open lever AND >=2 architect levers are queued
             if not uncovered_triggers and len(open_arch) >= 2 and diag.get("plateau_rounds", 0) < 2:
                 return diag
