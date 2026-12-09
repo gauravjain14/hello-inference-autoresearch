@@ -102,7 +102,7 @@ python_version() {
 }
 
 python_has_core_deps() {
-  "$1" -c 'import fastapi, uvicorn, pydantic' 2>/dev/null
+  "$1" -c 'import fastapi, uvicorn, pydantic, numpy, scipy, huggingface_hub, cryptography' 2>/dev/null
 }
 
 find_cli() {
@@ -131,7 +131,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     PYVER="$(python_version "$PY")"
     ok "Python: $PY (v$PYVER)"
     if python_has_core_deps "$PY"; then
-      ok "Python core deps (fastapi, uvicorn, pydantic): installed"
+      ok "Python core deps (fastapi, uvicorn, pydantic, numpy, scipy, huggingface_hub, cryptography): installed"
     else
       warn "Python core deps missing in $PY — run ./scripts/setup.sh"
     fi
@@ -219,9 +219,9 @@ else
 fi
 
 if python_has_core_deps "$PY"; then
-  ok "Core Python API packages (fastapi, uvicorn, pydantic) are already installed."
+  ok "Core Python API packages (fastapi, uvicorn, pydantic, numpy, scipy, huggingface_hub, cryptography) are already installed."
 else
-  warn "Core Python API packages (fastapi, uvicorn, pydantic) are not installed in $PY."
+  warn "Core Python API packages (fastapi, uvicorn, pydantic, numpy, scipy, huggingface_hub, cryptography) are not installed in $PY."
   printf "\n"
   printf "  How would you like to install Python dependencies?\n"
   printf "    %s[1]%s Create a dedicated virtual environment at .venv/ (Recommended)\n" "${BOLD}" "${RESET}"
@@ -418,11 +418,11 @@ fi
 step "Step 3/4 · GPU Compute Setup (Where Profiling & Engine Builds Run)"
 printf "\n"
 printf "  Where will Arc run GPU profiling, engine compilation, and benchmarks?\n\n"
-printf "    %s[1]%s Local NVIDIA GPUs %s(skip cloud GPU setup)%s\n" "${BOLD}" "${RESET}" "${DIM}" "${RESET}"
+printf "    %s[1]%s Local NVIDIA GPUs %s(not supported yet: climbs run on Modal today)%s\n" "${BOLD}" "${RESET}" "${DIM}" "${RESET}"
 printf "        %sUse NVIDIA GPUs directly attached to this workstation/server.%s\n\n" "${DIM}" "${RESET}"
 printf "    %s[2]%s Modal Serverless GPUs — H200 / B200 %s(Recommended)%s\n" "${BOLD}" "${RESET}" "${GREEN}" "${RESET}"
 printf "        %sZero-ops on-demand H200/B200 containers with per-second billing (built-in runner).%s\n\n" "${DIM}" "${RESET}"
-printf "    %s[3]%s Cloud GPU Box via SSH (Lambda Labs, RunPod, Prime Intellect, CoreWeave, etc.)\n" "${BOLD}" "${RESET}"
+printf "    %s[3]%s Cloud GPU Box via SSH %s(not supported yet: climbs run on Modal today)%s\n" "${BOLD}" "${RESET}" "${DIM}" "${RESET}"
 printf "        %sProvision your own GPU VM/bare-metal box and connect via SSH.%s\n\n" "${DIM}" "${RESET}"
 printf "    %s[4]%s Skip GPU setup for now %s(explore Console / run CPU tests only)%s\n\n" "${BOLD}" "${RESET}" "${DIM}" "${RESET}"
 
@@ -434,7 +434,7 @@ if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
     while IFS= read -r line; do
       info "    • $line"
     done <<< "$LOCAL_GPUS"
-    DEFAULT_GPU_OPT="1"
+    info "    (Arc's job runner does not use local GPUs yet; choose Modal to run climbs.)"
   fi
 fi
 
@@ -443,6 +443,8 @@ GPU_CHOICE="$(prompt_default "Select GPU compute provider (1-4)" "$DEFAULT_GPU_O
 case "$GPU_CHOICE" in
   1)
     save_env_var "ARC_GPU_PROVIDER" "local"
+    warn "Arc's job runner sends every GPU job to Modal today; local GPUs are not wired in yet."
+    warn "Climbs will stop at the first GPU step until Modal is set up (re-run setup and pick option 2)."
     if command -v nvidia-smi >/dev/null 2>&1; then
       ok "Local NVIDIA GPU mode configured (skipping cloud GPU setup)."
     else
@@ -516,6 +518,8 @@ case "$GPU_CHOICE" in
     ;;
   3)
     save_env_var "ARC_GPU_PROVIDER" "ssh"
+    warn "Arc's job runner sends every GPU job to Modal today; SSH GPU boxes are not wired in yet."
+    warn "Climbs will stop at the first GPU step until Modal is set up (re-run setup and pick option 2)."
     printf "\n  %s▸ Dedicated Cloud GPU Box Setup Hints%s\n" "${BOLD}" "${RESET}"
     info "  Popular GPU cloud providers with H100 / H200 / B200 Linux boxes (CUDA 12.4+):"
     info "    • Lambda Labs Cloud  : https://cloud.lambdalabs.com/instances"

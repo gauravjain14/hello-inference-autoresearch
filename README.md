@@ -48,7 +48,7 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 | **Nightly (`g-step-r802-1-8`)** | **`3,091 / 359.0`** | **`13,168 / 152.4`** | **`17,243 / 96.3`** (`+21.9% vs vLLM`) | **`41 ms`** | **`97.27%`** | **`0`** |
 | *Ref · vLLM* | *2,813 / 331.6* | *10,328 / 140.0* | *14,146 / 94.4* | *116 ms* | *96.97%* | *0* |
 
-#### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX *(Official `3,600 s` Verified · Active Climb)*
+#### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX *(Ongoing · Official `3,600 s` Verified)*
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/)
 - **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`r4`, commit `c4c4c4c` — 4 autonomous iterations `r1 → r4`)
 - **Measurement basis:** Every cell below is a full **official `3,600 s` (1-hour)** cold-container AgentX soak (`max_context=131,072`, `semianalysis_cc_traces_weka_062126`, `0` errors across all 9 runs). In Round 24 (`r4`), Arc's autonomous `runtime` lane solved the 1-hour HBM KV cliff by offloading the `20.5 GB` FP8 PLE N-gram table to pinned host RAM via a CUDA-graph-capturable UVA zero-copy Triton gather and right-sizing the activation reserve (`12 → 6 GiB`), doubling HBM KV capacity from **`43.4 GB → 90.63 GB` (`1,352` slabs, exceeding vLLM's `85.34 GiB`)**.

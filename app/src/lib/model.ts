@@ -306,7 +306,7 @@ export interface Exp {
   gsm8k?: number
 }
 
-const ENGINE_TAG = /^(engine|integration-r\d+|cleared-r\d+)$/
+const ENGINE_TAG = /^(engine|integration-r\d+|cleared-r\d+|r\d+-official-\d+s)$/
 export function baseTag(tag: string) {
   return tag.replace(/-c\d+$/, '')
 }
@@ -401,20 +401,38 @@ export function buildsFor(t: Target, exps?: Exp[]): Build[] {
     const eng = engines[engines.length - 1]
     const concs = [...new Set(own.flatMap((e) => Object.keys(e.pts).map(Number)))].sort((a, b) => a - b)
     const top = concs[concs.length - 1]
-    const cands = own.filter((e) => (e.status === 'kept' || e.status === 'held') && isNum(val(e.pts[top], 'tput')))
+    const engMode = eng?.pts[top]?.mode ?? Object.values(eng?.pts ?? {})[0]?.mode
+    // Strictly like-for-like: only promote a Nightly candidate that is newer than the latest merged engine
+    // AND measured in the exact same benchmark mode (never compare 300 s/900 s fast mode against official 3,600 s).
+    const cands = own.filter((e) => {
+      if (e.status !== 'kept' && e.status !== 'held') return false
+      if (!isNum(val(e.pts[top], 'tput'))) return false
+      if (eng) {
+        if (e.at < eng.at) return false
+        const candMode = e.pts[top]?.mode ?? Object.values(e.pts)[0]?.mode
+        if (engMode && candMode && candMode !== engMode) return false
+      }
+      return true
+    })
     const best = cands.sort((a, b) => (val(b.pts[top], 'tput') ?? 0) - (val(a.pts[top], 'tput') ?? 0))[0]
     if (eng) {
+      const msKey = eng.tag.replace(/-/g, '_')
+      const msGsm = t.raw.verified_milestones?.[msKey]?.gsm8k_accuracy
+      const engGsm = eng.gsm8k ?? (isNum(msGsm) ? msGsm * 100 : undefined)
+      const isOngoing = t.releaseStatus !== 'ready'
       out.push({
         id: 'engine',
         kind: 'engine',
-        title: 'Stable · Merged',
+        title: isOngoing ? 'Ongoing · Merged' : 'Stable · Merged',
         label: eng.tag,
         at: eng.at,
         pts: eng.pts,
         exp: eng,
-        gsm8k: eng.gsm8k,
+        gsm8k: engGsm,
         status: 'engine',
-        about: 'Last merged mainline build — cleared speed, accuracy, and independent code review. Deploy this channel for guaranteed production performance.',
+        about: isOngoing
+          ? 'Latest merged checkpoint verified on the official 3,600 s benchmark (0 errors). Optimization is ongoing toward hardware speed of light.'
+          : 'Last merged mainline build — cleared speed, accuracy, and independent code review. Deploy this channel for guaranteed production performance.',
       })
     }
     if (best && (!eng || (val(best.pts[top], 'tput') ?? 0) > (val(eng.pts[top], 'tput') ?? 0))) {
@@ -480,7 +498,7 @@ export function workloadLabel(spec: any, t: Target) {
 }
 export function modeLabel(spec: any, t: Target) {
   const w = spec?.workload
-  if (w) return `${w.mode === 'official' ? 'Official' : 'Fast'} mode · ${w.duration_s} s per load`
+  if (w) return `${w.mode === 'official' ? 'Official' : 'Fast'} mode · ${Number(w.duration_s).toLocaleString()} s per load`
   if (Object.keys(t.raw.baselines ?? {}).some((k) => k.includes('3600s'))) return 'Official mode · 3,600 s per load'
   return ''
 }

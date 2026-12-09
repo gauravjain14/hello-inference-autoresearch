@@ -1482,8 +1482,8 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         },
         {
             "id": "cleared_r19",
-            "version": "Merged · r1",
-            "title": "Iteration 1 (r1): Warm-prefix 2-token speculation + zero-finding review (49,332 tok/s)",
+            "version": "Merged · r1 (300 s fast)",
+            "title": "Iteration 1 (r1): Warm-prefix 2-token speculation + zero-finding review (49,332 tok/s · 300 s fast)",
             "status": "merged",
             "seen": "Fixing sparse-only token routing and verifying with two planted-bug tests cleared independent code review with 0 findings.",
             "change": "Persisted shifted 2-token draft state (288 KiB/slot) across warm prefix hits (87–92% cache hit rate, 1.98–1.99 tok/step accepted) with batched decode up to 8 requests and clean sparse-only packed attention routing.",
@@ -1506,8 +1506,8 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         },
         {
             "id": "integration_r20",
-            "version": "Merged · r2",
-            "title": "Iteration 2 (r2): GPU-only boundary-retention KV + short-first scheduling (49,799 tok/s · −36% c=16 TTFT)",
+            "version": "Merged · r2 (300 s fast)",
+            "title": "Iteration 2 (r2): GPU-only boundary-retention KV + short-first scheduling (49,799 tok/s · 300 s fast · −36% TTFT)",
             "status": "merged",
             "seen": "Host-tier KV offloading and 512-tok state slabs hurt p90 interactivity (−23% to −31%) on 1× H200. Stripping host-tier drag while keeping GPU-only gmu=0.93, prompt-boundary retention, turn eviction, and short-first scheduling passed review cleanly.",
             "change": "Enabled gmu=0.93, RESIN_PROMPT_BOUNDARY_WRITE_THROUGH=1, RESIN_STACK_TURN_EVICTION=1, RESIN_STACK_SHORT_FIRST=1, and 64K checkpoint interval.",

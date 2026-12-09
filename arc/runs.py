@@ -17,7 +17,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from arc import ledger, review, spend, steering
+from arc import agents, ledger, review, spend, steering
 from arc.agents import alive as _alive_child
 from arc.gpu_lease import ROOT
 from arc.lease_low import wait_state

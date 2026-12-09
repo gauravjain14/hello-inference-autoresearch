@@ -36,8 +36,8 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-if ! "$PY" -c 'import fastapi, uvicorn, pydantic' 2>/dev/null; then
-  echo "[arc] Missing Python API packages (fastapi, uvicorn, pydantic) in $PY." >&2
+if ! "$PY" -c 'import fastapi, uvicorn, pydantic, numpy, scipy, huggingface_hub, cryptography' 2>/dev/null; then
+  echo "[arc] Missing Python packages from requirements.txt in $PY." >&2
   echo "[arc] Run ./scripts/setup.sh to install dependencies and configure credentials." >&2
   exit 1
 fi

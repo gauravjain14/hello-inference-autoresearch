@@ -144,7 +144,8 @@ export function displayIter(tag?: string | null, style: 'short' | 'long' = 'shor
   if (s === 'cleared-r19') return style === 'long' ? 'Iteration 1 (r1)' : 'r1'
   if (s === 'integration-r20') return style === 'long' ? 'Iteration 2 (r2)' : 'r2'
   if (s === 'integration-final') return style === 'long' ? 'Iteration 3 (r3)' : 'r3'
-  if (s === 'integration-r24') return style === 'long' ? 'Iteration 4 (r4)' : 'r4'
+  if (s === 'r3-official-3600s') return style === 'long' ? 'Iteration 3 (r3 · 3,600 s)' : 'r3 (3,600 s)'
+  if (s === 'integration-r24') return style === 'long' ? 'Iteration 4 (r4 · 3,600 s)' : 'r4 (3,600 s)'
   const m = s.match(/^(?:integration|cleared)-r(\d+)$/)
   if (m) return style === 'long' ? `Round ${m[1]}` : `r${m[1]}`
   return s
