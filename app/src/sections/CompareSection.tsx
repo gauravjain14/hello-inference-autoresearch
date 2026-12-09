@@ -44,16 +44,6 @@ export function CompareSection() {
           />
         </div>
         {activeView === 'bars' ? <CompareBars series={shown} k={k} concs={d.concs} /> : <Pareto series={shown} concs={d.concs} />}
-        {t.context >= 65536 && t.model.includes('Qwen4') && val(t.vllm[16], 'tput') === undefined && (
-          <div className="callout" style={{ marginTop: 14, padding: '11px 14px', fontSize: 13 }}>
-            <div>
-              <b style={{ color: 'var(--ink)' }}>c=16 reference note:</b>{' '}
-              The earlier 300 s fast-mode <span className="mono">c=16</span> calibration point was invalidated by a client-side{' '}
-              <span className="mono">agentx-harness 1.0.14</span> worker startup race (<span className="mono">0</span> vLLM server failures).
-              Full official 3,600 s (<span className="mono">c=1, 8, 16</span>) measurements for both Arc and vLLM are queued on identical 1× H200 containers.
-            </div>
-          </div>
-        )}
         <div className="hr" />
         <Disclosure summary={<span className="muted">Full measured table</span>}>
           <div style={{ overflowX: 'auto' }}>

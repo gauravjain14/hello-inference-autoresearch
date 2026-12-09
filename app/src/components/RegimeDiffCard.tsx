@@ -28,19 +28,19 @@ export function RegimeDiffCard({
       longVal: 'Warm-prefix speculation loss, prefill queuing & KV pressure',
     },
     {
-      dim: 'Compiled in Stable',
+      dim: 'Compiled in latest build',
       shortVal: 'Fused recurrent verify + overlapped launches, 4-in-1 attention, graphed short prefill',
-      longVal: '2-token warm-prefix draft cache (288 KiB/slot), gmu=0.93 boundary-retention KV, fused SM90 QSA prefill + merged GEMMs',
+      longVal: 'UVA zero-copy FP8 PLE CPU offload (90.6 GB KV), 2-token warm-prefix draft cache, boundary-retention KV, fused SM90 QSA prefill + merged GEMMs',
     },
     {
       dim: 'Prefill & decode step (H200)',
       shortVal: '7.6 ms b=1 decode · 17,243 tok/s Nightly (batched MTP-2)',
-      longVal: '988.8 ms 36K prefill (−31.2%) · 7.95 ms b=16 decode (77% SoL) · 96.89% GSM8K',
+      longVal: '979.8 ms 36K prefill (−31.8%) · 7.97 ms b=16 decode · 90.63 GB HBM KV (1,352 slabs) · 96.89% GSM8K',
     },
     {
       dim: 'Verified H200 result',
       shortVal: '17,243 tok/s Nightly (1.22× vLLM @ c=16) · 13,505 Stable',
-      longVal: '49,799 tok/s @ c=16 (+40.6% vs start, 0 err, 300 s fast) · 153.5 p90i & 0.70 s TTFT @ c=8 (3,600 s official running)',
+      longVal: '30,302 tok/s @ c=16 (+7.4% tput, +59% p90i, −55% p90 TTFT vs r3, 0 err, official 3,600 s; vLLM ref 34,821)',
     },
   ]
 

@@ -54,10 +54,11 @@ export function Fleet() {
 
   // Strictly measured H200 ratios from real verified run ledgers
   const isDeepSeek = roiModel === 'deepseek_1m'
+  const isQwen131k = roiModel === 'qwen4_131k'
   const roiSpec = roiModel === 'qwen4_2k'
     ? { label: 'Qwen4-35B-A3B · 40K Nightly (c=16)', ours: 17243.1, ref: 14146.4, basis: 'Measured 1× H200 fixed 2K→256 (c=16): 17,243 vs 14,146 tok/s/GPU official vLLM baseline (g-step-r802-1-8, 97.3% GSM8K, 0 errors)' }
-    : roiModel === 'qwen4_131k'
-      ? { label: 'Qwen4-35B-A3B · 131K Stable (c=16)', ours: 49798.9, ref: 35423.6, basis: 'Measured 1× H200 131K multi-turn coding (300 s fast, c=16): 49,799 vs 35,424 tok/s/GPU start baseline (+40.6% in 3 iterations r1→r3 from the 40K engine, 0 err; r3 cut 36K prefill −31% to 989 ms & hit 96.89% GSM8K; official 3,600 s sweep running)' }
+    : isQwen131k
+      ? { label: 'Qwen4-35B-A3B · 131K r4 (c=16, 3,600 s)', ours: 30302.2, ref: 28217.8, basis: 'Official 3,600 s 1× H200 131K AgentX (c=16, 0 errors): r4 UVA FP8 PLE offload doubled KV 43.4 → 90.63 GB (exceeding vLLM 85.3 GiB), cutting p90 TTFT −55% (2.27 → 1.02 s), +59% p90i, +7.4% tput vs r3 (30,302 vs 28,218; vLLM MTP-3 ref 34,821)' }
       : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 26789, ref: 26463, basis: 'Measured 4× H200 official 1-hr 1M multi-turn coding (c=16): 26,789 vs 26,463 tok/s/GPU (1.01×), 35.23M HBM KV tokens (1.76× vLLM, 6.2× start, 0 evictions), p50 TTFT 205 ms vs 275 ms (−25%), 97.27% GSM8K' }
   const speedup = roiSpec.ours / roiSpec.ref
   const gpusNeeded = Math.ceil(fleetGpus / speedup)
@@ -125,7 +126,7 @@ export function Fleet() {
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
             <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>
-              Measured H200 Economics · {roiModel === 'qwen4_131k' ? 'vs Start baseline ($4.99/GPU-hr)' : isDeepSeek ? '1M context capacity & latency vs vLLM' : 'vs vLLM on H200 ($4.99/GPU-hr)'}
+              Measured H200 Economics · {isQwen131k ? '131K official 3,600 s soak (r4 vs r3 · active climb)' : isDeepSeek ? '1M context capacity & latency vs vLLM' : 'vs vLLM on H200 ($4.99/GPU-hr)'}
             </div>
             <div className="row wrap gap-12" style={{ marginTop: 8 }}>
               <Seg
@@ -134,11 +135,11 @@ export function Fleet() {
                 onChange={setRoiModel}
                 options={[
                   { value: 'qwen4_2k', label: 'Qwen4 40K Nightly' },
-                  { value: 'qwen4_131k', label: 'Qwen4 131K Stable' },
+                  { value: 'qwen4_131k', label: 'Qwen4 131K r4 (3,600 s)' },
                   { value: 'deepseek_1m', label: 'DeepSeek 1M Stable' },
                 ]}
               />
-              {!isDeepSeek && (
+              {!isDeepSeek && !isQwen131k && (
                 <Seg
                   size="sm"
                   value={fleetGpus}
@@ -167,6 +168,21 @@ export function Fleet() {
               <div>
                 <div className="label">1-hr throughput</div>
                 <div className="tnum" style={{ fontSize: 26, fontWeight: 620 }}>26,789 <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>tok/s</span></div>
+              </div>
+            </div>
+          ) : isQwen131k ? (
+            <div className="row wrap gap-24" style={{ alignItems: 'center' }}>
+              <div>
+                <div className="label">HBM KV capacity</div>
+                <div className="tnum" style={{ fontSize: 26, fontWeight: 620, color: 'var(--arc-ink)' }}>90.6 GB <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>2.09× r3</span></div>
+              </div>
+              <div>
+                <div className="label">1-hr p90 TTFT vs r3</div>
+                <div className="tnum good" style={{ fontSize: 26, fontWeight: 620 }}>−55%</div>
+              </div>
+              <div>
+                <div className="label">1-hr c=16 throughput</div>
+                <div className="tnum" style={{ fontSize: 26, fontWeight: 620 }}>30,302 <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>tok/s (+59% p90i)</span></div>
               </div>
             </div>
           ) : (

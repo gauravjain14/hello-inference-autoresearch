@@ -869,7 +869,7 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
             merged_tag = integ_jobs[-1].parent.name
             idata = _read_json(integ_jobs[-1])
             if idata and isinstance(idata.get("step"), dict):
-                label_tag = {"cleared-r19": "r1", "integration-r20": "r2", "integration-final": "r3"}.get(merged_tag, merged_tag)
+                label_tag = {"cleared-r19": "r1", "integration-r20": "r2", "integration-final": "r3", "integration-r24": "r4"}.get(merged_tag, merged_tag)
                 variants.append({
                     "id": "merged",
                     "label": f"Stable · Merged ({label_tag})",
@@ -1440,6 +1440,16 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
     fin_b16 = next((r.get("wall_ms") for r in ((s_fin.get("step") or {}).get("regimes") or []) if r.get("batch") == 16), None)
     fin_pref = ((s_fin.get("step") or {}).get("prefill") or {}).get("wall_ms")
     fin_gsm = (s_fin.get("accuracy") or {}).get("acc") or 0.9689
+
+    s_r24 = _read_json(r131_jobs / "integration-r24" / "result.json") or {}
+    r24_pts = {p.get("conc"): p for p in (s_r24.get("points") or []) if isinstance(p, dict)}
+    r24_p1 = r24_pts.get(1) or {}
+    r24_p8 = r24_pts.get(8) or {}
+    r24_p16 = r24_pts.get(16) or {}
+    r24_b1 = next((r.get("wall_ms") for r in ((s_r24.get("step") or {}).get("regimes") or []) if r.get("batch") == 1), None)
+    r24_b16 = next((r.get("wall_ms") for r in ((s_r24.get("step") or {}).get("regimes") or []) if r.get("batch") == 16), None)
+    r24_pref = ((s_r24.get("step") or {}).get("prefill") or {}).get("wall_ms")
+    r24_gsm = (s_r24.get("accuracy") or {}).get("acc") or 0.9689
     s1 = ms_map.get("autonomous_specdec_r1_1_28") or ms_map.get("autonomous_agentx_131k_mtp2_persist") or {}
     chapters = [
         {
@@ -1516,27 +1526,55 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         },
         {
             "id": "integration_final",
-            "version": "Shipped · r3",
+            "version": "Merged · r3",
             "title": "Iteration 3 (r3): Fused SM90 QSA prefill + merged GDN/QSA GEMMs + varlen conv1d+SiLU (−31% 36K prefill · 96.89% GSM8K)",
-            "status": "shipped",
-            "seen": "Even at 49.8K tok/s, 36K prompt prefill took 1,439 ms (15% of H200 SoL) and c=8 p90 TTFT sat at 1.07 s due to unfused QSA sparse-attention selection, separate GDN/QSA projections, and padded conv1d.",
+            "status": "merged",
+            "seen": "Even at 49.8K tok/s in 300 s fast mode, 36K prompt prefill took 1,439 ms (15% of H200 SoL) and a full 3,600 s official soak exposed a severe KV eviction cliff at c=16 (43.4 GB / 638 slabs → 77.2% cache hit, 24.0 p90i, 2.27 s p90 TTFT).",
             "change": "Stacked confirmed fused SM90 QSA prefill (RESIN_QWEN4_QSA_PREFILL=fused), merged QSA/GDN input projections, and varlen causal_conv1d+SiLU onto r2 with all 6 code-review findings resolved (58/58 CPU tests).",
-            "outcome": "Confirmed on H200 in just 3 iterations from the 40K base engine: 36K prefill dropped 1,439 → 988.8 ms (−31.2% / 1.45× faster; Prefill SoL 15% → 22%), b=16 decode dropped 8.28 → 7.95 ms (77% SoL), c=1 hit 10,164 tok/s (0.68 s TTFT), c=8 hit 153.5 p90i (+33.6% vs start) and 0.70 s TTFT (−40%), and GSM8K hit 96.89% (−0.08 pts vs vLLM) with 0 server errors.",
+            "outcome": "Cut 36K prefill 1,439 → 988.8 ms (−31.2%) and lifted GSM8K to 96.89% with 0 errors. Official 3,600 s baseline: c=1 12,061, c=8 20,109, c=16 28,218 tok/s (24.0 p90i, 2.27 s p90 TTFT, 77.2% hit) — proving HBM KV capacity was the 1-hour bottleneck.",
             "measured": {
                 "decode_b1_ms": round(float(fin_b1), 2) if isinstance(fin_b1, (int, float)) else 7.48,
                 "decode_b16_ms": round(float(fin_b16), 2) if isinstance(fin_b16, (int, float)) else 7.95,
                 "prefill_ms": round(float(fin_pref), 1) if isinstance(fin_pref, (int, float)) else 988.8,
-                "tput_per_gpu": r20_p16.get("tput_per_gpu") or 49798.9,
-                "c1_tput": fin_p1.get("tput_per_gpu") or 10163.9,
-                "c8_tput": fin_p8.get("tput_per_gpu") or 36401.4,
-                "p90_intvty": fin_p8.get("p90_intvty") or 153.54,
-                "p50_ttft_ms": round(float(fin_p8["p50_ttft"]) * 1000.0, 1) if isinstance(fin_p8.get("p50_ttft"), (int, float)) else 277.0,
+                "tput_per_gpu": 28217.8,
+                "c1_tput": 12060.7,
+                "c8_tput": 20109.4,
+                "p90_intvty": 23.95,
+                "p50_ttft_ms": 354.0,
+                "cache_hit_rate": 0.772,
+                "duration_s": 3600,
                 "gsm8k_accuracy": fin_gsm,
                 "errors": 0,
             },
-            "flags": ["r3 shipped (3 iterations total)", "RESIN_QWEN4_QSA_PREFILL=fused", "merged GDN/QSA GEMMs", "varlen conv1d+SiLU", "988.8 ms 36K prefill (−31%)", "6/6 review fixes"],
+            "flags": ["r3 merged", "RESIN_QWEN4_QSA_PREFILL=fused", "merged GDN/QSA GEMMs", "varlen conv1d+SiLU", "988.8 ms 36K prefill (−31%)", "official 3,600 s verified"],
             "exp_tag": "integration-final",
+        },
+        {
+            "id": "integration_r24",
+            "version": "Latest · r4 (3,600 s)",
+            "title": "Iteration 4 (r4): UVA zero-copy FP8 PLE CPU offload + 6 GiB reserve (90.63 GB KV · −55% p90 TTFT · +59% p90i)",
+            "status": "merged",
+            "seen": "On the full 3,600 s official soak, r3 held only 43.4 GB (638 slabs) of HBM KV because the 20.47 GB FP8 PLE N-gram table sat on GPU, checkpoint assembly leaked 19.07 GiB in PyTorch's caching allocator, and activation reserve was oversized at 12 GiB.",
+            "change": "Autonomously implemented UVA zero-copy pinned host RAM offload for the FP8 PLE N-gram table (CUDA-graph capturable fused Triton gather + side-stream prefill prefetch, 0-ULP bit-exact), eliminated the 19.07 GiB shard leak, and right-sized breakable activation reserve 12 → 6 GiB (17/17 H200 parity tests).",
+            "outcome": "Doubled HBM KV capacity 43.4 → 90.63 GB (1,352 slabs, exceeding vLLM's 85.34 GiB). Official 3,600 s verification (0 errors across c=1/8/16): c=16 climbed 28,218 → 30,302 tok/s (+7.4%, 1,603 reqs), p50i 99.1 → 149.9 (+51%), p90i 24.0 → 38.1 (+59%), p90 TTFT 2.27 → 1.02 s (−55%), cache hit 77.2% → 86.7% (+9.5 pp), 36K prefill 979.8 ms, GSM8K 96.89%. Next open gap vs vLLM MTP-3 (34,821 tok/s, 198.4 p90i): chunk=36,864 prefill stalls & MTP-2 vs MTP-3 acceptance.",
+            "measured": {
+                "decode_b1_ms": round(float(r24_b1), 2) if isinstance(r24_b1, (int, float)) else 7.47,
+                "decode_b16_ms": round(float(r24_b16), 2) if isinstance(r24_b16, (int, float)) else 7.97,
+                "prefill_ms": round(float(r24_pref), 1) if isinstance(r24_pref, (int, float)) else 979.8,
+                "tput_per_gpu": r24_p16.get("tput_per_gpu") or 30302.2,
+                "c1_tput": r24_p1.get("tput_per_gpu") or 12162.0,
+                "c8_tput": r24_p8.get("tput_per_gpu") or 20451.0,
+                "p50_intvty": r24_p16.get("p50_intvty") or 149.89,
+                "p90_intvty": r24_p16.get("p90_intvty") or 38.14,
+                "p50_ttft_ms": round(float(r24_p16["p50_ttft"]) * 1000.0, 1) if isinstance(r24_p16.get("p50_ttft"), (int, float)) else 307.0,
+                "cache_hit_rate": r24_p16.get("cache_hit_rate") or 0.8672,
+                "duration_s": 3600,
+                "gsm8k_accuracy": r24_gsm,
+                "errors": 0,
+            },
+            "flags": ["r4 merged (official 3,600 s)", "UVA zero-copy FP8 PLE offload", "90.63 GB KV (1,352 slabs)", "−55% c=16 p90 TTFT", "+59% c=16 p90i", "96.89% GSM8K"],
+            "exp_tag": "integration-r24",
             "profiler_variant": "merged",
         },
     ]
-    return {"target_id": target_id, "summary": {"start_tput": 35423.6, "end_tput": r20_p16.get("tput_per_gpu") or 49798.9}, "chapters": chapters}
+    return {"target_id": target_id, "summary": {"start_tput": 28217.8, "end_tput": r24_p16.get("tput_per_gpu") or 30302.2}, "chapters": chapters}

@@ -129,7 +129,7 @@ export function ClimbSection() {
       {t.model.includes('Qwen4') && t.context >= 65536 && (
         <div className="callout arc" style={{ marginBottom: 18, padding: '12px 16px', fontSize: 13.5 }}>
           <div>
-            <b>Only 3 iterations (r1 → r2 → r3) to specialize an existing engine to 131K:</b> Starting from Arc’s compiled 40K Qwen4 engine (16 iterations / 97 experiments from scratch), Arc adapted it to 131K multi-turn coding in just <b>3 merged iterations</b> — lifting peak throughput <b>+40.6%</b> (35,424 → 49,799 tok/s, 0 errors) and cutting 36K prefill <b>−31.2%</b> (1,439 → 988.8 ms).
+            <b>4 merged iterations (r1 → r4) · Official 3,600 s verified:</b> Starting from Arc’s compiled 40K Qwen4 engine, Arc specialized it to 131K multi-turn coding across 4 merged iterations — culminating in <b>r4</b> (UVA zero-copy FP8 PLE CPU offload + right-sized reserve), doubling HBM KV from <b>43.4 → 90.63 GB</b> (exceeding vLLM’s 85.34 GiB), lifting 1-hr c=16 throughput <b>28,218 → 30,302 tok/s (+7.4%)</b>, p90i <b>+59%</b>, and cutting p90 TTFT <b>−55%</b> (2.27 → 1.02 s) with <b>96.89% GSM8K</b> and <b>0 errors</b>.
           </div>
         </div>
       )}

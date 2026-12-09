@@ -268,9 +268,9 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
     is_131k = "131k" in target_id.lower() or run_id.endswith("234851")
     if is_131k:
         vllm_ref: dict[str, Any] = {
-            "1": {"tput_per_gpu": 10807.6, "p90_intvty": 272.26, "p50_intvty": 334.8, "p90_ttft_ms": 662.0, "cache_hit_rate": 0.917},
-            "8": {"tput_per_gpu": 38153.5, "p90_intvty": 251.86, "p50_intvty": 331.9, "p90_ttft_ms": 291.0, "cache_hit_rate": 0.954},
-            "16": {"tput_per_gpu": None, "p90_intvty": None, "p50_intvty": None, "note": "Not measured in 300s fast calibration (aiperf 1.0.14 client startup race; 0 vLLM server failures)"},
+            "1": {"tput_per_gpu": 14107.1, "p90_intvty": 302.07, "p50_intvty": 347.13, "p50_ttft_ms": 159.0, "p90_ttft_ms": 290.0, "p50_itl_ms": 2.88, "cache_hit_rate": 0.9362, "acceptance_length": 2.284, "requests": 676, "mode": "official", "duration_s": 3600},
+            "8": {"tput_per_gpu": 24389.9, "p90_intvty": 243.33, "p50_intvty": 323.99, "p50_ttft_ms": 159.0, "p90_ttft_ms": 294.0, "p50_itl_ms": 3.09, "cache_hit_rate": 0.9384, "acceptance_length": 2.277, "requests": 1249, "mode": "official", "duration_s": 3600},
+            "16": {"tput_per_gpu": 34820.5, "p90_intvty": 198.4, "p50_intvty": 300.75, "p50_ttft_ms": 163.0, "p90_ttft_ms": 322.0, "p50_itl_ms": 3.33, "cache_hit_rate": 0.9338, "acceptance_length": 2.291, "requests": 1864, "mode": "official", "duration_s": 3600},
             "gsm8k_pct": 96.97,
         }
         turbo_runs: list[dict[str, Any]] = []
@@ -309,7 +309,7 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
         "best_integration_c16_p90_intvty": 0.0,
         "best_integration_tag": None,
         "latest_specdec_c16_tput_per_gpu": 0.0,
-        "vllm_c16_tput_per_gpu": None if is_131k else 14146.4,
+        "vllm_c16_tput_per_gpu": 34820.5 if is_131k else 14146.4,
         "vllm_ref": vllm_ref,
         "gsm8k_accuracy_pct": None,
         "gates_confirmed": 0,

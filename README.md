@@ -48,18 +48,18 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 | **Nightly (`g-step-r802-1-8`)** | **`3,091 / 359.0`** | **`13,168 / 152.4`** | **`17,243 / 96.3`** (`+21.9% vs vLLM`) | **`41 ms`** | **`97.27%`** | **`0`** |
 | *Ref · vLLM* | *2,813 / 331.6* | *10,328 / 140.0* | *14,146 / 94.4* | *116 ms* | *96.97%* | *0* |
 
-#### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX *(300 s fast-mode verified; official 3,600 s sweep running)*
+#### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX *(Official `3,600 s` Verified · Active Climb)*
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/)
-- **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`r3` — specialized from the compiled 40K engine in **3 iterations: `r1 → r2 → r3`**)
-- **Measurement basis:** The table below reflects `300 s` fast-mode AgentX measurements (`max_context=131,072`). Full official `3,600 s` AgentX runs for both Arc `r3` and vLLM (`c=1, 8, 16`) are in progress and will replace these preview figures once complete.
+- **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`r4`, commit `c4c4c4c` — 4 autonomous iterations `r1 → r4`)
+- **Measurement basis:** Every cell below is a full **official `3,600 s` (1-hour)** cold-container AgentX soak (`max_context=131,072`, `semianalysis_cc_traces_weka_062126`, `0` errors across all 9 runs). In Round 24 (`r4`), Arc's autonomous `runtime` lane solved the 1-hour HBM KV cliff by offloading the `20.5 GB` FP8 PLE N-gram table to pinned host RAM via a CUDA-graph-capturable UVA zero-copy Triton gather and right-sizing the activation reserve (`12 → 6 GiB`), doubling HBM KV capacity from **`43.4 GB → 90.63 GB` (`1,352` slabs, exceeding vLLM's `85.34 GiB`)**.
 
-| Build (`1× H200`, `300 s` fast-mode AgentX, `max_context=131,072`) | `c=1` Tput / p90i / TTFT | `c=8` Tput / p90i / TTFT | `c=16` Tput / p90i / TTFT | 36K Prefill | GSM8K (1,319 Q) | Server Errors |
+| Build (`1× H200`, official `3,600 s` AgentX, `max_context=131,072`) | HBM KV Pool | `c=1` Tput / p90i / p90 TTFT | `c=8` Tput / p90i / p90 TTFT | `c=16` Tput / p50i / p90i / p90 TTFT / Hit | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|
-| **Start (`40K` base engine)** | `9,609 / 157.0 / 0.74 s` | `34,925 / 115.0 / 1.23 s` | `35,424 / 80.3` | `1,437 ms` | — | `0` |
-| **Iteration 1 (`r1`: warm-prefix MTP-2)** | `10,023 / 198.3 / 0.71 s` | `36,740 / 137.9 / 1.17 s` | `49,332 (+39.3%) / 95.0 / 1.97 s` | `1,437 ms` | `96.66%` | **`0`** |
-| **Iteration 2 (`r2`: boundary KV + sched)** | `10,066 / 203.2 / 0.71 s` | `36,792 / 147.8 / 1.07 s` | **`49,799 (+40.6%) / 89.6 / 1.25 s`** | `1,439 ms` | `96.66%` | **`0`** |
-| **Iteration 3 (`r3`: fused SM90 prefill)** | **`10,164 / 201.7 / 0.68 s`** | **`36,401 / 153.5 (+34%) / 0.70 s (−40%)`** | `65,497 / 103.8 / 0.75 s` *(120 s diag; primary c=16 hit aiperf client race)* | **`988.8 ms (−31.2%)`** | **`96.89%`** | **`0`** |
-| *Ref · vLLM (`0.1.dev26393`)* | *10,808 / 272.3 / 0.66 s* | *38,154 / 251.9 / 0.29 s* | *Not measured (aiperf 1.0.14 client race; 0 vLLM server failures)* | — | *96.97%* | *0* |
+| **Arc `r3` (`030141a`)** | `43.4 GB` (`638` slabs) | `12,061 / 204.4 / 0.64 s` | `20,109 / 47.3 / 0.89 s` | `28,218 / 99.1 / 24.0 / 2.27 s / 77.2%` | `96.89%` | `0` |
+| **Arc `r4` (`c4c4c4c` · UVA PLE offload)** | **`90.63 GB` (`1,352` slabs)** | **`12,162 / 203.1 / 0.56 s`** | **`20,451 / 46.3 / 0.70 s`** | **`30,302 (+7.4%) / 149.9 (+51%) / 38.1 (+59%) / 1.02 s (−55%) / 86.7% (+9.5 pp)`** | **`96.89%`** | **`0`** |
+| *Ref · vLLM (`0.1.dev26393`, MTP-3)* | *85.34 GiB* | *14,107 / 302.1 / 0.29 s* | *24,390 / 243.3 / 0.29 s* | *34,821 / 300.8 / 198.4 / 0.32 s / 93.4%* | *96.97%* | *0* |
+
+> **Honest status:** `r4` eliminated the 1-hour KV eviction cliff (`−55%` p90 TTFT, `+59%` p90i, `+7.4%` throughput over `r3` at `c=16`, `979.8 ms` 36K prefill, `0` errors), while still trailing vLLM's MTP-3 by ~13% on 1-hour throughput due to `chunk=36,864` prefill stalls during decode and MTP-2 (`~2.01` tok/step) vs MTP-3 (`~2.29` tok/step). Marked `improving` as active next-wave optimization.
 
 ---
 
