@@ -115,6 +115,60 @@ def dismiss_run(rid: str) -> dict:
     return {"ok": True, "id": rid, "dismissed": True}
 
 
+class ConsoleNudgeBody(BaseModel):
+    text: str
+    lane: str | None = None
+    why: str = "console steering nudge"
+    redirect: bool = False
+
+
+@app.get("/runs/{rid}/steering")
+def get_run_steering(rid: str) -> dict:
+    """Local console read-only view of applied & pending steering nudges/proposals for a run."""
+    _known(rid)
+    from arc import api_steering, steering
+    return {
+        **steering.view(rid, api_steering._window_default(rid)),
+        "orchestrator_alive": runs.pid_alive(runs.orchestrator_pid(rid)),
+    }
+
+
+@app.post("/runs/{rid}/nudge")
+def console_nudge_run(rid: str, body: ConsoleNudgeBody) -> dict:
+    """Local loopback console steering nudge: signs with the workstation operator secret when accounts are off
+    and queues a verified steer_requested record for the orchestrator (never relaxes any gate)."""
+    _known(rid)
+    from arc import review, steering
+    if accounts.enabled():
+        raise HTTPException(403, "Use /v1/runs/{rid}/nudge with operator credentials when accounts are enabled.")
+    secret = review.operator_secret()
+    if not secret:
+        raise HTTPException(403, "Operator secret not initialized on this workstation.")
+    owners = review.owners()
+    by = owners[0] if owners else "owner"
+    target = {"lane": body.lane.strip()} if (body.lane and body.lane.strip() and body.lane.strip() != "all") else None
+    action = "redirect" if body.redirect else "nudge"
+    try:
+        sha = steering.request(rid, action, by=by, why=body.why, token=secret, text=body.text, target=target)
+    except steering.Invalid as e:
+        raise HTTPException(422, str(e)) from e
+    except steering.Conflict as e:
+        raise HTTPException(409, str(e)) from e
+    except steering.Forbidden as e:
+        raise HTTPException(403, str(e)) from e
+    alive = runs.pid_alive(runs.orchestrator_pid(rid))
+    return {
+        "ok": True,
+        "sha": sha,
+        "action": action,
+        "by": by,
+        "target": target,
+        "orchestrator_alive": alive,
+        "note": "Queued for orchestrator — delivered to agents at the next checkpoint." if alive
+                else "Queued in ledger — will apply when this run resumes.",
+    }
+
+
 @app.get("/runs")
 def list_runs() -> dict:
     out = []

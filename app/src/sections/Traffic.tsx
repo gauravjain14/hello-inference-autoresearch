@@ -96,17 +96,34 @@ export function TrafficSection() {
   const sp = s?.spec_acceptance
   const steps = tt.breakdown?.steps ?? {}
   const cause = CAUSE[tt.tail_cause]
-  const notes = (d.run?.signals?.advisor_notes ?? []) as any[]
+  const maxBatch = concs.reduce((a, c) => Math.max(a, mixC[c]?.decode_batch_p50 ?? 0), 0)
+  const highLoadMeasured = (isNum(s?.gpu_util_p50) && s.gpu_util_p50 >= 60) || maxBatch >= 8
+  const rawNotes = (d.run?.signals?.advisor_notes ?? []) as any[]
+  const notes = rawNotes.filter((n) => {
+    const txt = `${n?.title ?? ''} ${n?.body ?? ''}`
+    if (highLoadMeasured && /load is too light/i.test(txt)) return false
+    return true
+  })
+
+  const latestEngineTag = d.builds.find((b) => b.kind === 'engine')?.label
+  const snapLabel = snap?.tag === 'engine' ? 'Starting engine' : (snap?.tag ?? 'Latest step trace').replace('integration-r', 'Round ')
+  const isOlderThanStable = Boolean(latestEngineTag && snap?.tag && snap.tag !== latestEngineTag)
 
   return (
     <section className="section" id="traffic">
       <SectionHead n="05" title="The traffic it serves"
-        lede="What the engine actually saw during its last full measurement: how busy it was, how much came from cache, and what made requests wait."
-        right={snaps.length > 1 && (
+        lede={
+          isOlderThanStable
+            ? <>Step-level telemetry recorded on <b style={{ color: 'var(--ink)' }}>{snapLabel}</b> (showing the raw workload bottlenecks Arc is optimizing; latest merged build is <span className="mono">{latestEngineTag}</span>).</>
+            : <>What the engine saw during its step-traced measurement (<b style={{ color: 'var(--ink)' }}>{snapLabel}</b>): GPU busy share, prefix cache hits, KV pressure, and why requests waited.</>
+        }
+        right={snaps.length > 1 ? (
           <div className="stack gap-4" style={{ alignItems: 'flex-end' }}>
             <span className="label">Measured with</span>
             <Seg size="sm" value={snap?.tag ?? ''} onChange={setTag} options={snaps.map((x) => ({ value: x.tag, label: x.tag === 'engine' ? 'start' : x.tag.replace('integration-r', 'round ') }))} />
           </div>
+        ) : (
+          <span className="pill outline">Source: {snapLabel}</span>
         )} />
 
       <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr 1fr', gap: 16 }}>

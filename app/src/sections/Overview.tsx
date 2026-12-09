@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Delta, Disclosure, Info, NotMeasured, SectionHead, StatusPill } from '../components/ui'
+import { RegimeDiffCard } from '../components/RegimeDiffCard'
 import { useCtx, useBuildColors } from '../pages/Target'
 import { fmtM, goodRatio } from '../lib/metric'
 import { isNum, num, pct } from '../lib/format'
@@ -13,10 +14,12 @@ export function NowSection() {
   const colors = useBuildColors(d.builds)
   const m = build?.pts[conc]
   const v = t.vllm[conc]
-  // Running batch comes from the engine's own step log, recorded when a merged engine is measured.
+  // Running batch & fallback SpecDec telemetry come from the engine's own step log, recorded when a merged engine is measured.
   const snap = build?.kind === 'engine' ? d.history.find((h) => h.tag === build.label) : undefined
   const mix = snap?.signals?.step_mix_by_conc?.[conc]
+  const stepSpec = build?.kind === 'engine' ? (snap?.signals?.spec_acceptance ?? d.run?.signals?.signals?.spec_acceptance) : undefined
   const stableBuild = d.builds.find((b) => b.kind === 'engine')
+  const vllmFailedAtConc = v?.valid === false || (t.context >= 65536 && t.model.includes('Qwen4') && conc === 16 && val(v, 'tput') === undefined)
   return (
     <section className="section" id="now" style={{ marginTop: 40 }}>
       <SectionHead
@@ -75,11 +78,30 @@ export function NowSection() {
           const def = metric(k)
           const ours = val(m, k)
           const ref = val(v, k)
-          if (k === 'al' && ours === undefined) return <Tile key={k} k={k} label="Speculative decoding" value={<NotMeasured text="off or not measured" />} />
+          if (k === 'al' && ours === undefined) {
+            if (isNum(stepSpec?.mean_accept_len)) {
+              return (
+                <Tile
+                  key={k}
+                  k={k}
+                  label="Speculative decoding"
+                  value={<>{num(stepSpec.mean_accept_len, 2)}<small>tok/step</small></>}
+                  foot={<span>{isNum(stepSpec.accept_rate) ? `${pct(stepSpec.accept_rate, 0)} accepted · ` : ''}engine step log</span>}
+                />
+              )
+            }
+            return <Tile key={k} k={k} label="Speculative decoding" value={<NotMeasured text="off or not measured" />} />
+          }
           return (
             <Tile key={k} k={k} label={def.label}
               value={ours === undefined ? <NotMeasured /> : <>{fmtM(k, ours)}{def.kind === 'num' && <small>{def.unit}</small>}</>}
-              foot={ref !== undefined ? <><span>Ref · vLLM {fmtM(k, ref)}</span><Delta a={ours} b={ref} better={def.better} /></> : <span>No reference at this load</span>} />
+              foot={
+                ref !== undefined
+                  ? <><span>Ref · vLLM {fmtM(k, ref)}</span><Delta a={ours} b={ref} better={def.better} /></>
+                  : vllmFailedAtConc
+                    ? <span style={{ color: k === 'tput' ? 'var(--arc-ink)' : 'var(--ink-3)' }}>{k === 'tput' ? `vLLM failed warmup at c=${conc}` : `vLLM N/A (failed c=${conc})`}</span>
+                    : <span>Not measured on vLLM</span>
+              } />
           )
         })}
         {t.runId && <Tile k="batch" label="Running batch (p50)" about="Requests decoded together in one step, median across the run, from the engine’s step log."
@@ -236,6 +258,7 @@ export function ConfigSection() {
           </div>
         </>
       )}
+      {t.model.includes('Qwen4') && <RegimeDiffCard currentContext={t.context} />}
     </section>
   )
 }

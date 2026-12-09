@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Drawer, RunPill, Seg, Skeleton } from '../components/ui'
 import { apiPost, reload, URLS, useNow } from '../lib/api'
-import { ago, num, when } from '../lib/format'
+import { ago, cleanRunSummary, num, when } from '../lib/format'
 import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
 import { SolCard } from '../components/Sol'
 import { useTarget, useTargets, type TargetData } from '../lib/useTarget'
@@ -124,6 +124,11 @@ export function TargetPage({ tkey }: { tkey: string }) {
                 Deploy this static build
               </a>
               {t.runId && (
+                <a href={`#/r/${encodeURIComponent(t.runId)}`} className="btn primary">
+                  {isRunning ? 'Steer live climb →' : 'Mission control & steering →'}
+                </a>
+              )}
+              {t.runId && (
                 <button
                   className="btn"
                   disabled={!!busyAction}
@@ -133,6 +138,17 @@ export function TargetPage({ tkey }: { tkey: string }) {
                 </button>
               )}
             </div>
+            {t.runId && isRunning && (
+              <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px', fontSize: 13 }}>
+                <div>
+                  <b>Live climb active:</b>{' '}
+                  {cleanRunSummary(d.runMeta).replace(/\.\s*Inspect active lanes or steer live below\.?/i, '')}{' '}
+                  <a href={`#/r/${encodeURIComponent(t.runId)}`} style={{ textDecoration: 'underline', fontWeight: 600 }}>
+                    Inspect live lanes or send a steering nudge →
+                  </a>
+                </div>
+              </div>
+            )}
             {(t.gitBranch || t.gitNightlyBranch) && (
               <div className="row wrap gap-8" style={{ marginTop: 10 }}>
                 {t.gitBranch && (

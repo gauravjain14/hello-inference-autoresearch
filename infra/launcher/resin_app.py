@@ -595,7 +595,9 @@ def _diagnostic(base_cfg: dict, work: str, concs: list[int], diag_s: int, mode: 
                                  duration=per_s, mode=mode, workload=loadgen.windowed(workload, per_s), context=ctx,
                                  out_dir=f"{d}/load-c{c}/aiperf_artifacts", metrics_url=None, trace_file=trace_file)
                 t_start = time.time_ns()
-                r = loadgen.run(a, f"{d}/load-c{c}", alive=lambda: procs["engine"].poll() is None)
+                diag_dl = time.time() + max(300, per_s * 2 + 120)
+                r = loadgen.run(a, f"{d}/load-c{c}", alive=lambda: procs["engine"].poll() is None,
+                                deadline=diag_dl, hard_deadline=diag_dl + 120)
                 time.sleep(3)  # the last steps of this point reach the collector
                 out["windows"].append({"conc": c, "t0_ns": t_start, "t1_ns": time.time_ns()})
                 out["load"].append({"conc": c, "rc": r["rc"], "minutes": r["minutes"], "failure": r["failure"],

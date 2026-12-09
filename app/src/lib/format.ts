@@ -80,3 +80,38 @@ export function duration(msv?: number) {
 }
 export const short = (s: string | undefined | null, n = 80) => (!s ? '' : s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 export const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
+
+/** Turns verbose internal orchestrator stop-rule strings into clean operator-grade copy. */
+export function cleanRunSummary(run: any): string {
+  if (!run) return ''
+  const phases: any[] = run.phases ?? []
+  const runningPhase = phases.find((p) => p.state === 'running')
+  if (run.status === 'running') {
+    const rawPhase = String(runningPhase?.summary ?? '').trim()
+    const staffM = rawPhase.match(/^round\s+(\d+):\s+staffing\s+(\d+)\s+lane\(s\)/i)
+    if (staffM) {
+      return `Round ${staffM[1]} active — ${staffM[2]} parallel autonomous lanes running on H200. Inspect active lanes or steer live below.`
+    }
+    if (rawPhase) return rawPhase.length > 160 ? `${rawPhase.slice(0, 158).trimEnd()}…` : rawPhase
+    return `Climbing autonomously in round ${run.round || 1} — pause or steer live below.`
+  }
+  const raw = String(run.headline ?? '').trim()
+  if (!raw) return `Status: ${run.status ?? 'unknown'}`
+  if (/Stopping rule:\s*timeline/i.test(raw)) {
+    const leftM = raw.match(/leaves\s+(\d+)\s+minutes/i)?.[1]
+    const needM = raw.match(/needs up to\s+(\d+)\s+minutes/i)?.[1]
+    const rnd = run.round ? ` after round ${run.round}` : ''
+    if (leftM && needM) return `Reached timeline limit${rnd} (${leftM} min left; next H200 gate needed ~${needM} min).`
+    return `Reached timeline limit${rnd}.`
+  }
+  if (/Stopping rule:\s*no_open_levers/i.test(raw)) {
+    return 'Paused — all queued optimization levers were exhausted; resume or add a steering direction to open a fresh wave.'
+  }
+  if (/Stopping rule:\s*budget/i.test(raw)) {
+    return 'Stopped at configured GPU budget ceiling.'
+  }
+  if (/Stopping rule:\s*stopped/i.test(raw)) {
+    return 'Paused cleanly by operator.'
+  }
+  return raw.length > 180 ? `${raw.slice(0, 178).trimEnd()}…` : raw
+}

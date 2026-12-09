@@ -3,7 +3,7 @@ import { RunPill, Seg, Skeleton, StatusPill, Tip } from '../components/ui'
 import { laneName } from '../lib/vocab'
 import { Spark } from '../charts/Small'
 import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
-import { ago, num } from '../lib/format'
+import { ago, cleanRunSummary, num } from '../lib/format'
 import { ctxLabel, latestSnap, solOf, val, workloadLabel, type Target } from '../lib/model'
 import { SolBars } from '../components/Sol'
 import { useRuns, useTarget, useTargets } from '../lib/useTarget'
@@ -42,11 +42,11 @@ export function Fleet() {
     }
   }
 
-  // Strictly measured H200 ratios from real verified run ledgers (exact same vLLM baselines as Deploy & Model pages)
+  // Strictly measured H200 ratios from real verified run ledgers
   const roiSpec = roiModel === 'qwen4_2k'
     ? { label: 'Qwen4-35B-A3B · 40K Nightly (c=16)', ours: 17243.1, ref: 14146.4, basis: 'Measured 1× H200 fixed 2K→256 (c=16): 17,243 vs 14,146 tok/s/GPU official vLLM baseline (g-step-r802-1-8, 97.3% GSM8K, 0 errors)' }
     : roiModel === 'qwen4_131k'
-      ? { label: 'Qwen4-35B-A3B · 40K Stable p90 (c=16)', ours: 104.1, ref: 94.42, basis: 'Measured 1× H200 fixed 2K→256 (c=16): p90 interactivity 104.1 vs 94.4 tok/s/user official vLLM (13,505 tok/s/GPU, Stable merged R801)' }
+      ? { label: 'Qwen4-35B-A3B · 131K Stable (c=16)', ours: 49331.9, ref: 35423.6, basis: 'Measured 1× H200 131K AgentX (c=16): 49,332 vs 35,424 tok/s/GPU starting engine (+39.3%, Stable cleared-r19, 96.7% GSM8K, 0 errors; vLLM failed warmup at c=16)' }
       : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 20.96, ref: 18.3136, basis: 'Measured 4× H200 100K decode step: 18.31 ms vs vLLM 20.96 ms (1.14× faster step) · 26,789 tok/s/GPU official 1-hr AgentX · 6.2× HBM KV capacity' }
   const speedup = roiSpec.ours / roiSpec.ref
   const gpusNeeded = Math.ceil(fleetGpus / speedup)
@@ -63,7 +63,7 @@ export function Fleet() {
         <div className="hero-inner">
           <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
             <span className="pill" style={{ background: 'rgba(31, 163, 147, 0.22)', color: '#70e2d3', border: '1px solid rgba(112, 226, 211, 0.25)' }}>
-              Arc Autonomous Compiler · v1.1
+              Arc Autonomous Compiler · v1.2
             </span>
             {climbing > 0 && (
               <span className="pill" style={{ background: 'rgba(255, 255, 255, 0.08)', color: '#e6ebf2', border: '1px solid rgba(255, 255, 255, 0.14)' }}>
@@ -121,7 +121,7 @@ export function Fleet() {
                 onChange={setRoiModel}
                 options={[
                   { value: 'qwen4_2k', label: 'Qwen4 40K Nightly' },
-                  { value: 'qwen4_131k', label: 'Qwen4 40K Stable' },
+                  { value: 'qwen4_131k', label: 'Qwen4 131K Stable' },
                   { value: 'deepseek_1m', label: 'DeepSeek 1M Stable' },
                 ]}
               />
@@ -185,7 +185,7 @@ export function Fleet() {
         <div style={{ marginTop: 42 }}>
           <div className="row between wrap" style={{ marginBottom: 14, gap: 10 }}>
             <div>
-              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready · v1.0</div>
+              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready · v1.2</div>
               <h2 style={{ marginTop: 4, fontSize: 22 }}>Shipped static builds</h2>
             </div>
             <span className="faint" style={{ fontSize: 13 }}>Verified on H200 · 1,319-Q GSM8K gated · 0 serving errors</span>
@@ -266,7 +266,7 @@ function CustomRunsBlock({ eyebrow, title, items, now, busyRun, onDismiss }: {
                   <div className="mono faint" style={{ fontSize: 12, marginTop: 2 }}>{r.id}</div>
                 </div>
                 <div className={isRefused ? 'bad' : 'muted'} style={{ fontSize: 13, lineHeight: 1.45 }}>
-                  {r.headline || `Status: ${r.status}`}
+                  {cleanRunSummary(r)}
                 </div>
               </div>
               <div className="row gap-12 wrap" style={{ alignItems: 'center' }}>
@@ -303,20 +303,27 @@ function TargetCard({ t }: { t: Target }) {
   const nightlyB = d.builds.find((b) => b.kind === 'best')
   const head = stableB
   const spark = useMemo(() => {
-    const top = d.concs[d.concs.length - 1]
     const ex = d.exps ?? []
-    const engine = ex.filter((e) => e.status === 'engine').map((e) => ({ t: e.at, v: val(e.pts[top], 'tput') })).filter((p) => p.v !== undefined) as { t: number; v: number }[]
-    let bestSoFar = 0
-    const best: { t: number; v: number }[] = []
-    for (const e of ex) {
-      if (e.status !== 'kept' && e.status !== 'held') continue
-      const v = val(e.pts[top], 'tput')
-      if (v !== undefined && v > bestSoFar) {
-        bestSoFar = v
-        best.push({ t: e.at, v })
+    const forConc = (cc: number) => {
+      const eng = ex.filter((e) => e.status === 'engine').map((e) => ({ t: e.at, v: val(e.pts[cc], 'tput') })).filter((p) => p.v !== undefined) as { t: number; v: number }[]
+      let bestSoFar = 0
+      const bst: { t: number; v: number }[] = []
+      for (const e of ex) {
+        if (e.status !== 'kept' && e.status !== 'held') continue
+        const v = val(e.pts[cc], 'tput')
+        if (v !== undefined && v > bestSoFar) {
+          bestSoFar = v
+          bst.push({ t: e.at, v })
+        }
       }
+      return { engine: eng, best: bst, top: cc }
     }
-    return { engine, best, top }
+    const rev = [...d.concs].reverse()
+    for (const cc of rev) {
+      const s = forConc(cc)
+      if (s.engine.length >= 2) return s
+    }
+    return forConc(rev[0] ?? 16)
   }, [d.exps, d.concs])
   const sols = solOf(latestSnap(d.history))
   const cardSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])

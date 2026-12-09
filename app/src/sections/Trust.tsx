@@ -11,8 +11,21 @@ export function TrustSection() {
   const { t, d, openExp } = useCtx()
   const exps = (d.exps ?? []).filter((e) => e.run === t.runId)
   const gates = d.run?.gates ?? []
+  const mergedLevers = new Set<string>(
+    gates
+      .filter((g: any) => Array.isArray(g.merged) && g.merged.length > 0)
+      .flatMap((g: any) => g.merged as string[]),
+  )
+  // Track the latest reviewed gate per lever so a lever fixed & merged later is never shown as "pending fix".
   const reviewed = gates.filter((g: any) => g.review)
-  const blocked = reviewed.filter((g: any) => isBlocked(g.review))
+  const latestByLever = new Map<string, any>()
+  for (const g of reviewed) {
+    const key = String(g.lever ?? g.request)
+    latestByLever.set(key, g)
+  }
+  const blocked = [...latestByLever.values()].filter(
+    (g: any) => isBlocked(g.review) && !mergedLevers.has(String(g.lever ?? '')),
+  )
   const negs = gates.map((g: any) => g.negative_control).filter(Boolean)
   const negOk = negs.filter((n: any) => n.verdict === 'passed').length
   const acc = exps.filter((e) => e.gsm8k !== undefined)
@@ -89,12 +102,12 @@ function AccChart({ exps, refv, onOpen }: { exps: any[]; refv?: number; onOpen: 
   const [ref, w] = useWidth<HTMLDivElement>(600)
   const [hover, setHover] = useState<any>(null)
   const H = 220
-  const M = { t: 12, r: 16, b: 26, l: 48 }
+  const M = { t: 14, r: 96, b: 26, l: 48 }
   const vals = exps.map((e) => e.gsm8k as number)
   const lo = Math.min(...vals, (refv ?? 97) - 1.4)
   const hi = Math.max(...vals, (refv ?? 97) + 0.8)
   const Y = linear(lo, hi, H - M.b, M.t)
-  const X = linear(0, Math.max(1, exps.length - 1), M.l + 6, w - M.r)
+  const X = linear(0, Math.max(1, exps.length - 1), M.l + 8, w - M.r - 8)
   const ticks = useMemo(() => {
     const out = []
     for (let v = Math.ceil(lo * 2) / 2; v <= hi; v += 0.5) out.push(v)
@@ -103,7 +116,7 @@ function AccChart({ exps, refv, onOpen }: { exps: any[]; refv?: number; onOpen: 
   return (
     <div ref={ref} className="chart" style={{ height: H }}>
       <svg width={w} height={H}>
-        {refv !== undefined && <rect x={M.l} width={w - M.l - M.r} y={M.t} height={Math.max(0, Y(refv - 1) - M.t)} fill="var(--arc-soft)" />}
+        {refv !== undefined && <rect x={M.l} width={Math.max(0, w - M.l - M.r)} y={M.t} height={Math.max(0, Y(refv - 1) - M.t)} fill="var(--arc-soft)" />}
         {ticks.map((t) => (
           <g key={t} className="tick">
             <line className="gridline" x1={M.l} x2={w - M.r} y1={Y(t)} y2={Y(t)} />
@@ -112,10 +125,10 @@ function AccChart({ exps, refv, onOpen }: { exps: any[]; refv?: number; onOpen: 
         ))}
         {refv !== undefined && (
           <g>
-            <line x1={M.l} x2={w - M.r} y1={Y(refv)} y2={Y(refv)} stroke="var(--ref)" strokeDasharray="5 5" strokeWidth={1.5} />
-            <text x={w - M.r} y={Y(refv) - 6} textAnchor="end" style={{ fontSize: 11.5 }}>vLLM {refv.toFixed(2)}%</text>
-            <line x1={M.l} x2={w - M.r} y1={Y(refv - 1)} y2={Y(refv - 1)} stroke="var(--arc)" strokeWidth={1} opacity={0.6} />
-            <text x={w - M.r} y={Y(refv - 1) + 14} textAnchor="end" style={{ fontSize: 11.5 }}>lowest allowed</text>
+            <line x1={M.l} x2={w - M.r + 4} y1={Y(refv)} y2={Y(refv)} stroke="var(--ref)" strokeDasharray="5 5" strokeWidth={1.5} />
+            <text x={w - M.r + 8} y={Y(refv) + 4} textAnchor="start" style={{ fontSize: 11.5, fontWeight: 560, fill: 'var(--ink-2)' }}>vLLM {refv.toFixed(2)}%</text>
+            <line x1={M.l} x2={w - M.r + 4} y1={Y(refv - 1)} y2={Y(refv - 1)} stroke="var(--arc)" strokeWidth={1} opacity={0.65} />
+            <text x={w - M.r + 8} y={Y(refv - 1) + 4} textAnchor="start" style={{ fontSize: 11, fill: 'var(--ink-3)' }}>min {(refv - 1).toFixed(2)}%</text>
           </g>
         )}
         {exps.map((e, i) => (

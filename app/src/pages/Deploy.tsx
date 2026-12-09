@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Info, Seg, Skeleton } from '../components/ui'
+import { RegimeDiffCard } from '../components/RegimeDiffCard'
 import { apiPost, reload, URLS, useApi } from '../lib/api'
 import { when, num } from '../lib/format'
 import { buildExps, buildsFor, ctxLabel, val, type Target } from '../lib/model'
@@ -104,14 +105,19 @@ export function Deploy() {
         </div>
       </div>
 
-      {/* 2. Interactive Traffic-Drift Window X Policy */}
+      {/* 2. Interactive Traffic-Drift Switching Policy */}
       <div className="card" style={{ marginTop: 48 }}>
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
-            <div className="eyebrow">Traffic-regime governor</div>
-            <h2 style={{ fontSize: 21, marginTop: 4 }}>Observation window X &amp; automatic static-build switching</h2>
+            <div className="row gap-8 wrap" style={{ marginBottom: 4 }}>
+              <span className="eyebrow">Traffic-regime governor</span>
+              <span className={`pill ${autoSwitch ? 'arc' : 'outline'}`} style={{ height: 20, fontSize: 11, padding: '0 8px' }}>
+                {autoSwitch ? 'Auto-switch enabled' : 'Manual cutover (safe default)'}
+              </span>
+            </div>
+            <h2 style={{ fontSize: 21, marginTop: 4 }}>Automatic regime switching &amp; drift thresholds</h2>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-              When live traffic drifts by {shift}× for {hyst} consecutive {winMin}-minute windows, Arc loads the matching compiled static build or compiles a new regime target.
+              When live prompt or output lengths shift by {shift}× for {hyst} consecutive {winMin}-minute windows, Arc routes to the matching static build or queues a new regime compilation.
             </p>
           </div>
           <button className="btn primary" disabled={savingPolicy} onClick={savePolicy}>
@@ -120,7 +126,7 @@ export function Deploy() {
         </div>
 
         <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginTop: 20 }}>
-          <NumField label="Window X (minutes)" value={winMin} min={5} max={1440} step={5} onChange={setWinMin} help="Duration of each live traffic observation window." />
+          <NumField label="Rolling window (minutes)" value={winMin} min={5} max={1440} step={5} onChange={setWinMin} help="Duration of each live traffic observation window." />
           <NumField label="Consecutive windows" value={hyst} min={1} max={12} step={1} onChange={setHyst} help="Consecutive shifted windows required before declaring drift." />
           <NumField label="Shape-shift ratio (×)" value={shift} min={1.1} max={5} step={0.1} onChange={setShift} help="Median/p90 prompt or output length change factor." />
           <NumField label="Canary max traffic (%)" value={canary} min={1} max={50} step={1} onChange={setCanary} help="Maximum share of live traffic sent to a canary before full cutover." />
@@ -168,11 +174,13 @@ function FamilyDeployCard({ ts }: { ts: Target[] }) {
         {ts.map((t) => <TargetDeployTile key={t.id} t={t} />)}
       </div>
 
-      {switchSpec && (
+      {ts.length > 1 && ts[0].model.includes('Qwen4') ? (
+        <RegimeDiffCard compact />
+      ) : switchSpec ? (
         <div className="callout arc" style={{ marginTop: 16, padding: '11px 14px', fontSize: 13 }}>
           <div><b>Automatic regime switching:</b> {plainSpec(switchSpec).plain}</div>
         </div>
-      )}
+      ) : null}
     </div>
   )
 }
@@ -186,7 +194,7 @@ function TargetDeployTile({ t }: { t: Target }) {
   const nightly = builds.find((b) => b.kind === 'best')
 
   const [channel, setChannel] = useState<'stable' | 'nightly'>('stable')
-  const [deployMode, setDeployMode] = useState<'cli' | 'docker' | 'modal'>('cli')
+  const [deployMode, setDeployMode] = useState<'cli' | 'docker' | 'modal' | 'openai'>('cli')
   const [copied, setCopied] = useState(false)
 
   const activeChan = channel === 'nightly' && nightly ? 'nightly' : 'stable'
@@ -214,6 +222,9 @@ function TargetDeployTile({ t }: { t: Target }) {
     }
     if (deployMode === 'modal') {
       return `modal deploy infra/launcher/serve_app.py \\\n  --model ${t.model} --target targets/${t.id} --branch ${branch}`
+    }
+    if (deployMode === 'openai') {
+      return `curl http://localhost:8000/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${t.model}","messages":[{"role":"user","content":"Refactor this CUDA kernel."}],"max_tokens":512}'`
     }
     return `git checkout ${branch}\npython -m resin.serve --model ${t.model} --target targets/${t.id}`
   }, [deployMode, branch, t.model, t.id])
@@ -317,6 +328,7 @@ function TargetDeployTile({ t }: { t: Target }) {
               { value: 'cli', label: 'CLI' },
               { value: 'docker', label: 'Docker' },
               { value: 'modal', label: 'Modal' },
+              { value: 'openai', label: 'OpenAI API' },
             ]}
           />
           <button type="button" className="btn" onClick={copyCmd} style={{ height: 28, fontSize: 12, padding: '0 11px' }}>

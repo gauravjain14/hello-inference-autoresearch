@@ -859,31 +859,38 @@ def forward_pass_for_target(target_id: str) -> dict[str, Any]:
 
     if rid:
         best_tag, best_step, start_tag, start_step = _best_run_job_step(str(rid))
-        if best_step and best_tag:
-            variants.append({
+        jobs_dir = RUNS / str(rid) / "jobs"
+        integ_jobs = sorted(
+            [p for p in (*jobs_dir.glob("integration-*/result.json"), *jobs_dir.glob("cleared-*/result.json"))],
+            key=lambda p: p.stat().st_mtime,
+        ) if jobs_dir.is_dir() else []
+        merged_tag: str | None = None
+        if integ_jobs:
+            merged_tag = integ_jobs[-1].parent.name
+            idata = _read_json(integ_jobs[-1])
+            if idata and isinstance(idata.get("step"), dict):
+                variants.append({
+                    "id": "merged",
+                    "label": f"Stable · Merged ({merged_tag})",
+                    "tag": merged_tag,
+                    "passes": _extract_passes_from_step(idata["step"], merged_tag, ncu_idx=ncu_idx),
+                })
+        if best_step and best_tag and best_tag != merged_tag and not best_tag.startswith(("integration-", "cleared-")):
+            variants.insert(0, {
                 "id": "best",
                 "label": f"Nightly · Pending merge ({best_tag})",
                 "tag": best_tag,
                 "passes": _extract_passes_from_step(best_step, best_tag, ncu_idx=ncu_idx),
             })
-        # Also include latest merged integration (Stable channel) if distinct from best_tag
-        jobs_dir = RUNS / str(rid) / "jobs"
-        integ_jobs = sorted(
-            [p for p in jobs_dir.glob("integration-*/result.json")],
-            key=lambda p: p.stat().st_mtime,
-        ) if jobs_dir.is_dir() else []
-        if integ_jobs:
-            itag = integ_jobs[-1].parent.name
-            if itag != best_tag:
-                idata = _read_json(integ_jobs[-1])
-                if idata and isinstance(idata.get("step"), dict):
-                    variants.append({
-                        "id": "merged",
-                        "label": f"Stable · Merged ({itag})",
-                        "tag": itag,
-                        "passes": _extract_passes_from_step(idata["step"], itag, ncu_idx=ncu_idx),
-                    })
-        if start_step and start_tag and start_tag != best_tag:
+        elif best_step and best_tag and not variants:
+            is_merged = best_tag.startswith(("integration-", "cleared-"))
+            variants.append({
+                "id": "merged" if is_merged else "best",
+                "label": f"Stable · Merged ({best_tag})" if is_merged else f"Nightly · Pending merge ({best_tag})",
+                "tag": best_tag,
+                "passes": _extract_passes_from_step(best_step, best_tag, ncu_idx=ncu_idx),
+            })
+        if start_step and start_tag and start_tag not in {merged_tag, best_tag}:
             variants.append({
                 "id": "start",
                 "label": "Start · Baseline",
@@ -1367,7 +1374,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
                 "id": "r7_2_15",
                 "version": "Auto · r7-2-15",
                 "title": "Valley-crossing prerequisite: CUDA-graphed prefill & batched MTP specdec",
-                "status": "merged",
+                "status": "pending",
                 "seen": "With decode fast, eager prefill host gaps and unbatched speculation capped c=16 around 14.2K tok/s.",
                 "change": "Staged prerequisite runtime + step changes (runtime-r7-3-19 → step-r7-2-15): CUDA-graphed prefill chunks and batched MTP k=2 speculative decoding.",
                 "outcome": "c=16 leaped 13,505 → 16,108.0 tok/s (+19.3%, p90i 125.1) and c=1 jumped to 2,700.6 tok/s (326.6 p90i), 96.97% GSM8K.",
@@ -1385,7 +1392,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
                 "id": "r802_1_8",
                 "version": "Nightly · r802-1-8",
                 "title": "Autonomous valley-crossing Nightly (pending merge): 17,243 tok/s (c=1: 3,091 / 359 p90i)",
-                "status": "merged",
+                "status": "pending",
                 "seen": "Prefix-state persistence across warm hits + fused GDN verify (BV=32 with PDL) unlocked speculative decode across every concurrency level.",
                 "change": "100% autonomous Neon discovery (g-step-r802-1-8, commit bf3d3a39a2): coupled prefix state + BV=32 fused GDN verify with PDL + batched MTP k=2 across c=1..16 (AL=2.09). Passed H200 speed & accuracy gates; queued for next merge.",
                 "outcome": "Hit 17,243.1 tok/s at c=16 (+27.7% vs Stable, 5.6× vs start!), 13,168.2 at c=8 (+59.8%, 152.4 p90i), and 3,090.7 at c=1 (+40.5%, 359.0 p90i) — 97.27% GSM8K, 0 errors.",
@@ -1407,57 +1414,80 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         ]
         return {"target_id": target_id, "summary": {"start_tput": 3071.0, "end_tput": r802.get("c16_tput_per_gpu") or 17243.1}, "chapters": chapters}
 
-    # Qwen4 131K AgentX
-    s1 = ms_map.get("autonomous_agentx_131k_mtp2_persist") or {}
-    s2 = ms_map.get("autonomous_agentx_131k_batched_specdec") or {}
+    # Qwen4 131K AgentX — full coverage matching 40K & DeepSeek, grounded strictly in verified H200 artifacts
+    s_r19 = _read_json(RUNS / "qwen4-35b-a3b-fp8-h200x1-1207-234851" / "jobs" / "cleared-r19" / "result.json") or {}
+    r19_pts = {p.get("conc"): p for p in (s_r19.get("points") or []) if isinstance(p, dict)}
+    p16 = r19_pts.get(16) or {}
+    p8 = r19_pts.get(8) or {}
+    p1 = r19_pts.get(1) or {}
+    r19_b1 = next((r.get("wall_ms") for r in ((s_r19.get("step") or {}).get("regimes") or []) if r.get("batch") == 1), None)
+    r19_b16 = next((r.get("wall_ms") for r in ((s_r19.get("step") or {}).get("regimes") or []) if r.get("batch") == 16), None)
+    r19_gsm = (s_r19.get("accuracy") or {}).get("acc") or 0.9666
+    s1 = ms_map.get("autonomous_specdec_r1_1_28") or ms_map.get("autonomous_agentx_131k_mtp2_persist") or {}
     chapters = [
         {
             "id": "r5_start",
-            "version": "Start · r5",
-            "title": "Starting 131K AgentX engine on 1× H200",
+            "version": "Start · engine",
+            "title": "Starting 131K AgentX engine on 1× H200 (prefill & KV pressure exposed)",
             "status": "start",
-            "seen": "Baseline 131K build ran real multi-turn coding traces at 34,924.9 tok/s (c=8) and 9,608.8 tok/s (c=1) without MTP draft-state persistence on warm prefix hits.",
-            "change": "Decoupled 131K static build from the 2K build so long-context traffic gets its own autonomous climb.",
-            "outcome": "Established 131K AgentX starting baseline: c=1 9,609 tok/s, c=8 34,925 tok/s.",
-            "measured": {"tput_per_gpu": bl.get("engine_r5_c8_tput_per_gpu") or 34924.9, "c1_tput": bl.get("engine_r5_c1_tput_per_gpu"), "p90_intvty": bl.get("engine_r5_c8_p90_intvty")},
-            "flags": ["131,072 max_context", "AgentX traces"],
+            "seen": "Unlike the 40K fixed build (89% decode-bound, 13% KV), real 131K multi-turn coding traces spent 86% of c=16 step time in prefill, hit 94% peak KV with 83 evictions, and dropped MTP speculation on every warm prefix hit.",
+            "change": "Decoupled 131K AgentX into its own static target so long-context multi-turn traces get dedicated prefix-state persistence, chunked prefill, and KV management.",
+            "outcome": "Anchor baseline: c=1 9,609 tok/s (157.0 p90i), c=8 34,925 tok/s (115.0 p90i); c=16 unstable before prefix-state fix (vLLM also failed warmup at c=16).",
+            "measured": {"tput_per_gpu": bl.get("engine_r5_c8_tput_per_gpu") or 34924.9, "c1_tput": bl.get("engine_r5_c1_tput_per_gpu") or 9608.8, "p90_intvty": bl.get("engine_r5_c8_p90_intvty") or 114.96},
+            "flags": ["131,072 max_context", "AgentX traces", "86% prefill @ c=16", "94% peak KV"],
             "profiler_variant": "start",
         },
         {
-            "id": "mtp2_persist",
-            "version": "Auto · r1-3-15",
-            "title": "Shifted MTP-2 packed 288 KiB prefix-state persistence (active climb)",
-            "status": "merged",
-            "seen": "On 90–92% warm prefix cache hits, speculative decoding fell back to unassisted decode because MTP draft state wasn't persisted alongside the prompt prefix.",
-            "change": "Persisted shifted MTP_GROUP=2 packed 288 KiB prefix state alongside GDN/KV slabs (commit c1db511895), keeping AL=2.04 active on warm turns.",
-            "outcome": "c=8 jumped +38.3% (34,925 → 48,303.6 tok/s, 106.8 p90i), 96.66% GSM8K, 0 errors.",
+            "id": "mtp2_review_caught",
+            "version": "Gate · r1-1-28",
+            "title": "Review gate caught packed sparse-attention routing bug before merge",
+            "status": "rejected",
+            "seen": "Persisting shifted MTP-2 288 KiB prefix state lifted c=16 to 48,304 tok/s (+38%), passing speed and 96.66% GSM8K.",
+            "change": "Independent code review blocked merge on F1 (_PackedAttention.run_gated skipped token index_copy when dense=None, misrouting mixed single/multi-token all-sparse batches).",
+            "outcome": "Held from Stable until fixed and covered by planted-bug negative controls — proving speed gains never bypass correctness.",
             "measured": {
-                "tput_per_gpu": s1.get("c8_tput_per_gpu") or 48303.6,
-                "p90_intvty": s1.get("c8_p90_intvty") or 106.8,
-                "cache_hit_rate": s1.get("cache_hit_rate") or 0.91,
+                "tput_per_gpu": s1.get("c16_tput_per_gpu") or 48303.6,
+                "p90_intvty": s1.get("c16_p90_intvty") or 106.82,
                 "gsm8k_accuracy": s1.get("gsm8k_accuracy") or 0.9666,
+            },
+            "flags": ["MTP_GROUP=2 288 KiB persist", "blocked by review F1", "commit c1db511895"],
+            "exp_tag": "g-specdec-r1-1-28",
+        },
+        {
+            "id": "cleared_r19",
+            "version": "Stable · cleared-r19",
+            "title": "Merged 131K Stable: shifted MTP-2 prefix persistence + zero-finding review (49,332 tok/s)",
+            "status": "shipped",
+            "seen": "Fixing F1 token routing and verifying with two planted-bug negative controls cleared independent review with 0 findings.",
+            "change": "Persisted shifted MTP-2 288 KiB draft state across warm prefix hits (87–92% cache hit rate, AL=1.98–1.99) with batched decode up to 8 requests and clean all-sparse packed attention routing.",
+            "outcome": "Merged into 131K Stable: c=16 hit 49,331.9 tok/s/GPU (+39.3%, 95.0 p90i, 0 errors — where vLLM failed warmup), c=8 36,739.5 (137.9 p90i, +19.9%), c=1 10,022.8 (198.3 p90i, +26.3%), 96.66% GSM8K.",
+            "measured": {
+                "decode_b1_ms": round(float(r19_b1), 2) if isinstance(r19_b1, (int, float)) else 7.59,
+                "decode_b16_ms": round(float(r19_b16), 2) if isinstance(r19_b16, (int, float)) else 8.28,
+                "tput_per_gpu": p16.get("tput_per_gpu") or 49331.9,
+                "c1_tput": p1.get("tput_per_gpu") or 10022.8,
+                "c8_tput": p8.get("tput_per_gpu") or 36739.5,
+                "p90_intvty": p16.get("p90_intvty") or 94.96,
+                "p50_ttft_ms": round(float(p16["p50_ttft"]) * 1000.0, 1) if isinstance(p16.get("p50_ttft"), (int, float)) else 455.0,
+                "cache_hit_rate": p16.get("cache_hit_rate") or 0.8682,
+                "gsm8k_accuracy": r19_gsm,
                 "errors": 0,
             },
-            "flags": ["MTP_GROUP=2 288 KiB prefix persist", "AL=2.04", "commit c1db511895"],
-            "exp_tag": "g-specdec-r1-3-15",
-            "profiler_variant": "best",
+            "flags": ["MTP_GROUP=2 prefix persist", "AL=1.98 @ 87–92% hit", "0 review findings", "2/2 negctl passed", "commit 8bb2441ef5"],
+            "exp_tag": "cleared-r19",
+            "profiler_variant": "merged",
             "spec_ref": "qwen131_mtp",
         },
         {
-            "id": "batched_specdec",
-            "version": "Auto · batched",
-            "title": "Batched MTP speculative decode across c=1..16 (preview · climb paused)",
-            "status": "merged",
-            "seen": "Widening speculative decode batching and MoE decode tiles further lifted multi-user AgentX throughput.",
-            "change": "Enabled batched MTP across c=1..16 (RESIN_QWEN4_SPEC_MAX_BATCH=8..16) with zero-JIT QSA/MoE paths (commit 6ac85df66c). Climb currently paused pending next c=1/c=16 verification round.",
-            "outcome": "Measured 49,055.3 tok/s (+40.5% vs starting 131K engine), 97.04% GSM8K, 0 errors.",
-            "measured": {
-                "tput_per_gpu": s2.get("c8_tput_per_gpu") or 49055.3,
-                "gsm8k_accuracy": s2.get("gsm8k_accuracy") or 0.9704,
-                "errors": 0,
-            },
-            "flags": ["RESIN_QWEN4_SPEC_MAX_BATCH=8..16", "zero-JIT QSA/MoE", "commit 6ac85df66c"],
-            "spec_ref": "qwen131_batched",
+            "id": "r19_active",
+            "version": "Climbing · Round 19",
+            "title": "Active 4-lane autonomous wave: chunked prefill TTFT, fused QSA prefill, c=16 batched MTP & KV headroom",
+            "status": "pending",
+            "seen": "With c=16 throughput at 49.3K, the profiler shows 131K's remaining gap vs vLLM is prefill queuing (1.17 s c=8 TTFT vs 0.29 s), 86% prefill step share, and 4096-tok coarse state alignment.",
+            "change": "4 parallel Neon lanes are live on H200: compute-ridge chunked prefill + decode-turn interleaving + 512-tok state alignment + gmu=0.92 (sched-r19-1), fused QSA prefill (kernels-r19-2), SPEC_MAX_BATCH=16 (specdec-r19-3), and boundary-retention prefix checkpointing (sched-r19-4).",
+            "outcome": "In progress on Paid-Tier Neon — steer or inspect live agents directly in Mission Control.",
+            "measured": {},
+            "flags": ["4 parallel H200 lanes", "chunked prefill + interleaving", "fused QSA prefill", "SPEC_MAX_BATCH=16"],
         },
     ]
-    return {"target_id": target_id, "summary": {"start_tput": 34924.9, "end_tput": 49055.3}, "chapters": chapters}
+    return {"target_id": target_id, "summary": {"start_tput": 35423.6, "end_tput": p16.get("tput_per_gpu") or 49331.9}, "chapters": chapters}

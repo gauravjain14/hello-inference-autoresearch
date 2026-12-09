@@ -64,7 +64,7 @@ const PRESETS: Preset[] = [
   {
     id: 'kimi-k31',
     label: 'Kimi-K3.1-Pro · MoE',
-    sub: 'Test preflight sizing (1.56 TB)',
+    sub: 'Multi-node MoE · 1.56 TB weights',
     model: 'moonshotai/Kimi-K3.1-Pro',
     gpu: 'H200',
     count: 1,
@@ -549,21 +549,28 @@ export function Optimize() {
             </div>
           </div>
 
-          {/* Primary Actions */}
-          <div className="grid" style={{ gridTemplateColumns: '1fr 1.25fr', gap: 10, marginTop: 16 }}>
-            <button type="button" className="btn" disabled={!!busy} onClick={() => runPreflight()} style={{ justifyContent: 'center', height: 40 }}>
-              {busy === 'check' ? 'Checking HF & VRAM…' : preview ? 'Re-run preflight' : 'Run preflight check'}
-            </button>
+          {/* Primary Actions — explicit 2-step gate: Preflight first, then Launch */}
+          <div className="grid" style={{ gridTemplateColumns: isFresh && canLaunch ? '0.85fr 1.4fr' : '1fr', gap: 10, marginTop: 16 }}>
             <button
               type="button"
-              className="btn primary"
-              disabled={!!busy || (isFresh && !canLaunch)}
-              onClick={launch}
+              className={`btn ${!isFresh || !canLaunch ? 'primary' : ''}`}
+              disabled={!!busy}
+              onClick={() => runPreflight()}
               style={{ justifyContent: 'center', height: 40 }}
-              title={isFresh && !canLaunch ? 'Fix failing preflight checks before launching' : 'Verifies preflight and launches autonomous climb'}
             >
-              {busy === 'launch' ? 'Starting climb…' : isFresh && canLaunch ? 'Start autonomous climb →' : 'Verify & start climb →'}
+              {busy === 'check' ? 'Checking HF & VRAM…' : preview ? 'Re-run preflight check' : 'Run preflight check →'}
             </button>
+            {isFresh && canLaunch && (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!!busy}
+                onClick={launch}
+                style={{ justifyContent: 'center', height: 40 }}
+              >
+                {busy === 'launch' ? 'Starting climb…' : 'Start autonomous climb →'}
+              </button>
+            )}
           </div>
 
           {errMsg && (
@@ -622,8 +629,13 @@ export function Optimize() {
           ) : (
             <div className="callout" style={{ marginTop: 16, fontSize: 13 }}>
               <div>
-                <b>Zero blind launches.</b> Click <b>Run preflight check</b> (or <b>Verify &amp; start climb</b>) to inspect the HuggingFace checkpoint,
-                compute exact per-GPU weight &amp; KV memory fit, and preview valid hardware topologies.
+                <b>How you stay in control:</b>
+                <div className="stack gap-4" style={{ marginTop: 6 }}>
+                  <span><b>1. Preflight gate</b> verifies HuggingFace weights, per-GPU HBM, and KV fit before any GPU dollar is spent.</span>
+                  <span><b>2. Autonomous lanes</b> profile, fuse kernels, and benchmark against hardware speed of light.</span>
+                  <span><b>3. Live steering &amp; pause</b> let you redirect active lanes or halt cleanly anytime in Mission Control.</span>
+                  <span><b>4. 4-stage merge gate</b> blocks any change that regresses GSM8K accuracy, fidelity, or code review.</span>
+                </div>
               </div>
             </div>
           )}

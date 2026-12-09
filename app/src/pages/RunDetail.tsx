@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { RunPill, Skeleton, StatusPill } from '../components/ui'
 import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
-import { ago, num, when } from '../lib/format'
+import { ago, cleanRunSummary, num, when } from '../lib/format'
 import { useTargets } from '../lib/useTarget'
 
 export function RunDetailPage({ rid }: { rid: string }) {
@@ -10,9 +10,14 @@ export function RunDetailPage({ rid }: { rid: string }) {
   const gatesQ = useApi<any>(URLS.stream(rid, 'gate', 100), 10000)
   const agentsQ = useApi<any>(URLS.stream(rid, 'agents', 100), 10000)
   const decisionsQ = useApi<any>(URLS.stream(rid, 'decisions', 50), 15000)
+  const steeringQ = useApi<any>(URLS.runSteering(rid), 10000)
   const now = useNow(5000)
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [nudgeText, setNudgeText] = useState('')
+  const [nudgeLane, setNudgeLane] = useState('all')
+  const [nudgeBusy, setNudgeBusy] = useState(false)
+  const [nudgeMsg, setNudgeMsg] = useState<string | null>(null)
 
   const justLaunched = location.hash.includes('just_launched=1')
   const matchedTarget = targets.find((t) => t.runId === rid)
@@ -37,6 +42,27 @@ export function RunDetailPage({ rid }: { rid: string }) {
     }
   }
 
+  const sendNudge = async (overrideText?: string) => {
+    const text = (overrideText ?? nudgeText).trim()
+    if (!text) return
+    setNudgeBusy(true)
+    setNudgeMsg(null)
+    try {
+      const res = await apiPost<any>(URLS.nudgeRun(rid), {
+        text,
+        lane: nudgeLane === 'all' ? null : nudgeLane,
+        why: 'Live operator steering from Arc Mission Control',
+      })
+      setNudgeText('')
+      await Promise.all([reload(URLS.runSteering(rid)), reload(URLS.run(rid))])
+      setNudgeMsg(res?.note ?? 'Steering nudge queued and cryptographically signed in ledger.')
+    } catch (err: any) {
+      setNudgeMsg(`Steering failed: ${err?.message ?? 'unknown error'}`)
+    } finally {
+      setNudgeBusy(false)
+    }
+  }
+
   if (runQ.loading && !run) {
     return <main className="page"><Skeleton h={320} /></main>
   }
@@ -58,8 +84,37 @@ export function RunDetailPage({ rid }: { rid: string }) {
   const budgetUsd = Number(run.budget_usd ?? spec.budget_usd ?? 0)
   const spendPct = budgetUsd > 0 ? Math.min(100, (spentUsd / budgetUsd) * 100) : 0
   const gateRecs = (gatesQ.data?.records ?? []).map((r: any) => r.rec).filter((r: any) => r?.kind === 'gate_verdict').reverse()
-  const agentRecs = (agentsQ.data?.records ?? []).map((r: any) => r.rec).reverse()
+  const allAgentRecs = (agentsQ.data?.records ?? []).map((r: any) => r.rec)
+  const agentRecs = [...allAgentRecs].reverse()
+  const finishedAgents = new Set<string>(
+    allAgentRecs.filter((a: any) => a?.kind === 'agent_done').map((a: any) => String(a.agent ?? '')),
+  )
+  const nonReviewStarts = allAgentRecs.filter((a: any) => a?.kind === 'agent_start' && a?.lane !== 'review')
+  const latestWave = nonReviewStarts[nonReviewStarts.length - 1]
+  const latestWaveBase = latestWave?.base_commit
+  const latestWaveTime = latestWave?.t ? Date.parse(latestWave.t) : 0
+  const activeLanes = isRunning
+    ? nonReviewStarts
+        .filter((a: any) => {
+          if (finishedAgents.has(String(a.agent ?? ''))) return false
+          if (latestWaveBase && a.base_commit && a.base_commit !== latestWaveBase) return false
+          const at = a.t ? Date.parse(a.t) : 0
+          if (latestWaveTime && at && latestWaveTime - at > 3600_000) return false
+          return true
+        })
+        .slice(-6)
+    : []
   const decisionRecs = (decisionsQ.data?.records ?? []).map((r: any) => r.rec).reverse()
+  const appliedNudges: any[] = steeringQ.data?.nudges ?? []
+  const pendingSteer: any[] = steeringQ.data?.pending ?? []
+  const loopRunning = phases.some((p) => p.name === 'loop' && p.state === 'running')
+  const displayPhases = phases.map((p) => {
+    if (loopRunning && (p.name === 'release' || p.name === 'report') && p.state === 'done') {
+      return { ...p, state: 'pending', summary: p.name === 'release' ? 'Runs when loop finishes or new build is promoted' : 'Generated automatically when climb concludes' }
+    }
+    return p
+  })
+  const liveHeadline = cleanRunSummary(run)
 
   return (
     <main className="page fadein">
@@ -91,8 +146,8 @@ export function RunDetailPage({ rid }: { rid: string }) {
           </div>
           <h1>{run.model}</h1>
           <div className="mono faint" style={{ fontSize: 12.5, marginTop: 6 }}>{rid}</div>
-          {run.headline && (
-            <p className="lede" style={{ marginTop: 12, fontSize: 15.5 }}>{run.headline}</p>
+          {liveHeadline && (
+            <p className="lede" style={{ marginTop: 12, fontSize: 15.5 }}>{liveHeadline}</p>
           )}
           <div className="row wrap gap-8" style={{ marginTop: 16 }}>
             {matchedTarget && (
@@ -153,7 +208,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
           <span className="faint" style={{ fontSize: 12.5 }}>Auto-refreshing every 5 s</span>
         </div>
         <div className="stepper">
-          {phases.map((p, idx) => (
+          {displayPhases.map((p, idx) => (
             <div key={p.name} className={`step-node ${p.state}`}>
               <div className="row between">
                 <span className="mono faint" style={{ fontSize: 11 }}>{String(idx + 1).padStart(2, '0')}</span>
@@ -184,6 +239,136 @@ export function RunDetailPage({ rid }: { rid: string }) {
             <div><div className="label">Max Context</div><div className="tnum" style={{ fontWeight: 600, marginTop: 2 }}>{feas.max_context ? num(feas.max_context) : '—'}</div></div>
           </div>
           {feas.verdict && <div className="note" style={{ marginTop: 10 }}>{feas.verdict}</div>}
+        </div>
+      )}
+
+      {/* Live Active Lanes Strip (shows exact agents & levers executing right now) */}
+      {activeLanes.length > 0 && (
+        <div className="card" style={{ marginTop: 18 }}>
+          <div className="row between wrap" style={{ gap: 10, marginBottom: 12 }}>
+            <div>
+              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Executing right now</div>
+              <h3 style={{ marginTop: 4 }}>{activeLanes.length} parallel autonomous {activeLanes.length === 1 ? 'lane' : 'lanes'} active</h3>
+            </div>
+            <span className="pill arc"><span className="dot pulse" /> Round {run.round || 1}</span>
+          </div>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+            {activeLanes.map((a: any) => (
+              <div key={a.agent} className="card inset" style={{ padding: '12px 14px' }}>
+                <div className="row between wrap" style={{ gap: 6 }}>
+                  <span className="row gap-6">
+                    <span className="dot pulse" />
+                    <b className="mono" style={{ fontSize: 12.5 }}>{a.agent}</b>
+                  </span>
+                  <span className="chip" style={{ fontSize: 11, padding: '2px 7px' }}>{a.lane}</span>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6, lineHeight: 1.45 }}>
+                  {a.lever || 'Optimizing target phase'}
+                </div>
+                <div className="faint mono" style={{ fontSize: 11, marginTop: 6 }}>
+                  base {String(a.base_commit ?? '').slice(0, 8)} · started {a.t ? when(Date.parse(a.t)) : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Live Operator Steering Nudge */}
+      {!isRefused && (
+        <div className="card" style={{ marginTop: 18 }}>
+          <div className="row between wrap" style={{ gap: 10 }}>
+            <div>
+              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Live steering</div>
+              <h3 style={{ marginTop: 4 }}>Guide autonomous agents without restarting</h3>
+              <p className="muted" style={{ margin: '3px 0 0', fontSize: 13 }}>
+                Signed direction delivered to active lanes at their next checkpoint — never relaxes accuracy, fidelity, or review gates.
+              </p>
+            </div>
+            <span className={`pill ${isRunning ? 'arc' : 'outline'}`}>
+              {isRunning ? 'Live delivery' : 'Queued for resume'}
+            </span>
+          </div>
+
+          <div className="row wrap gap-6" style={{ marginTop: 14 }}>
+            {[
+              'Prioritize c=16 peak throughput per GPU',
+              'Focus on p90 TTFT and prefill chunk latency',
+              'Improve speculative decoding acceptance length at c=8..16',
+              'Avoid risky KV slab layout rewrites; focus on kernel fusion',
+            ].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="chip clickable"
+                style={{ cursor: 'pointer', fontSize: 12, padding: '5px 11px', border: '1px solid var(--line-2)', background: 'var(--sunk)', color: 'var(--ink-2)' }}
+                onClick={() => setNudgeText(preset)}
+              >
+                + {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="row wrap gap-10" style={{ marginTop: 12 }}>
+            <select
+              className="field"
+              value={nudgeLane}
+              onChange={(e) => setNudgeLane(e.target.value)}
+              style={{ width: 170, flex: 'none' }}
+              aria-label="Steering target lane"
+            >
+              <option value="all">All active lanes</option>
+              <option value="kernels">kernels lane</option>
+              <option value="specdec">specdec lane</option>
+              <option value="sched">sched lane</option>
+              <option value="runtime">runtime lane</option>
+              <option value="step">step lane</option>
+            </select>
+            <input
+              className="field"
+              type="text"
+              value={nudgeText}
+              onChange={(e) => setNudgeText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && nudgeText.trim() && !nudgeBusy) sendNudge()
+              }}
+              placeholder="e.g., Focus next round on reducing c=16 decode step latency below 8 ms…"
+              style={{ flex: 1, minWidth: 260 }}
+            />
+            <button
+              type="button"
+              className="btn primary"
+              disabled={nudgeBusy || !nudgeText.trim()}
+              onClick={() => sendNudge()}
+            >
+              {nudgeBusy ? 'Signing…' : 'Send steering nudge'}
+            </button>
+          </div>
+
+          {nudgeMsg && <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px', fontSize: 13 }}>{nudgeMsg}</div>}
+
+          {(pendingSteer.length > 0 || appliedNudges.length > 0) && (
+            <div className="stack gap-6" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+              {pendingSteer.slice(-3).reverse().map((p: any, i: number) => (
+                <div key={`p-${i}`} className="row between wrap" style={{ fontSize: 12.5, gap: 8 }}>
+                  <div className="row gap-8">
+                    <span className="pill amber" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>Queued</span>
+                    <span>{p.text ?? p.summary}</span>
+                  </div>
+                  <span className="faint mono" style={{ fontSize: 11 }}>{p.by ?? 'owner'}</span>
+                </div>
+              ))}
+              {appliedNudges.slice(-5).reverse().map((n: any) => (
+                <div key={n.id} className="row between wrap" style={{ fontSize: 12.5, gap: 8 }}>
+                  <div className="row gap-8">
+                    <span className="pill arc" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>{n.id}</span>
+                    <span>{n.text}</span>
+                  </div>
+                  <span className="faint mono" style={{ fontSize: 11 }}>{n.target ? Object.entries(n.target).map(([k, v]) => `${k}:${v}`).join(' ') : 'whole run'}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

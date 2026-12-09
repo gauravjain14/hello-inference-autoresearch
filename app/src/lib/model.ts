@@ -185,7 +185,7 @@ export interface EvolutionChapter {
   id: string
   version: string
   title: string
-  status: 'start' | 'merged' | 'rejected' | 'shipped'
+  status: 'start' | 'merged' | 'pending' | 'rejected' | 'shipped'
   seen: string
   change: string
   outcome: string

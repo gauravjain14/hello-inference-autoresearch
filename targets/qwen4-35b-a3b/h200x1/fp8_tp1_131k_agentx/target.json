@@ -27,9 +27,9 @@
   "base_template": "engine/resin",
   "specializations": [
     "Full 131,072-token context static build for multi-turn AgentX coding traces (semianalysis_cc_traces_weka_062126)",
-    "Shifted MTP_GROUP=2 packed 288 KiB prefix-state persistence unlocking bundled MTP k=2 speculative decoding on warm prefix-cache hits (90–92% cache hit rate, AL=2.04 across c=1/8/16)",
-    "Batched MTP speculative decoding across c=1..16 (RESIN_QWEN4_SPEC_MAX_BATCH=8..16) with wider MoE decode tiles and zero-JIT QSA/MoE paths",
-    "Independent static build decoupled from 2K short-context build (loaded/compiled automatically when live traffic shifts to long-context multi-turn traces)"
+    "Shifted MTP_GROUP=2 packed 288 KiB prefix-state persistence merged in cleared-r19 (49,332 tok/s @ c=16, 0 errors, AL=1.98 on 87–92% warm prefix hits)",
+    "Batched MTP speculative decoding with zero-JIT QSA/MoE paths and packed sparse-attention routing verified by 2/2 planted-bug negative controls",
+    "Independent static build decoupled from the 40K short-context build (different bottlenecks: 86% prefill & 94% KV vs 89% decode & 13% KV)"
   ],
   "baselines": {
     "engine_r5_c1_tput_per_gpu": 9608.8,

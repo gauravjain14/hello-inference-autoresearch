@@ -144,6 +144,8 @@ export const URLS = {
   stopRun: (rid: string) => `/launcher/runs/${rid}/stop`,
   resumeRun: (rid: string) => `/launcher/runs/${rid}/resume`,
   dismissRun: (rid: string) => `/launcher/runs/${rid}/dismiss`,
+  runSteering: (rid: string) => `/launcher/runs/${rid}/steering`,
+  nudgeRun: (rid: string) => `/launcher/runs/${rid}/nudge`,
   releaseRun: (rid: string) => `/launcher/runs/${rid}/release`,
   stream: (rid: string, s: string, limit = 2000) => `/api/app/runs/${rid}/ledger?stream=${s}&limit=${limit}`,
   chain: (rid: string) => `/api/app/runs/${rid}/ledger?limit=1`,

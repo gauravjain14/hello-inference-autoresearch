@@ -15,6 +15,7 @@ const CHART_META: Record<ChartKey, { label: string; short: string; unit: string;
 const STATUS_STYLE: Record<EvolutionChapter['status'], { label: string; pill: string; dot: string }> = {
   start: { label: 'Start baseline', pill: 'outline', dot: 'var(--ink-3)' },
   merged: { label: 'Merged', pill: 'arc', dot: 'var(--arc)' },
+  pending: { label: 'Pending merge', pill: 'amber', dot: 'var(--amber)' },
   rejected: { label: 'Dead end · Reverted', pill: 'rose', dot: 'var(--rose)' },
   shipped: { label: 'Shipped build', pill: 'arc', dot: 'var(--arc)' },
 }
@@ -96,7 +97,7 @@ export function EvolutionStory({
 
         <div className="stack" style={{ position: 'relative' }}>
           {visibleChapters.map((ch, idx) => {
-            const st = STATUS_STYLE[ch.status]
+            const st = STATUS_STYLE[ch.status] ?? STATUS_STYLE.merged
             const isFocus = focusChapterId === ch.id
             const isLast = idx === visibleChapters.length - 1
             const m = ch.measured ?? {}
@@ -120,7 +121,7 @@ export function EvolutionStory({
                       height: 14,
                       borderRadius: 99,
                       marginTop: 14,
-                      background: ch.status === 'shipped' ? 'var(--arc)' : ch.status === 'rejected' ? 'var(--rose)' : 'var(--panel)',
+                      background: ch.status === 'shipped' ? 'var(--arc)' : ch.status === 'rejected' ? 'var(--rose)' : ch.status === 'pending' ? 'var(--amber)' : 'var(--panel)',
                       border: `2.5px solid ${st.dot}`,
                       boxShadow: isFocus ? '0 0 0 4px var(--arc-soft)' : 'none',
                       flex: 'none',
@@ -134,7 +135,7 @@ export function EvolutionStory({
                   className="card inset"
                   style={{
                     padding: '16px 18px',
-                    borderColor: isFocus ? 'var(--arc)' : ch.status === 'rejected' ? 'color-mix(in oklab, var(--rose) 35%, var(--line))' : 'var(--line)',
+                    borderColor: isFocus ? 'var(--arc)' : ch.status === 'rejected' ? 'color-mix(in oklab, var(--rose) 35%, var(--line))' : ch.status === 'pending' ? 'color-mix(in oklab, var(--amber) 45%, var(--line))' : 'var(--line)',
                     boxShadow: isFocus ? '0 0 0 3px var(--arc-soft)' : 'none',
                     transition: 'border-color 0.2s, box-shadow 0.2s',
                   }}
@@ -410,8 +411,8 @@ function EvolutionChart({
                   cx={cx}
                   cy={cy}
                   r={isFocus || p.ch.status === 'shipped' ? 6 : 4.5}
-                  fill={p.ch.status === 'shipped' ? 'var(--arc)' : 'var(--panel)'}
-                  stroke="var(--arc)"
+                  fill={p.ch.status === 'shipped' ? 'var(--arc)' : p.ch.status === 'pending' ? 'var(--amber)' : 'var(--panel)'}
+                  stroke={p.ch.status === 'pending' ? 'var(--amber)' : 'var(--arc)'}
                   strokeWidth="2.4"
                 />
               )}

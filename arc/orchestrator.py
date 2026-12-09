@@ -5486,7 +5486,9 @@ class Orchestrator:
             return {"branch": branch, "merged": [], "conflicts": conflicts, "verdict": "conflicts only"}
         tag = tag or f"integration-r{self.round_no}"
         try:
-            res = self.engine_job(integ, tag=tag, diagnostic=True)
+            res = self._reuse_integration_result(integ, tag)
+            if res is None:
+                res = self.engine_job(integ, tag=tag, diagnostic=True)
             v = self.judge(res) if not res.get("error") else {"verdict": "failed", "reason": res["error"][:400]}
             self.quality_alert(tag, v.get("alerts") or [], v["verdict"])
         except BaseException as e:  # a stop, the budget, a yield, a crash: the combination was never gated
@@ -5518,6 +5520,42 @@ class Orchestrator:
                  verdict=v["verdict"], reason=v["reason"])
         return {"branch": branch, "merged": [], "reverted": merged, "conflicts": conflicts, "verdict": v["verdict"],
                 "reason": v["reason"]}
+
+    def _reuse_integration_result(self, integ: Path, tag: str) -> dict | None:
+        """Crash-resume zero-waste reuse: if a detached integration job for `tag` already wrote a clean,
+        complete H200 `result.json` whose engine tree SHA matches `integ` HEAD^{tree}, reuse it instead of
+        burning another 30-minute H200 integration run."""
+        if self.dry:
+            return None
+        saved_p = self.dir / "jobs" / tag / "result.json"
+        if not saved_p.is_file():
+            return None
+        try:
+            cand_res = json.loads(saved_p.read_text())
+            if cand_res.get("error"):
+                return None
+            pts = cand_res.get("points") or []
+            if not pts or len(pts) < len(self.spec.workload.conc) or not all(p.get("valid") is not False for p in pts):
+                return None
+            eng_commit = (((cand_res.get("code") or {}).get("engine") or {}).get("commit"))
+            head_commit = agents.head(integ)
+            if not eng_commit or not head_commit:
+                return None
+            matched = eng_commit == head_commit
+            if not matched:
+                t1 = subprocess.run(["git", "rev-parse", f"{eng_commit}^{{tree}}"], cwd=str(integ),
+                                    capture_output=True, text=True)
+                t2 = subprocess.run(["git", "rev-parse", f"{head_commit}^{{tree}}"], cwd=str(integ),
+                                    capture_output=True, text=True)
+                matched = (t1.returncode == 0 and t2.returncode == 0
+                           and bool(t1.stdout.strip()) and t1.stdout.strip() == t2.stdout.strip())
+            if matched:
+                self.log(f"reusing completed H200 integration result for {tag} "
+                         f"(head={head_commit[:10]}, measured={eng_commit[:10]})")
+                return cand_res
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        return None
 
     def abort_integration(self, integ: Path, merges: list[str], merged: list[str], why: str) -> None:
         """A round's merges whose integration gate did not finish are reverted (git revert, history kept) and their
