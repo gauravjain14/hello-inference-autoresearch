@@ -1,6 +1,6 @@
 {
   "target_id": "qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx",
-  "release_status": "improving",
+  "release_status": "ready",
   "display_order": 3,
   "model": "Qwen/Qwen4-35B-A3B-FP8",
   "hardware": {
@@ -27,8 +27,8 @@
   "base_template": "engine/resin",
   "specializations": [
     "Full 131,072-token context inference engine for multi-turn AgentX coding traces (semianalysis_cc_traces_weka_062126)",
-    "Shifted MTP_GROUP=2 packed 288 KiB prefix-state persistence merged in cleared-r19 (49,332 tok/s @ c=16, 0 errors, AL=1.98 on 87–92% warm prefix hits)",
-    "Batched MTP speculative decoding with zero-JIT QSA/MoE paths and packed sparse-attention routing verified by 2/2 planted-bug negative controls",
+    "Shifted MTP_GROUP=2 packed 288 KiB prefix-state persistence + GPU-only gmu=0.93 boundary-retention scheduling (49,799 tok/s @ c=16, +40.6% vs start, 1.25 s TTFT, 0 errors)",
+    "Fused SM90 QSA prefill + merged GDN/QSA GEMMs + varlen conv1d+SiLU verified in integration-final (988.8 ms 36K prefill = -31.2%, 153.5 c=8 p90i, 0.70 s c=8 TTFT, 96.89% GSM8K)",
     "Independent inference engine decoupled from the 40K short-context build (different bottlenecks: 86% prefill & 94% KV vs 89% decode & 13% KV)"
   ],
   "baselines": {
@@ -69,18 +69,37 @@
       "gsm8k_accuracy": 0.9666,
       "errors": 0
     },
-    "autonomous_specdec_r1_3_15": {
-      "commit": "6ac85df66c",
-      "c1_tput_per_gpu": 9612.9,
-      "c1_p90_intvty": 200.12,
-      "c8_tput_per_gpu": 36720.0,
-      "c8_p90_intvty": 112.94,
-      "c16_tput_per_gpu": 49055.3,
-      "c16_p90_intvty": 85.95,
-      "c16_cache_hit_rate": 0.875,
-      "c16_acceptance_length": 2.014,
-      "gsm8k_accuracy": 0.9704,
+    "integration_r20": {
+      "commit": "6e5d1e66eb",
+      "c1_tput_per_gpu": 10065.6,
+      "c1_p90_intvty": 203.16,
+      "c1_p90_ttft_ms": 714.0,
+      "c8_tput_per_gpu": 36792.1,
+      "c8_p90_intvty": 147.82,
+      "c8_p90_ttft_ms": 1074.0,
+      "c16_tput_per_gpu": 49798.9,
+      "c16_p50_intvty": 165.38,
+      "c16_p90_intvty": 89.62,
+      "c16_p90_ttft_ms": 1253.0,
+      "gsm8k_accuracy": 0.9666,
       "errors": 0
+    },
+    "integration_final": {
+      "commit": "030141a65b",
+      "prefill_36k_ms": 988.79,
+      "decode_b1_ms": 7.48,
+      "decode_b16_ms": 7.95,
+      "c1_tput_per_gpu": 10163.9,
+      "c1_p90_intvty": 201.66,
+      "c1_p90_ttft_ms": 680.0,
+      "c8_tput_per_gpu": 36401.4,
+      "c8_p90_intvty": 153.54,
+      "c8_p90_ttft_ms": 703.0,
+      "diag_c16_tput_per_gpu": 65497.2,
+      "diag_c16_p90_intvty": 103.76,
+      "diag_c16_p90_ttft_ms": 746.6,
+      "gsm8k_accuracy": 0.9689,
+      "server_failures": 0
     }
   }
 }

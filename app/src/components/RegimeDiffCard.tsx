@@ -30,17 +30,17 @@ export function RegimeDiffCard({
     {
       dim: 'Compiled in Stable',
       shortVal: 'Fused recurrent verify + overlapped launches, 4-in-1 attention, graphed short prefill',
-      longVal: 'Persisted 2-token draft cache across warm prefix hits (288 KiB/slot) + fixed sparse routing',
+      longVal: '2-token warm-prefix draft cache (288 KiB/slot), gmu=0.93 boundary-retention KV, fused SM90 QSA prefill + merged GEMMs',
     },
     {
-      dim: 'Active / next wave',
-      shortVal: 'Nightly at 17,243 tok/s (pending code-review fix)',
-      longVal: 'Round 20 on H200: 8K chunked prefill, decode interleaving, 92% HBM cap, fused QSA prefill',
+      dim: 'Prefill & decode step (H200)',
+      shortVal: '7.6 ms b=1 decode · 17,243 tok/s Nightly (batched MTP-2)',
+      longVal: '988.8 ms 36K prefill (−31.2%) · 7.95 ms b=16 decode (77% SoL) · 96.89% GSM8K',
     },
     {
-      dim: 'Verified H200 result (c=16)',
-      shortVal: '17,243 tok/s Nightly (1.22× vLLM) · 13,505 Stable',
-      longVal: '49,332 tok/s Stable (+39.3% vs start, 0 errors; vLLM timed out >25 min)',
+      dim: 'Verified H200 result',
+      shortVal: '17,243 tok/s Nightly (1.22× vLLM @ c=16) · 13,505 Stable',
+      longVal: '49,799 tok/s @ c=16 (+40.6% vs start, 0 err; vLLM timed out >25 min) · 153.5 p90i & 0.70 s TTFT @ c=8',
     },
   ]
 

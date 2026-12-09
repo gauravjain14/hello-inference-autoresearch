@@ -1415,7 +1415,8 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         return {"target_id": target_id, "summary": {"start_tput": 3071.0, "end_tput": r802.get("c16_tput_per_gpu") or 17243.1}, "chapters": chapters}
 
     # Qwen4 131K AgentX — full coverage matching 40K & DeepSeek, grounded strictly in verified H200 artifacts
-    s_r19 = _read_json(RUNS / "qwen4-35b-a3b-fp8-h200x1-1207-234851" / "jobs" / "cleared-r19" / "result.json") or {}
+    r131_jobs = RUNS / "qwen4-35b-a3b-fp8-h200x1-1207-234851" / "jobs"
+    s_r19 = _read_json(r131_jobs / "cleared-r19" / "result.json") or {}
     r19_pts = {p.get("conc"): p for p in (s_r19.get("points") or []) if isinstance(p, dict)}
     p16 = r19_pts.get(16) or {}
     p8 = r19_pts.get(8) or {}
@@ -1423,24 +1424,22 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
     r19_b1 = next((r.get("wall_ms") for r in ((s_r19.get("step") or {}).get("regimes") or []) if r.get("batch") == 1), None)
     r19_b16 = next((r.get("wall_ms") for r in ((s_r19.get("step") or {}).get("regimes") or []) if r.get("batch") == 16), None)
     r19_gsm = (s_r19.get("accuracy") or {}).get("acc") or 0.9666
+
+    s_r20 = _read_json(r131_jobs / "integration-r20" / "result.json") or {}
+    r20_pts = {p.get("conc"): p for p in (s_r20.get("points") or []) if isinstance(p, dict)}
+    r20_p16 = r20_pts.get(16) or {}
+    r20_p8 = r20_pts.get(8) or {}
+    r20_p1 = r20_pts.get(1) or {}
+
+    s_fin = _read_json(r131_jobs / "integration-final" / "result.json") or {}
+    fin_pts = {p.get("conc"): p for p in (s_fin.get("points") or []) if isinstance(p, dict)}
+    fin_p8 = fin_pts.get(8) or {}
+    fin_p1 = fin_pts.get(1) or {}
+    fin_b1 = next((r.get("wall_ms") for r in ((s_fin.get("step") or {}).get("regimes") or []) if r.get("batch") == 1), None)
+    fin_b16 = next((r.get("wall_ms") for r in ((s_fin.get("step") or {}).get("regimes") or []) if r.get("batch") == 16), None)
+    fin_pref = ((s_fin.get("step") or {}).get("prefill") or {}).get("wall_ms")
+    fin_gsm = (s_fin.get("accuracy") or {}).get("acc") or 0.9689
     s1 = ms_map.get("autonomous_specdec_r1_1_28") or ms_map.get("autonomous_agentx_131k_mtp2_persist") or {}
-    # Dynamically read current live round & active lane count from ledger so evolution never goes stale
-    cur_round = 19
-    active_lanes_count = 4
-    try:
-        loop_p = RUNS / "qwen4-35b-a3b-fp8-h200x1-1207-234851" / "ledger" / "loop.jsonl"
-        if loop_p.is_file():
-            for ln in loop_p.read_text(encoding="utf-8", errors="replace").splitlines():
-                if not ln.strip():
-                    continue
-                rec = json.loads(ln).get("rec") or {}
-                if rec.get("kind") == "round_start" and isinstance(rec.get("round"), int):
-                    cur_round = rec["round"]
-                    staffed = rec.get("staffed") or []
-                    if staffed:
-                        active_lanes_count = len(staffed)
-    except Exception:
-        pass
     chapters = [
         {
             "id": "r5_start",
@@ -1448,7 +1447,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             "title": "Starting 131K multi-turn coding engine on 1× H200 (prefill & KV pressure exposed)",
             "status": "start",
             "seen": "Unlike the 40K fixed build (89% decode-bound, 13% KV), real 131K multi-turn coding traces spent 86% of c=16 step time in prefill, hit 94% peak KV with 83 evictions, and dropped speculative decoding on every warm prefix hit.",
-            "change": "Decoupled 131K multi-turn coding into its own static target so long-context sessions get dedicated prefix-state persistence, chunked prefill, and KV management.",
+            "change": "Decoupled 131K multi-turn coding into its own dedicated inference engine target so long-context sessions get specialized prefix-state persistence, chunked prefill, and KV management.",
             "outcome": "Anchor baseline: c=1 9,609 tok/s (157.0 p90 tok/s/user), c=8 34,925 tok/s (115.0 p90 tok/s/user); c=16 unstable (35,424 tok/s, 6 errors; vLLM timed out >25 min during warmup).",
             "measured": {"tput_per_gpu": bl.get("engine_r5_c8_tput_per_gpu") or 34924.9, "c1_tput": bl.get("engine_r5_c1_tput_per_gpu") or 9608.8, "p90_intvty": bl.get("engine_r5_c8_p90_intvty") or 114.96},
             "flags": ["131,072 max_context", "Multi-turn coding traces", "86% prefill @ c=16", "94% peak KV"],
@@ -1472,12 +1471,12 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
         },
         {
             "id": "cleared_r19",
-            "version": "Stable · cleared-r19",
-            "title": "Merged 131K Stable: warm-prefix 2-token speculation + zero-finding review (49,332 tok/s)",
-            "status": "shipped",
+            "version": "Merged · cleared-r19",
+            "title": "Warm-prefix 2-token speculation + zero-finding review (49,332 tok/s)",
+            "status": "merged",
             "seen": "Fixing sparse-only token routing and verifying with two planted-bug tests cleared independent code review with 0 findings.",
             "change": "Persisted shifted 2-token draft state (288 KiB/slot) across warm prefix hits (87–92% cache hit rate, 1.98–1.99 tok/step accepted) with batched decode up to 8 requests and clean sparse-only packed attention routing.",
-            "outcome": "Merged into 131K Stable: c=16 hit 49,331.9 tok/s/GPU (+39.3% vs start, 95.0 p90 tok/s/user, 0 errors — where vLLM timed out >25 min), c=8 36,739.5 (137.9 p90 tok/s/user, +19.9%), c=1 10,022.8 (198.3 p90 tok/s/user, +26.3%), 96.66% GSM8K.",
+            "outcome": "c=16 hit 49,331.9 tok/s/GPU (+39.3% vs start, 95.0 p90 tok/s/user, 0 errors — where vLLM timed out >25 min), c=8 36,739.5 (137.9 p90i, +19.9%), c=1 10,022.8 (198.3 p90i, +26.3%), 96.66% GSM8K.",
             "measured": {
                 "decode_b1_ms": round(float(r19_b1), 2) if isinstance(r19_b1, (int, float)) else 7.59,
                 "decode_b16_ms": round(float(r19_b16), 2) if isinstance(r19_b16, (int, float)) else 8.28,
@@ -1492,19 +1491,51 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             },
             "flags": ["2-token draft cache persist", "1.98 tok/step @ 87–92% hit", "0 review findings", "2/2 planted-bug tests passed", "commit 8bb2441ef5"],
             "exp_tag": "cleared-r19",
-            "profiler_variant": "merged",
             "spec_ref": "qwen131_mtp",
         },
         {
-            "id": f"r{cur_round}_active",
-            "version": f"Climbing · Round {cur_round}",
-            "title": f"Active {active_lanes_count}-lane autonomous wave: chunked prefill TTFT, fused QSA prefill, c=16 batched speculation & KV headroom",
-            "status": "pending",
-            "seen": "With c=16 throughput at 49.3K, the profiler shows 131K's remaining gap vs vLLM is prefill queuing (1.17 s c=8 TTFT vs 0.29 s), 86% prefill step share, and 4096-tok coarse state alignment.",
-            "change": f"{active_lanes_count} parallel compiler agents are active on H200: 8K chunked prefill + decode-turn interleaving + 92% HBM budget, fused QSA prefill + merged input GEMMs, batched 16-request speculative decode (64-row MoE), and boundary-retention prefix checkpointing.",
-            "outcome": "Evaluating live on H200 — inspect active lanes or send a steering direction in Mission Control.",
-            "measured": {},
-            "flags": [f"{active_lanes_count} parallel H200 lanes", "8K chunked prefill + interleaving", "fused QSA prefill", "16-req batched speculation"],
+            "id": "integration_r20",
+            "version": "Merged · integration-r20",
+            "title": "GPU-only boundary-retention KV + short-first scheduling (49,799 tok/s · −36% c=16 TTFT)",
+            "status": "merged",
+            "seen": "Host-tier KV offloading and 512-tok state slabs hurt p90 interactivity (−23% to −31%) on 1× H200. Stripping host-tier drag while keeping GPU-only gmu=0.93, prompt-boundary retention, turn eviction, and short-first scheduling passed review cleanly.",
+            "change": "Enabled gmu=0.93, RESIN_PROMPT_BOUNDARY_WRITE_THROUGH=1, RESIN_STACK_TURN_EVICTION=1, RESIN_STACK_SHORT_FIRST=1, and 64K checkpoint interval.",
+            "outcome": "Merged into Stable: c=16 reached 49,798.9 tok/s/GPU (+40.6% vs start, 0 errors) while cutting c=16 p90 TTFT from 1.97 s → 1.25 s (−36.4%), c=8 p90i rose to 147.8 (+28.6%), c=1 p90i hit 203.2 (+29.4%), 96.66% GSM8K.",
+            "measured": {
+                "tput_per_gpu": r20_p16.get("tput_per_gpu") or 49798.9,
+                "c1_tput": r20_p1.get("tput_per_gpu") or 10065.6,
+                "c8_tput": r20_p8.get("tput_per_gpu") or 36792.1,
+                "p90_intvty": r20_p8.get("p90_intvty") or 147.82,
+                "p50_ttft_ms": round(float(r20_p16["p50_ttft"]) * 1000.0, 1) if isinstance(r20_p16.get("p50_ttft"), (int, float)) else 443.0,
+                "gsm8k_accuracy": 0.9666,
+                "errors": 0,
+            },
+            "flags": ["gmu=0.93", "prompt-boundary write-through", "short-first + turn eviction", "commit 6e5d1e66eb"],
+            "exp_tag": "integration-r20",
+        },
+        {
+            "id": "integration_final",
+            "version": "Shipped · integration-final",
+            "title": "Fused SM90 QSA prefill + merged GDN/QSA GEMMs + varlen conv1d+SiLU (−31% 36K prefill · 96.89% GSM8K)",
+            "status": "shipped",
+            "seen": "Even at 49.8K tok/s, 36K prompt prefill took 1,439 ms (15% of H200 SoL) and c=8 p90 TTFT sat at 1.07 s due to unfused QSA sparse-attention selection, separate GDN/QSA projections, and padded conv1d.",
+            "change": "Stacked confirmed fused SM90 QSA prefill (RESIN_QWEN4_QSA_PREFILL=fused), merged QSA/GDN input projections, and varlen causal_conv1d+SiLU onto integration-r20 with all 6 code-review findings resolved (58/58 CPU tests).",
+            "outcome": "Confirmed on H200: 36K prefill dropped 1,439 → 988.8 ms (−31.2% / 1.45× faster; Prefill SoL 15% → 22%), b=16 decode dropped 8.28 → 7.95 ms (77% SoL), c=1 hit 10,164 tok/s (0.68 s TTFT), c=8 hit 153.5 p90i (+33.6% vs start) and 0.70 s TTFT (−40%), and GSM8K hit 96.89% (−0.08 pts vs vLLM) with 0 server errors.",
+            "measured": {
+                "decode_b1_ms": round(float(fin_b1), 2) if isinstance(fin_b1, (int, float)) else 7.48,
+                "decode_b16_ms": round(float(fin_b16), 2) if isinstance(fin_b16, (int, float)) else 7.95,
+                "prefill_ms": round(float(fin_pref), 1) if isinstance(fin_pref, (int, float)) else 988.8,
+                "tput_per_gpu": r20_p16.get("tput_per_gpu") or 49798.9,
+                "c1_tput": fin_p1.get("tput_per_gpu") or 10163.9,
+                "c8_tput": fin_p8.get("tput_per_gpu") or 36401.4,
+                "p90_intvty": fin_p8.get("p90_intvty") or 153.54,
+                "p50_ttft_ms": round(float(fin_p8["p50_ttft"]) * 1000.0, 1) if isinstance(fin_p8.get("p50_ttft"), (int, float)) else 277.0,
+                "gsm8k_accuracy": fin_gsm,
+                "errors": 0,
+            },
+            "flags": ["RESIN_QWEN4_QSA_PREFILL=fused", "merged GDN/QSA GEMMs", "varlen conv1d+SiLU", "988.8 ms 36K prefill (−31%)", "6/6 review fixes", "commit 030141a65b"],
+            "exp_tag": "integration-final",
+            "profiler_variant": "merged",
         },
     ]
-    return {"target_id": target_id, "summary": {"start_tput": 35423.6, "end_tput": p16.get("tput_per_gpu") or 49331.9}, "chapters": chapters}
+    return {"target_id": target_id, "summary": {"start_tput": 35423.6, "end_tput": r20_p16.get("tput_per_gpu") or 49798.9}, "chapters": chapters}
