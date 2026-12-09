@@ -421,10 +421,11 @@ class _FakeQsaPromptPart:
 class _FakeQsaShiftedPromptRun:
     """Mirrors ``qwen4.attention.QsaShiftedPromptRun`` over stubbed ``part.run``."""
 
-    def __init__(self, parts) -> None:
+    def __init__(self, parts, *, fused: bool = False) -> None:
         if not parts:
             raise ValueError("a shifted QSA prompt run needs at least one part")
         self.parts = parts
+        self.fused = bool(fused)
         spans, cursor = [], 0
         for part in parts:
             count = len(part.host_positions)
@@ -529,6 +530,9 @@ def runner_module(monkeypatch):
         "resin_models_cuda.qwen4.checkpoint": _module(
             "c", DEFAULT_MODEL="unused", load_model=_unused, resolve_model_path=_unused
         ),
+        "resin_models_cuda.qwen4.conv_prefill": _module(
+            "cp", warmup_conv_prefill=_unused
+        ),
         "resin_models_cuda.qwen4.pdl": _module("p", decode_pdl=_unused),
         "resin_models_cuda.qwen4.prefill_graphs": _module(
             "p", PrefillLayerGraphs=_unused, activation_reserve_use=_unused,
@@ -536,6 +540,9 @@ def runner_module(monkeypatch):
         ),
         "resin_models_cuda.qwen4.qsa_decode": _module(
             "q", decode_mode=_unused, split_max_rows=_unused
+        ),
+        "resin_models_cuda.qwen4.qsa_prefill": _module(
+            "qp", prefill_mode=_unused, warmup_qsa_prefill=_unused
         ),
     }
     for name, module in fakes.items():
@@ -592,6 +599,8 @@ class Session:
         runner._graph_rotary = {}
         runner._qsa_split = False
         runner._qsa_split_rows = None
+        runner._qsa_prefill_fused = False
+        runner._qsa_pdl = False
         runner._continuation = module.CudaContinuation()
         cache = self.cache
         runner._cache = SimpleNamespace(
@@ -1016,6 +1025,8 @@ def test_packed_attention_run_gated_all_sparse_mixed_multi_and_single_rows(
     runner.qsa = SimpleNamespace(block=4, dense_limit=lambda: 10)
     runner._block_rotary = lambda num_blocks: (None, None)
     runner._qsa_eager = None
+    runner._qsa_prefill_fused = False
+    runner._qsa_pdl = False
 
     cache = ToyCache()
     # 4 all-sparse rows (all contexts > dense_limit=10): multi, single, multi, single.
@@ -1109,6 +1120,8 @@ def test_packed_attention_run_gated_mixed_dense_and_sparse_rows(runner_module, m
     runner.softmax_scale = 0.5
     runner._block_rotary = lambda num_blocks: (None, None)
     runner._qsa_eager = None
+    runner._qsa_prefill_fused = False
+    runner._qsa_pdl = False
     runner._attention = SimpleNamespace(
         prepare=lambda dense_cache, *, tokens, **kwargs: _StubDense(tokens)
     )

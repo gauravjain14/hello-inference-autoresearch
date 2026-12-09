@@ -17,7 +17,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from resin_models_cuda.qwen4 import norms
+from resin_models_cuda.qwen4 import conv_prefill, norms
 from resin_models_cuda.qwen4.attention import apply_partial_rotary, rms_norm_one_centered
 from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.hyper import apply_pending, hyper_decode, pad_projection, prefill_mode
@@ -306,6 +306,17 @@ class Qwen4PLELayer(nn.Module):
             window = torch.cat((conv_state, gated_normed.transpose(1, 2)), dim=-1)
             convolved = F.silu(self.conv1d(window)).transpose(1, 2)
             state = window[..., -conv_state.shape[-1] :]
+        elif gated_normed.is_cuda:
+            convolved, state = conv_prefill.varlen_causal_conv1d_silu(
+                gated_normed,
+                conv_state,
+                self.conv1d.weight,
+                packing.cu_seqlens,
+                packing.token_rows,
+                dilation=self.config.ngram_size,
+                apply_silu=True,
+                pdl=False,
+            )
         else:
             raw, state = packing.layout(conv_state.shape[-1]).causal_conv(
                 gated_normed, conv_state, self.conv1d
@@ -350,6 +361,8 @@ class Qwen4GatedRMSNorm(nn.Module):
     def forward(self, x: Tensor, gate: Tensor) -> Tensor:
         if x.is_cuda:  # one kernel, the same BF16 rounding points as the PyTorch chain below
             return norms.gated_rms_norm(x, gate, self.weight, self.eps)
+        if gate.ndim == 3:
+            gate = gate.reshape_as(x)
         dtype = x.dtype
         hidden = x.float()
         hidden = hidden * torch.rsqrt(hidden.square().mean(-1, keepdim=True) + self.eps)
@@ -379,6 +392,7 @@ class Qwen4GatedDeltaNet(nn.Module):
         self.norm = Qwen4GatedRMSNorm(config.linear_value_head_dim, config.rms_norm_eps)
         self.out_proj = nn.Linear(config.linear_value_dim, hidden, bias=False)
         self.in_proj_weight: Tensor | None = None
+        self.pdl = decode_pdl()
 
     def fuse_projections(self) -> None:
         """Store ``[in_proj_qkv; in_proj_z; in_proj_a; in_proj_b]`` as one tensor.
@@ -421,8 +435,17 @@ class Qwen4GatedDeltaNet(nn.Module):
     def _output(self, core: Tensor, hidden: Tensor, gate: Tensor | None = None) -> Tensor:
         batch, tokens = hidden.shape[:2]
         core = core.reshape(-1, self.config.linear_value_head_dim)
-        gate = (self.in_proj_z(hidden) if gate is None else gate).reshape_as(core)
-        core = self.norm(core, gate).view(batch, tokens, self.config.linear_value_dim)
+        if gate is None:
+            gate_in = self.in_proj_z(hidden).reshape_as(core)
+        elif (
+            gate.ndim == 3
+            and gate.shape[-1] == self.config.linear_value_head_dim
+            and core.is_cuda
+        ):
+            gate_in = gate
+        else:
+            gate_in = gate.reshape_as(core)
+        core = self.norm(core, gate_in).view(batch, tokens, self.config.linear_value_dim)
         return self.out_proj(core)
 
     def verify(
@@ -514,6 +537,47 @@ class Qwen4GatedDeltaNet(nn.Module):
             raise ValueError("Qwen4 GDN prefill takes one packed row of tokens")
         from fla.ops.gated_delta_rule import chunk_gated_delta_rule
 
+        if hidden.is_cuda and self.in_proj_weight is not None:
+            heads = config.linear_num_value_heads
+            proj = F.linear(hidden[0], self.in_proj_weight)
+            q_flat, k_flat, v_flat, tail = conv_prefill.varlen_causal_conv1d_silu_qkv(
+                proj,
+                convolution,
+                self.conv1d.weight,
+                packing.cu_seqlens,
+                packing.token_rows,
+                key_dim=config.linear_key_dim,
+                val_dim=config.linear_value_dim,
+                pdl=self.pdl,
+            )
+            query = q_flat.view(batch, tokens, config.linear_num_key_heads, config.linear_key_head_dim)
+            key = k_flat.view(batch, tokens, config.linear_num_key_heads, config.linear_key_head_dim)
+            value = v_flat.view(batch, tokens, heads, config.linear_value_head_dim)
+            beta, decay = conv_prefill.gdn_beta_decay(
+                proj,
+                self.A_log,
+                self.dt_bias,
+                a_off=self.conv_dim + config.linear_value_dim,
+                b_off=self.conv_dim + config.linear_value_dim + heads,
+                num_value_heads=heads,
+                pdl=self.pdl,
+            )
+            gate = proj[:, self.conv_dim : self.conv_dim + config.linear_value_dim].view(
+                tokens, heads, config.linear_value_head_dim
+            )
+            core, recurrent = chunk_gated_delta_rule(
+                query,
+                key,
+                value,
+                g=decay,
+                beta=beta,
+                initial_state=recurrent,
+                output_final_state=True,
+                use_qk_l2norm_in_kernel=True,
+                cu_seqlens=packing.cu_seqlens,
+            )
+            return self._output(core, hidden, gate=gate), recurrent.float(), tail
+
         raw, tail = packing.layout(convolution.shape[-1]).causal_conv(
             self.in_proj_qkv(hidden), convolution, self.conv1d
         )
@@ -588,25 +652,54 @@ class Qwen4Attention(nn.Module):
         self.q_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.k_norm = Qwen4RMSNorm(dim, config.rms_norm_eps)
         self.indexer = Qwen4QSAIndexer(config)
+        self.qkv_idx_weight: Tensor | None = None
+
+    def fuse_projections(self) -> None:
+        """Store ``[q_proj; k_proj; v_proj; indexer.index_qk_proj]`` as one tensor.
+
+        The four ``Linear`` weights become row views of it (no extra memory), so
+        every QSA forward reads all four input projections in one GEMM.
+        """
+        parts = (self.q_proj, self.k_proj, self.v_proj, self.indexer.index_qk_proj)
+        fused = torch.cat([part.weight.data for part in parts])
+        start = 0
+        for part in parts:
+            part.weight.data = fused[start : start + part.out_features]
+            start += part.out_features
+        self.qkv_idx_weight = fused
 
     def forward(self, hidden: Tensor, positions: Tensor, cos: Tensor, sin: Tensor, cache, attention) -> Tensor:
         config = self.config
         batch, tokens = hidden.shape[:2]
         heads, dim = config.num_attention_heads, config.head_dim
-        query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
-        key = self.k_proj(hidden).view(batch, tokens, config.num_key_value_heads, dim)
-        value = self.v_proj(hidden).view_as(key)
+        kv_heads = config.num_key_value_heads
+        index_dim = config.indexer_head_dim
+        if self.qkv_idx_weight is not None:
+            fused_out = F.linear(hidden, self.qkv_idx_weight)
+            q_end = heads * dim * 2
+            k_end = q_end + kv_heads * dim
+            v_end = k_end + kv_heads * dim
+            iq_end = v_end + config.indexer_n_heads * index_dim
+            query, gate = fused_out[..., :q_end].view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
+            key = fused_out[..., q_end:k_end].view(batch, tokens, kv_heads, dim)
+            value = fused_out[..., k_end:v_end].view(batch, tokens, kv_heads, dim)
+            index_query = fused_out[..., v_end:iq_end].view(
+                batch, tokens, config.indexer_n_heads, index_dim
+            )
+            index_key = fused_out[..., iq_end:]
+        else:
+            query, gate = self.q_proj(hidden).view(batch, tokens, heads, 2 * dim).chunk(2, dim=-1)
+            key = self.k_proj(hidden).view(batch, tokens, kv_heads, dim)
+            value = self.v_proj(hidden).view_as(key)
+            projected = self.indexer.index_qk_proj(hidden)
+            index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
+                batch, tokens, config.indexer_n_heads, index_dim
+            )
+            index_key = projected[..., config.indexer_n_heads * index_dim :]
         rotary = (cos[:, :, None], sin[:, :, None])
         query = _norm_rope(self.q_norm, query, rotary)
         key = _norm_rope(self.k_norm, key, rotary)
-
-        index_dim = config.indexer_head_dim
-        projected = self.indexer.index_qk_proj(hidden)
-        index_query = projected[..., : config.indexer_n_heads * index_dim].reshape(
-            batch, tokens, config.indexer_n_heads, index_dim
-        )
         index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
-        index_key = projected[..., config.indexer_n_heads * index_dim :]
 
         physical = positions + self.storage_shift if self.storage_shift else positions
         pages, offsets = cache.kv_page_locations(self.cache_group, self.cache_layer, physical)
@@ -761,9 +854,9 @@ class Qwen4TextModel(nn.Module):
                 module.decode_counters = hyper_counters
 
     def fuse_hyper_projections(self) -> None:
-        """Give every hyper-connection and GDN block its one-GEMM decode projection (after loading)."""
+        """Give every hyper-connection, GDN and QSA attention block its merged input projection (after loading)."""
         for module in self.modules():
-            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet)):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4GatedDeltaNet, Qwen4Attention)):
                 module.fuse_projections()
 
     def rotary(self, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
@@ -1124,7 +1217,7 @@ class Qwen4MTP(nn.Module):
 
     def fuse_hyper_projections(self) -> None:
         for module in self.modules():
-            if isinstance(module, Qwen4GatedResidual):
+            if isinstance(module, (Qwen4GatedResidual, Qwen4Attention)):
                 module.fuse_projections()
 
     def share_decode_counters(self, target: Qwen4TextModel) -> None:

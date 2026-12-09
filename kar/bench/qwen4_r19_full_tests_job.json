@@ -1,0 +1,17 @@
+{
+  "name": "qwen4-r19-full-tests",
+  "image": "cuda-torch",
+  "inputs_from": "commit",
+  "inputs": [
+    "kar/bench",
+    "kar/tasks/kernels-r19-2",
+    "engine/resin/models/cuda"
+  ],
+  "workdir": "kar/bench",
+  "command": ["python", "qwen4_r19_full_tests.py", "--out", "results/qwen4_r19_full_tests.json"],
+  "outputs": ["results/*.json"],
+  "gpu": {"type": "H200", "count": 1},
+  "max_seconds": 300,
+  "max_usd": 1.0,
+  "cache": true
+}

@@ -92,6 +92,7 @@ from resin_models_cuda.qwen4.checkpoint import (
     load_model,
     resolve_model_path,
 )
+from resin_models_cuda.qwen4.conv_prefill import warmup_conv_prefill
 from resin_models_cuda.qwen4.indexing import dense_head_length, state_after
 from resin_models_cuda.qwen4.packing import PackedRows, draft_prefill_plan
 from resin_models_cuda.qwen4.pdl import decode_pdl
@@ -102,6 +103,8 @@ from resin_models_cuda.qwen4.prefill_graphs import (
 )
 from resin_models_cuda.qwen4.qsa_decode import decode_mode as qsa_decode_mode
 from resin_models_cuda.qwen4.qsa_decode import split_max_rows as qsa_split_max_rows
+from resin_models_cuda.qwen4.qsa_prefill import prefill_mode as qsa_prefill_mode
+from resin_models_cuda.qwen4.qsa_prefill import warmup_qsa_prefill
 
 if TYPE_CHECKING:
     from resin import BatchPlan, ForwardOutput
@@ -186,20 +189,43 @@ class _Attention:
         return output.view(batch, tokens, heads, dim)
 
 
+def _contiguous_slice(tokens: list[int]) -> slice | None:
+    """Return slice(first, stop) when ``tokens`` is a non-empty contiguous ascending range, else None."""
+    if not tokens:
+        return None
+    first = tokens[0]
+    if tokens[-1] - first + 1 == len(tokens) and all(
+        token == first + idx for idx, token in enumerate(tokens)
+    ):
+        return slice(first, first + len(tokens))
+    return None
+
+
 class _PackedAttention:
     """Attention of one packed prompt forward ([1, T] queries over many rows).
 
     ``dense`` is one ragged FlashInfer prefill over every row's dense head
     (``dense_tokens``, or None when every token is dense); ``sparse`` is
-    (token indices, ``QsaPromptRun``) over every remaining query, or None.
+    (token indices, ``QsaPromptRun`` / ``QsaShiftedPromptRun``) over every
+    remaining query, or None.
     """
 
-    def __init__(self, dense, dense_tokens: torch.Tensor | None, sparse) -> None:
+    def __init__(
+        self,
+        dense,
+        dense_tokens: torch.Tensor | None,
+        sparse,
+        *,
+        dense_slice: slice | None = None,
+        sparse_slice: slice | None = None,
+    ) -> None:
         if dense is None and sparse is None:
             raise ValueError("packed attention has no rows")
         if dense is None and dense_tokens is not None:
             raise ValueError("dense token indices without a dense plan")
         self.dense, self.dense_tokens, self.sparse = dense, dense_tokens, sparse
+        self.dense_slice = dense_slice
+        self.sparse_slice = sparse_slice
 
     def run_gated(self, layer, query, gate, index_query, norm_weight, eps):
         if self.sparse is not None and isinstance(self.sparse[1], QsaShiftedPromptRun):
@@ -223,6 +249,48 @@ class _PackedAttention:
             )
             output.index_copy_(0, tokens, part)
             return output[None]
+        if self.sparse is not None and getattr(self.sparse[1], "fused", False):
+            tokens, sparse = self.sparse
+            total = query.shape[1]
+            if self.dense is None and self.sparse_slice == slice(0, total):
+                return sparse.run_gated(
+                    layer, query[0], gate[0], index_query[0], norm_weight, eps
+                )[None]
+            out = query.new_empty((1, total, query.shape[2] * query.shape[3]))
+            if self.dense is not None:
+                if self.dense_slice is not None:
+                    ds = self.dense_slice
+                    out[0, ds] = sigmoid_gate(self.dense.run(query[:, ds], layer), gate[:, ds])[0]
+                else:
+                    sel_q = query[0].index_select(0, self.dense_tokens)[None]
+                    sel_g = gate[0].index_select(0, self.dense_tokens)[None]
+                    out[0].index_copy_(
+                        0,
+                        self.dense_tokens,
+                        sigmoid_gate(self.dense.run(sel_q, layer), sel_g)[0],
+                    )
+            if self.sparse_slice is not None:
+                ss = self.sparse_slice
+                sparse.run_gated(
+                    layer,
+                    query[0, ss],
+                    gate[0, ss],
+                    index_query[0, ss],
+                    norm_weight,
+                    eps,
+                    out=out[0, ss],
+                )
+            else:
+                part = sparse.run_gated(
+                    layer,
+                    query[0].index_select(0, tokens),
+                    gate[0].index_select(0, tokens),
+                    index_query[0].index_select(0, tokens),
+                    norm_weight,
+                    eps,
+                )
+                out[0].index_copy_(0, tokens, part)
+            return out
         return sigmoid_gate(self.run(layer, query, index_query, norm_weight, eps), gate)
 
     def run(self, layer, query, index_query, norm_weight, eps):
@@ -356,6 +424,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self._graph_rotary = {}
         self._continuation = CudaContinuation()
 
+        # Precomputed block-start rotary table [max_blocks, rotary_dim] BF16 (~8.4 MiB at 131k ctx).
+        max_blocks = self.max_seq_len // config.indexer_compress_ratio + 1
+        block_starts = torch.arange(max_blocks, device=self.device) * config.indexer_compress_ratio
+        self._block_cos, self._block_sin = self._model.language_model.rotary(
+            block_starts, torch.bfloat16
+        )
+
         self.cache_geometry = Qwen4CacheGeometry.from_config(config, include_mtp=drafting)
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
@@ -424,14 +499,20 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         )
         self._qsa_eager = eager_decode_wrapper(self._qsa_workspace)
         # Decode-step QSA attention (every query is one per cache row there): FlashInfer
-        # or the split-KV kernels of qsa_decode.py; prompt steps always take FlashInfer.
+        # or the split-KV kernels of qsa_decode.py; prompt steps take fused or reference.
         self._qsa_split = qsa_decode_mode() == "split"
         self._qsa_split_rows = qsa_split_max_rows()
         self._qsa_pdl = decode_pdl()
+        self._qsa_prefill_fused = qsa_prefill_mode() == "fused"
         _LOG.info(
             "qwen4 QSA decode attention: %s (rows <= %s; PDL %s)",
             "split-KV" if self._qsa_split else "flashinfer",
             "any" if self._qsa_split_rows is None else self._qsa_split_rows,
+            "on" if self._qsa_pdl else "off",
+        )
+        _LOG.warning(
+            "qwen4 QSA prefill attention: %s (PDL %s)",
+            "fused" if self._qsa_prefill_fused else "reference",
             "on" if self._qsa_pdl else "off",
         )
         decode_graph_shapes = resolve_decode_graph_shapes(
@@ -537,67 +618,117 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                     qsa.block,
                     shift=shift,
                 )
-            if not self._qsa_split and not self.speculative_draft_tokens:
-                return
-            q1 = torch.zeros((1, qsa.num_heads, qsa.head_dim), dtype=torch.bfloat16, device=device)
-            q3 = torch.zeros((3, qsa.num_heads, qsa.head_dim), dtype=torch.bfloat16, device=device)
-            u1 = torch.zeros((1, 1), dtype=torch.long, device=device)
-            u3 = torch.zeros((3, 1), dtype=torch.long, device=device)
-            sel1 = torch.zeros((1, 1), dtype=torch.long, device=device)
-            sel3 = torch.zeros((3, 1), dtype=torch.long, device=device)
-            pos3 = torch.zeros((3,), dtype=torch.long, device=device)
-            for shift in shifts:
-                if shift == 0 and not self._qsa_split:
-                    continue
-                keys = self._cache.keys if shift == 0 else self._cache.mtp_keys
-                values = self._cache.values if shift == 0 else self._cache.mtp_values
-                assert keys is not None and values is not None
-                if shift == 1:
+            if self._qsa_split or self.speculative_draft_tokens:
+                q1 = torch.zeros((1, qsa.num_heads, qsa.head_dim), dtype=torch.bfloat16, device=device)
+                q3 = torch.zeros((3, qsa.num_heads, qsa.head_dim), dtype=torch.bfloat16, device=device)
+                u1 = torch.zeros((1, 1), dtype=torch.long, device=device)
+                u3 = torch.zeros((3, 1), dtype=torch.long, device=device)
+                sel1 = torch.zeros((1, 1), dtype=torch.long, device=device)
+                sel3 = torch.zeros((3, 1), dtype=torch.long, device=device)
+                sel1_i32 = torch.zeros((1, 1), dtype=torch.int32, device=device)
+                sel3_i32 = torch.zeros((3, 1), dtype=torch.int32, device=device)
+                pos3 = torch.zeros((3,), dtype=torch.long, device=device)
+                for shift in shifts:
+                    if shift == 0 and not self._qsa_split:
+                        continue
+                    keys = self._cache.keys if shift == 0 else self._cache.mtp_keys
+                    values = self._cache.values if shift == 0 else self._cache.mtp_values
+                    assert keys is not None and values is not None
+                    if shift == 1:
+                        qsa_decode(
+                            q1,
+                            q1,
+                            keys,
+                            values,
+                            u1,
+                            0,
+                            sel1_i32,
+                            positions_1,
+                            scale=qsa.softmax_scale,
+                            block=qsa.block,
+                            pdl=False,
+                            shift=1,
+                        )
+                        for sel_s1 in (sel3, sel3_i32):
+                            for splits in (1, 2, 4, 8, 16, 32, 64, 128):
+                                qsa_decode(
+                                    q3,
+                                    q3,
+                                    keys,
+                                    values,
+                                    u1,
+                                    0,
+                                    sel_s1,
+                                    pos3,
+                                    scale=qsa.softmax_scale,
+                                    block=qsa.block,
+                                    pdl=False,
+                                    shift=1,
+                                    force_splits=splits,
+                                )
                     qsa_decode(
-                        q3,
-                        q3,
+                        q1,
+                        q1,
                         keys,
                         values,
                         u1,
                         0,
-                        sel3,
-                        pos3,
-                        scale=qsa.softmax_scale,
-                        block=qsa.block,
-                        pdl=False,
-                        shift=1,
-                        force_splits=1,
-                    )
-                qsa_decode(
-                    q1,
-                    q1,
-                    keys,
-                    values,
-                    u1,
-                    0,
-                    sel1,
-                    positions_1,
-                    scale=qsa.softmax_scale,
-                    block=qsa.block,
-                    pdl=self._qsa_pdl,
-                    shift=shift,
-                )
-                for splits in (1, 2, 4, 8, 16, 32, 64, 128):
-                    qsa_decode(
-                        q3,
-                        q3,
-                        keys,
-                        values,
-                        u3,
-                        0,
-                        sel3,
-                        pos3,
+                        sel1,
+                        positions_1,
                         scale=qsa.softmax_scale,
                         block=qsa.block,
                         pdl=self._qsa_pdl,
                         shift=shift,
-                        force_splits=splits,
                     )
+                    for splits in (1, 2, 4, 8, 16, 32, 64, 128):
+                        qsa_decode(
+                            q3,
+                            q3,
+                            keys,
+                            values,
+                            u3,
+                            0,
+                            sel3,
+                            pos3,
+                            scale=qsa.softmax_scale,
+                            block=qsa.block,
+                            pdl=self._qsa_pdl,
+                            shift=shift,
+                            force_splits=splits,
+                        )
+            if self._qsa_prefill_fused:
+                warmup_qsa_prefill(
+                    device,
+                    heads=qsa.num_heads,
+                    kv_heads=qsa.num_kv_heads,
+                    dim=qsa.head_dim,
+                    idx_heads=self.config.indexer_n_heads,
+                    idx_dim=qsa.index_dim,
+                    rotary=self.config.rotary_dim,
+                    block=qsa.block,
+                    top_blocks=qsa.top_blocks,
+                    scale=qsa.softmax_scale,
+                    pdl=self._qsa_pdl,
+                    include_shift=bool(self.speculative_draft_tokens),
+                )
+            warmup_conv_prefill(
+                device,
+                conv_dim=self.config.linear_conv_dim,
+                key_dim=self.config.linear_key_dim,
+                val_dim=self.config.linear_value_dim,
+                num_value_heads=self.config.linear_num_value_heads,
+                ple_width=self.config.hc_hidden_size,
+                pdl=self._qsa_pdl,
+            )
+            # Warm 3D-gate gated_rms_norm specialization used by GDN prefill.
+            from resin_models_cuda.qwen4.norms import gated_rms_norm
+
+            g3_x = torch.zeros((self.config.linear_num_value_heads, self.config.linear_value_head_dim), dtype=torch.bfloat16, device=device)
+            g3_g = torch.zeros((1, self.config.linear_num_value_heads, self.config.linear_value_head_dim), dtype=torch.bfloat16, device=device)
+            for w_dtype in (torch.bfloat16, torch.float32):
+                g3_w = torch.ones((self.config.linear_value_head_dim,), dtype=w_dtype, device=device)
+                gated_rms_norm(g3_x, g3_g, g3_w, self.config.rms_norm_eps)
+            torch.cuda.empty_cache()
 
     def capture_cuda_graphs(self):
         """Capture every mode, then measure the device memory the captures took against the
@@ -622,6 +753,8 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
     # ------------------------------------------------------------------ helpers
     def _block_rotary(self, num_blocks: int) -> tuple[torch.Tensor, torch.Tensor]:
+        if hasattr(self, "_block_cos") and num_blocks <= self._block_cos.shape[0]:
+            return self._block_cos[:num_blocks], self._block_sin[:num_blocks]
         starts = torch.arange(num_blocks, device=self.device) * self.qsa.block
         return self._model.language_model.rotary(starts, torch.bfloat16)
 
@@ -696,12 +829,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         self, cache, positions, host_positions, last, *, group: int = TARGET_GROUP, shift: int = 0
     ) -> QsaPromptPart:
         num_blocks = max(1, (last + 1) // self.qsa.block)
+        need_eager = shift == 0 and not self._qsa_prefill_fused
         run = QsaSparseRun(
             cache,
             self.qsa,
             positions,
             num_blocks,
-            eager_wrapper=self._qsa_eager if shift == 0 else None,
+            eager_wrapper=self._qsa_eager if need_eager else None,
             group=group,
             shift=shift,
         )
@@ -737,7 +871,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         def long_tensor(values):
             return torch.tensor(values, dtype=torch.long, device=device)
 
-        prepared = dense_tokens = None
+        prepared = dense_tokens = dense_slice = None
         if dense:
             lengths = tuple(dense_lengths)
             dense_cache = (
@@ -763,13 +897,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 query_lengths=lengths,
             )
             if sum(lengths) != packing.tokens:
-                dense_tokens = long_tensor(
-                    [
-                        token
-                        for row, length in zip(dense, lengths, strict=True)
-                        for token in range(packing.starts[row], packing.starts[row] + length)
-                    ]
-                )
+                dense_token_list = [
+                    token
+                    for row, length in zip(dense, lengths, strict=True)
+                    for token in range(packing.starts[row], packing.starts[row] + length)
+                ]
+                dense_tokens = long_tensor(dense_token_list)
+                dense_slice = _contiguous_slice(dense_token_list)
         parts, sparse_tokens = [], []
 
         def position_of(row, token):
@@ -790,12 +924,13 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             )
             sparse_tokens.extend(tokens)
         for row, first in multi:
-            tokens = list(range(first, packing.ends[row]))
+            end = packing.ends[row]
+            tokens = list(range(first, end))
             host = [position_of(row, token) for token in tokens]
             parts.append(
                 self._qsa_part(
                     cache.row(row),
-                    positions.index_select(0, long_tensor(tokens)),
+                    positions[first:end],
                     host,
                     host[-1],
                     group=group,
@@ -803,15 +938,28 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
                 )
             )
             sparse_tokens.extend(tokens)
-        sparse = None
+        sparse = sparse_slice = None
         if parts:
+            sparse_slice = _contiguous_slice(sparse_tokens)
             prompt_run = (
-                QsaPromptRun(parts, self.qsa, self._qsa_eager)
+                QsaPromptRun(
+                    parts,
+                    self.qsa,
+                    self._qsa_eager,
+                    fused=self._qsa_prefill_fused,
+                    pdl=self._qsa_pdl,
+                )
                 if shift == 0
-                else QsaShiftedPromptRun(parts)
+                else QsaShiftedPromptRun(parts, fused=self._qsa_prefill_fused)
             )
             sparse = (long_tensor(sparse_tokens), prompt_run)
-        return _PackedAttention(prepared, dense_tokens, sparse)
+        return _PackedAttention(
+            prepared,
+            dense_tokens,
+            sparse,
+            dense_slice=dense_slice,
+            sparse_slice=sparse_slice,
+        )
 
     # ------------------------------------------------------------------ eager
     def _prefill(self, plan, rows, cache, token_ids, positions) -> ForwardOutput:
