@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from arc import env as _arc_env  # noqa: F401  (auto-load ~/.config/arc/env)
-from arc import accounts, feasibility, ledger, runs, spend
+from arc import accounts, feasibility, ledger, local_guard, runs, spend
 from arc.gpu_lease import cap, in_use, over_cap
 from arc.spec import GPUS, PRICE_SOURCE, STOP_RULE, RunSpec
 
@@ -60,6 +60,7 @@ app.include_router(v1_router)
 app.add_middleware(CORSMiddleware, allow_origin_regex=r"https?://(127\.0\.0\.1|localhost)(:\d+)?",
                    allow_methods=["GET", "POST"], allow_headers=["*"])
 app.add_middleware(accounts.Guard)  # members and roles, when accounts are on (arc/accounts.py, docs/accounts.md)
+app.add_middleware(local_guard.LocalOnly)  # outermost: other websites can't drive this API through your browser
 
 
 @app.get("/")
