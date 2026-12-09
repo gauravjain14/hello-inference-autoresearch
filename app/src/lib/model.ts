@@ -283,6 +283,7 @@ export function parseTargets(api: any): Target[] {
 export function ctxLabel(n: number) {
   if (!n) return '—'
   if (n >= 1048576) return `${Math.round(n / 1048576)}M`
+  if (n === 131072) return '131K'
   return `${Math.round(n / 1024)}K`
 }
 
@@ -375,6 +376,8 @@ export function buildExps(run: string, points: any, gates: any): Exp[] {
 }
 
 export const val = (m: M | undefined, k: MetricKey) => (m && m.valid !== false && isNum(m[k]) ? (m[k] as number) : undefined)
+/** Measured value even when the starting baseline had errors (valid=false), strictly for baseline origin comparison. */
+export const rawVal = (m: M | undefined, k: MetricKey) => (m && isNum(m[k]) ? (m[k] as number) : undefined)
 
 // ── Builds (what you can deploy or compare) ───────────────────────────
 export interface Build {

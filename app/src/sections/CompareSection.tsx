@@ -20,20 +20,22 @@ export function CompareSection() {
   ]
   const shown = series.filter((s) => !off.has(s.id))
   const ref = d.run?.reference
+  const showPareto = d.concs.length >= 2
+  const activeView = showPareto ? view : 'bars'
   return (
     <section className="section" id="compare">
       <SectionHead
         n="06"
         title="Reference benchmark check"
         lede={<>vLLM measured on the exact same GPUs and workload is shown here strictly as a familiar sanity check — <b style={{ color: 'var(--ink)' }}>not the finish line</b>. Arc optimizes every build toward the hardware speed of light.</>}
-        right={<Seg value={view} onChange={setView} options={[{ value: 'bars', label: 'Per load' }, { value: 'pareto', label: 'Trade-off curve' }]} />}
+        right={showPareto ? <Seg value={activeView} onChange={setView} options={[{ value: 'bars', label: 'Per load' }, { value: 'pareto', label: 'Trade-off curve' }]} /> : undefined}
       />
       <div className="card">
         <div className="row between wrap" style={{ marginBottom: 18, gap: 16 }}>
-          {view === 'bars' ? (
+          {activeView === 'bars' ? (
             <Seg size="sm" value={k} onChange={setK} options={CHOICES.map((m) => ({ value: m, label: metric(m).short }))} />
           ) : (
-            <div className="muted" style={{ fontSize: 13 }}>Each curve traces 1, 8, and 16 users. Up = higher GPU throughput, right = faster per-user speed.</div>
+            <div className="muted" style={{ fontSize: 13 }}>Each curve traces {d.concs.join(', ')} users. Up = higher GPU throughput, right = faster per-user speed.</div>
           )}
           <Legend
             items={series.map((s) => ({ id: s.id, label: s.label, color: s.color }))}
@@ -41,7 +43,7 @@ export function CompareSection() {
             onToggle={(id) => setOff((o) => { const n = new Set(o); n.has(id) ? n.delete(id) : n.add(id); return n })}
           />
         </div>
-        {view === 'bars' ? <CompareBars series={shown} k={k} concs={d.concs} /> : <Pareto series={shown} concs={d.concs} />}
+        {activeView === 'bars' ? <CompareBars series={shown} k={k} concs={d.concs} /> : <Pareto series={shown} concs={d.concs} />}
         <div className="hr" />
         <Disclosure summary={<span className="muted">Full measured table</span>}>
           <div style={{ overflowX: 'auto' }}>

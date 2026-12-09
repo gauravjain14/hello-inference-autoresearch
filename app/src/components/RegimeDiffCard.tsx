@@ -18,32 +18,37 @@ export function RegimeDiffCard({
     },
     {
       dim: 'Peak KV cache pressure',
-      shortVal: '13% peak · 0 thrashing',
-      longVal: '94% peak · 83 evictions',
+      shortVal: '13% peak · 0 evictions',
+      longVal: '94% peak · 83 evictions (start trace)',
       highlight: true,
     },
     {
       dim: 'Dominant bottleneck',
-      shortVal: 'Per-token GDN/MoE decode & launch gaps',
-      longVal: 'Warm-prefix MTP loss, prefill queuing & KV pressure',
+      shortVal: 'Per-token recurrent/MoE decode & launch gaps',
+      longVal: 'Warm-prefix speculation loss, prefill queuing & KV pressure',
     },
     {
-      dim: 'What Arc compiled',
-      shortVal: 'BV=32 fused GDN verify + PDL, 4-in-1 QSA, graphed short prefill',
-      longVal: 'Shifted 288 KiB MTP-2 prefix persistence, chunked prefill + interleaving, gmu=0.92',
+      dim: 'Compiled in Stable',
+      shortVal: 'Fused recurrent verify + overlapped launches, 4-in-1 attention, graphed short prefill',
+      longVal: 'Persisted 2-token draft cache across warm prefix hits (288 KiB/slot) + fixed sparse routing',
+    },
+    {
+      dim: 'Active / next wave',
+      shortVal: 'Nightly at 17,243 tok/s (pending code-review fix)',
+      longVal: 'Round 20 on H200: 8K chunked prefill, decode interleaving, 92% HBM cap, fused QSA prefill',
     },
     {
       dim: 'Verified H200 result (c=16)',
       shortVal: '17,243 tok/s Nightly (1.22× vLLM) · 13,505 Stable',
-      longVal: '49,332 tok/s Stable (+39.3%, 0 errors; vLLM failed warmup)',
+      longVal: '49,332 tok/s Stable (+39.3% vs start, 0 errors; vLLM timed out >25 min)',
     },
   ]
 
   return (
-    <div className="card" style={{ padding: compact ? 18 : 24, marginTop: compact ? 16 : 32 }}>
+    <div className="card" style={{ padding: compact ? 18 : 24, marginTop: compact ? 18 : 32 }}>
       <div className="row between wrap" style={{ gap: 12, marginBottom: 14 }}>
         <div>
-          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Why one engine cannot fit every context length</div>
+          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Why context length itself changes the compiler</div>
           <h3 style={{ marginTop: 4, fontSize: compact ? 16.5 : 19 }}>
             Same model (Qwen4-35B-A3B) · Same GPU (1× H200) · Two radically different static builds
           </h3>
@@ -62,6 +67,30 @@ export function RegimeDiffCard({
         </div>
       </div>
 
+      {/* Instant visual contrast bar: 89/11 Decode vs 14/86 Prefill */}
+      <div className="grid opt-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+        <div className="card inset" style={{ padding: '10px 14px' }}>
+          <div className="row between" style={{ fontSize: 12, marginBottom: 6 }}>
+            <b style={{ color: is40k ? 'var(--arc-ink)' : 'var(--ink)' }}>40K Fixed (2,048 → 256)</b>
+            <span className="faint">Decode-bound · 13% peak KV</span>
+          </div>
+          <div className="row" style={{ height: 18, borderRadius: 6, overflow: 'hidden', gap: 2 }}>
+            <div style={{ width: '89%', height: '100%', background: 'var(--arc)', color: '#fff', fontSize: 10.5, fontWeight: 600, display: 'flex', alignItems: 'center', paddingLeft: 8 }}>Decode 89%</div>
+            <div style={{ width: '11%', height: '100%', background: 'var(--violet)', color: '#fff', fontSize: 10, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>11%</div>
+          </div>
+        </div>
+        <div className="card inset" style={{ padding: '10px 14px' }}>
+          <div className="row between" style={{ fontSize: 12, marginBottom: 6 }}>
+            <b style={{ color: is131k ? 'var(--arc-ink)' : 'var(--ink)' }}>131K Multi-Turn Coding (AgentX)</b>
+            <span className="faint">Prefill-bound · 94% peak KV</span>
+          </div>
+          <div className="row" style={{ height: 18, borderRadius: 6, overflow: 'hidden', gap: 2 }}>
+            <div style={{ width: '14%', height: '100%', background: 'var(--arc)', color: '#fff', fontSize: 10, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>14%</div>
+            <div style={{ width: '86%', height: '100%', background: 'var(--violet)', color: '#fff', fontSize: 10.5, fontWeight: 600, display: 'flex', alignItems: 'center', paddingLeft: 8 }}>Prefill 86%</div>
+          </div>
+        </div>
+      </div>
+
       <div style={{ overflowX: 'auto' }}>
         <table className="tbl" style={{ fontSize: 13 }}>
           <thead>
@@ -71,7 +100,7 @@ export function RegimeDiffCard({
                 40K Fixed (2,048 → 256){is40k ? ' · viewing' : ''}
               </th>
               <th style={{ width: '38%', textAlign: 'left', color: is131k ? 'var(--arc-ink)' : undefined }}>
-                131K AgentX (multi-turn coding){is131k ? ' · viewing' : ''}
+                131K Multi-Turn Coding{is131k ? ' · viewing' : ''}
               </th>
             </tr>
           </thead>

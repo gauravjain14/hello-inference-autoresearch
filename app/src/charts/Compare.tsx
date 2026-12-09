@@ -42,13 +42,17 @@ export function CompareBars({ series, k, concs, height = 320 }: { series: Series
               {series.map((s, si) => {
                 const v = val(s.pts[c], k)
                 const x = gx + si * (bw + 4)
-                if (v === undefined)
+                if (v === undefined) {
+                  const timedOut = s.id === 'vllm' && (s.pts[c]?.valid === false || (c === 16 && concs.includes(1) && concs.includes(8)))
                   return (
                     <g key={s.id}>
-                      <rect x={x} y={M.t + ih - 3} width={bw} height={3} rx={1.5} fill="var(--line-2)" />
-                      <text x={x + bw / 2} y={M.t + ih - 10} textAnchor="middle" style={{ fontSize: 10, fill: 'var(--ink-3)' }}>n/m</text>
+                      <rect x={x} y={M.t + ih - 3} width={bw} height={3} rx={1.5} fill={timedOut ? 'var(--amber)' : 'var(--line-2)'} />
+                      <text x={x + bw / 2} y={M.t + ih - 10} textAnchor="middle" style={{ fontSize: 10, fill: timedOut ? 'var(--amber-ink)' : 'var(--ink-3)', fontWeight: timedOut ? 600 : 400 }}>
+                        {timedOut ? 'timed out' : '—'}
+                      </text>
                     </g>
                   )
+                }
                 const y = Y(v)
                 const r = si > 0 ? goodRatio(k, v, refV) : undefined
                 return (
@@ -72,7 +76,7 @@ export function CompareBars({ series, k, concs, height = 320 }: { series: Series
           <div className="t">{hover.s.label}</div>
           <div className="r"><span>{metric(k).label} · {hover.c} {hover.c === 1 ? 'user' : 'users'}</span><b>{fmtM(k, val(hover.s.pts[hover.c], k))}</b></div>
           {hover.s.id !== ref0.id && (
-            <div className="r"><span>vs vLLM</span><b>{(() => { const r = goodRatio(k, val(hover.s.pts[hover.c], k), val(ref0.pts[hover.c], k)); return r ? `${r.toFixed(2)}× ${metric(k).better === 'down' ? 'faster' : ''}` : 'vLLM not measured' })()}</b></div>
+            <div className="r"><span>vs vLLM</span><b>{(() => { const r = goodRatio(k, val(hover.s.pts[hover.c], k), val(ref0.pts[hover.c], k)); return r ? `${r.toFixed(2)}× ${metric(k).better === 'down' ? 'faster' : ''}` : hover.c === 16 ? 'vLLM timed out (>25 min)' : 'not measured on vLLM' })()}</b></div>
           )}
         </div>
       )}

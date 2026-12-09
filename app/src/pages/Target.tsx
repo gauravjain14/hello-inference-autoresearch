@@ -51,7 +51,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
   const [focusChapter, setFocusChapter] = useState<string | undefined>()
   const [profilerVar, setProfilerVar] = useState<string | undefined>()
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [actionMsg, setActionMsg] = useState<string | null>(null)
+  const [actionMsg, setActionMsg] = useState<{ tone: 'arc' | 'rose'; text: string } | null>(null)
   const now = useNow(10000)
   const active = useActiveSection()
 
@@ -79,17 +79,28 @@ export function TargetPage({ tkey }: { tkey: string }) {
   const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
   const selExp = d.exps?.find((e) => e.id === sel)
   const isRunning = d.runMeta?.status === 'running'
+  const isHeld = Boolean(d.runMeta?.held || d.runMeta?.gpus?.held)
 
-  const runAction = async (kind: 'resume' | 'stop') => {
+  const runAction = async (kind: 'resume' | 'hold' | 'release') => {
     if (!t.runId) return
     setBusyAction(kind)
     setActionMsg(null)
     try {
-      await apiPost(kind === 'resume' ? URLS.resumeRun(t.runId) : URLS.stopRun(t.runId), {})
-      await Promise.all([reload(URLS.runs), reload(URLS.run(t.runId))])
-      setActionMsg(kind === 'resume' ? 'Climb resumed — agents are climbing toward speed of light.' : 'Pause requested — orchestrator stopping cleanly.')
+      if (kind === 'hold') {
+        await apiPost(URLS.holdRun(t.runId), { why: 'Operator requested graceful hold from build page', by: 'operator' })
+        await Promise.all([reload(URLS.runs), reload(URLS.run(t.runId))])
+        setActionMsg({ tone: 'arc', text: 'Hold set — active H200 jobs will finish cleanly; no new GPU jobs will start until released.' })
+      } else if (kind === 'release') {
+        await apiPost(URLS.releaseRun(t.runId), { why: 'Operator released hold from build page', by: 'operator' })
+        await Promise.all([reload(URLS.runs), reload(URLS.run(t.runId))])
+        setActionMsg({ tone: 'arc', text: 'Hold released — orchestrator can lease H200 GPUs again.' })
+      } else {
+        await apiPost(URLS.resumeRun(t.runId), {})
+        await Promise.all([reload(URLS.runs), reload(URLS.run(t.runId))])
+        setActionMsg({ tone: 'arc', text: 'Climb resumed — autonomous agents are climbing toward speed of light.' })
+      }
     } catch (err) {
-      setActionMsg(`Action failed: ${(err as Error).message}`)
+      setActionMsg({ tone: 'rose', text: `Action failed: ${(err as Error).message}` })
     } finally {
       setBusyAction(null)
     }
@@ -105,7 +116,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
               {t.releaseStatus === 'ready' ? (
                 <span className="pill arc">Release ready</span>
               ) : (
-                <span className="pill amber">Improving · Preview</span>
+                <span className="pill amber">Active climb</span>
               )}
               <RunPill run={d.runMeta} merges={mergeCount} />
               <span className="pill outline">{t.gpus}× {t.gpu}</span>
@@ -120,11 +131,11 @@ export function TargetPage({ tkey }: { tkey: string }) {
                 : <>Independent static build tuned for <b style={{ color: 'var(--ink)' }}>{t.gpus}× {t.gpu}</b> and <b style={{ color: 'var(--ink)' }}>{ctxLabel(t.context)}</b> context, optimized directly toward the hardware speed of light.</>}
             </p>
             <div className="row wrap gap-8" style={{ marginTop: 16 }}>
-              <a href={`#/deploy?target=${encodeURIComponent(t.key)}`} className="btn" style={{ background: 'var(--ink)', color: 'var(--bg)', borderColor: 'transparent' }}>
+              <a href={`#/deploy?target=${encodeURIComponent(t.key)}`} className={`btn ${isRunning ? '' : 'primary'}`}>
                 Deploy this static build
               </a>
               {t.runId && (
-                <a href={`#/r/${encodeURIComponent(t.runId)}`} className="btn primary">
+                <a href={`#/r/${encodeURIComponent(t.runId)}`} className={`btn ${isRunning ? 'primary' : ''}`}>
                   {isRunning ? 'Steer live climb →' : 'Mission control & steering →'}
                 </a>
               )}
@@ -132,38 +143,28 @@ export function TargetPage({ tkey }: { tkey: string }) {
                 <button
                   className="btn"
                   disabled={!!busyAction}
-                  onClick={() => runAction(isRunning ? 'stop' : 'resume')}
+                  onClick={() => runAction(isRunning ? (isHeld ? 'release' : 'hold') : 'resume')}
+                  title={isRunning ? 'Finishes active H200 jobs cleanly without launching new ones' : 'Resume autonomous climb'}
                 >
-                  {busyAction ? 'Working…' : isRunning ? 'Pause climb' : 'Resume climb'}
+                  {busyAction ? 'Working…' : isRunning ? (isHeld ? 'Release GPU hold' : 'Hold after current job') : 'Resume climb'}
                 </button>
               )}
             </div>
-            {t.runId && isRunning && (
-              <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px', fontSize: 13 }}>
-                <div>
-                  <b>Live climb active:</b>{' '}
-                  {cleanRunSummary(d.runMeta).replace(/\.\s*Inspect active lanes or steer live below\.?/i, '')}{' '}
-                  <a href={`#/r/${encodeURIComponent(t.runId)}`} style={{ textDecoration: 'underline', fontWeight: 600 }}>
-                    Inspect live lanes or send a steering nudge →
-                  </a>
-                </div>
-              </div>
-            )}
-            {(t.gitBranch || t.gitNightlyBranch) && (
+            {(t.gitBranch || (t.gitNightlyBranch && d.builds.some((b) => b.kind === 'best'))) && (
               <div className="row wrap gap-8" style={{ marginTop: 10 }}>
                 {t.gitBranch && (
                   <span className="chip mono" style={{ fontSize: 11.5 }} title="Stable (Merged) production build branch">
                     <b>stable:</b> {t.gitBranch}
                   </span>
                 )}
-                {t.gitNightlyBranch && (
+                {t.gitNightlyBranch && d.builds.some((b) => b.kind === 'best') && (
                   <span className="chip mono" style={{ fontSize: 11.5 }} title="Nightly (Pending merge) preview build branch">
                     <b>nightly:</b> {t.gitNightlyBranch}
                   </span>
                 )}
               </div>
             )}
-            {actionMsg && <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px' }}>{actionMsg}</div>}
+            {actionMsg && <div className={`callout ${actionMsg.tone}`} style={{ marginTop: 12, padding: '10px 14px' }}>{actionMsg.text}</div>}
           </div>
           <div className="stack gap-8" style={{ textAlign: 'right', minWidth: 230, paddingTop: 6 }}>
             <div className="label">Workload</div>

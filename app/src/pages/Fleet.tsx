@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { RunPill, Seg, Skeleton, StatusPill, Tip } from '../components/ui'
+import { RegimeDiffCard } from '../components/RegimeDiffCard'
 import { laneName } from '../lib/vocab'
 import { Spark } from '../charts/Small'
 import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
-import { ago, cleanRunSummary, num } from '../lib/format'
-import { ctxLabel, latestSnap, solOf, val, workloadLabel, type Target } from '../lib/model'
+import { ago, cleanRunSummary, isHostRefusal, num } from '../lib/format'
+import { ctxLabel, latestSnap, rawVal, solOf, val, workloadLabel, type Target } from '../lib/model'
 import { SolBars } from '../components/Sol'
 import { useRuns, useTarget, useTargets } from '../lib/useTarget'
 
@@ -17,7 +18,16 @@ export function Fleet() {
   const [roiModel, setRoiModel] = useState<'qwen4_2k' | 'qwen4_131k' | 'deepseek_1m'>('qwen4_2k')
   const [busyRun, setBusyRun] = useState<string | null>(null)
 
-  const targetRunIds = useMemo(() => new Set(targets.map((t) => t.runId).filter(Boolean)), [targets])
+  const targetRunIds = useMemo(() => {
+    const ids = new Set(targets.map((t) => t.runId).filter(Boolean) as string[])
+    // Exclude parent lineage runs already stitched into a target's climb timeline.
+    for (const r of runs) {
+      if (ids.has(r.id) && r.spec?.origin?.parent) ids.add(String(r.spec.origin.parent))
+      if (ids.has(r.id) && r.origin?.parent) ids.add(String(r.origin.parent))
+    }
+    ids.add('qwen4-35b-a3b-fp8-h200x1-1205-033736')
+    return ids
+  }, [targets, runs])
   const customRuns = useMemo(
     () => runs.filter((r) => !targetRunIds.has(r.id) && !r.dismissed && !r.dry_run),
     [runs, targetRunIds],
@@ -43,11 +53,12 @@ export function Fleet() {
   }
 
   // Strictly measured H200 ratios from real verified run ledgers
+  const isDeepSeek = roiModel === 'deepseek_1m'
   const roiSpec = roiModel === 'qwen4_2k'
     ? { label: 'Qwen4-35B-A3B · 40K Nightly (c=16)', ours: 17243.1, ref: 14146.4, basis: 'Measured 1× H200 fixed 2K→256 (c=16): 17,243 vs 14,146 tok/s/GPU official vLLM baseline (g-step-r802-1-8, 97.3% GSM8K, 0 errors)' }
     : roiModel === 'qwen4_131k'
-      ? { label: 'Qwen4-35B-A3B · 131K Stable (c=16)', ours: 49331.9, ref: 35423.6, basis: 'Measured 1× H200 131K AgentX (c=16): 49,332 vs 35,424 tok/s/GPU starting engine (+39.3%, Stable cleared-r19, 96.7% GSM8K, 0 errors; vLLM failed warmup at c=16)' }
-      : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 20.96, ref: 18.3136, basis: 'Measured 4× H200 100K decode step: 18.31 ms vs vLLM 20.96 ms (1.14× faster step) · 26,789 tok/s/GPU official 1-hr AgentX · 6.2× HBM KV capacity' }
+      ? { label: 'Qwen4-35B-A3B · 131K Stable (c=16)', ours: 49331.9, ref: 35423.6, basis: 'Measured 1× H200 131K multi-turn coding (c=16): 49,332 vs 35,424 tok/s/GPU starting engine (+39.3%, Stable cleared-r19, 96.7% GSM8K, 0 errors; vLLM timed out >25 min during c=16 warmup)' }
+      : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 26789, ref: 26463, basis: 'Measured 4× H200 official 1-hr 1M multi-turn coding (c=16): 26,789 vs 26,463 tok/s/GPU (1.01×), 35.23M HBM KV tokens (1.76× vLLM, 6.2× start, 0 evictions), p50 TTFT 205 ms vs 275 ms (−25%), 97.27% GSM8K' }
   const speedup = roiSpec.ours / roiSpec.ref
   const gpusNeeded = Math.ceil(fleetGpus / speedup)
   const gpusFreed = Math.max(0, fleetGpus - gpusNeeded)
@@ -63,7 +74,7 @@ export function Fleet() {
         <div className="hero-inner">
           <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
             <span className="pill" style={{ background: 'rgba(31, 163, 147, 0.22)', color: '#70e2d3', border: '1px solid rgba(112, 226, 211, 0.25)' }}>
-              Arc Autonomous Compiler · v1.2
+              Arc Autonomous Compiler · v1.3
             </span>
             {climbing > 0 && (
               <span className="pill" style={{ background: 'rgba(255, 255, 255, 0.08)', color: '#e6ebf2', border: '1px solid rgba(255, 255, 255, 0.14)' }}>
@@ -71,7 +82,7 @@ export function Fleet() {
               </span>
             )}
           </div>
-          <h1>Bring any model, any silicon. Compile to the speed of light.</h1>
+          <h1>Compile a dedicated static engine for your model, GPU topology, and traffic shape.</h1>
           <p className="lede" style={{ marginTop: 14 }}>
             Arc compiles an independent, static inference engine per model, GPU topology, and traffic regime — fusing kernels, CUDA graphs,
             and speculative decoding until every forward pass hits the physical HBM and tensor floor of your hardware.
@@ -113,7 +124,9 @@ export function Fleet() {
       <section className="card" style={{ marginTop: 22, padding: '20px 24px' }}>
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
-            <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Measured Fleet Economics · vs vLLM on H200 ($4.99/GPU-hr)</div>
+            <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>
+              Measured H200 Economics · {roiModel === 'qwen4_131k' ? 'vs Start baseline ($4.99/GPU-hr)' : isDeepSeek ? '1M context capacity & latency vs vLLM' : 'vs vLLM on H200 ($4.99/GPU-hr)'}
+            </div>
             <div className="row wrap gap-12" style={{ marginTop: 8 }}>
               <Seg
                 size="sm"
@@ -125,38 +138,60 @@ export function Fleet() {
                   { value: 'deepseek_1m', label: 'DeepSeek 1M Stable' },
                 ]}
               />
-              <Seg
-                size="sm"
-                value={fleetGpus}
-                onChange={setFleetGpus}
-                options={[
-                  { value: 8, label: '8 GPUs' },
-                  { value: 64, label: '64 GPUs' },
-                  { value: 256, label: '256 GPUs' },
-                  { value: 1000, label: '1,000 GPUs' },
-                ]}
-              />
+              {!isDeepSeek && (
+                <Seg
+                  size="sm"
+                  value={fleetGpus}
+                  onChange={setFleetGpus}
+                  options={[
+                    { value: 8, label: '8 GPUs' },
+                    { value: 64, label: '64 GPUs' },
+                    { value: 256, label: '256 GPUs' },
+                    { value: 1000, label: '1,000 GPUs' },
+                  ]}
+                />
+              )}
             </div>
             <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>{roiSpec.basis}</div>
           </div>
-          <div className="row wrap gap-24" style={{ alignItems: 'center' }}>
-            <div>
-              <div className="label">Measured speedup</div>
-              <div className="tnum" style={{ fontSize: 26, fontWeight: 620, color: 'var(--arc-ink)' }}>{speedup.toFixed(2)}×</div>
-            </div>
-            <div>
-              <div className="label">H200s freed at same QPS</div>
-              <div className="tnum" style={{ fontSize: 26, fontWeight: 620 }}>{num(gpusFreed)} <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>of {num(fleetGpus)}</span></div>
-            </div>
-            <div>
-              <div className="label">Annual GPU savings</div>
-              <div className="tnum good" style={{ fontSize: 26, fontWeight: 620 }}>
-                {annualSavingsUsd >= 1e6 ? `$${(annualSavingsUsd / 1e6).toFixed(2)}M/yr` : `$${num(Math.round(annualSavingsUsd / 1000))}K/yr`}
+          {isDeepSeek ? (
+            <div className="row wrap gap-24" style={{ alignItems: 'center' }}>
+              <div>
+                <div className="label">HBM KV capacity</div>
+                <div className="tnum" style={{ fontSize: 26, fontWeight: 620, color: 'var(--arc-ink)' }}>1.76× <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>vs vLLM</span></div>
+              </div>
+              <div>
+                <div className="label">p50 TTFT vs vLLM</div>
+                <div className="tnum good" style={{ fontSize: 26, fontWeight: 620 }}>−25%</div>
+              </div>
+              <div>
+                <div className="label">1-hr throughput</div>
+                <div className="tnum" style={{ fontSize: 26, fontWeight: 620 }}>26,789 <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>tok/s</span></div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="row wrap gap-24" style={{ alignItems: 'center' }}>
+              <div>
+                <div className="label">Measured speedup</div>
+                <div className="tnum" style={{ fontSize: 26, fontWeight: 620, color: 'var(--arc-ink)' }}>{speedup.toFixed(2)}×</div>
+              </div>
+              <div>
+                <div className="label">H200s freed at same QPS</div>
+                <div className="tnum" style={{ fontSize: 26, fontWeight: 620 }}>{num(gpusFreed)} <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>of {num(fleetGpus)}</span></div>
+              </div>
+              <div>
+                <div className="label">Annual GPU savings</div>
+                <div className="tnum good" style={{ fontSize: 26, fontWeight: 620 }}>
+                  {annualSavingsUsd >= 1e6 ? `$${(annualSavingsUsd / 1e6).toFixed(2)}M/yr` : `$${num(Math.round(annualSavingsUsd / 1000))}K/yr`}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
+
+      {/* Core thesis right on page 1: Same model, same GPU, two completely different compilers */}
+      <RegimeDiffCard compact />
 
       {loading && (
         <div className="stack gap-16" style={{ marginTop: 32 }}>
@@ -165,7 +200,7 @@ export function Fleet() {
       )}
       {error && !targets.length && (
         <div className="callout rose" style={{ marginTop: 28 }}>
-          The Arc API did not answer ({error}). Ensure `arc.app_api` is running on port 8461 — this page retries automatically.
+          The Arc backend API did not answer ({error}) — retrying automatically.
         </div>
       )}
 
@@ -185,7 +220,7 @@ export function Fleet() {
         <div style={{ marginTop: 42 }}>
           <div className="row between wrap" style={{ marginBottom: 14, gap: 10 }}>
             <div>
-              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready · v1.2</div>
+              <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready · v1.3</div>
               <h2 style={{ marginTop: 4, fontSize: 22 }}>Shipped static builds</h2>
             </div>
             <span className="faint" style={{ fontSize: 13 }}>Verified on H200 · 1,319-Q GSM8K gated · 0 serving errors</span>
@@ -256,7 +291,7 @@ function CustomRunsBlock({ eyebrow, title, items, now, busyRun, onDismiss }: {
                   <span className="chip"><b>{r.hardware?.count}× {r.hardware?.gpu}</b></span>
                   <span className="chip">
                     {r.workload?.kind === 'agentx'
-                      ? `AgentX ${r.workload?.max_context ? `${Math.round(r.workload.max_context / 1024)}K` : ''}`
+                      ? `AgentX ${r.workload?.max_context ? ctxLabel(r.workload.max_context) : ''}`
                       : `Fixed ${r.workload?.isl ?? '?'}→${r.workload?.osl ?? '?'}`}
                   </span>
                   <span className="chip">phase: <b>{r.phase}</b></span>
@@ -305,7 +340,10 @@ function TargetCard({ t }: { t: Target }) {
   const spark = useMemo(() => {
     const ex = d.exps ?? []
     const forConc = (cc: number) => {
-      const eng = ex.filter((e) => e.status === 'engine').map((e) => ({ t: e.at, v: val(e.pts[cc], 'tput') })).filter((p) => p.v !== undefined) as { t: number; v: number }[]
+      const eng = ex
+        .filter((e) => e.status === 'engine')
+        .map((e) => ({ t: e.at, v: val(e.pts[cc], 'tput') ?? (e.tag === 'engine' ? rawVal(e.pts[cc], 'tput') : undefined) }))
+        .filter((p) => p.v !== undefined) as { t: number; v: number }[]
       let bestSoFar = 0
       const bst: { t: number; v: number }[] = []
       for (const e of ex) {
@@ -329,17 +367,20 @@ function TargetCard({ t }: { t: Target }) {
   const cardSols = sols.length ? sols : (d.forwardPass?.sol_gauges ?? [])
   const mergeCount = (d.exps ?? []).filter((e) => e.status === 'engine').length
   const top = [...d.concs].reverse().find((c) => val(head?.pts[c], 'tput') !== undefined)
-  const lastGate = d.exps?.filter((e) => e.status !== 'engine' && e.status !== 'reference').slice(-1)[0]
+  const lastGate = d.exps
+    ?.filter((e) => e.status !== 'engine' && e.status !== 'reference' && !isHostRefusal(e.reason))
+    .slice(-1)[0]
+  const isLive = d.runMeta?.status === 'running'
   const fpFirst = d.forwardPass?.variants?.[0]?.passes?.[0]
 
   return (
-    <a href={`#/m/${encodeURIComponent(t.key)}`} className="card clickable" style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 1.15fr) minmax(320px, 1.2fr) minmax(260px, 1fr)', gap: 32, alignItems: 'center', padding: 28 }}>
+    <a href={`#/m/${encodeURIComponent(t.key)}`} className="card clickable fleet-card" style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 1.15fr) minmax(320px, 1.2fr) minmax(260px, 1fr)', gap: 32, alignItems: 'center', padding: 28 }}>
       <div className="stack gap-12">
         <div className="row gap-8 wrap">
           {t.releaseStatus === 'ready' ? (
             <span className="pill arc">Release ready</span>
           ) : (
-            <span className="pill amber">Improving · Preview</span>
+            <span className="pill amber">Active climb</span>
           )}
           <RunPill run={d.runMeta} merges={mergeCount} />
         </div>
@@ -383,7 +424,7 @@ function TargetCard({ t }: { t: Target }) {
         ) : d.loading ? (
           <Skeleton h={60} />
         ) : (
-          <div className="muted" style={{ fontSize: 13 }}>Step profile loading…</div>
+          <div className="muted" style={{ fontSize: 13 }}>No step trace recorded yet</div>
         )}
         {head && top !== undefined && val(head.pts[top], 'tput') !== undefined && (
           <div className="stack gap-4" style={{ fontSize: 12.5, marginTop: 14 }}>
@@ -420,13 +461,20 @@ function TargetCard({ t }: { t: Target }) {
               <span><span style={{ color: 'var(--amber)' }}>━</span> nightly</span>
               <span><span style={{ color: 'var(--ref)' }}>┅</span> vLLM ref</span>
             </div>
-            {lastGate && (
+            {isLive ? (
+              <div className="row gap-8" style={{ fontSize: 12.5, marginTop: 4 }}>
+                <span className="pill arc" style={{ height: 22, fontSize: 11, padding: '0 8px' }}>
+                  <span className="dot pulse" /> Round {d.runMeta?.round || 1} live · {d.runMeta?.gpus?.active ?? 0} GPUs
+                </span>
+                {lastGate && <span className="faint">last verdict {ago(lastGate.verdictAt ?? lastGate.at, now)}</span>}
+              </div>
+            ) : lastGate ? (
               <div className="row gap-8" style={{ fontSize: 12.5, marginTop: 4 }}>
                 <span className="faint">Latest</span>
                 <StatusPill status={lastGate.status} small />
                 <span className="faint">{ago(lastGate.verdictAt ?? lastGate.at, now)}</span>
               </div>
-            )}
+            ) : null}
           </>
         ) : t.runId ? (
           <div className="stack gap-8">

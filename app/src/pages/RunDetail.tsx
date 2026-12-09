@@ -1,42 +1,63 @@
 import { useState } from 'react'
-import { RunPill, Skeleton, StatusPill } from '../components/ui'
+import { Drawer, RunPill, Skeleton, StatusPill } from '../components/ui'
 import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
-import { ago, cleanRunSummary, num, when } from '../lib/format'
+import { ago, cleanGateReason, cleanRunSummary, isHostRefusal, num, when } from '../lib/format'
+import { ctxLabel } from '../lib/model'
+import { laneName } from '../lib/vocab'
 import { useTargets } from '../lib/useTarget'
 
 export function RunDetailPage({ rid }: { rid: string }) {
   const { targets } = useTargets()
   const runQ = useApi<any>(URLS.run(rid), 5000)
-  const gatesQ = useApi<any>(URLS.stream(rid, 'gate', 100), 10000)
-  const agentsQ = useApi<any>(URLS.stream(rid, 'agents', 100), 10000)
-  const decisionsQ = useApi<any>(URLS.stream(rid, 'decisions', 50), 15000)
+  const gatesQ = useApi<any>(URLS.stream(rid, 'gate', 250), 10000)
+  const agentsQ = useApi<any>(URLS.stream(rid, 'agents', 250), 10000)
+  const decisionsQ = useApi<any>(URLS.stream(rid, 'decisions', 60), 15000)
   const steeringQ = useApi<any>(URLS.runSteering(rid), 10000)
   const now = useNow(5000)
   const [busy, setBusy] = useState<string | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
+  const [confirmStop, setConfirmStop] = useState(false)
+  const [msg, setMsg] = useState<{ tone: 'arc' | 'rose'; text: string } | null>(null)
   const [nudgeText, setNudgeText] = useState('')
   const [nudgeLane, setNudgeLane] = useState('all')
+  const [nudgeRedirect, setNudgeRedirect] = useState(false)
   const [nudgeBusy, setNudgeBusy] = useState(false)
-  const [nudgeMsg, setNudgeMsg] = useState<string | null>(null)
+  const [nudgeMsg, setNudgeMsg] = useState<{ tone: 'arc' | 'rose'; text: string } | null>(null)
+  const [selectedGate, setSelectedGate] = useState<any | null>(null)
 
   const justLaunched = location.hash.includes('just_launched=1')
   const matchedTarget = targets.find((t) => t.runId === rid)
   const run = runQ.data
 
-  const doAction = async (kind: 'stop' | 'resume' | 'dismiss') => {
+  const doAction = async (kind: 'hold' | 'release' | 'stop' | 'resume' | 'extend' | 'dismiss') => {
     setBusy(kind)
     setMsg(null)
+    setConfirmStop(false)
     try {
-      const url = kind === 'stop' ? URLS.stopRun(rid) : kind === 'resume' ? URLS.resumeRun(rid) : URLS.dismissRun(rid)
-      await apiPost(url, {})
-      await Promise.all([reload(URLS.runs), reload(URLS.run(rid))])
-      if (kind === 'dismiss') {
-        window.location.hash = '#/'
-        return
+      if (kind === 'hold') {
+        await apiPost(URLS.holdRun(rid), { why: 'Operator requested graceful hold from Mission Control', by: 'operator' })
+        await Promise.all([reload(URLS.runs), reload(URLS.run(rid))])
+        setMsg({ tone: 'arc', text: 'Hold set — active H200 jobs will finish cleanly, and no new GPU jobs will start until you release.' })
+      } else if (kind === 'release') {
+        await apiPost(URLS.releaseRun(rid), { why: 'Operator released hold from Mission Control', by: 'operator' })
+        await Promise.all([reload(URLS.runs), reload(URLS.run(rid))])
+        setMsg({ tone: 'arc', text: 'Hold released — orchestrator can lease H200 GPUs again.' })
+      } else if (kind === 'extend') {
+        await apiPost(URLS.timelineRun(rid), { hours: 6, why: 'Operator extended timeline +6h from Mission Control', by: 'operator' })
+        await apiPost(URLS.resumeRun(rid), {})
+        await Promise.all([reload(URLS.runs), reload(URLS.run(rid))])
+        setMsg({ tone: 'arc', text: 'Timeline extended +6 hours and climb resumed.' })
+      } else {
+        const url = kind === 'stop' ? URLS.stopRun(rid) : kind === 'resume' ? URLS.resumeRun(rid) : URLS.dismissRun(rid)
+        await apiPost(url, {})
+        await Promise.all([reload(URLS.runs), reload(URLS.run(rid))])
+        if (kind === 'dismiss') {
+          window.location.hash = '#/'
+          return
+        }
+        setMsg({ tone: 'arc', text: kind === 'resume' ? 'Climb resumed — orchestrator is active.' : 'Stop requested — orchestrator terminating active run.' })
       }
-      setMsg(kind === 'resume' ? 'Climb resumed — orchestrator is active.' : 'Stop requested — orchestrator halting cleanly.')
     } catch (err: any) {
-      setMsg(`Action failed: ${err?.message}`)
+      setMsg({ tone: 'rose', text: `Action failed: ${err?.message ?? 'unknown error'}` })
     } finally {
       setBusy(null)
     }
@@ -51,13 +72,15 @@ export function RunDetailPage({ rid }: { rid: string }) {
       const res = await apiPost<any>(URLS.nudgeRun(rid), {
         text,
         lane: nudgeLane === 'all' ? null : nudgeLane,
+        redirect: nudgeRedirect,
         why: 'Live operator steering from Arc Mission Control',
       })
       setNudgeText('')
+      setNudgeRedirect(false)
       await Promise.all([reload(URLS.runSteering(rid)), reload(URLS.run(rid))])
-      setNudgeMsg(res?.note ?? 'Steering nudge queued and cryptographically signed in ledger.')
+      setNudgeMsg({ tone: 'arc', text: res?.note ?? 'Steering nudge recorded and signed in the run ledger.' })
     } catch (err: any) {
-      setNudgeMsg(`Steering failed: ${err?.message ?? 'unknown error'}`)
+      setNudgeMsg({ tone: 'rose', text: `Steering failed: ${err?.message ?? 'unknown error'}` })
     } finally {
       setNudgeBusy(false)
     }
@@ -70,7 +93,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
     return (
       <main className="page">
         <div className="crumbs"><a href="#/">Models</a><span>/</span><span>{rid}</span></div>
-        <div className="callout rose">Run <span className="mono">{rid}</span> was not found on the launcher API (:8465).</div>
+        <div className="callout rose">Run <span className="mono">{rid}</span> was not found on the local orchestrator.</div>
       </main>
     )
   }
@@ -83,34 +106,75 @@ export function RunDetailPage({ rid }: { rid: string }) {
   const spentUsd = Number(run.spend?.total_usd ?? 0)
   const budgetUsd = Number(run.budget_usd ?? spec.budget_usd ?? 0)
   const spendPct = budgetUsd > 0 ? Math.min(100, (spentUsd / budgetUsd) * 100) : 0
-  const gateRecs = (gatesQ.data?.records ?? []).map((r: any) => r.rec).filter((r: any) => r?.kind === 'gate_verdict').reverse()
-  const allAgentRecs = (agentsQ.data?.records ?? []).map((r: any) => r.rec)
-  const agentRecs = [...allAgentRecs].reverse()
+  // Ledger API returns records NEWEST FIRST — do NOT reverse!
+  const allGateRecs = (gatesQ.data?.records ?? []).map((r: any) => r.rec).filter(Boolean)
+  const gateRecs = allGateRecs.filter((r: any) => r?.kind === 'gate_verdict')
+  const judgedReqs = new Set<string>(gateRecs.map((g: any) => String(g.request ?? '')))
+  const gateReqMap = new Map<string, any>()
+  for (const r of allGateRecs) {
+    if (r?.kind === 'gate_requested' && r?.request && !gateReqMap.has(r.request)) gateReqMap.set(r.request, r)
+  }
+  const activeGates = isRunning
+    ? allGateRecs
+        .filter((r: any) => r?.kind === 'gate_started' && r?.request && !judgedReqs.has(String(r.request)))
+        .map((r: any) => ({ ...gateReqMap.get(r.request), ...r }))
+    : []
+  const activeGateByAgent = new Map<string, any>()
+  for (const g of activeGates) {
+    if (g.agent) activeGateByAgent.set(String(g.agent), g)
+  }
+
+  const agentRecs = (agentsQ.data?.records ?? []).map((r: any) => r.rec).filter(Boolean)
   const finishedAgents = new Set<string>(
-    allAgentRecs.filter((a: any) => a?.kind === 'agent_done').map((a: any) => String(a.agent ?? '')),
+    agentRecs.filter((a: any) => a?.kind === 'agent_done').map((a: any) => String(a.agent ?? '')),
   )
-  const nonReviewStarts = allAgentRecs.filter((a: any) => a?.kind === 'agent_start' && a?.lane !== 'review')
-  const latestWave = nonReviewStarts[nonReviewStarts.length - 1]
-  const latestWaveBase = latestWave?.base_commit
+  const nonReviewStarts = agentRecs.filter((a: any) => a?.kind === 'agent_start' && a?.lane !== 'review')
+  const latestWave = nonReviewStarts[0]
+  const latestWaveRound = latestWave?.round
   const latestWaveTime = latestWave?.t ? Date.parse(latestWave.t) : 0
   const activeLanes = isRunning
     ? nonReviewStarts
         .filter((a: any) => {
           if (finishedAgents.has(String(a.agent ?? ''))) return false
-          if (latestWaveBase && a.base_commit && a.base_commit !== latestWaveBase) return false
+          if (latestWaveRound !== undefined && a.round !== undefined && a.round !== latestWaveRound) return false
           const at = a.t ? Date.parse(a.t) : 0
-          if (latestWaveTime && at && latestWaveTime - at > 3600_000) return false
+          if (latestWaveTime && at && Math.abs(latestWaveTime - at) > 3600_000) return false
           return true
         })
-        .slice(-6)
+        .slice(0, 6)
     : []
-  const decisionRecs = (decisionsQ.data?.records ?? []).map((r: any) => r.rec).reverse()
+  const decisionRecs = (decisionsQ.data?.records ?? [])
+    .map((r: any) => r.rec)
+    .filter((d: any) => {
+      const s = String(d?.summary ?? '')
+      if (!s) return false
+      if (/added 0 strategic lever/i.test(s)) return false
+      if (/^Capabilities for .*: the registry turns on none/i.test(s)) return false
+      if (/architect_plateau_rounds/i.test(s)) return false
+      return true
+    })
+    .map((d: any) => ({
+      ...d,
+      summary: String(d.summary)
+        .replace(/^Chief Architect \([^)]+\) diagnosed triggers \[[^\]]+\];\s*research=\d+,\s*/i, 'Architect diagnosis: ')
+        .replace(/into\s+state\/playbooks\.json/gi, 'into reusable playbook library')
+        .replace(/\(plateau_rounds=\d+\)/gi, ''),
+    }))
   const appliedNudges: any[] = steeringQ.data?.nudges ?? []
   const pendingSteer: any[] = steeringQ.data?.pending ?? []
+  const refusedSteer: any[] = steeringQ.data?.refused ?? []
+  const isHeld = Boolean(run.held || run.gpus?.held)
+  const hitTimeline = !isRunning && /timeline/i.test(String(run.headline ?? ''))
   const loopRunning = phases.some((p) => p.name === 'loop' && p.state === 'running')
   const displayPhases = phases.map((p) => {
-    if (loopRunning && (p.name === 'release' || p.name === 'report') && p.state === 'done') {
+    if (loopRunning && (p.name === 'release' || p.name === 'report')) {
       return { ...p, state: 'pending', summary: p.name === 'release' ? 'Runs when loop finishes or new build is promoted' : 'Generated automatically when climb concludes' }
+    }
+    if (typeof p.summary === 'string' && p.summary) {
+      const cleaned = p.summary
+        .replace(/^resin job running\s*\(([^)]+)\)/i, 'Evaluating H200 gate ($1)')
+        .replace(/\bresin\b/gi, 'Arc engine')
+      return { ...p, summary: cleaned }
     }
     return p
   })
@@ -139,7 +203,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
             <span className="pill outline">{run.hardware?.count ?? spec.hardware?.count}× {run.hardware?.gpu ?? spec.hardware?.gpu}</span>
             <span className="pill outline">
               {spec.workload?.kind === 'agentx'
-                ? `AgentX · ${spec.workload?.max_context ? `${Math.round(spec.workload.max_context / 1024)}K` : '131K'} ctx`
+                ? `AgentX · ${spec.workload?.max_context ? ctxLabel(spec.workload.max_context) : '131K'} ctx`
                 : `Fixed · ${spec.workload?.isl ?? '?'}→${spec.workload?.osl ?? '?'}`}
             </span>
             {run.round > 0 && <span className="pill arc">Round {run.round}</span>}
@@ -155,10 +219,54 @@ export function RunDetailPage({ rid }: { rid: string }) {
                 Open full profiler &amp; discovery trace →
               </a>
             )}
-            {!isRefused && (
-              <button type="button" className="btn" disabled={!!busy} onClick={() => doAction(isRunning ? 'stop' : 'resume')}>
-                {busy === 'stop' || busy === 'resume' ? 'Working…' : isRunning ? 'Pause climb' : 'Resume climb'}
-              </button>
+            {!isRefused && isRunning && (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!!busy}
+                  onClick={() => doAction(isHeld ? 'release' : 'hold')}
+                  title="Finishes active H200 jobs cleanly without launching new ones"
+                >
+                  {busy === 'hold' || busy === 'release' ? 'Working…' : isHeld ? 'Release GPU hold' : 'Hold after current job'}
+                </button>
+                {!confirmStop ? (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={!!busy}
+                    onClick={() => setConfirmStop(true)}
+                    style={{ color: 'var(--rose-ink)' }}
+                  >
+                    Stop run
+                  </button>
+                ) : (
+                  <span className="row gap-6">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!!busy}
+                      onClick={() => doAction('stop')}
+                      style={{ borderColor: 'var(--rose)', color: 'var(--rose-ink)', background: 'var(--rose-soft)' }}
+                    >
+                      {busy === 'stop' ? 'Stopping…' : 'Confirm stop (kills active GPU jobs)'}
+                    </button>
+                    <button type="button" className="btn ghost" onClick={() => setConfirmStop(false)}>Cancel</button>
+                  </span>
+                )}
+              </>
+            )}
+            {!isRefused && !isRunning && (
+              <>
+                {hitTimeline && (
+                  <button type="button" className="btn primary" disabled={!!busy} onClick={() => doAction('extend')}>
+                    {busy === 'extend' ? 'Extending…' : 'Extend +6h & resume'}
+                  </button>
+                )}
+                <button type="button" className="btn" disabled={!!busy} onClick={() => doAction('resume')}>
+                  {busy === 'resume' ? 'Resuming…' : 'Resume climb'}
+                </button>
+              </>
             )}
             {!isRunning && !matchedTarget && (
               <button type="button" className="btn ghost" disabled={!!busy} onClick={() => doAction('dismiss')} style={{ color: 'var(--rose-ink)' }}>
@@ -167,7 +275,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
             )}
             <a href="#/optimize" className="btn ghost">New climb</a>
           </div>
-          {msg && <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px' }}>{msg}</div>}
+          {msg && <div className={`callout ${msg.tone}`} style={{ marginTop: 12, padding: '10px 14px' }}>{msg.text}</div>}
         </div>
 
         <div className="card inset" style={{ minWidth: 260, padding: 18 }}>
@@ -253,23 +361,35 @@ export function RunDetailPage({ rid }: { rid: string }) {
             <span className="pill arc"><span className="dot pulse" /> Round {run.round || 1}</span>
           </div>
           <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
-            {activeLanes.map((a: any) => (
-              <div key={a.agent} className="card inset" style={{ padding: '12px 14px' }}>
-                <div className="row between wrap" style={{ gap: 6 }}>
-                  <span className="row gap-6">
-                    <span className="dot pulse" />
-                    <b className="mono" style={{ fontSize: 12.5 }}>{a.agent}</b>
-                  </span>
-                  <span className="chip" style={{ fontSize: 11, padding: '2px 7px' }}>{a.lane}</span>
+            {activeLanes.map((a: any) => {
+              const liveGate = activeGateByAgent.get(String(a.agent ?? ''))
+              return (
+                <div key={a.agent} className="card inset" style={{ padding: '12px 14px', borderColor: liveGate ? 'var(--arc)' : undefined }}>
+                  <div className="row between wrap" style={{ gap: 6 }}>
+                    <span className="row gap-6">
+                      <span className="dot pulse" />
+                      <b style={{ fontSize: 13 }}>{laneName(a.lane)}</b>
+                    </span>
+                    <div className="row gap-6">
+                      {liveGate && (
+                        <span className="pill arc" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>
+                          H200 gate live
+                        </span>
+                      )}
+                      <span className="chip mono" style={{ fontSize: 10.5, padding: '2px 7px' }}>{a.agent}</span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6, lineHeight: 1.45 }}>
+                    {a.lever || 'Optimizing target phase'}
+                  </div>
+                  <div className="faint mono" style={{ fontSize: 11, marginTop: 6 }}>
+                    {liveGate
+                      ? `${liveGate.request} · started ${liveGate.t ? ago(Date.parse(liveGate.t), now) : ''}`
+                      : `base ${String(a.base_commit ?? '').slice(0, 8)} · started ${a.t ? ago(Date.parse(a.t), now) : ''}`}
+                  </div>
                 </div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6, lineHeight: 1.45 }}>
-                  {a.lever || 'Optimizing target phase'}
-                </div>
-                <div className="faint mono" style={{ fontSize: 11, marginTop: 6 }}>
-                  base {String(a.base_commit ?? '').slice(0, 8)} · started {a.t ? when(Date.parse(a.t)) : ''}
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}
@@ -318,11 +438,13 @@ export function RunDetailPage({ rid }: { rid: string }) {
               aria-label="Steering target lane"
             >
               <option value="all">All active lanes</option>
-              <option value="kernels">kernels lane</option>
-              <option value="specdec">specdec lane</option>
-              <option value="sched">sched lane</option>
-              <option value="runtime">runtime lane</option>
-              <option value="step">step lane</option>
+              <option value="kernels">{laneName('kernels')}</option>
+              <option value="specdec">{laneName('specdec')}</option>
+              <option value="sched">{laneName('sched')}</option>
+              <option value="runtime">{laneName('runtime')}</option>
+              <option value="step">{laneName('step')}</option>
+              <option value="arith">{laneName('arith')}</option>
+              <option value="quant">{laneName('quant')}</option>
             </select>
             <input
               className="field"
@@ -345,7 +467,26 @@ export function RunDetailPage({ rid }: { rid: string }) {
             </button>
           </div>
 
-          {nudgeMsg && <div className="callout arc" style={{ marginTop: 12, padding: '10px 14px', fontSize: 13 }}>{nudgeMsg}</div>}
+          <label className="row gap-8" style={{ cursor: 'pointer', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 10 }}>
+            <input
+              type="checkbox"
+              checked={nudgeRedirect}
+              onChange={(e) => setNudgeRedirect(e.target.checked)}
+              style={{ accentColor: 'var(--arc)', width: 14, height: 14 }}
+            />
+            <span>Force re-plan on next round boundary (re-rank open levers around this direction)</span>
+          </label>
+
+          {nudgeMsg && <div className={`callout ${nudgeMsg.tone}`} style={{ marginTop: 12, padding: '10px 14px', fontSize: 13 }}>{nudgeMsg.text}</div>}
+
+          {refusedSteer.length > 0 && (
+            <div className="callout rose" style={{ marginTop: 12, padding: '10px 14px', fontSize: 12.5 }}>
+              <div>
+                <b style={{ color: 'var(--rose-ink)' }}>Steering guardrail notice:</b>{' '}
+                {refusedSteer[refusedSteer.length - 1]?.reason ?? refusedSteer[refusedSteer.length - 1]?.summary}
+              </div>
+            </div>
+          )}
 
           {(pendingSteer.length > 0 || appliedNudges.length > 0) && (
             <div className="stack gap-6" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
@@ -355,18 +496,24 @@ export function RunDetailPage({ rid }: { rid: string }) {
                     <span className="pill amber" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>Queued</span>
                     <span>{p.text ?? p.summary}</span>
                   </div>
-                  <span className="faint mono" style={{ fontSize: 11 }}>{p.by ?? 'owner'}</span>
+                  <span className="faint" style={{ fontSize: 11.5 }}>{p.by ?? 'operator'}</span>
                 </div>
               ))}
-              {appliedNudges.slice(-5).reverse().map((n: any) => (
-                <div key={n.id} className="row between wrap" style={{ fontSize: 12.5, gap: 8 }}>
-                  <div className="row gap-8">
-                    <span className="pill arc" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>{n.id}</span>
-                    <span>{n.text}</span>
+              {appliedNudges.slice(-5).reverse().map((n: any) => {
+                const seen = Array.isArray(n.seen_by) ? n.seen_by.length : 0
+                const targetLabel = n.target?.lane ? laneName(n.target.lane) : 'All lanes'
+                return (
+                  <div key={n.id} className="row between wrap" style={{ fontSize: 12.5, gap: 8 }}>
+                    <div className="row gap-8">
+                      <span className="pill arc" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>
+                        {seen > 0 ? `Seen by ${seen} ${seen === 1 ? 'agent' : 'agents'}` : 'Delivered'}
+                      </span>
+                      <span>{n.text}</span>
+                    </div>
+                    <span className="faint" style={{ fontSize: 11.5 }}>{targetLabel}</span>
                   </div>
-                  <span className="faint mono" style={{ fontSize: 11 }}>{n.target ? Object.entries(n.target).map(([k, v]) => `${k}:${v}`).join(' ') : 'whole run'}</span>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
@@ -375,25 +522,55 @@ export function RunDetailPage({ rid }: { rid: string }) {
       {/* Live Gate Verdicts & Agent Activity */}
       <div className="grid opt-grid" style={{ gridTemplateColumns: '1.15fr 1fr', gap: 18, marginTop: 18, alignItems: 'start' }}>
         <div className="card">
-          <h3>Gate verdicts ({gateRecs.length})</h3>
-          <p className="muted" style={{ fontSize: 13, margin: '4px 0 12px' }}>Verified H200 measurements &amp; merges for this climb.</p>
-          {gateRecs.length === 0 ? (
+          <div className="row between wrap" style={{ gap: 8 }}>
+            <h3>Gate verdicts ({gateRecs.length}{activeGates.length ? ` · ${activeGates.length} live` : ''})</h3>
+            <span className="faint" style={{ fontSize: 12 }}>Newest first</span>
+          </div>
+          <p className="muted" style={{ fontSize: 13, margin: '4px 0 12px' }}>In-flight H200 evaluations and verified speed, accuracy &amp; fidelity verdicts.</p>
+          {activeGates.length === 0 && gateRecs.length === 0 ? (
             <div className="empty">No gate verdicts yet — waiting for baseline and first candidate trials.</div>
           ) : (
             <div className="stack gap-10">
-              {gateRecs.slice(0, 12).map((g: any) => (
-                <div key={g.request} style={{ paddingBottom: 10, borderBottom: '1px solid var(--line)' }}>
+              {activeGates.map((g: any) => (
+                <div key={g.request} className="card inset" style={{ padding: '10px 12px', borderColor: 'var(--arc)' }}>
                   <div className="row between wrap" style={{ gap: 8 }}>
                     <div className="row gap-8">
-                      <StatusPill status={g.verdict === 'confirmed' ? 'kept' : g.verdict === 'rejected' ? 'rejected' : g.verdict === 'neutral' ? 'neutral' : 'failed'} small />
+                      <span className="pill arc" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>
+                        <span className="dot pulse" /> Evaluating on H200
+                      </span>
                       <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{g.request}</span>
                     </div>
-                    <span className="faint" style={{ fontSize: 11.5 }}>{g.t ? when(Date.parse(g.t)) : ''}</span>
+                    <span className="faint" style={{ fontSize: 11.5 }}>started {g.t ? ago(Date.parse(g.t), now) : ''}</span>
                   </div>
-                  <div style={{ fontSize: 13, fontWeight: 540, marginTop: 4 }}>{g.lever}</div>
-                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{g.reason}</div>
+                  <div style={{ fontSize: 13, fontWeight: 540, marginTop: 4 }}>{g.lever ?? g.change ?? g.agent}</div>
+                  {g.change && g.change !== g.lever && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{g.change}</div>}
                 </div>
               ))}
+              {gateRecs.slice(0, 12).map((g: any) => {
+                const hostSkip = g.verdict === 'failed' && isHostRefusal(g.reason)
+                return (
+                  <button
+                    key={g.request}
+                    type="button"
+                    onClick={() => setSelectedGate(g)}
+                    style={{ border: 0, background: 'none', textAlign: 'left', padding: '0 0 10px', borderBottom: '1px solid var(--line)', opacity: hostSkip ? 0.65 : 1, cursor: 'pointer', width: '100%' }}
+                  >
+                    <div className="row between wrap" style={{ gap: 8 }}>
+                      <div className="row gap-8">
+                        {hostSkip ? (
+                          <span className="pill outline" style={{ height: 20, fontSize: 10.5, padding: '0 7px' }}>Skipped · requeued</span>
+                        ) : (
+                          <StatusPill status={g.verdict === 'confirmed' ? 'kept' : g.verdict === 'rejected' ? 'rejected' : g.verdict === 'neutral' ? 'neutral' : 'failed'} small />
+                        )}
+                        <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{g.request}</span>
+                      </div>
+                      <span className="faint" style={{ fontSize: 11.5 }}>{g.t ? when(Date.parse(g.t)) : ''}</span>
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 540, marginTop: 4, color: 'var(--ink)' }}>{g.lever}</div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{cleanGateReason(g.reason)}</div>
+                  </button>
+                )
+              })}
             </div>
           )}
         </div>
@@ -411,20 +588,85 @@ export function RunDetailPage({ rid }: { rid: string }) {
                   <div style={{ marginTop: 3 }}>{d.summary}</div>
                 </div>
               ))}
-              {agentRecs.slice(0, 8).map((a: any, i: number) => (
-                <div key={`ag-${i}`} className="row between" style={{ fontSize: 12.5, padding: '6px 0', borderBottom: '1px solid var(--line)' }}>
-                  <div>
-                    <span className="mono" style={{ fontWeight: 600 }}>{a.agent}</span>
-                    <span className="muted"> · {a.kind?.replace('agent_', '')}</span>
-                    {a.subtype && <span className="faint"> ({a.subtype})</span>}
+              {agentRecs.slice(0, 8).map((a: any, i: number) => {
+                const verb = a.kind === 'agent_start' ? 'Started' : a.kind === 'agent_done' ? 'Finished' : a.kind === 'agent_report' ? 'Reported' : String(a.kind ?? '').replace('agent_', '')
+                return (
+                  <div key={`ag-${i}`} className="row between" style={{ fontSize: 12.5, padding: '6px 0', borderBottom: '1px solid var(--line)' }}>
+                    <div>
+                      <span style={{ fontWeight: 600 }}>{laneName(a.lane)}</span>
+                      <span className="mono faint" style={{ fontSize: 11.5, marginLeft: 6 }}>{a.agent}</span>
+                      <span className="muted"> · {verb}</span>
+                      {a.subtype && a.subtype !== 'success' && <span className="faint"> ({a.subtype})</span>}
+                    </div>
+                    <span className="faint">{a.t ? when(Date.parse(a.t)) : ''}</span>
                   </div>
-                  <span className="faint">{a.t ? when(Date.parse(a.t)) : ''}</span>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
       </div>
+
+      <Drawer
+        open={!!selectedGate}
+        onClose={() => setSelectedGate(null)}
+        head={selectedGate && (
+          <div className="stack gap-6">
+            <div className="row gap-8 wrap">
+              <StatusPill status={selectedGate.verdict === 'confirmed' ? 'kept' : selectedGate.verdict === 'rejected' ? 'rejected' : selectedGate.verdict === 'neutral' ? 'neutral' : 'failed'} />
+              {selectedGate.lane && <span className="pill">{laneName(selectedGate.lane)}</span>}
+            </div>
+            <h2 style={{ fontSize: 20 }}>{selectedGate.lever ?? selectedGate.request}</h2>
+            <div className="faint mono" style={{ fontSize: 12 }}>
+              {selectedGate.request}{selectedGate.commit ? ` · commit ${String(selectedGate.commit).slice(0, 10)}` : ''}
+            </div>
+          </div>
+        )}
+      >
+        {selectedGate && (
+          <div className="stack gap-16">
+            <div className="callout" style={{ background: 'var(--panel-2)' }}>
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--ink)' }}>Gate verdict: {selectedGate.verdict}</div>
+                <div style={{ marginTop: 4 }}>{cleanGateReason(selectedGate.reason)}</div>
+              </div>
+            </div>
+            {selectedGate.change && (
+              <div>
+                <h4>What changed</h4>
+                <div className="prose" style={{ marginTop: 6 }}>{selectedGate.change}</div>
+              </div>
+            )}
+            {selectedGate.accuracy && (
+              <div>
+                <h4>GSM8K Accuracy Gate</h4>
+                <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+                  <b>{(selectedGate.accuracy.acc * 100).toFixed(2)}%</b> on {num(selectedGate.accuracy.n)} questions — {selectedGate.accuracy.why}
+                </div>
+              </div>
+            )}
+            {Array.isArray(selectedGate.points) && selectedGate.points.length > 0 && (
+              <div>
+                <h4>Measured H200 points</h4>
+                <table className="tbl" style={{ marginTop: 8, fontSize: 12.5 }}>
+                  <thead><tr><th>Load</th><th>Throughput</th><th>p90 speed</th><th>p90 TTFT</th><th>Errors</th></tr></thead>
+                  <tbody>
+                    {selectedGate.points.map((pt: any) => (
+                      <tr key={pt.conc}>
+                        <td>{pt.conc} {pt.conc === 1 ? 'user' : 'users'}</td>
+                        <td className="tnum">{num(pt.tput_per_gpu)} tok/s</td>
+                        <td className="tnum">{num(pt.p90_intvty, 1)} tok/s</td>
+                        <td className="tnum">{pt.p90_ttft ? `${pt.p90_ttft.toFixed(2)} s` : '—'}</td>
+                        <td className="tnum">{pt.errors ?? 0}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
     </main>
   )
 }

@@ -3,9 +3,9 @@ import { ClimbChart, shortLever, type RefLine } from '../charts/ClimbChart'
 import { EvolutionStory } from '../components/EvolutionStory'
 import { Disclosure, SectionHead, Seg, StatusGlyph, StatusPill } from '../components/ui'
 import { useCtx } from '../pages/Target'
-import { ago, day, isNum, short, when } from '../lib/format'
+import { ago, cleanGateReason, day, isHostRefusal, isNum, short, when } from '../lib/format'
 import { fmtM } from '../lib/metric'
-import { firstEvidence, leverFor, storyOf, val, type Exp, type Story } from '../lib/model'
+import { firstEvidence, leverFor, rawVal, storyOf, val, type Exp, type Story } from '../lib/model'
 import { laneName, metric, PIPELINE_STAGES, STATUS, type MetricKey, type Status } from '../lib/vocab'
 import { useNow } from '../lib/api'
 
@@ -46,9 +46,10 @@ export function ClimbSection() {
     for (const e of exps) c[e.status] = (c[e.status] ?? 0) + 1
     return c
   }, [exps])
-  const nExp = exps.filter((e) => e.status !== 'engine' && e.status !== 'reference').length
-  const first = exps.find((e) => e.status === 'engine' && val(e.pts[conc], 'tput') !== undefined)
-  const firstV = first ? val(first.pts[conc], 'tput') : undefined
+  const nExp = exps.filter((e) => e.status !== 'engine' && e.status !== 'reference' && !isHostRefusal(e.reason)).length
+  const first = exps.find((e) => e.status === 'engine' && (val(e.pts[conc], 'tput') !== undefined || (e.tag === 'engine' && rawVal(e.pts[conc], 'tput') !== undefined)))
+  const firstV = first ? (val(first.pts[conc], 'tput') ?? (first.tag === 'engine' ? rawVal(first.pts[conc], 'tput') : undefined)) : undefined
+  const firstHadErrors = Boolean(first && first.tag === 'engine' && first.pts[conc]?.valid === false && (first.pts[conc]?.err ?? 0) > 0)
   const bestNow = build ? val(build.pts[conc], 'tput') : undefined
 
   if (!t.runId) {
@@ -150,8 +151,13 @@ export function ClimbSection() {
           <Fact k="Experiments measured" v={nExp} />
           <Fact k="Merged rounds" v={counts.engine ?? 0} />
           <Fact k="Passed speed & accuracy" v={(counts.kept ?? 0) + (counts.held ?? 0)} />
-          {firstV !== undefined && bestNow !== undefined && <Fact k={`Throughput, start → ${build?.title.toLowerCase()}`} v={`${fmtM('tput', firstV)} → ${fmtM('tput', bestNow)}`} />}
-          {firstV !== undefined && bestNow !== undefined && <Fact k="Total gain" v={`${(bestNow / firstV).toFixed(2)}×`} />}
+          {firstV !== undefined && bestNow !== undefined && (
+            <Fact
+              k={`Throughput, start → ${build?.title.toLowerCase()}`}
+              v={<>{fmtM('tput', firstV)} → {fmtM('tput', bestNow)}{firstHadErrors ? <span className="faint" style={{ fontSize: 12, fontWeight: 450, marginLeft: 6 }}>(start had {first?.pts[conc]?.err} err → 0 err)</span> : null}</>}
+            />
+          )}
+          {firstV !== undefined && bestNow !== undefined && firstV > 0 && <Fact k="Total gain" v={`${(bestNow / firstV).toFixed(2)}×`} />}
         </div>
       </div>
 
@@ -235,16 +241,19 @@ function ExpList({ exps, onOpen }: { exps: Exp[]; onOpen: (t: string) => void })
       {list.slice(0, n).map((e) => {
         const base = baseline(e, exps)
         const v = val(e.pts[conc], 'tput')
-        const b = base ? val(base.pts[conc], 'tput') : undefined
+        const b = base ? (val(base.pts[conc], 'tput') ?? (base.tag === 'engine' ? rawVal(base.pts[conc], 'tput') : undefined)) : undefined
         const dlt = v !== undefined && b !== undefined && e.status !== 'engine' ? ((v - b) / b) * 100 : undefined
+        const hostSkip = e.status === 'failed' && isHostRefusal(e.reason)
         return (
-          <button key={e.id} onClick={() => onOpen(e.id)} className="row gap-12" style={{ border: 0, background: 'none', textAlign: 'left', padding: '11px 4px', borderBottom: '1px solid var(--line)', cursor: 'pointer', width: '100%' }}>
-            <StatusGlyph status={e.status} size={11} />
+          <button key={e.id} onClick={() => onOpen(e.id)} className="row gap-12" style={{ border: 0, background: 'none', textAlign: 'left', padding: '11px 4px', borderBottom: '1px solid var(--line)', cursor: 'pointer', width: '100%', opacity: hostSkip ? 0.62 : 1 }}>
+            <StatusGlyph status={hostSkip ? 'neutral' : e.status} size={11} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 520, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {e.status === 'engine' ? `Merged engine · ${e.tag}` : shortLever(e.lever ?? e.tag)}
               </div>
-              <div className="faint" style={{ fontSize: 12 }}>{STATUS[e.status].name} · {laneName(e.lane)} · {ago(e.verdictAt ?? e.at, now)}</div>
+              <div className="faint" style={{ fontSize: 12 }}>
+                {hostSkip ? 'Skipped · requeued' : STATUS[e.status].name} · {laneName(e.lane)} · {ago(e.verdictAt ?? e.at, now)}
+              </div>
             </div>
             {dlt !== undefined && <span className={`delta ${dlt > 0.5 ? 'up' : dlt < -0.5 ? 'down' : 'flat'}`}>{dlt > 0 ? '+' : ''}{dlt.toFixed(1)}%</span>}
             {e.status === 'engine' && v !== undefined && <span className="tnum faint" style={{ fontSize: 12.5 }}>{fmtM('tput', v)}</span>}
@@ -268,13 +277,22 @@ function StoryCard() {
   const { d, conc } = useCtx()
   const [n, setN] = useState(8)
   const items = useMemo(() => {
-    const story = storyOf(d.run).filter((s) => s.kind !== 'setup')
+    const story = storyOf(d.run)
+      .filter((s) => s.kind !== 'setup')
+      .filter((s) => !/·\s*0 new ideas/i.test(s.title) && !/architect_plateau_rounds/i.test(s.body ?? ''))
+      .map((s) => ({
+        ...s,
+        body: (s.body ?? '')
+          .replace(/into\s+state\/playbooks\.json/gi, 'into the reusable playbook library')
+          .replace(/\(plateau_rounds=\d+\)/gi, '')
+          .trim(),
+      }))
     const own = (d.exps ?? []).filter((e) => e.run === d.run?.id)
     const engines = own.filter((e) => e.status === 'engine')
     const merges: Story[] = engines.map((e, i) => {
       const prev = engines[i - 1]
-      const v = val(e.pts[conc], 'tput')
-      const p = prev ? val(prev.pts[conc], 'tput') : undefined
+      const v = val(e.pts[conc], 'tput') ?? (e.tag === 'engine' ? rawVal(e.pts[conc], 'tput') : undefined)
+      const p = prev ? (val(prev.pts[conc], 'tput') ?? (prev.tag === 'engine' ? rawVal(prev.pts[conc], 'tput') : undefined)) : undefined
       return {
         at: e.at, kind: 'learned', title: i === 0 ? 'Measured the starting engine' : `Merged ${e.tag.replace('integration-r', 'round ')}`,
         body: v !== undefined ? `Throughput at ${conc} ${conc === 1 ? 'user' : 'users'}: ${fmtM('tput', v)} tok/s per GPU${p !== undefined ? ` (${v >= p ? '+' : ''}${(((v - p) / p) * 100).toFixed(1)}% vs the previous merge)` : ''}.` : '',
@@ -367,7 +385,7 @@ export function ExpBody({ e }: { e: Exp }) {
           <StatusGlyph status={e.status} size={12} />
           <div>
             <div style={{ color: 'var(--ink)', fontWeight: 540 }}>{STATUS[e.status].about}</div>
-            {e.reason && <div style={{ marginTop: 6 }}>{e.reason}</div>}
+            {e.reason && <div style={{ marginTop: 6 }}>{cleanGateReason(e.reason)}</div>}
           </div>
         </div>
       </div>
@@ -384,7 +402,7 @@ export function ExpBody({ e }: { e: Exp }) {
                     <td>{c} {c === 1 ? 'user' : 'users'}</td>
                     {TABLE_M.map((k) => {
                       const v = val(e.pts[c], k)
-                      const b = base ? val(base.pts[c], k) : undefined
+                      const b = base ? (val(base.pts[c], k) ?? (base.tag === 'engine' ? rawVal(base.pts[c], k) : undefined)) : undefined
                       const dl = v !== undefined && b !== undefined && e.status !== 'engine' ? ((v - b) / b) * 100 : undefined
                       const good = dl !== undefined && (metric(k).better === 'up' ? dl > 0.5 : dl < -0.5)
                       const bad = dl !== undefined && (metric(k).better === 'up' ? dl < -0.5 : dl > 0.5)

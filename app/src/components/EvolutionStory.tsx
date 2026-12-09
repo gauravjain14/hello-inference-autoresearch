@@ -453,7 +453,9 @@ function EvolutionChart({
           </div>
           <div>
             <div className="label">Measured versions on disk</div>
-            <div className="tnum" style={{ fontWeight: 600, fontSize: 16 }}>v1 → v15 ({deadEndCount} regressions caught &amp; reverted)</div>
+            <div className="tnum" style={{ fontWeight: 600, fontSize: 16 }}>
+              {firstKept.ch.version} → {lastKept.ch.version} ({deadEndCount} {deadEndCount === 1 ? 'regression' : 'regressions'} caught &amp; reverted)
+            </div>
           </div>
         </div>
       )}

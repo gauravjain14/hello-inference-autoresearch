@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Info, Seg } from '../components/ui'
 import { apiPost, reload, URLS, useApi } from '../lib/api'
 import { num } from '../lib/format'
+import { ctxLabel } from '../lib/model'
 
 interface Preset {
   id: string
@@ -64,16 +65,16 @@ const PRESETS: Preset[] = [
   {
     id: 'kimi-k31',
     label: 'Kimi-K3.1-Pro · MoE',
-    sub: 'Multi-node MoE · 1.56 TB weights',
+    sub: '16× H200 · 1.56 TB weights',
     model: 'moonshotai/Kimi-K3.1-Pro',
     gpu: 'H200',
-    count: 1,
+    count: 16,
     workloadKind: 'agentx',
     maxCtx: 131072,
     isl: 2048,
     osl: 256,
     conc: [1, 8, 16],
-    budget: 200,
+    budget: 400,
   },
 ]
 
@@ -86,7 +87,7 @@ export function Optimize() {
     { type: 'H200', mem_gb: 141, hbm_tbs: 4.8, usd_per_h: 4.99, cc: '9.0' },
     { type: 'B200', mem_gb: 180, hbm_tbs: 8.0, usd_per_h: 7.49, cc: '10.0' },
     { type: 'H100', mem_gb: 80, hbm_tbs: 3.35, usd_per_h: 4.29, cc: '9.0' },
-    { type: 'A100', mem_gb: 80, hbm_tbs: 2.0, usd_per_h: 2.5, cc: '8.0' },
+    { type: 'A100-80GB', mem_gb: 80, hbm_tbs: 2.0, usd_per_h: 2.5, cc: '8.0' },
   ]
 
   const [model, setModel] = useState('Qwen/Qwen4-35B-A3B-FP8')
@@ -101,6 +102,7 @@ export function Optimize() {
   const [concs, setConcs] = useState<number[]>([1, 8, 16])
   const [budget, setBudget] = useState(150)
   const [timelineH, setTimelineH] = useState(12)
+  const [goalKind, setGoalKind] = useState<'pareto' | 'throughput' | 'ttft'>('pareto')
   const [maxConcurrent, setMaxConcurrent] = useState(3)
   const [accTol, setAccTol] = useState(1.0)
   const [allowLossy, setAllowLossy] = useState(false)
@@ -124,21 +126,26 @@ export function Optimize() {
       workload: workloadKind === 'fixed'
         ? { kind: 'fixed', isl: Math.max(1, Math.round(isl || 1)), osl: Math.max(1, Math.round(osl || 1)), conc: sortedConc.length ? sortedConc : [1, 8, 16], duration_s: 300 }
         : { kind: 'agentx', mode: agentxMode, conc: sortedConc.length ? sortedConc : [1, 8, 16], duration_s: agentxMode === 'official' ? 3600 : 300, max_context: Math.max(1024, Math.round(maxCtx || 131072)) },
-      goal: { kind: 'pareto', factor: 2.0, stop_at_target: false },
+      goal: goalKind === 'throughput'
+        ? { kind: 'throughput', factor: 2.0, stop_at_target: false }
+        : goalKind === 'ttft'
+          ? { kind: 'ttft', factor: 2.0, stop_at_target: false }
+          : { kind: 'pareto', factor: 2.0, stop_at_target: false },
       fidelity: { metric: 'kl_k3', threshold: 1e-5, accuracy_eval: 'gsm8k', accuracy_tol: Math.max(0.001, accTol / 100), lossy: allowLossy },
       lanes: { agents: 'auto', max_concurrent: Math.max(1, Math.min(4, maxConcurrent)), quant: allowLossy },
       weights: { hf_token_secret: hfSecret.trim() || null, path: null },
     }
-  }, [model, revision, gpu, count, budget, timelineH, workloadKind, agentxMode, isl, osl, maxCtx, concs, accTol, allowLossy, maxConcurrent, hfSecret])
+  }, [model, revision, gpu, count, budget, timelineH, workloadKind, agentxMode, isl, osl, maxCtx, concs, goalKind, accTol, allowLossy, maxConcurrent, hfSecret])
 
   const specKey = JSON.stringify(specPayload)
   const isFresh = !!preview && checkedKey === specKey
   const feas = preview?.feasibility
   const fits = Boolean(feas?.fits ?? feas?.ok)
-  const overCap = Boolean(preview?.refusal) || (hwQ.data?.cap && count > hwQ.data.cap)
+  const selGpu = gpuList.find((g) => g.type === gpu) ?? gpuList[0]
+  const notLaunchable = selGpu?.launchable === false || (feas?.checks ?? []).some((c: any) => c.id === 'backend' && c.status !== 'pass')
+  const overCap = Boolean(preview?.refusal) || notLaunchable || (hwQ.data?.cap && count > hwQ.data.cap)
   const canLaunch = isFresh && fits && !overCap
 
-  const selGpu = gpuList.find((g) => g.type === gpu) ?? gpuList[0]
   const estUsdPerH = (selGpu?.usd_per_h ?? 4.99) * Math.max(1, count)
   const estHours = estUsdPerH > 0 ? budget / estUsdPerH : 0
 
@@ -266,8 +273,8 @@ export function Optimize() {
     <main className="page fadein">
       <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-end' }}>
         <div>
-          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Optimize a Model · Autonomous Compiler Studio</div>
-          <h1 style={{ marginTop: 8, maxWidth: 880 }}>Preflight any model. Launch straight to silicon speed of light.</h1>
+          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Optimize a Model</div>
+          <h1 style={{ marginTop: 8, maxWidth: 880 }}>Verify hardware fit, then launch an autonomous climb.</h1>
           <p className="lede" style={{ maxWidth: 760 }}>
             Every configuration is verified live against HuggingFace weights, per-GPU HBM capacity, KV cache headroom, and cluster GPU availability
             before a single GPU dollar is spent. Once verified, Arc spawns autonomous kernel &amp; runtime agents and tracks the climb live under <a href="#/" style={{ color: 'var(--arc-ink)', fontWeight: 600 }}>Models</a>.
@@ -329,7 +336,7 @@ export function Optimize() {
                   <select className="select" value={gpu} onChange={(e) => setGpu(e.target.value)} style={{ width: '100%', height: 40 }}>
                     {gpuList.map((g) => (
                       <option key={g.type} value={g.type}>
-                        {g.type} · {g.mem_gb} GB HBM · ${g.usd_per_h}/h
+                        {g.type} · {g.mem_gb} GB HBM · ${g.usd_per_h}/h{g.launchable === false ? ' (plan only)' : ''}
                       </option>
                     ))}
                   </select>
@@ -410,7 +417,7 @@ export function Optimize() {
                         }}
                         onClick={() => setMaxCtx(v)}
                       >
-                        {v >= 1048576 ? '1M' : `${Math.round(v / 1024)}K`}
+                        {ctxLabel(v)}
                       </button>
                     ))}
                   </div>
@@ -447,6 +454,20 @@ export function Optimize() {
             )}
 
             <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+              <div className="label" style={{ marginBottom: 8 }}>Optimization objective</div>
+              <Seg
+                size="sm"
+                value={goalKind}
+                onChange={setGoalKind}
+                options={[
+                  { value: 'pareto', label: 'Balanced (interactivity + throughput)' },
+                  { value: 'throughput', label: 'Peak GPU throughput' },
+                  { value: 'ttft', label: 'Lowest p90 TTFT' },
+                ]}
+              />
+            </div>
+
+            <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
               <div className="label" style={{ marginBottom: 8 }}>Measured concurrency points (users in flight)</div>
               <div className="row wrap gap-8">
                 {ALL_CONCS.map((c) => {
@@ -480,7 +501,7 @@ export function Optimize() {
               <div>
                 <div className="eyebrow">03 · Guardrails, Quality Gate &amp; Advanced</div>
                 <div className="muted" style={{ fontSize: 13, marginTop: 3 }}>
-                  GSM8K ±{accTol.toFixed(1)}% · {allowLossy ? 'Lossy quant allowed' : 'Strictly lossless'} · {maxConcurrent} parallel Neon lanes · {timelineH}h max timeline
+                  GSM8K ±{accTol.toFixed(1)}% · {allowLossy ? 'Lossy quant allowed' : 'Strictly lossless'} · {maxConcurrent} parallel compiler agents · {timelineH}h max timeline
                 </div>
               </div>
               <button type="button" className="btn ghost">{showAdvanced ? 'Hide' : 'Configure'}</button>
@@ -508,7 +529,7 @@ export function Optimize() {
                     <input className="field mono" value={revision} onChange={(e) => setRevision(e.target.value)} placeholder="main" />
                   </div>
                   <div>
-                    <div className="label" style={{ marginBottom: 6 }}>Gated repo Modal secret (optional)</div>
+                    <div className="label" style={{ marginBottom: 6 }}>HuggingFace token secret (optional)</div>
                     <input className="field mono" value={hfSecret} onChange={(e) => setHfSecret(e.target.value)} placeholder="hf-token-secret" />
                   </div>
                 </div>
@@ -553,12 +574,12 @@ export function Optimize() {
           <div className="grid" style={{ gridTemplateColumns: isFresh && canLaunch ? '0.85fr 1.4fr' : '1fr', gap: 10, marginTop: 16 }}>
             <button
               type="button"
-              className={`btn ${!isFresh || !canLaunch ? 'primary' : ''}`}
+              className={`btn ${!isFresh ? 'primary' : ''}`}
               disabled={!!busy}
               onClick={() => runPreflight()}
               style={{ justifyContent: 'center', height: 40 }}
             >
-              {busy === 'check' ? 'Checking HF & VRAM…' : preview ? 'Re-run preflight check' : 'Run preflight check →'}
+              {busy === 'check' ? 'Checking HF & VRAM…' : isFresh && !canLaunch ? 'Adjust config & re-check' : preview ? 'Re-run preflight check' : 'Run preflight check →'}
             </button>
             {isFresh && canLaunch && (
               <button

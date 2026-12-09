@@ -126,6 +126,22 @@ export function TrafficSection() {
           <span className="pill outline">Source: {snapLabel}</span>
         )} />
 
+      {isOlderThanStable && (() => {
+        const engPt = d.builds.find((b) => b.kind === 'engine')?.pts[conc]
+        return (
+          <div className="callout amber" style={{ marginBottom: 16, padding: '10px 14px', fontSize: 13 }}>
+            <div>
+              <b>Baseline diagnostic trace ({snapLabel}):</b> This step log captures the raw workload bottlenecks before{' '}
+              <span className="mono">{latestEngineTag}</span> merged
+              {engPt && isNum(engPt.hit) && isNum(engPt.p90ttft)
+                ? <> (where {conc} users now hit <b>{pct(engPt.hit, 1)}</b> prefix cache reuse and <b>{ms(engPt.p90ttft)}</b> p90 TTFT)</>
+                : null}
+              . A fresh step trace attaches after the next merged round.
+            </div>
+          </div>
+        )
+      })()}
+
       <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr 1fr', gap: 16 }}>
         <div className="card">
           <div className="label">Workload</div>
@@ -141,7 +157,33 @@ export function TrafficSection() {
             <Mini k="Steps per second" v={num(steps.per_s, 1)} />
             <Mini k="GPU busy (p50)" v={isNum(s?.gpu_util_p50) ? `${s.gpu_util_p50}%` : '—'} />
           </div>
-          {regime?.bound && <div className="note" style={{ marginTop: 14 }}>{regime.bound === 'decode' ? 'Decode-bound' : regime.bound === 'prefill' ? 'Prefill-bound' : `Bound by ${regime.bound}`}: prompts take {pct(regime.prefill_share, 0)} of the engine’s step time.</div>}
+          {(() => {
+            const topC = concs[concs.length - 1]
+            const topM = topC !== undefined ? mixC[topC] : undefined
+            const topPre = topM ? (topM.time_ms?.mixed_prefill ?? 0) : 0
+            const topDec = topM ? ((topM.time_ms?.decode ?? 0) + Math.max(0, (topM.time_ms?.mixed ?? 0) - topPre)) : 0
+            const topTot = topPre + topDec
+            const topPreShare = topTot > 0 ? topPre / topTot : undefined
+            if (topPreShare !== undefined && topPreShare >= 0.5) {
+              return (
+                <div className="note" style={{ marginTop: 14 }}>
+                  <b style={{ color: 'var(--ink)' }}>Prefill-bound at peak load:</b> prompts take {pct(topPreShare, 0)} of step time at {topC} users
+                  {isNum(regime?.prefill_share) ? ` (${pct(regime.prefill_share, 0)} mean across all loads)` : ''}.
+                </div>
+              )
+            }
+            if (regime?.bound) {
+              return (
+                <div className="note" style={{ marginTop: 14 }}>
+                  <b style={{ color: 'var(--ink)' }}>{regime.bound === 'decode' ? 'Decode-bound' : regime.bound === 'prefill' ? 'Prefill-bound' : `Bound by ${regime.bound}`}:</b>{' '}
+                  {topPreShare !== undefined
+                    ? `decode takes ${pct(1 - topPreShare, 0)} and prompts take ${pct(topPreShare, 0)} of step time at ${topC} users.`
+                    : `prompts take ${pct(regime.prefill_share, 0)} of the engine’s step time.`}
+                </div>
+              )
+            }
+            return null
+          })()}
         </div>
 
         <div className="card row gap-16" style={{ alignItems: 'center' }}>

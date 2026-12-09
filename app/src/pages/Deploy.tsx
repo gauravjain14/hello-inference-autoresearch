@@ -8,7 +8,7 @@ import { plainSpec } from '../lib/vocab'
 import { useTargets } from '../lib/useTarget'
 
 export function Deploy() {
-  const { targets, loading } = useTargets()
+  const { targets, loading, error } = useTargets()
   const policyQ = useApi<any>(URLS.trafficPolicy, 60000)
 
   const [winMin, setWinMin] = useState(30)
@@ -19,7 +19,7 @@ export function Deploy() {
   const [autoCompile, setAutoCompile] = useState(false)
   const [requireHuman, setRequireHuman] = useState(true)
   const [savingPolicy, setSavingPolicy] = useState(false)
-  const [policyNote, setPolicyNote] = useState<string | null>(null)
+  const [policyNote, setPolicyNote] = useState<{ tone: 'arc' | 'rose'; text: string } | null>(null)
 
   useEffect(() => {
     const p = policyQ.data
@@ -47,9 +47,9 @@ export function Deploy() {
         require_human_approval: requireHuman,
       })
       await reload(URLS.trafficPolicy)
-      setPolicyNote('Saved traffic-window policy to state/traffic_policy.json.')
+      setPolicyNote({ tone: 'arc', text: 'Traffic-drift policy saved. It will attach automatically when a live serving gateway is deployed.' })
     } catch (err) {
-      setPolicyNote(`Save failed: ${(err as Error).message}`)
+      setPolicyNote({ tone: 'rose', text: `Save failed: ${(err as Error).message}` })
     } finally {
       setSavingPolicy(false)
     }
@@ -82,7 +82,7 @@ export function Deploy() {
           <p className="lede" style={{ maxWidth: 780 }}>
             Deploy <b style={{ color: 'var(--ink)' }}>Stable</b> (last merged mainline) for guaranteed production SLA performance, or preview{' '}
             <b style={{ color: 'var(--ink)' }}>Nightly</b> (verified on H200, pending merge) for the newest autonomous speedups.
-            No single binary compromises between short prompts and 128K–1M coding sessions.
+            No single binary compromises between short prompts and 131K–1M coding sessions.
           </p>
         </div>
         <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px' }}>
@@ -101,6 +101,9 @@ export function Deploy() {
         </div>
         <div className="stack gap-24">
           {loading && <Skeleton h={220} />}
+          {error && !targets.length && (
+            <div className="callout rose">Could not load compiled targets ({error}) — retrying automatically.</div>
+          )}
           {families.map((ts) => <FamilyDeployCard key={ts[0].id} ts={ts} />)}
         </div>
       </div>
@@ -111,13 +114,21 @@ export function Deploy() {
           <div>
             <div className="row gap-8 wrap" style={{ marginBottom: 4 }}>
               <span className="eyebrow">Traffic-regime governor</span>
-              <span className={`pill ${autoSwitch ? 'arc' : 'outline'}`} style={{ height: 20, fontSize: 11, padding: '0 8px' }}>
-                {autoSwitch ? 'Auto-switch enabled' : 'Manual cutover (safe default)'}
+              <span className="pill outline" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>
+                Policy config · binds on gateway deploy
+              </span>
+              <span className={`pill ${requireHuman ? 'arc' : 'amber'}`} style={{ height: 20, fontSize: 11, padding: '0 8px' }}>
+                {requireHuman ? 'Human sign-off required' : autoSwitch ? 'Auto-cutover on drift' : 'Manual cutover'}
               </span>
             </div>
-            <h2 style={{ fontSize: 21, marginTop: 4 }}>Automatic regime switching &amp; drift thresholds</h2>
+            <h2 style={{ fontSize: 21, marginTop: 4 }}>Traffic drift thresholds &amp; cutover guardrails</h2>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-              When live prompt or output lengths shift by {shift}× for {hyst} consecutive {winMin}-minute windows, Arc routes to the matching static build or queues a new regime compilation.
+              Triggers only after <b style={{ color: 'var(--ink)' }}>{winMin * hyst} min</b> ({hyst} × {winMin}-min windows) of ≥{shift}× prompt/output length shift, capped at {canary}% canary traffic.{' '}
+              {requireHuman
+                ? 'Cutover proposals wait for operator approval before switching production traffic.'
+                : autoSwitch
+                  ? 'Matching static builds can cut over automatically once a live gateway endpoint is attached.'
+                  : 'Drift alerts notify operators without switching builds automatically.'}
             </p>
           </div>
           <button className="btn primary" disabled={savingPolicy} onClick={savePolicy}>
@@ -126,18 +137,18 @@ export function Deploy() {
         </div>
 
         <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginTop: 20 }}>
-          <NumField label="Rolling window (minutes)" value={winMin} min={5} max={1440} step={5} onChange={setWinMin} help="Duration of each live traffic observation window." />
+          <NumField label="Drift check interval (min)" value={winMin} min={5} max={1440} step={5} onChange={setWinMin} help="Duration of each live traffic observation window." />
           <NumField label="Consecutive windows" value={hyst} min={1} max={12} step={1} onChange={setHyst} help="Consecutive shifted windows required before declaring drift." />
           <NumField label="Shape-shift ratio (×)" value={shift} min={1.1} max={5} step={0.1} onChange={setShift} help="Median/p90 prompt or output length change factor." />
           <NumField label="Canary max traffic (%)" value={canary} min={1} max={50} step={1} onChange={setCanary} help="Maximum share of live traffic sent to a canary before full cutover." />
         </div>
 
         <div className="row wrap gap-24" style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--line)' }}>
-          <CheckToggle checked={autoSwitch} onChange={setAutoSwitch} label="Auto-load matching compiled static build on drift" />
-          <CheckToggle checked={autoCompile} onChange={setAutoCompile} label="Auto-launch new static climb if no build matches" />
+          <CheckToggle checked={autoSwitch} onChange={setAutoSwitch} label="Stage matching compiled static build on drift" />
+          <CheckToggle checked={autoCompile} onChange={setAutoCompile} label="Queue new static climb if no build matches" />
           <CheckToggle checked={requireHuman} onChange={setRequireHuman} label="Require human sign-off before production cutover" />
         </div>
-        {policyNote && <div className="callout arc" style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote}</div>}
+        {policyNote && <div className={`callout ${policyNote.tone}`} style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote.text}</div>}
       </div>
 
       {/* 3. Packaged Releases & Gateway Endpoints */}
@@ -194,7 +205,7 @@ function TargetDeployTile({ t }: { t: Target }) {
   const nightly = builds.find((b) => b.kind === 'best')
 
   const [channel, setChannel] = useState<'stable' | 'nightly'>('stable')
-  const [deployMode, setDeployMode] = useState<'cli' | 'docker' | 'modal' | 'openai'>('cli')
+  const [deployMode, setDeployMode] = useState<'cli' | 'modal' | 'git' | 'openai'>(t.runId ? 'cli' : 'git')
   const [copied, setCopied] = useState(false)
 
   const activeChan = channel === 'nightly' && nightly ? 'nightly' : 'stable'
@@ -217,17 +228,23 @@ function TargetDeployTile({ t }: { t: Target }) {
   const nRef = nTop !== undefined ? val(t.vllm[nTop], 'tput') : undefined
 
   const serveCmd = useMemo(() => {
-    if (deployMode === 'docker') {
-      return `docker run --gpus all -p 8000:8000 \\\n  ghcr.io/arc-compiler/resin:${branch.replace(/^builds\//, '')} \\\n  --model ${t.model} --target targets/${t.id}`
-    }
+    const rid = t.runId
+    const gpuSpec = `${t.gpu}:${t.gpus}`
     if (deployMode === 'modal') {
-      return `modal deploy infra/launcher/serve_app.py \\\n  --model ${t.model} --target targets/${t.id} --branch ${branch}`
+      return rid
+        ? `# Build & deploy the gated release behind Modal auth (${gpuSpec}):\npython -m arc.release list ${rid}\nARC_RELEASE_FILE=runs/${rid}/releases/<release-id>/release.json \\\n  ARC_RESIN_SRC=. ARC_JOB_GPU=${gpuSpec} \\\n  modal deploy -m infra.launcher.serve_app`
+        : `# Checkout verified static build branch and deploy on ${gpuSpec}:\ngit checkout ${branch}\nARC_RELEASE_FILE=<release.json> ARC_RESIN_SRC=. ARC_JOB_GPU=${gpuSpec} \\\n  modal deploy -m infra.launcher.serve_app`
+    }
+    if (deployMode === 'git') {
+      return `git checkout ${branch}\n# Verified static target policy (${t.gpus}× ${t.gpu} · ${ctxLabel(t.context)}):\ncat targets/${t.id}/target.json`
     }
     if (deployMode === 'openai') {
-      return `curl http://localhost:8000/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${t.model}","messages":[{"role":"user","content":"Refactor this CUDA kernel."}],"max_tokens":512}'`
+      return `curl "$ARC_ENDPOINT_URL/v1/chat/completions" \\\n  -H "Authorization: Bearer $ARC_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${t.model}","messages":[{"role":"user","content":"Refactor this CUDA kernel."}],"max_tokens":512}'`
     }
-    return `git checkout ${branch}\npython -m resin.serve --model ${t.model} --target targets/${t.id}`
-  }, [deployMode, branch, t.model, t.id])
+    return rid
+      ? `# Inspect or deploy the verified release artifact for this run:\npython -m arc.release list ${rid}\npython -m arc.release deploy ${rid}`
+      : `# Checkout verified static build branch (${branch}):\ngit checkout ${branch}\npython -m infra.launcher.launch smoke`
+  }, [deployMode, branch, t.model, t.id, t.runId, t.gpu, t.gpus, t.context])
 
   const copyCmd = () => {
     navigator.clipboard?.writeText(serveCmd).catch(() => {})
@@ -241,7 +258,7 @@ function TargetDeployTile({ t }: { t: Target }) {
       <div className="row between wrap" style={{ gap: 8 }}>
         <div className="row gap-8 wrap">
           <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
-            {t.releaseStatus === 'ready' ? 'Stable ready' : 'Preview · Climbing'}
+            {t.releaseStatus === 'ready' ? 'Release ready' : 'Active climb'}
           </span>
           <span style={{ fontWeight: 620, fontSize: 15 }}>
             {ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX Multi-Turn' : 'Fixed Short Prompts'}
@@ -278,7 +295,7 @@ function TargetDeployTile({ t }: { t: Target }) {
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
             {sTop !== undefined ? `c=${sTop}` : '—'}
-            {sP90 !== undefined ? ` · ${num(sP90, 0)} p90/usr` : ''}
+            {sP90 !== undefined ? ` · ${num(sP90, 0)} tok/s p90` : ''}
             {stable?.gsm8k ? ` · ${stable.gsm8k.toFixed(1)}% GSM8K` : ''}
           </div>
         </button>
@@ -310,7 +327,7 @@ function TargetDeployTile({ t }: { t: Target }) {
             </div>
             <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
               {nTop !== undefined ? `c=${nTop}` : '—'}
-              {nP90 !== undefined ? ` · ${num(nP90, 0)} p90/usr` : ''}
+              {nP90 !== undefined ? ` · ${num(nP90, 0)} tok/s p90` : ''}
               {nightly?.gsm8k ? ` · ${nightly.gsm8k.toFixed(1)}% GSM8K` : ''}
             </div>
           </button>
@@ -325,9 +342,9 @@ function TargetDeployTile({ t }: { t: Target }) {
             value={deployMode}
             onChange={setDeployMode}
             options={[
-              { value: 'cli', label: 'CLI' },
-              { value: 'docker', label: 'Docker' },
+              { value: 'cli', label: 'Release CLI' },
               { value: 'modal', label: 'Modal' },
+              { value: 'git', label: 'Git branch' },
               { value: 'openai', label: 'OpenAI API' },
             ]}
           />
@@ -385,7 +402,11 @@ function Releases({ t }: { t: Target }) {
             <svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 6l7-4 7 4v8l-7 4-7-4zM3 6l7 4 7-4M10 10v8" fill="none" stroke="var(--ink-2)" strokeWidth="1.5" strokeLinejoin="round" /></svg>
           </span>
           <div style={{ flex: 1 }}>
-            <div className="row gap-8"><b className="mono">{x.version}</b><span className={`pill ${x.deployable ? 'arc' : 'rose'}`}>{x.deployable ? 'Ready to ship' : 'Not deployable'}</span><span className="pill">{deployed(x.version) ? 'Deployed' : 'Packaged'}</span></div>
+            <div className="row gap-8">
+              <b className="mono">{x.version}</b>
+              <span className={`pill ${x.deployable ? 'arc' : 'rose'}`}>{x.deployable ? 'Ready to ship' : 'Not deployable'}</span>
+              <span className="pill">{deployed(x.version) ? 'Deployed' : 'Archived snapshot'}</span>
+            </div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{t.name} · {ctxLabel(t.context)} build · from {String(x.source ?? '').replace('integration gate ', '').replace('integration-r', 'merged round ')} · built {when(Date.parse(x.t))}</div>
           </div>
           <div style={{ textAlign: 'right' }}>
@@ -415,22 +436,23 @@ function Endpoints() {
 
 function ModelEndpoints({ slug }: { slug: string }) {
   const dep = useApi<any>(`/api/app/models/${slug}/deployments`, 60000)
-  const rows: any[] = dep.data?.endpoints ?? []
+  const versions: any[] = dep.data?.versions ?? []
+  const rows = versions.filter((v: any) => v?.url || v?.state === 'serving' || v?.state === 'current')
   if (!rows.length) return null
   return (
     <div className="card">
       <div className="row between">
         <h3>Serving endpoints · <span className="mono">{slug}</span></h3>
-        <span className="pill">{rows.length} active</span>
+        <span className="pill arc">{rows.length} live</span>
       </div>
       <div className="stack gap-10" style={{ marginTop: 12 }}>
         {rows.map((ep: any, i: number) => (
-          <div key={ep.id ?? i} className="row between wrap" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)', fontSize: 13 }}>
+          <div key={ep.version ?? i} className="row between wrap" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)', fontSize: 13 }}>
             <div className="row gap-8">
               <span className="dot pulse" />
-              <span className="mono" style={{ fontWeight: 600 }}>{ep.url ?? ep.name ?? ep.id}</span>
+              <span className="mono" style={{ fontWeight: 600 }}>{ep.url ?? ep.version}</span>
             </div>
-            <span className="muted">{ep.status ?? 'ready'}</span>
+            <span className="muted">{ep.state ?? 'serving'}</span>
           </div>
         ))}
       </div>

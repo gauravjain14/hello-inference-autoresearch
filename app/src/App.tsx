@@ -51,6 +51,16 @@ export function App() {
 
   useEffect(() => {
     if (!path.includes('?s=')) window.scrollTo({ top: 0 })
+    const title = page === 'deploy'
+      ? 'Arc · Deploy & Traffic Governor'
+      : page === 'optimize'
+        ? 'Arc · Optimize a Model'
+        : page === 'run'
+          ? `Arc · Mission Control (${decodeURIComponent(mRun![1]).slice(0, 28)})`
+          : page === 'model'
+            ? `Arc · ${decodeURIComponent(mModel![1]).split('~')[0]}`
+            : 'Arc · Autonomous Inference Compiler'
+    document.title = title
   }, [page, mModel?.[1], mRun?.[1]])
 
   const navSection = page === 'deploy' ? 'deploy' : page === 'optimize' ? 'optimize' : 'models'
@@ -61,7 +71,7 @@ export function App() {
         <a href="#/" className="brand">
           <ArcMark />
           Arc
-          <span className="pill arc" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>v1.2</span>
+          <span className="pill arc" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>v1.3</span>
         </a>
         <nav className="nav">
           <a href="#/" className={navSection === 'models' ? 'on' : ''}>Models</a>
@@ -77,7 +87,7 @@ export function App() {
             </a>
           </Tip>
         )}
-        <Tip text={errors ? 'Some live API endpoints could not be reached; showing the last valid snapshot.' : 'Connected live to Arc API (:8461) and Launcher (:8465).'}>
+        <Tip text={errors ? 'Some live telemetry endpoints could not be reached; showing the last valid snapshot.' : 'Connected live to Arc telemetry and autonomous run orchestrator.'}>
           <div className="live">
             <span className={`dot ${errors ? 'warn' : 'pulse'}`} />
             {at ? `Live · ${ago(at, now)}` : 'Connecting…'}

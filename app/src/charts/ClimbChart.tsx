@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Exp } from '../lib/model'
-import { val } from '../lib/model'
+import { rawVal, val } from '../lib/model'
 import { metric, STATUS, laneName, type MetricKey, type Status } from '../lib/vocab'
 import { fmtAxis, fmtM } from '../lib/metric'
 import { clock, day, when } from '../lib/format'
@@ -29,9 +29,11 @@ export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelec
   const [hover, setHover] = useState<string | null>(null)
   const def = metric(k)
 
+  const metricOf = (e: Exp) => (e.tag === 'engine' ? (val(e.pts[conc], k) ?? rawVal(e.pts[conc], k)) : val(e.pts[conc], k))
+
   const pts = useMemo(() => {
-    const plotted = exps.filter((e) => e.status !== 'reference' && val(e.pts[conc], k) !== undefined)
-    return plotted.map((e, i) => ({ e, i, v: val(e.pts[conc], k)! }))
+    const plotted = exps.filter((e) => e.status !== 'reference' && metricOf(e) !== undefined)
+    return plotted.map((e, i) => ({ e, i, v: metricOf(e)! }))
   }, [exps, conc, k])
 
   const visible = pts.filter((p) => p.e.status === 'engine' || show[p.e.status] !== false)
@@ -176,6 +178,9 @@ export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelec
           <div className="t">{hp.e.lever ? shortLever(hp.e.lever) : hp.e.status === 'engine' ? 'Merged engine' : hp.e.tag}</div>
           <div className="r"><span>{STATUS[hp.e.status as Status].name}</span><span>{laneName(hp.e.lane)}</span></div>
           <div className="r"><span>{def.label} · {conc} {conc === 1 ? 'user' : 'users'}</span><b>{fmtM(k, hp.v)}</b></div>
+          {hp.e.tag === 'engine' && hp.e.pts[conc]?.valid === false && (
+            <div className="r"><span>Baseline reliability</span><b className="bad">{hp.e.pts[conc]?.err ?? 0} errors at start</b></div>
+          )}
           {hp.e.status !== 'engine' && (() => {
             const base = engineAt(hp.e.at)
             if (!base) return null

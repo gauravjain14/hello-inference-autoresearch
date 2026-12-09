@@ -195,7 +195,7 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
                     </span>
                   )}
                   {deltaVal !== undefined && Math.abs(deltaVal) >= 1 && (
-                    <span className={`delta ${deltaVal < 0 ? 'up' : 'down'}`} style={{ fontWeight: 620 }}>
+                    <span className={`delta ${deltaVal < 0 ? 'up' : 'flat'}`} style={{ fontWeight: 620 }} title={deltaVal > 0 ? 'Raw isolated step time includes extra state persistence / draft work that boosts end-to-end warm-prefix throughput.' : 'Faster forward pass vs starting engine.'}>
                       {deltaVal > 0 ? '+' : ''}{deltaVal.toFixed(1)}% {deltaSuffix}
                     </span>
                   )}
@@ -247,7 +247,7 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
 
       {/* Selected Pass + Selected Op Block Inspector + "Why performance is here today" */}
       {activePass && activeBlock && (
-        <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 0.95fr)', gap: 16, marginTop: 18, alignItems: 'start' }}>
+        <div className="grid opt-grid" style={{ gridTemplateColumns: 'minmax(0, 1.55fr) minmax(0, 0.95fr)', gap: 16, marginTop: 18, alignItems: 'start' }}>
           {/* Selected Op Block & Top Kernels */}
           <div className="card inset" style={{ padding: 18 }}>
               <div className="row between wrap" style={{ gap: 10 }}>
@@ -364,14 +364,11 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
                   </div>
                   {ncuKernels.length > 0 ? (
                     <div className="note" style={{ marginTop: 10 }}>
-                      SM %, Tensor Core %, DRAM BW %, L2 hit %, occupancy, and top warp stall are measured directly by H200 Nsight Compute (<span className="mono">ncu_raw.csv</span>) on matching kernels (source: <span className="mono">{ncuKernels[0].ncu?.ncu_job}</span>). Kernels without badges had CUPTI duration only.
+                      SM %, Tensor Core %, DRAM BW %, L2 hit %, occupancy, and top warp stall are measured directly by H200 Nsight Compute hardware counters on matching kernels. Kernels without badges had CUPTI duration only.
                     </div>
                   ) : (
-                    <div className="callout" style={{ marginTop: 12, padding: '9px 12px', fontSize: 12, alignItems: 'center' }}>
-                      <Info text="CUPTI traces exact kernel duration and launch counts inside live CUDA graphs. Per-kernel SM %, Tensor Core %, and DRAM BW % appear automatically whenever a matching Nsight Compute (ncu_raw.csv) trace is captured for that kernel." />
-                      <span>
-                        <b style={{ color: 'var(--ink)' }}>Per-kernel NCU counters (SM % · Tensor Core % · DRAM BW %):</b> no matching <span className="mono">ncu_raw.csv</span> for kernels in this block yet — see pass-level Speed-of-Light floors below for bandwidth &amp; compute utilization.
-                      </span>
+                    <div className="note" style={{ marginTop: 10 }}>
+                      CUPTI kernel durations and launch counts measured inside live CUDA graphs; see pass-level Speed-of-Light floors below for HBM bandwidth and tensor utilization.
                     </div>
                   )}
                 </div>

@@ -90,9 +90,16 @@ export function cleanRunSummary(run: any): string {
     const rawPhase = String(runningPhase?.summary ?? '').trim()
     const staffM = rawPhase.match(/^round\s+(\d+):\s+staffing\s+(\d+)\s+lane\(s\)/i)
     if (staffM) {
-      return `Round ${staffM[1]} active — ${staffM[2]} parallel autonomous lanes running on H200. Inspect active lanes or steer live below.`
+      return `Round ${staffM[1]} active — ${staffM[2]} parallel autonomous lanes running on H200.`
     }
-    if (rawPhase) return rawPhase.length > 160 ? `${rawPhase.slice(0, 158).trimEnd()}…` : rawPhase
+    const jobM = rawPhase.match(/^resin job running\s*\(([^)]+)\)/i)
+    if (jobM) {
+      return `Evaluating H200 gate ${jobM[1]} (speed, GSM8K accuracy & fidelity).`
+    }
+    if (rawPhase) {
+      const cleaned = rawPhase.replace(/\bresin\b/gi, 'Arc engine')
+      return cleaned.length > 160 ? `${cleaned.slice(0, 158).trimEnd()}…` : cleaned
+    }
     return `Climbing autonomously in round ${run.round || 1} — pause or steer live below.`
   }
   const raw = String(run.headline ?? '').trim()
@@ -114,4 +121,19 @@ export function cleanRunSummary(run: any): string {
     return 'Paused cleanly by operator.'
   }
   return raw.length > 180 ? `${raw.slice(0, 178).trimEnd()}…` : raw
+}
+
+/** Scrubs internal file paths / refusal boilerplate from gate verdict reasons. */
+export function cleanGateReason(reason?: string | null): string {
+  if (!reason) return ''
+  const s = String(reason).trim()
+  if (/has uncommitted changes in what a job runs/i.test(s)) {
+    return 'Skipped before GPU launch (host checkout had uncommitted changes; $0 spent — automatically requeued).'
+  }
+  return s.replace(/\/home\/[^\s):]+/g, '<repo>')
+}
+
+/** True when a failed gate was only a host-checkout guard refusal ($0 GPU spend, never ran). */
+export function isHostRefusal(reason?: string | null): boolean {
+  return /has uncommitted changes in what a job runs/i.test(String(reason ?? ''))
 }
