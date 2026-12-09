@@ -50,8 +50,17 @@ export async function apiPost<T = any>(url: string, body: unknown = {}): Promise
     parsed = { detail: text }
   }
   if (!r.ok) {
-    const msg = typeof parsed?.detail === 'string' ? parsed.detail : JSON.stringify(parsed?.detail ?? parsed ?? r.status)
-    throw new Error(msg || `HTTP ${r.status}`)
+    const det = parsed?.detail
+    const msg = typeof det === 'string'
+      ? det
+      : (det && typeof det === 'object' && typeof det.message === 'string')
+        ? det.message
+        : JSON.stringify(det ?? parsed ?? r.status)
+    const err: any = new Error(msg || `HTTP ${r.status}`)
+    err.status = r.status
+    err.detail = det
+    err.data = parsed
+    throw err
   }
   return parsed as T
 }
@@ -130,9 +139,11 @@ export const URLS = {
   run: (rid: string) => `/launcher/v1/runs/${rid}`,
   hardware: '/launcher/hardware',
   feasibility: '/launcher/feasibility',
+  preview: '/launcher/v1/preview',
   launchRun: '/launcher/runs',
   stopRun: (rid: string) => `/launcher/runs/${rid}/stop`,
   resumeRun: (rid: string) => `/launcher/runs/${rid}/resume`,
+  dismissRun: (rid: string) => `/launcher/runs/${rid}/dismiss`,
   releaseRun: (rid: string) => `/launcher/runs/${rid}/release`,
   stream: (rid: string, s: string, limit = 2000) => `/api/app/runs/${rid}/ledger?stream=${s}&limit=${limit}`,
   chain: (rid: string) => `/api/app/runs/${rid}/ledger?limit=1`,

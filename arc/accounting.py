@@ -49,7 +49,7 @@ def category(name: str) -> str:
 
 def _moe_frac_touched(t: dict, batch: int) -> float | None:
     e = t.get("num_local_experts") or t.get("n_routed_experts") or t.get("num_experts")
-    k = t.get("num_experts_per_tok")
+    k = t.get("num_experts_per_tok") or t.get("num_experts_per_token") or t.get("experts_per_token") or t.get("moe_top_k")
     if not (e and k):
         return None
     return 1 - (1 - k / e) ** max(1, batch)

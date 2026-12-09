@@ -112,9 +112,117 @@ def kv_estimate(cfg: dict) -> dict:
             "approximate": approximate}
 
 
+def _expert_k(t: dict) -> int | None:
+    for key in ("num_experts_per_tok", "num_experts_per_token", "experts_per_token", "moe_top_k"):
+        v = t.get(key)
+        if v:
+            return int(v)
+    return None
+
+
+def _recommended_layouts(gpu_w: float, kv: dict, need_ctx: int, requested_gpu: str, pool_cap: int) -> list[dict[str, Any]]:
+    """Compute clean candidate GPU topologies (including across H200/B200/H100/A100) that fit weights + KV."""
+    out: list[dict[str, Any]] = []
+    order = [requested_gpu] + [g for g in ("H200", "B200", "H100", "A100") if g != requested_gpu and g in GPUS]
+    for gname in order:
+        if gname not in GPUS:
+            continue
+        g = GPUS[gname]
+        mem = g["mem_gb"] * 1e9
+        overhead = max(4e9, 0.08 * mem)
+        # Try clean power-of-2 / multi-node counts first (1, 2, 4, 8, 16, 24, 32, 64), else exact minimum
+        min_n = _min_gpus(gpu_w, overhead, mem, gname)
+        if min_n is None:
+            continue
+        nice = next((c for c in (1, 2, 4, 8, 16, 24, 32, 64) if c >= min_n), min_n)
+        per_w = gpu_w / nice
+        kv_room = max(0.0, mem * GMU - per_w - overhead)
+        out.append({
+            "gpu": gname,
+            "count": nice,
+            "min_count": min_n,
+            "gpu_mem_gb": g["mem_gb"],
+            "per_gpu_weights_gb": round(per_w / 1e9, 1),
+            "kv_gb_per_gpu": round(kv_room / 1e9, 1),
+            "usd_per_h": round(g["usd_per_h"] * nice, 2),
+            "within_pool_cap": nice <= pool_cap,
+            "launchable": bool(g.get("launchable")),
+        })
+    return out
+
+
+def _build_checks(out: dict[str, Any], spec: RunSpec, *, pool_cap: int, fits: bool, verdict: str) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    if out.get("error"):
+        checks.append({"id": "hf_repo", "label": "HuggingFace checkpoint", "status": "fail", "detail": out["error"]})
+        return checks
+    if out.get("gated"):
+        checks.append({"id": "hf_repo", "label": "HuggingFace checkpoint", "status": "fail", "detail": verdict})
+        return checks
+    rev = str(out.get("revision") or "")[:10]
+    checks.append({
+        "id": "hf_repo",
+        "label": "HuggingFace checkpoint",
+        "status": "pass",
+        "detail": f"Verified {spec.model}" + (f" @ {rev}" if rev else "") + f" ({out.get('model_type')}, {out.get('weights_gb')} GB weights)",
+    })
+    per_w = float(out.get("per_gpu_weights_gb") or 0)
+    ov = float(out.get("overhead_gb") or 0)
+    gmem = float(out.get("gpu_mem_gb") or 1)
+    avail = gmem * GMU
+    vram_ok = (per_w + ov) <= avail
+    checks.append({
+        "id": "vram",
+        "label": f"GPU VRAM fit ({spec.hardware.count}× {spec.hardware.gpu})",
+        "status": "pass" if vram_ok else "fail",
+        "detail": (
+            f"{per_w:.1f} GB weights + {ov:.1f} GB overhead = {per_w + ov:.1f} GB / {avail:.0f} GB usable HBM ({out.get('kv_gb_per_gpu')} GB left for KV)"
+            if vram_ok
+            else f"{per_w:.1f} GB weights + {ov:.1f} GB overhead = {per_w + ov:.1f} GB exceeds {avail:.0f} GB usable on {spec.hardware.count}× {spec.hardware.gpu}"
+                 + (f" — needs ≥{out['recommended_gpus']}× {spec.hardware.gpu}" if out.get("recommended_gpus") else "")
+        ),
+    })
+    max_ctx = out.get("max_context")
+    need_ctx = int(out.get("workload_context") or 0)
+    seqs = int(out.get("seqs_at_context") or 0)
+    conc = max(spec.workload.conc or [1])
+    if max_ctx and spec.workload.kind in ("fixed", "mix", "trace") and need_ctx > max_ctx:
+        checks.append({"id": "context", "label": "Context & KV headroom", "status": "fail",
+                       "detail": f"Requested {need_ctx:,} tokens exceeds model max_position_embeddings ({max_ctx:,})."})
+    elif not vram_ok or seqs < 1:
+        checks.append({"id": "context", "label": "Context & KV headroom", "status": "fail",
+                       "detail": f"Insufficient KV memory ({out.get('kv_gb_per_gpu')} GB/GPU) to hold even 1 sequence at {need_ctx:,} context."})
+    elif seqs < conc:
+        checks.append({"id": "context", "label": "Context & KV headroom", "status": "warn",
+                       "detail": f"Holds {seqs} full {need_ctx:,}-tok sequences (peak concurrency {conc}): scheduler will use chunking/prefix-tier."})
+    else:
+        checks.append({"id": "context", "label": "Context & KV headroom", "status": "pass",
+                       "detail": f"~{out.get('max_tokens_kv', 0) / 1e6:.2f}M KV tokens ({seqs} concurrent {need_ctx:,}-tok sequences via {out.get('kv_method')})."})
+    if spec.hardware.count > pool_cap:
+        checks.append({"id": "pool", "label": "Cluster GPU pool", "status": "fail",
+                       "detail": f"Requested {spec.hardware.count} GPUs exceeds active operator cap ({pool_cap} GPUs)."})
+    elif not GPUS[spec.hardware.gpu].get("launchable"):
+        checks.append({"id": "pool", "label": "Cluster GPU pool", "status": "warn",
+                       "detail": f"{spec.hardware.gpu} has no live Modal backend attached yet (CPU plan/feasibility only)."})
+    else:
+        checks.append({"id": "pool", "label": "Cluster GPU pool", "status": "pass",
+                       "detail": f"{spec.hardware.count}× {spec.hardware.gpu} within cluster cap ({pool_cap} GPUs available on Modal)."})
+    bh = float(out.get("budget_hours") or 0)
+    if bh < 1.0:
+        checks.append({"id": "budget", "label": "Budget runway", "status": "warn",
+                       "detail": f"${spec.budget_usd:.0f} buys {bh * 60:.0f} min at ${out.get('usd_per_h')}/h — recommend ≥${max(25, round(float(out.get('usd_per_h') or 5) * 3))} for baseline + multiple climb rounds."})
+    else:
+        checks.append({"id": "budget", "label": "Budget runway", "status": "pass",
+                       "detail": f"${spec.budget_usd:.0f} buys ~{bh:.1f} GPU-hours at ${out.get('usd_per_h')}/h."})
+    return checks
+
+
 def assess(spec: RunSpec, cfg: dict | None = None, meta: dict | None = None) -> dict:
     """The verdict and its numbers. `cfg`/`meta` are fetched when not given (tests and dry runs pass fixtures)."""
-    out: dict[str, Any] = {"model": spec.model, "hardware": spec.hardware.model_dump(), "notes": []}
+    from arc.gpu_lease import cap as gpu_cap
+
+    pool_cap = int(gpu_cap())
+    out: dict[str, Any] = {"model": spec.model, "hardware": spec.hardware.model_dump(), "notes": [], "pool_cap": pool_cap}
     gpu = GPUS[spec.hardware.gpu]
     n = spec.hardware.count
     out["usd_per_h"] = round(gpu["usd_per_h"] * n, 2)
@@ -123,13 +231,18 @@ def assess(spec: RunSpec, cfg: dict | None = None, meta: dict | None = None) -> 
         try:
             cfg, meta = _fetch(spec.model, spec.revision)
         except Exception as e:  # noqa: BLE001
-            return {**out, "fits": False, "verdict": f"Can't read the model: {e}", "error": str(e)[:300]}
+            verdict = f"Can't read the model: {e}"
+            res = {**out, "fits": False, "ok": False, "verdict": verdict, "summary": verdict, "error": str(e)[:300]}
+            res["checks"] = _build_checks(res, spec, pool_cap=pool_cap, fits=False, verdict=verdict)
+            return res
     out["revision"] = meta.get("sha")
     if meta.get("gated"):
-        return {**out, "fits": False, "gated": True,
-                "verdict": f"{spec.model} is gated on Hugging Face. Set weights.hf_token_secret to the name of a Modal "
-                           f"secret holding your HF_TOKEN (the token stays in Modal), or weights.path to a copy of "
-                           f"the checkpoint, or pick an open model."}
+        verdict = (f"{spec.model} is gated on Hugging Face. Set weights.hf_token_secret to the name of a Modal "
+                   f"secret holding your HF_TOKEN (the token stays in Modal), or weights.path to a copy of "
+                   f"the checkpoint, or pick an open model.")
+        res = {**out, "fits": False, "ok": False, "gated": True, "verdict": verdict, "summary": verdict}
+        res["checks"] = _build_checks(res, spec, pool_cap=pool_cap, fits=False, verdict=verdict)
+        return res
     t = _text(cfg)
     mt = cfg.get("model_type") or t.get("model_type") or "?"
     known = KNOWN.get(mt)
@@ -147,7 +260,7 @@ def assess(spec: RunSpec, cfg: dict | None = None, meta: dict | None = None) -> 
     max_ctx = int(t.get("max_position_embeddings") or 0) or None
     w = spec.workload
     if w.kind == "agentx":
-        need_ctx = min(max_ctx or AGENTX_PEAK_CTX, AGENTX_PEAK_CTX)
+        need_ctx = min(w.max_context or max_ctx or AGENTX_PEAK_CTX, max_ctx or AGENTX_PEAK_CTX, AGENTX_PEAK_CTX)
         if max_ctx and max_ctx < AGENTX_PEAK_CTX:
             out["notes"].append(f"Model context {max_ctx:,} is below AgentX peaks: the harness keeps only traces that "
                                 f"fit (--max-context-length {max_ctx}), as InferenceX does.")
@@ -167,13 +280,15 @@ def assess(spec: RunSpec, cfg: dict | None = None, meta: dict | None = None) -> 
         tokens = int(kv_room / kv["per_token"]) * n if kv_room > 0 else 0
     seq_cost = need_ctx * (kv["per_token"] / max(1, shards) if not known else kv["per_token"]) + kv["per_seq_fixed"]
     seqs = int((kv_room * (n if known else 1)) // seq_cost) if seq_cost > 0 and kv_room > 0 else 0
+    best = _min_gpus(gpu_w, overhead, mem, spec.hardware.gpu)
     out.update({
         "model_type": mt, "weights_gb": round(wbytes / 1e9, 2), "host_gb": round(host / 1e9, 1),
         "per_gpu_weights_gb": round(per_gpu_w / 1e9, 2), "overhead_gb": round(overhead / 1e9, 1),
         "gpu_mem_gb": gpu["mem_gb"], "kv_gb_per_gpu": round(max(0.0, kv_room) / 1e9, 1),
         "kv_bytes_per_token": int(kv["per_token"]), "kv_method": kv["method"], "kv_approximate": kv["approximate"],
         "max_context": max_ctx, "workload_context": need_ctx, "max_tokens_kv": tokens, "seqs_at_context": seqs,
-        "active_params_note": _active(t),
+        "active_params_note": _active(t), "recommended_gpus": best,
+        "recommended_layouts": _recommended_layouts(gpu_w, kv, need_ctx, spec.hardware.gpu, pool_cap),
     })
     if known:
         out["notes"].append(known["note"])
@@ -181,19 +296,24 @@ def assess(spec: RunSpec, cfg: dict | None = None, meta: dict | None = None) -> 
         out["notes"].append("KV estimate is approximate for this architecture; the bring-up phase measures it.")
     if w.kind in ("fixed", "mix", "trace") and max_ctx and need_ctx > max_ctx:
         what = "the trace's longest request" if w.kind == "trace" else "ISL+OSL"
-        return {**out, "fits": False, "verdict": f"{what} = {need_ctx:,} tokens exceeds the model's context "
-                                                 f"({max_ctx:,})."}
+        verdict = f"{what} = {need_ctx:,} tokens exceeds the model's context ({max_ctx:,})."
+        res = {**out, "fits": False, "ok": False, "verdict": verdict, "summary": verdict}
+        res["checks"] = _build_checks(res, spec, pool_cap=pool_cap, fits=False, verdict=verdict)
+        return res
     if per_gpu_w + overhead > mem * GMU:
-        best = _min_gpus(gpu_w, overhead, mem, spec.hardware.gpu)
-        return {**out, "fits": False,
-                "verdict": f"Doesn't fit: {per_gpu_w / 1e9:.0f} GB of weights per GPU plus ~{overhead / 1e9:.0f} GB "
-                           f"overhead exceeds {GMU:.0%} of {gpu['mem_gb']} GB on {n}x {spec.hardware.gpu}."
-                           + (f" It needs at least {best}x {spec.hardware.gpu}." if best else "")
-                           + " The deployment planner (POST /v1/plan) shows the layouts that fit."}
+        verdict = (f"Doesn't fit: {per_gpu_w / 1e9:.0f} GB of weights per GPU plus ~{overhead / 1e9:.0f} GB "
+                   f"overhead exceeds {GMU:.0%} of {gpu['mem_gb']} GB on {n}x {spec.hardware.gpu}."
+                   + (f" It needs at least {best}x {spec.hardware.gpu}." if best else "")
+                   + " The deployment planner (POST /v1/plan) shows the layouts that fit.")
+        res = {**out, "fits": False, "ok": False, "verdict": verdict, "summary": verdict}
+        res["checks"] = _build_checks(res, spec, pool_cap=pool_cap, fits=False, verdict=verdict)
+        return res
     if seqs < 1:
-        return {**out, "fits": False,
-                "verdict": f"Weights fit, but the {kv_room / 1e9:.1f} GB left per GPU for KV can't hold one "
-                           f"{need_ctx:,}-token sequence ({kv['per_token']:,} B/token)."}
+        verdict = (f"Weights fit, but the {kv_room / 1e9:.1f} GB left per GPU for KV can't hold one "
+                   f"{need_ctx:,}-token sequence ({kv['per_token']:,} B/token).")
+        res = {**out, "fits": False, "ok": False, "verdict": verdict, "summary": verdict}
+        res["checks"] = _build_checks(res, spec, pool_cap=pool_cap, fits=False, verdict=verdict)
+        return res
     conc = max(w.conc)
     verdict = (f"Fits: {per_gpu_w / 1e9:.1f} GB weights per GPU, {kv_room / 1e9:.0f} GB left for KV "
                f"(~{tokens / 1e6:.2f}M tokens, {seqs} sequences at {need_ctx // 1000}k context). "
@@ -203,12 +323,14 @@ def assess(spec: RunSpec, cfg: dict | None = None, meta: dict | None = None) -> 
     if seqs < conc:
         out["notes"].append(f"Only {seqs} full-context sequences fit in KV at concurrency {conc}: expect preemption "
                             f"or prefix-cache eviction at the top of the curve (a scheduling/KV-tier lever).")
-    return {**out, "fits": True, "verdict": verdict}
+    res = {**out, "fits": True, "ok": True, "verdict": verdict, "summary": verdict}
+    res["checks"] = _build_checks(res, spec, pool_cap=pool_cap, fits=True, verdict=verdict)
+    return res
 
 
 def _active(t: dict) -> str | None:
     e = t.get("num_local_experts") or t.get("n_routed_experts") or t.get("num_experts")
-    k = t.get("num_experts_per_tok")
+    k = _expert_k(t)
     return f"MoE: {k} of {e} experts per token" if e and k else None
 
 
@@ -226,7 +348,7 @@ def active_bytes_per_token(cfg: dict, weights_bytes: float) -> float:
     t = _text(cfg)
     mb = model_bytes({"weights_gb": weights_bytes / 1e9}, t)
     e = t.get("num_local_experts") or t.get("n_routed_experts") or t.get("num_experts")
-    k = t.get("num_experts_per_tok")
+    k = _expert_k(t)
     return mb["dense"] + mb["routed"] * (k / e if e and k else 1.0)
 
 

@@ -177,9 +177,16 @@ export function ArcMark({ size = 22 }: { size?: number }) {
 
 export function RunPill({ run, merges }: { run?: any; merges?: number }) {
   if (!run) return <span className="pill">Verified build</span>
-  const detail = merges !== undefined && merges > 0 ? `${merges} merged ${merges === 1 ? 'round' : 'rounds'}` : `round ${run.round}`
+  const detail = merges !== undefined && merges > 0
+    ? `${merges} merged ${merges === 1 ? 'round' : 'rounds'}`
+    : run.round > 0
+      ? `round ${run.round}`
+      : run.phase
+        ? `phase ${run.phase}`
+        : 'starting'
   if (run.status === 'running') return <span className="pill arc"><span className="dot pulse" />Climbing · {detail}</span>
   if (run.status === 'stopped') return <Tip text={run.headline ?? 'Paused cleanly; ready to resume any time.'}><span className="pill"><span className="dot idle" />Paused · {detail}</span></Tip>
+  if (run.status === 'refused' || run.status === 'failed') return <Tip text={run.headline ?? run.status}><span className="pill rose">{run.status === 'refused' ? 'Refused' : 'Failed'} · {run.phase ?? 'preflight'}</span></Tip>
   if (run.status === 'done') return <span className="pill">Finished · {detail}</span>
   return <span className="pill">{run.status}</span>
 }

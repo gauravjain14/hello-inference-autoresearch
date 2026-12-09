@@ -249,8 +249,8 @@ def from_config(name: str, cfg: dict, weights_bytes: float | None = None, groups
         expert_params = 3 * hidden * inter  # gated FFN: gate, up, down
         first_dense = int(t.get("first_k_dense_replace") or 0)
         moe_layers = n_layers - first_dense
-        shared = int(t.get("n_shared_experts") or 0)
-        k = int(t["num_experts_per_tok"])
+        shared = int(t.get("n_shared_experts") or t.get("num_shared_experts") or 0)
+        k = int(t.get("num_experts_per_tok") or t.get("num_experts_per_token") or t.get("experts_per_token") or t.get("moe_top_k") or 2)
         moe = MoE(experts=int(n_exp), active=k, shared=shared, layers=moe_layers, expert_bytes=expert_params * e_bytes)
         routed_params = int(n_exp) * moe_layers * expert_params
         drafter_experts = (t.get("dspark_n_routed_experts") or 0) * (t.get("num_nextn_predict_layers") or 0)

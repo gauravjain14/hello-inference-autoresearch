@@ -82,6 +82,18 @@ def check(spec: RunSpec) -> dict:
 def launch(spec: RunSpec) -> dict:
     if not spec.dry_run and (why := over_cap(spec.hardware.count)):
         raise HTTPException(422, why)
+    feas = None
+    if not spec.dry_run:
+        if spec.weights.path:
+            try:
+                cfg, meta = feasibility.local_checkpoint(spec.weights.path)
+                feas = feasibility.assess(spec, cfg, meta)
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(422, f"Invalid local checkpoint path: {e}") from e
+        else:
+            feas = feasibility.assess(spec)
+        if not feas.get("fits"):
+            raise HTTPException(422, {"message": feas.get("verdict") or "Hardware fit check failed", "feasibility": feas})
     try:
         rid = runs.create(spec)
     except runs.Refused as e:  # a stage run that names no basis (builds_on): not created
@@ -89,8 +101,18 @@ def launch(spec: RunSpec) -> dict:
     runs.set_priority(rid, spec.priority, f"{spec.priority} priority: the run's own launch setting (lane unless it asks "
                                           f"for low; the lead, 2026-12-03 14:46)", default=True)
     pid = runs.start(rid)
-    return {"id": rid, "status": "running", "pid": pid,
+    return {"id": rid, "run_id": rid, "status": "running", "pid": pid, "feasibility": feas,
             "board": f"http://127.0.0.1:18310/?plate=2&run={rid}"}
+
+
+@app.post("/runs/{rid}/dismiss")
+def dismiss_run(rid: str) -> dict:
+    """Hide a non-running (refused/stopped/failed) run from the active console list without deleting its ledger."""
+    _known(rid)
+    if runs.pid_alive(runs.orchestrator_pid(rid)):
+        raise HTTPException(409, "Stop the run before dismissing it.")
+    (runs.RUNS / rid / ".dismissed").write_text(f"{time.time()}\n", encoding="utf-8")
+    return {"ok": True, "id": rid, "dismissed": True}
 
 
 @app.get("/runs")

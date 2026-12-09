@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ArcMark, Tip } from './components/ui'
-import { useLastUpdate, useNow } from './lib/api'
+import { URLS, useApi, useLastUpdate, useNow } from './lib/api'
 import { ago } from './lib/format'
 import { Fleet } from './pages/Fleet'
 import { TargetPage } from './pages/Target'
 import { Deploy } from './pages/Deploy'
+import { Optimize } from './pages/Optimize'
+import { RunDetailPage } from './pages/RunDetail'
 
 function useHash() {
   const [h, setH] = useState(location.hash)
@@ -31,14 +33,27 @@ export function App() {
   const hash = useHash()
   const [theme, setTheme] = useTheme()
   const { at, errors } = useLastUpdate()
+  const hwQ = useApi<any>(URLS.hardware, 20000)
   const now = useNow(5000)
   const path = hash.replace(/^#/, '') || '/'
-  const m = path.match(/^\/m\/([^?]+)/)
-  const page = m ? 'model' : path.startsWith('/deploy') ? 'deploy' : 'fleet'
+  const mModel = path.match(/^\/m\/([^?]+)/)
+  const mRun = path.match(/^\/r\/([^?]+)/)
+  const isLegacyNew = path.startsWith('/deploy') && path.includes('new=1')
+  const page = mModel
+    ? 'model'
+    : mRun
+      ? 'run'
+      : path.startsWith('/optimize') || isLegacyNew
+        ? 'optimize'
+        : path.startsWith('/deploy')
+          ? 'deploy'
+          : 'fleet'
 
   useEffect(() => {
     if (!path.includes('?s=')) window.scrollTo({ top: 0 })
-  }, [page, m?.[1]])
+  }, [page, mModel?.[1], mRun?.[1]])
+
+  const navSection = page === 'deploy' ? 'deploy' : page === 'optimize' ? 'optimize' : 'models'
 
   return (
     <>
@@ -46,21 +61,30 @@ export function App() {
         <a href="#/" className="brand">
           <ArcMark />
           Arc
-          <span className="pill arc" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>v1.0</span>
+          <span className="pill arc" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>v1.1</span>
         </a>
         <nav className="nav">
-          <a href="#/" className={page !== 'deploy' ? 'on' : ''}>Models</a>
-          <a href="#/deploy" className={page === 'deploy' ? 'on' : ''}>Deploy &amp; Launch</a>
+          <a href="#/" className={navSection === 'models' ? 'on' : ''}>Models</a>
+          <a href="#/optimize" className={navSection === 'optimize' ? 'on' : ''}>Optimize</a>
+          <a href="#/deploy" className={navSection === 'deploy' ? 'on' : ''}>Deploy</a>
         </nav>
         <div className="spacer" />
+        {hwQ.data && (
+          <Tip text="Live cluster GPU pool currently leased across active autonomous climbs and verification gates.">
+            <a href="#/optimize" className="pill outline" style={{ height: 28, fontSize: 12 }}>
+              <span className={`dot ${(hwQ.data.in_use ?? 0) > 0 ? 'pulse' : 'idle'}`} />
+              <span className="tnum">{hwQ.data.in_use ?? 0}/{hwQ.data.cap ?? '—'} GPUs</span>
+            </a>
+          </Tip>
+        )}
         <Tip text={errors ? 'Some live API endpoints could not be reached; showing the last valid snapshot.' : 'Connected live to Arc API (:8461) and Launcher (:8465).'}>
           <div className="live">
             <span className={`dot ${errors ? 'warn' : 'pulse'}`} />
             {at ? `Live · ${ago(at, now)}` : 'Connecting…'}
           </div>
         </Tip>
-        <a href="#/deploy?new=1" className="btn" style={{ height: 32, fontSize: 12.5, background: 'var(--arc)', color: '#fff', borderColor: 'transparent' }}>
-          + New climb
+        <a href="#/optimize" className="btn primary" style={{ height: 32, fontSize: 12.5 }}>
+          + Optimize model
         </a>
         <button className="iconbtn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle theme" title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
           {theme === 'dark' ? (
@@ -71,7 +95,9 @@ export function App() {
         </button>
       </header>
       {page === 'fleet' && <Fleet />}
-      {page === 'model' && <TargetPage tkey={decodeURIComponent(m![1])} />}
+      {page === 'model' && <TargetPage tkey={decodeURIComponent(mModel![1])} />}
+      {page === 'run' && <RunDetailPage rid={decodeURIComponent(mRun![1])} />}
+      {page === 'optimize' && <Optimize />}
       {page === 'deploy' && <Deploy />}
     </>
   )

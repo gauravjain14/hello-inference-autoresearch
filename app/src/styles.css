@@ -309,5 +309,86 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
 }
 .callout.amber { background: var(--amber-soft); border-color: transparent; color: var(--ink); }
 .callout.arc { background: var(--arc-soft); border-color: transparent; color: var(--ink); }
+.callout.rose { background: var(--rose-soft); border-color: color-mix(in srgb, var(--rose) 28%, transparent); color: var(--ink); }
 .bar-track { height: 8px; border-radius: 99px; background: var(--sunk); overflow: hidden; }
 .bar-fill { height: 100%; border-radius: 99px; background: var(--arc); }
+
+/* ── Bespoke Silicon Hero Banner ──────────────────────────────────── */
+.hero-banner {
+  position: relative; overflow: hidden; border-radius: 24px;
+  background: #0d0e11; color: #f5f6f8;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 40px 42px;
+  box-shadow: 0 18px 50px rgba(10, 12, 16, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.hero-banner .hero-art {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center;
+  opacity: 0.72; pointer-events: none; user-select: none;
+}
+.hero-banner .hero-scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(95deg, #0c0d10 0%, rgba(12, 13, 16, 0.92) 44%, rgba(12, 13, 16, 0.42) 72%, rgba(12, 13, 16, 0.12) 100%);
+}
+.hero-banner .hero-inner { position: relative; z-index: 2; max-width: 790px; }
+.hero-banner h1 { color: #ffffff; font-size: clamp(32px, 3.6vw, 44px); letter-spacing: -0.03em; line-height: 1.06; }
+.hero-banner .lede { color: #c4cad4; font-size: 16px; max-width: 620px; }
+.hero-banner .hero-kpi {
+  background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(10px); border-radius: 14px; padding: 11px 15px; min-width: 126px;
+}
+.hero-banner .hero-kpi .k { font-size: 11.5px; color: #9ea6b3; font-weight: 520; display: flex; align-items: center; gap: 6px; }
+.hero-banner .hero-kpi .v { font-size: 24px; font-weight: 600; color: #ffffff; letter-spacing: -0.025em; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.btn.primary {
+  background: var(--arc); color: #ffffff; border-color: transparent;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.16), 0 4px 14px color-mix(in srgb, var(--arc) 35%, transparent);
+}
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.hero-light { background: #ffffff; color: #0e1014; border-color: transparent; font-weight: 600; }
+.btn.hero-light:hover { background: #eef1f5; }
+.btn.hero-ghost { background: rgba(255, 255, 255, 0.08); color: #f1f3f7; border-color: rgba(255, 255, 255, 0.18); }
+.btn.hero-ghost:hover { background: rgba(255, 255, 255, 0.14); }
+.btn:disabled { opacity: 0.52; cursor: not-allowed; }
+
+/* ── Form Inputs & Preflight Studio ───────────────────────────────── */
+.field {
+  width: 100%; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--ink);
+  font: inherit; font-size: 14px; transition: border-color 0.15s, box-shadow 0.15s;
+}
+.field:focus { outline: none; border-color: var(--arc); box-shadow: 0 0 0 3px var(--arc-soft); }
+.vram-bar {
+  height: 16px; border-radius: 8px; background: var(--sunk); overflow: hidden;
+  display: flex; gap: 2px; border: 1px solid var(--line);
+}
+.check-row {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 0;
+  border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.check-row:last-child { border-bottom: 0; }
+.check-dot {
+  width: 20px; height: 20px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; margin-top: 1px;
+}
+.check-dot.pass { background: var(--arc-soft); color: var(--arc-ink); }
+.check-dot.warn { background: var(--amber-soft); color: var(--amber-ink); }
+.check-dot.fail { background: var(--rose-soft); color: var(--rose-ink); }
+
+/* ── Live Run Pipeline Stepper ────────────────────────────────────── */
+.stepper { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.step-node {
+  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2);
+}
+.step-node.done { border-color: color-mix(in srgb, var(--arc) 45%, var(--line)); background: var(--arc-soft); }
+.step-node.running { border-color: var(--arc); box-shadow: 0 0 0 2px var(--arc-soft); background: var(--panel); }
+.step-node.refused, .step-node.failed { border-color: color-mix(in srgb, var(--rose) 50%, var(--line)); background: var(--rose-soft); }
+.preset-chip {
+  padding: 7px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2);
+  font-size: 12.5px; cursor: pointer; text-align: left; transition: border-color 0.15s, background 0.15s;
+}
+.preset-chip:hover { border-color: var(--arc); background: var(--panel); }
+.preset-chip.on { border-color: var(--arc); background: var(--arc-soft); }
+
+@media (max-width: 980px) {
+  .opt-grid { grid-template-columns: 1fr !important; }
+  .hero-banner { padding: 28px 24px; }
+}

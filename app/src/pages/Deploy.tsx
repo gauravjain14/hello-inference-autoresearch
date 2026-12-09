@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Info, Seg, Skeleton } from '../components/ui'
+import { Info, Skeleton } from '../components/ui'
 import { apiPost, reload, URLS, useApi } from '../lib/api'
 import { when, num } from '../lib/format'
 import { buildExps, buildsFor, ctxLabel, val, type Target } from '../lib/model'
@@ -10,9 +10,7 @@ import { log, useWidth } from '../charts/scale'
 export function Deploy() {
   const { targets, loading } = useTargets()
   const policyQ = useApi<any>(URLS.trafficPolicy, 60000)
-  const hwQ = useApi<any>(URLS.hardware, 60000)
 
-  // Editable traffic-drift window X & regime switching policy
   const [winMin, setWinMin] = useState(30)
   const [hyst, setHyst] = useState(3)
   const [shift, setShift] = useState(1.5)
@@ -60,9 +58,7 @@ export function Deploy() {
   useEffect(() => {
     const q = location.hash.split('?')[1] ?? ''
     const params = new URLSearchParams(q)
-    if (params.get('new') === '1') {
-      setTimeout(() => document.getElementById('new-climb')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
-    } else if (params.get('target')) {
+    if (params.get('target')) {
       setTimeout(() => document.getElementById('static-builds')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
     }
   }, [targets.length])
@@ -79,16 +75,33 @@ export function Deploy() {
 
   return (
     <main className="page fadein">
-      <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Deploy &amp; Launch</div>
-      <h1 style={{ marginTop: 10, maxWidth: 980 }}>Independent static builds per traffic regime. Bring any model.</h1>
-      <p className="lede" style={{ maxWidth: 780 }}>
-        No single binary compromises between short prompts and 131K multi-turn coding sessions. Arc compiles independent static builds per
-        (model, GPU topology, traffic regime), watches live traffic over your configured window <b style={{ color: 'var(--ink)' }}>X</b>,
-        and loads or compiles the matching build when traffic shifts.
-      </p>
+      <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-end' }}>
+        <div>
+          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Deploy &amp; Traffic Governor</div>
+          <h1 style={{ marginTop: 8, maxWidth: 940 }}>Independent static builds per traffic regime.</h1>
+          <p className="lede" style={{ maxWidth: 780 }}>
+            No single binary compromises between short prompts and 131K–1M multi-turn sessions. Arc compiles independent static builds per
+            (model, GPU topology, traffic regime), watches live traffic over window <b style={{ color: 'var(--ink)' }}>X</b>,
+            and promotes or compiles the matching build automatically when traffic shifts.
+          </p>
+        </div>
+        <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px' }}>
+          Optimize a new model →
+        </a>
+      </div>
 
-      {/* 1. Interactive Traffic-Drift Window X Policy */}
-      <div className="card" style={{ marginTop: 32 }}>
+      {/* 1. Static Compiled Builds Map */}
+      <h2 id="static-builds" style={{ marginTop: 40, scrollMarginTop: 90 }}>Compiled static builds by traffic regime</h2>
+      <p className="muted" style={{ marginTop: 6, maxWidth: 740 }}>
+        Deploy <b>Stable</b> (merged mainline) for production SLA guarantees, or test <b>Nightly</b> (verified, pending merge) for the latest autonomous gains.
+      </p>
+      <div className="stack gap-16" style={{ marginTop: 18 }}>
+        {loading && <Skeleton h={180} />}
+        {families.map((ts) => <Family key={ts[0].id} ts={ts} />)}
+      </div>
+
+      {/* 2. Interactive Traffic-Drift Window X Policy */}
+      <div className="card" style={{ marginTop: 48 }}>
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
             <div className="eyebrow">Traffic-regime governor</div>
@@ -97,12 +110,12 @@ export function Deploy() {
               When live traffic drifts by {shift}× for {hyst} consecutive {winMin}-minute windows, Arc switches to the matching compiled static build or compiles a new regime target.
             </p>
           </div>
-          <button className="btn" disabled={savingPolicy} onClick={savePolicy} style={{ background: 'var(--arc)', color: '#fff', borderColor: 'transparent' }}>
+          <button className="btn primary" disabled={savingPolicy} onClick={savePolicy}>
             {savingPolicy ? 'Saving…' : 'Save policy'}
           </button>
         </div>
 
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 14, marginTop: 20 }}>
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginTop: 20 }}>
           <NumField label="Window X (minutes)" value={winMin} min={5} max={1440} step={5} onChange={setWinMin} help="Duration of each live traffic observation window." />
           <NumField label="Consecutive windows" value={hyst} min={1} max={12} step={1} onChange={setHyst} help="Consecutive shifted windows required before declaring drift." />
           <NumField label="Shape-shift ratio (×)" value={shift} min={1.1} max={5} step={0.1} onChange={setShift} help="Median/p90 prompt or output length change factor." />
@@ -117,23 +130,10 @@ export function Deploy() {
         {policyNote && <div className="callout arc" style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote}</div>}
       </div>
 
-      {/* 2. Static Compiled Builds Map */}
-      <h2 id="static-builds" style={{ marginTop: 56, scrollMarginTop: 90 }}>Compiled static builds by traffic regime</h2>
-      <p className="muted" style={{ marginTop: 6, maxWidth: 740 }}>
-        Each bar is a self-contained compiled target directory (<span className="mono">targets/&lt;model&gt;/&lt;gpu&gt;/&lt;regime&gt;/</span>) with its own git build branch and deployment command.
-      </p>
-      <div className="stack gap-16" style={{ marginTop: 20 }}>
-        {loading && <Skeleton h={180} />}
-        {families.map((ts) => <Family key={ts[0].id} ts={ts} />)}
-      </div>
-
-      {/* 3. Bring Any Model & Hardware Launcher */}
-      <NewClimbLauncher hardware={hwQ.data} />
-
-      {/* 4. Packaged Releases & Gateway Endpoints */}
-      <h2 style={{ marginTop: 56 }}>Packaged releases &amp; endpoints</h2>
+      {/* 3. Packaged Releases & Gateway Endpoints */}
+      <h2 style={{ marginTop: 48 }}>Packaged releases &amp; endpoints</h2>
       <p className="muted" style={{ marginTop: 6, maxWidth: 720 }}>Verified engine releases recorded in run ledgers and active serving endpoints.</p>
-      <div className="stack gap-12" style={{ marginTop: 20 }}>
+      <div className="stack gap-12" style={{ marginTop: 18 }}>
         {targets.filter((t) => t.runId).map((t) => <Releases key={t.id} t={t} />)}
         <Endpoints />
       </div>
@@ -146,17 +146,14 @@ function NumField({ label, value, min, max, step, onChange, help }: { label: str
     <div className="card inset" style={{ padding: 14 }}>
       <div className="label row gap-4">{label}<Info text={help} /></div>
       <input
+        className="field tnum"
         type="number"
         value={value}
         min={min}
         max={max}
         step={step}
         onChange={(e) => onChange(Number(e.target.value))}
-        style={{
-          marginTop: 8, width: '100%', padding: '7px 10px', borderRadius: 8,
-          border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)',
-          font: 'inherit', fontWeight: 600, fontSize: 16,
-        }}
+        style={{ marginTop: 8, fontWeight: 600, fontSize: 16 }}
       />
     </div>
   )
@@ -171,142 +168,6 @@ function CheckToggle({ checked, onChange, label }: { checked: boolean; onChange:
   )
 }
 
-function NewClimbLauncher({ hardware }: { hardware?: any }) {
-  const gpus: string[] = (hardware?.gpus ?? []).map((g: any) => g.type)
-  const [model, setModel] = useState('Qwen/Qwen4-35B-A3B-FP8')
-  const [gpu, setGpu] = useState('H200')
-  const [count, setCount] = useState(1)
-  const [workloadKind, setWorkloadKind] = useState<'fixed' | 'agentx'>('fixed')
-  const [isl, setIsl] = useState(2048)
-  const [osl, setOsl] = useState(256)
-  const [maxCtx, setMaxCtx] = useState(131072)
-  const [budget, setBudget] = useState(100)
-  const [feas, setFeas] = useState<any>(null)
-  const [busy, setBusy] = useState<'check' | 'launch' | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
-
-  const buildSpec = () => ({
-    model: model.trim(),
-    hardware: { gpu, count },
-    budget_usd: budget,
-    workload: workloadKind === 'fixed'
-      ? { kind: 'fixed', isl, osl, conc: [1, 8, 16], duration_s: 300 }
-      : { kind: 'agentx', mode: 'fast', conc: [1, 8, 16], duration_s: 300, max_context: maxCtx },
-    goal: { kind: 'pareto', factor: 2.0, stop_at_target: false },
-    lanes: { agents: 'auto', max_concurrent: 3 },
-  })
-
-  const checkFit = async () => {
-    setBusy('check')
-    setMsg(null)
-    setFeas(null)
-    try {
-      const res = await apiPost(URLS.feasibility, buildSpec())
-      setFeas(res)
-    } catch (err) {
-      setMsg(`Fit check error: ${(err as Error).message}`)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const launch = async () => {
-    setBusy('launch')
-    setMsg(null)
-    try {
-      const res = await apiPost(URLS.launchRun, buildSpec())
-      await reload(URLS.runs)
-      setMsg(`Launched autonomous climb ${res.run_id ?? res.id ?? ''}! Track it live under Models.`)
-    } catch (err) {
-      setMsg(`Launch refused: ${(err as Error).message}`)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  return (
-    <div className="card" id="new-climb" style={{ marginTop: 56 }}>
-      <div className="row between wrap" style={{ gap: 16 }}>
-        <div>
-          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Bring any model &amp; hardware</div>
-          <h2 style={{ fontSize: 22, marginTop: 4 }}>Launch a new speed-of-light climb</h2>
-          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Point Arc at any HuggingFace model, GPU type, and traffic shape. Run a free hardware fit check first, then launch autonomous optimization toward the silicon floor.
-          </p>
-        </div>
-        {hardware && (
-          <span className="pill outline">
-            GPU pool: {hardware.in_use ?? 0} / {hardware.cap ?? '—'} in use
-          </span>
-        )}
-      </div>
-
-      <div className="grid" style={{ gridTemplateColumns: '2fr 1fr 0.7fr 1fr', gap: 14, marginTop: 20 }}>
-        <div className="card inset" style={{ padding: 14 }}>
-          <div className="label">HuggingFace model ID</div>
-          <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="org/model-name"
-            style={{ marginTop: 8, width: '100%', padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)', font: 'inherit' }} />
-        </div>
-        <div className="card inset" style={{ padding: 14 }}>
-          <div className="label">GPU type</div>
-          <select className="select" value={gpu} onChange={(e) => setGpu(e.target.value)} style={{ marginTop: 8, width: '100%' }}>
-            {(gpus.length ? gpus : ['H200', 'H100', 'B200', 'A100']).map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>
-        </div>
-        <div className="card inset" style={{ padding: 14 }}>
-          <div className="label">GPUs</div>
-          <input type="number" min={1} max={64} value={count} onChange={(e) => setCount(Math.max(1, Number(e.target.value)))}
-            style={{ marginTop: 8, width: '100%', padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)', font: 'inherit', fontWeight: 600 }} />
-        </div>
-        <div className="card inset" style={{ padding: 14 }}>
-          <div className="label">GPU budget (USD)</div>
-          <input type="number" min={5} max={5000} value={budget} onChange={(e) => setBudget(Math.max(5, Number(e.target.value)))}
-            style={{ marginTop: 8, width: '100%', padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)', font: 'inherit', fontWeight: 600 }} />
-        </div>
-      </div>
-
-      <div className="row between wrap" style={{ marginTop: 16, gap: 16 }}>
-        <div className="row wrap gap-12">
-          <Seg size="sm" value={workloadKind} onChange={setWorkloadKind} options={[{ value: 'fixed', label: 'Fixed prompts' }, { value: 'agentx', label: 'AgentX multi-turn traces' }]} />
-          {workloadKind === 'fixed' ? (
-            <div className="row gap-8" style={{ fontSize: 13 }}>
-              <span className="faint">ISL</span>
-              <input type="number" value={isl} onChange={(e) => setIsl(Number(e.target.value))} style={{ width: 84, padding: '4px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)' }} />
-              <span className="faint">OSL</span>
-              <input type="number" value={osl} onChange={(e) => setOsl(Number(e.target.value))} style={{ width: 76, padding: '4px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)' }} />
-            </div>
-          ) : (
-            <div className="row gap-8" style={{ fontSize: 13 }}>
-              <span className="faint">Max context</span>
-              <input type="number" value={maxCtx} onChange={(e) => setMaxCtx(Number(e.target.value))} style={{ width: 100, padding: '4px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--panel)', color: 'var(--ink)' }} />
-            </div>
-          )}
-        </div>
-        <div className="row gap-8">
-          <button className="btn" disabled={!!busy} onClick={checkFit}>
-            {busy === 'check' ? 'Checking…' : 'Check hardware fit'}
-          </button>
-          <button className="btn" disabled={!!busy} onClick={launch} style={{ background: 'var(--ink)', color: 'var(--bg)', borderColor: 'transparent' }}>
-            {busy === 'launch' ? 'Launching…' : 'Start autonomous climb'}
-          </button>
-        </div>
-      </div>
-
-      {feas && (
-        <div className="callout arc" style={{ marginTop: 16 }}>
-          <div style={{ flex: 1 }}>
-            <b>Hardware fit check:</b> {feas.ok === false ? 'Does not fit cleanly' : 'Fits hardware'}
-            {feas.weights_gb ? ` · weights ${Number(feas.weights_gb).toFixed(1)} GB/GPU` : ''}
-            {feas.kv_gb_per_gpu ? ` · KV headroom ${Number(feas.kv_gb_per_gpu).toFixed(1)} GB/GPU` : ''}
-            {feas.summary ? ` — ${feas.summary}` : ''}
-          </div>
-        </div>
-      )}
-      {msg && <div className="callout" style={{ marginTop: 12 }}>{msg}</div>}
-    </div>
-  )
-}
-
 function Family({ ts }: { ts: Target[] }) {
   const [ref, w] = useWidth<HTMLDivElement>(900)
   const [copied, setCopied] = useState<string | null>(null)
@@ -315,10 +176,9 @@ function Family({ ts }: { ts: Target[] }) {
   const X = log(1024, 1048576, L, w - R)
   const ticks = [1024, 4096, 16384, 65536, 131072, 262144, 1048576]
 
-  const copyCmd = (t: Target) => {
-    const cmd = `git checkout ${t.gitBranch ?? 'main'} && python -m arc.launcher  # target: ${t.id}`
+  const copyText = (key: string, cmd: string) => {
     navigator.clipboard?.writeText(cmd).catch(() => {})
-    setCopied(t.id)
+    setCopied(key)
     setTimeout(() => setCopied(null), 2000)
   }
 
@@ -346,37 +206,36 @@ function Family({ ts }: { ts: Target[] }) {
       </div>
 
       <div className="stack gap-10" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-        {ts.map((t) => (
-          <div key={t.id} className="row between wrap" style={{ gap: 12, fontSize: 13 }}>
-            <div className="row gap-8 wrap">
-              <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
-                {t.releaseStatus === 'ready' ? 'Stable ready' : 'Preview'}
-              </span>
-              <a href={`#/m/${encodeURIComponent(t.key)}`} style={{ fontWeight: 600 }}>{ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX' : 'Fixed prompts'}</a>
-              {t.gitBranch && <span className="mono muted" style={{ fontSize: 12 }}>stable: {t.gitBranch}</span>}
-              {t.gitNightlyBranch && <span className="mono muted" style={{ fontSize: 12 }}>· nightly: {t.gitNightlyBranch}</span>}
-            </div>
-            <div className="row gap-8">
-              <button className="btn ghost" style={{ height: 28, fontSize: 12 }} onClick={() => copyCmd(t)}>
-                {copied === t.id ? 'Copied Stable cmd' : 'Copy Stable'}
-              </button>
-              {t.gitNightlyBranch && (
-                <button
-                  className="btn ghost"
-                  style={{ height: 28, fontSize: 12, color: 'var(--arc-ink)' }}
-                  onClick={() => {
-                    const cmd = `git checkout ${t.gitNightlyBranch} && ./scripts/launch.sh`
-                    navigator.clipboard?.writeText(cmd).catch(() => {})
-                    setCopied(`${t.id}-nightly`)
-                    setTimeout(() => setCopied(null), 2000)
-                  }}
-                >
-                  {copied === `${t.id}-nightly` ? 'Copied Nightly cmd' : 'Copy Nightly'}
+        {ts.map((t) => {
+          const stableCmd = `git checkout ${t.gitBranch ?? 'main'} && python -m resin.serve --model ${t.model} --target targets/${t.id}`
+          const nightlyCmd = `git checkout ${t.gitNightlyBranch} && python -m resin.serve --model ${t.model} --target targets/${t.id}`
+          return (
+            <div key={t.id} className="row between wrap" style={{ gap: 12, fontSize: 13 }}>
+              <div className="row gap-8 wrap">
+                <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 22, fontSize: 11.5 }}>
+                  {t.releaseStatus === 'ready' ? 'Stable ready' : 'Preview'}
+                </span>
+                <a href={`#/m/${encodeURIComponent(t.key)}`} style={{ fontWeight: 600 }}>{ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'AgentX' : 'Fixed prompts'}</a>
+                {t.gitBranch && <span className="mono muted" style={{ fontSize: 12 }}>stable: {t.gitBranch}</span>}
+                {t.gitNightlyBranch && <span className="mono muted" style={{ fontSize: 12 }}>· nightly: {t.gitNightlyBranch}</span>}
+              </div>
+              <div className="row gap-8">
+                <button className="btn ghost" style={{ height: 28, fontSize: 12 }} onClick={() => copyText(t.id, stableCmd)}>
+                  {copied === t.id ? 'Copied Stable serve cmd' : 'Copy Stable serve'}
                 </button>
-              )}
+                {t.gitNightlyBranch && (
+                  <button
+                    className="btn ghost"
+                    style={{ height: 28, fontSize: 12, color: 'var(--arc-ink)' }}
+                    onClick={() => copyText(`${t.id}-nightly`, nightlyCmd)}
+                  >
+                    {copied === `${t.id}-nightly` ? 'Copied Nightly serve cmd' : 'Copy Nightly serve'}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {ts.some((t) => t.specs.some((s) => /Independent static build/i.test(s))) && (
@@ -445,20 +304,36 @@ function Releases({ t }: { t: Target }) {
 
 function Endpoints() {
   const models = useApi<any>('/api/app/models', 60000)
-  const slug = models.data?.models?.[0]?.slug
-  const dep = useApi<any>(slug ? `/api/app/models/${slug}/deployments` : null, 60000)
-  if (!dep.data) return null
-  const usage = dep.data.usage?.rows ?? []
-  const total = usage.reduce((s: number, r: any) => s + (r.requests ?? 0), 0)
+  const slugs: string[] = (models.data?.models ?? []).map((m: any) => m.slug).filter(Boolean).slice(0, 4)
+  if (!slugs.length) return null
+  return (
+    <>
+      {slugs.map((slug) => <ModelEndpoints key={slug} slug={slug} />)}
+    </>
+  )
+}
+
+function ModelEndpoints({ slug }: { slug: string }) {
+  const dep = useApi<any>(`/api/app/models/${slug}/deployments`, 60000)
+  const rows: any[] = dep.data?.endpoints ?? []
+  if (!rows.length) return null
   return (
     <div className="card">
       <div className="row between">
-        <h3>Endpoint · {dep.data.model}</h3>
-        <span className="pill">{dep.data.current ? `Serving ${dep.data.current}` : 'Standby'}</span>
+        <h3>Serving endpoints · <span className="mono">{slug}</span></h3>
+        <span className="pill">{rows.length} active</span>
       </div>
-      <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>
-        Gateway metered {num(total)} requests in total{usage.length ? `, last on ${usage[usage.length - 1].day}` : ''}{usage.length ? ` (keys: ${[...new Set(usage.map((r: any) => r.key))].join(', ')})` : ''}.
-      </p>
+      <div className="stack gap-10" style={{ marginTop: 12 }}>
+        {rows.map((ep: any, i: number) => (
+          <div key={ep.id ?? i} className="row between wrap" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)', fontSize: 13 }}>
+            <div className="row gap-8">
+              <span className="dot pulse" />
+              <span className="mono" style={{ fontWeight: 600 }}>{ep.url ?? ep.name ?? ep.id}</span>
+            </div>
+            <span className="muted">{ep.status ?? 'ready'}</span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

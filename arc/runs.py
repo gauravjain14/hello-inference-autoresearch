@@ -257,9 +257,17 @@ def start(rid: str, env: dict | None = None) -> int:
     cmd = [PY, "-m", "arc.orchestrator", rid]
     if systemd_scopes():
         cmd = ["systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={scope_name(rid)}", "--", *cmd]
+    child_env = {**os.environ, "ARC_HOME": str(ROOT), "PYTHONUNBUFFERED": "1"}
+    child_env.setdefault("ARC_AGENT_BACKEND", "agy")
+    child_env.setdefault("ARC_WT_ROOT", str(ROOT.parent / f"{ROOT.name}-runs"))
+    if not child_env.get("GEMINI_API_KEY"):
+        gkey = agents.gemini_api_key()
+        if gkey:
+            child_env["GEMINI_API_KEY"] = gkey
+    child_env.update(env or {})
     p = subprocess.Popen(cmd, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, start_new_session=True,
-                         env={**os.environ, "ARC_HOME": str(ROOT), "PYTHONUNBUFFERED": "1", **(env or {})})
+                         env=child_env)
     return p.pid
 
 
@@ -908,7 +916,8 @@ def summary(rid: str, refresh_billing: bool = False) -> dict:
     headline = _headline(rid, status, phases, lp)
     return {"id": rid, "model": spec["model"], "hardware": spec["hardware"], "budget_usd": spec["budget_usd"],
             "timeline_h": timeline_h(rid, spec["timeline_h"]), "dry_run": spec.get("dry_run", False),
-            "workload": {k: spec["workload"].get(k) for k in ("kind", "mode", "conc", "duration_s", "isl", "osl")},
+            "dismissed": (RUNS / rid / ".dismissed").exists(),
+            "workload": {k: spec["workload"].get(k) for k in ("kind", "mode", "conc", "duration_s", "isl", "osl", "max_context")},
             "reference": spec.get("reference"), "created": created(rid), "status": status, "phase": cur["name"],
             "phases": phases, "spend": _spend(rid, spec, refresh_billing),
             "gpus": {"active": active, "gpu_hours": round(gpu_h, 3), "waiting": waiting},

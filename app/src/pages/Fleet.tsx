@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
-import { RunPill, Skeleton, StatusPill, Tip } from '../components/ui'
+import { useMemo, useState } from 'react'
+import { RunPill, Seg, Skeleton, StatusPill, Tip } from '../components/ui'
 import { laneName } from '../lib/vocab'
 import { Spark } from '../charts/Small'
-import { useNow } from '../lib/api'
+import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
 import { ago, num } from '../lib/format'
 import { ctxLabel, latestSnap, solOf, val, workloadLabel, type Target } from '../lib/model'
 import { SolBars } from '../components/Sol'
@@ -11,51 +11,179 @@ import { useRuns, useTarget, useTargets } from '../lib/useTarget'
 export function Fleet() {
   const { targets, loading, error } = useTargets()
   const { runs } = useRuns()
+  const hwQ = useApi<any>(URLS.hardware, 20000)
+  const now = useNow(10000)
+  const [fleetGpus, setFleetGpus] = useState(64)
+  const [roiModel, setRoiModel] = useState<'qwen4_2k' | 'qwen4_131k' | 'deepseek_1m'>('qwen4_2k')
+  const [busyRun, setBusyRun] = useState<string | null>(null)
+
+  const targetRunIds = useMemo(() => new Set(targets.map((t) => t.runId).filter(Boolean)), [targets])
+  const customRuns = useMemo(
+    () => runs.filter((r) => !targetRunIds.has(r.id) && !r.dismissed && !r.dry_run),
+    [runs, targetRunIds],
+  )
+
   const readyTargets = targets.filter((t) => t.releaseStatus === 'ready')
   const improvingTargets = targets.filter((t) => t.releaseStatus === 'improving')
-  const climbing = targets.filter((t) => runs.find((r) => r.id === t.runId)?.status === 'running').length
-  const spend = runs.filter((r) => targets.some((t) => t.runId === r.id)).reduce((s, r) => s + (r.spend?.total_usd ?? 0), 0)
-  const gpuh = runs.filter((r) => targets.some((t) => t.runId === r.id)).reduce((s, r) => s + (r.gpus?.gpu_hours ?? 0), 0)
+  const climbing = runs.filter((r) => !r.dismissed && r.status === 'running').length
+  const trackedRuns = runs.filter((r) => !r.dismissed && (targetRunIds.has(r.id) || customRuns.some((c) => c.id === r.id)))
+  const spend = trackedRuns.reduce((s, r) => s + (r.spend?.total_usd ?? 0), 0)
+  const gpuh = trackedRuns.reduce((s, r) => s + (r.gpus?.gpu_hours ?? 0), 0)
+
+  const dismissRun = async (rid: string, e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setBusyRun(rid)
+    try {
+      await apiPost(URLS.dismissRun(rid), {})
+      await reload(URLS.runs)
+    } finally {
+      setBusyRun(null)
+    }
+  }
+
+  // Strictly measured H200 ratios vs vLLM for transparent enterprise TCO estimator
+  const roiSpec = roiModel === 'qwen4_2k'
+    ? { label: 'Qwen4-35B-A3B · 32K Stable (c=16)', ours: 50024, ref: 36928, basis: 'Measured 1× H200: 50,024 vs 36,928 tok/s/GPU (Stable merged R10)' }
+    : roiModel === 'qwen4_131k'
+      ? { label: 'Qwen4-35B-A3B · 131K Nightly (c=16)', ours: 49978, ref: 44507, basis: 'Measured 1× H200 AgentX 131K: 49,978 vs 44,507 tok/s/GPU (Nightly pending merge)' }
+      : { label: 'DeepSeek-V4.1-Flash · 1M Stable (c=16)', ours: 26789, ref: 26463, basis: 'Measured 4× H200 official 1-hr AgentX 1M: 26,789 vs 26,463 tok/s/GPU (+6.2× HBM KV capacity, 0 errors)' }
+  const speedup = roiSpec.ours / roiSpec.ref
+  const gpusNeeded = Math.ceil(fleetGpus / speedup)
+  const gpusFreed = Math.max(0, fleetGpus - gpusNeeded)
+  const h200HrUsd = 4.99
+  const annualSavingsUsd = gpusFreed * h200HrUsd * 24 * 365
 
   return (
     <main className="page fadein">
-      <div className="row between wrap" style={{ alignItems: 'flex-end', gap: 20 }}>
-        <div>
-          <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Arc · Autonomous Inference Compiler</div>
-          <h1 style={{ marginTop: 10, maxWidth: 960 }}>Bring any model, any hardware. Climb to the speed of light.</h1>
-          <p className="lede" style={{ maxWidth: 780 }}>
-            Arc compiles an independent static engine per model, GPU setup, and traffic shape — fusing kernels, graphs, and prefix caching
-            until every forward pass approaches the physical bandwidth and compute floor of the silicon. Reference engines like vLLM appear
-            strictly as sanity checks, never the destination.
+      {/* Editorial Silicon Hero with Nano Banana 2 Artwork */}
+      <section className="hero-banner">
+        <img className="hero-art" src="/arc-silicon-hero.jpg" alt="" />
+        <div className="hero-scrim" />
+        <div className="hero-inner">
+          <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
+            <span className="pill" style={{ background: 'rgba(31, 163, 147, 0.22)', color: '#70e2d3', border: '1px solid rgba(112, 226, 211, 0.25)' }}>
+              Arc Autonomous Compiler · v1.1
+            </span>
+            {climbing > 0 && (
+              <span className="pill" style={{ background: 'rgba(255, 255, 255, 0.08)', color: '#e6ebf2', border: '1px solid rgba(255, 255, 255, 0.14)' }}>
+                <span className="dot pulse" /> {climbing} live {climbing === 1 ? 'climb' : 'climbs'} executing on H200
+              </span>
+            )}
+          </div>
+          <h1>Bring any model, any silicon. Compile to the speed of light.</h1>
+          <p className="lede" style={{ marginTop: 14 }}>
+            Arc compiles an independent, static inference engine per model, GPU topology, and traffic regime — fusing kernels, CUDA graphs,
+            and speculative decoding until every forward pass hits the physical HBM and tensor floor of your hardware.
           </p>
+          <div className="row wrap gap-12" style={{ marginTop: 22 }}>
+            <a href="#/optimize" className="btn hero-light" style={{ height: 42, padding: '0 20px', fontSize: 14 }}>
+              Optimize a model →
+            </a>
+            <a href="#/deploy" className="btn hero-ghost" style={{ height: 42, padding: '0 18px', fontSize: 14 }}>
+              Deploy static builds
+            </a>
+          </div>
+          <div className="row wrap gap-12" style={{ marginTop: 28 }}>
+            <div className="hero-kpi">
+              <div className="k">Release-ready builds</div>
+              <div className="v">{readyTargets.length || '—'}</div>
+            </div>
+            <div className="hero-kpi">
+              <div className="k"><span className={`dot ${climbing > 0 ? 'pulse' : 'idle'}`} />Live climbs</div>
+              <div className="v">{climbing}</div>
+            </div>
+            <div className="hero-kpi">
+              <div className="k">Cluster GPU pool</div>
+              <div className="v">{hwQ.data ? `${hwQ.data.in_use ?? 0}/${hwQ.data.cap ?? '—'}` : '—'}</div>
+            </div>
+            <div className="hero-kpi">
+              <div className="k">Verified GPU-hours</div>
+              <div className="v">{gpuh ? num(gpuh, 1) : '—'}</div>
+            </div>
+            <div className="hero-kpi">
+              <div className="k">H200 climb spend</div>
+              <div className="v">{spend ? `$${num(spend, 0)}` : '—'}</div>
+            </div>
+          </div>
         </div>
-        <a href="#/deploy?new=1" className="btn" style={{ height: 40, padding: '0 18px', background: 'var(--ink)', color: 'var(--bg)', borderColor: 'transparent' }}>
-          Optimize a new model →
-        </a>
-      </div>
+      </section>
 
-      <div className="row gap-16" style={{ marginTop: 28, flexWrap: 'wrap' }}>
-        <Big k="Release-ready builds" v={readyTargets.length || '—'} />
-        <Big k="Actively improving" v={improvingTargets.length} />
-        <Big k="Live climbs running" v={climbing} dot={climbing > 0} />
-        <Big k="GPU hours measured" v={gpuh ? num(gpuh, 1) : '—'} />
-        <Big k="H200 spend (these runs)" v={spend ? `$${num(spend, 0)}` : '—'} />
-      </div>
+      {/* Transparent Fleet Economics Strip (100% measured ratios) */}
+      <section className="card" style={{ marginTop: 22, padding: '20px 24px' }}>
+        <div className="row between wrap" style={{ gap: 16 }}>
+          <div>
+            <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Measured Fleet Economics · vs vLLM on H200 ($4.99/GPU-hr)</div>
+            <div className="row wrap gap-12" style={{ marginTop: 8 }}>
+              <Seg
+                size="sm"
+                value={roiModel}
+                onChange={setRoiModel}
+                options={[
+                  { value: 'qwen4_2k', label: 'Qwen4 32K Stable' },
+                  { value: 'qwen4_131k', label: 'Qwen4 131K Nightly' },
+                  { value: 'deepseek_1m', label: 'DeepSeek 1M Stable' },
+                ]}
+              />
+              <Seg
+                size="sm"
+                value={fleetGpus}
+                onChange={setFleetGpus}
+                options={[
+                  { value: 8, label: '8 GPUs' },
+                  { value: 64, label: '64 GPUs' },
+                  { value: 256, label: '256 GPUs' },
+                  { value: 1000, label: '1,000 GPUs' },
+                ]}
+              />
+            </div>
+            <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>{roiSpec.basis}</div>
+          </div>
+          <div className="row wrap gap-24" style={{ alignItems: 'center' }}>
+            <div>
+              <div className="label">Measured speedup</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 620, color: 'var(--arc-ink)' }}>{speedup.toFixed(2)}×</div>
+            </div>
+            <div>
+              <div className="label">H200s freed at same QPS</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 620 }}>{num(gpusFreed)} <span className="faint" style={{ fontSize: 13, fontWeight: 450 }}>of {num(fleetGpus)}</span></div>
+            </div>
+            <div>
+              <div className="label">Annual GPU savings</div>
+              <div className="tnum good" style={{ fontSize: 26, fontWeight: 620 }}>
+                {annualSavingsUsd >= 1e6 ? `$${(annualSavingsUsd / 1e6).toFixed(2)}M/yr` : `$${num(Math.round(annualSavingsUsd / 1000))}K/yr`}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {loading && (
-        <div className="stack gap-16" style={{ marginTop: 36 }}>
+        <div className="stack gap-16" style={{ marginTop: 32 }}>
           {[0, 1, 2].map((i) => <Skeleton key={i} h={200} />)}
         </div>
       )}
       {error && !targets.length && (
-        <div className="callout" style={{ marginTop: 32 }}>
+        <div className="callout rose" style={{ marginTop: 28 }}>
           The Arc API did not answer ({error}). Ensure `arc.app_api` is running on port 8461 — this page retries automatically.
         </div>
       )}
 
+      {/* 1. LIVE running custom climbs appear immediately at the top */}
+      {customRuns.filter((r) => r.status === 'running').length > 0 && (
+        <CustomRunsBlock
+          eyebrow="Live · Launched from Optimize Studio"
+          title={`Live custom climbs (${customRuns.filter((r) => r.status === 'running').length})`}
+          items={customRuns.filter((r) => r.status === 'running')}
+          now={now}
+          busyRun={busyRun}
+          onDismiss={dismissRun}
+        />
+      )}
+
       {readyTargets.length > 0 && (
-        <div style={{ marginTop: 40 }}>
-          <div className="row between" style={{ marginBottom: 14 }}>
+        <div style={{ marginTop: 42 }}>
+          <div className="row between wrap" style={{ marginBottom: 14, gap: 10 }}>
             <div>
               <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>Release ready · v1.0</div>
               <h2 style={{ marginTop: 4, fontSize: 22 }}>Shipped static builds</h2>
@@ -70,7 +198,7 @@ export function Fleet() {
 
       {improvingTargets.length > 0 && (
         <div style={{ marginTop: 48 }}>
-          <div className="row between" style={{ marginBottom: 14 }}>
+          <div className="row between wrap" style={{ marginBottom: 14, gap: 10 }}>
             <div>
               <div className="eyebrow" style={{ color: 'var(--amber-ink)' }}>Preview · Still climbing</div>
               <h2 style={{ marginTop: 4, fontSize: 22 }}>In active optimization</h2>
@@ -82,15 +210,88 @@ export function Fleet() {
           </div>
         </div>
       )}
+
+      {/* Non-running custom/recent runs sit neatly below shipped & active builds */}
+      {customRuns.filter((r) => r.status !== 'running').length > 0 && (
+        <CustomRunsBlock
+          eyebrow="Custom & Historical Runs"
+          title={`Other launched runs (${customRuns.filter((r) => r.status !== 'running').length})`}
+          items={customRuns.filter((r) => r.status !== 'running')}
+          now={now}
+          busyRun={busyRun}
+          onDismiss={dismissRun}
+        />
+      )}
     </main>
   )
 }
 
-function Big({ k, v, dot }: { k: string; v: React.ReactNode; dot?: boolean }) {
+function CustomRunsBlock({ eyebrow, title, items, now, busyRun, onDismiss }: {
+  eyebrow: string; title: string; items: any[]; now: number; busyRun: string | null;
+  onDismiss: (rid: string, e: React.MouseEvent) => void;
+}) {
   return (
-    <div className="card" style={{ padding: '16px 20px', minWidth: 165 }}>
-      <div className="label row gap-8">{dot && <span className="dot pulse" />}{k}</div>
-      <div style={{ fontSize: 28, fontWeight: 560, letterSpacing: '-0.025em', marginTop: 4 }}>{v}</div>
+    <div style={{ marginTop: 44 }}>
+      <div className="row between wrap" style={{ marginBottom: 14, gap: 12 }}>
+        <div>
+          <div className="eyebrow" style={{ color: 'var(--violet)' }}>{eyebrow}</div>
+          <h2 style={{ marginTop: 4, fontSize: 22 }}>{title}</h2>
+        </div>
+        <a href="#/optimize" className="btn" style={{ height: 32, fontSize: 12.5 }}>+ Optimize another model</a>
+      </div>
+      <div className="stack gap-12">
+        {items.map((r) => {
+          const isRefused = r.status === 'refused' || (r.phases ?? []).some((p: any) => p.state === 'refused')
+          const isRunning = r.status === 'running'
+          return (
+            <a
+              key={r.id}
+              href={`#/r/${encodeURIComponent(r.id)}`}
+              className="card clickable"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 24, flexWrap: 'wrap', padding: '18px 22px' }}
+            >
+              <div className="stack gap-8" style={{ flex: 1, minWidth: 280 }}>
+                <div className="row gap-8 wrap">
+                  <RunPill run={r} />
+                  <span className="chip"><b>{r.hardware?.count}× {r.hardware?.gpu}</b></span>
+                  <span className="chip">
+                    {r.workload?.kind === 'agentx'
+                      ? `AgentX ${r.workload?.max_context ? `${Math.round(r.workload.max_context / 1024)}K` : ''}`
+                      : `Fixed ${r.workload?.isl ?? '?'}→${r.workload?.osl ?? '?'}`}
+                  </span>
+                  <span className="chip">phase: <b>{r.phase}</b></span>
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 19 }}>{r.model}</h3>
+                  <div className="mono faint" style={{ fontSize: 12, marginTop: 2 }}>{r.id}</div>
+                </div>
+                <div className={isRefused ? 'bad' : 'muted'} style={{ fontSize: 13, lineHeight: 1.45 }}>
+                  {r.headline || `Status: ${r.status}`}
+                </div>
+              </div>
+              <div className="row gap-12 wrap" style={{ alignItems: 'center' }}>
+                <div style={{ textAlign: 'right' }}>
+                  <div className="tnum" style={{ fontWeight: 600 }}>${num(r.spend?.total_usd ?? 0, 2)} / ${num(r.budget_usd ?? 0, 0)}</div>
+                  <div className="faint" style={{ fontSize: 12 }}>started {ago((r.created ?? 0) * 1000, now)}</div>
+                </div>
+                {!isRunning && (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={busyRun === r.id}
+                    onClick={(e) => onDismiss(r.id, e)}
+                    style={{ height: 30, fontSize: 12, color: 'var(--ink-3)' }}
+                    title="Hide this non-running entry from Models (ledger preserved)"
+                  >
+                    {busyRun === r.id ? '…' : 'Dismiss'}
+                  </button>
+                )}
+                <span className="btn" style={{ height: 32, fontSize: 12.5 }}>Inspect →</span>
+              </div>
+            </a>
+          )
+        })}
+      </div>
     </div>
   )
 }
