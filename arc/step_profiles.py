@@ -1428,7 +1428,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
     cur_round = 19
     active_lanes_count = 4
     try:
-        loop_p = run_dir / "ledger" / "loop.jsonl"
+        loop_p = RUNS / "qwen4-35b-a3b-fp8-h200x1-1207-234851" / "ledger" / "loop.jsonl"
         if loop_p.is_file():
             for ln in loop_p.read_text(encoding="utf-8", errors="replace").splitlines():
                 if not ln.strip():
