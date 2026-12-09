@@ -106,7 +106,7 @@ def per_token_group_quant_fp8(x: Tensor) -> tuple[Tensor, Tensor]:
     return quantized, scales
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("EM", "num_valid_tokens"))
 def _fused_moe_fp8_kernel(
     a_ptr,
     b_ptr,
@@ -186,7 +186,7 @@ def _fused_moe_fp8_kernel(
     tl.store(c_ptrs, accumulator.to(c_ptr.dtype.element_ty), mask=c_mask)
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("EM", "num_valid_tokens"))
 def _fused_moe_fp8_swiglu_quant_kernel(
     a_ptr,
     b_ptr,

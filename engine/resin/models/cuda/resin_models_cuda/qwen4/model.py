@@ -562,10 +562,19 @@ def _norm_rope(norm: Qwen4RMSNorm, x: Tensor, rotary: tuple[Tensor, Tensor]) -> 
 
 
 class Qwen4Attention(nn.Module):
-    def __init__(self, config: Qwen4Config, cache_layer: int) -> None:
+    def __init__(
+        self,
+        config: Qwen4Config,
+        cache_layer: int,
+        *,
+        cache_group: int = 0,
+        storage_shift: int = 0,
+    ) -> None:
         super().__init__()
         self.config = config
         self.cache_layer = cache_layer
+        self.cache_group = cache_group
+        self.storage_shift = storage_shift
         hidden, heads, kv_heads, dim = (
             config.hidden_size,
             config.num_attention_heads,
@@ -599,12 +608,17 @@ class Qwen4Attention(nn.Module):
         index_query = _norm_rope(self.indexer.q_layernorm, index_query, rotary)
         index_key = projected[..., config.indexer_n_heads * index_dim :]
 
-        pages, offsets = cache.page_locations(
-            0, self.cache_layer, cache.geometry.block_units, positions
+        physical = positions + self.storage_shift if self.storage_shift else positions
+        pages, offsets = cache.kv_page_locations(self.cache_group, self.cache_layer, physical)
+        keys_cache, values_cache = cache.kv_tensors(self.cache_group)
+        keys_cache[pages, offsets] = key
+        values_cache[pages, offsets] = value
+        index_locations = (
+            cache.index_key_rows(self.cache_layer, physical)
+            if self.cache_group == 0
+            else cache.index_key_rows(self.cache_layer, physical, group=self.cache_group)
         )
-        cache.keys[pages, offsets] = key
-        cache.values[pages, offsets] = value
-        cache.index_rows[cache.index_key_rows(self.cache_layer, positions)] = index_key
+        cache.index_rows[index_locations] = index_key
         output = attention.run_gated(
             self.cache_layer,
             query,
@@ -688,6 +702,9 @@ class Qwen4DecoderLayer(nn.Module):
         full_index: int | None,
         ple_index: int | None,
         layer_type: str | None = None,
+        *,
+        cache_group: int = 0,
+        storage_shift: int = 0,
     ) -> None:
         super().__init__()
         self.layer_type = config.layer_types[layer] if layer_type is None else layer_type
@@ -696,7 +713,9 @@ class Qwen4DecoderLayer(nn.Module):
         else:
             if full_index is None:
                 raise ValueError("full-attention layer needs its cache index")
-            self.self_attn = Qwen4Attention(config, full_index)
+            self.self_attn = Qwen4Attention(
+                config, full_index, cache_group=cache_group, storage_shift=storage_shift
+            )
         self.mlp = Qwen4SparseMoeBlock(config)
         self.ple = None if ple_index is None else Qwen4PLELayer(config, ple_index)
         self.attn_hyper_connection = Qwen4GatedResidual(config)
@@ -1054,7 +1073,9 @@ class Qwen4TextModel(nn.Module):
             hyper, mixed, logits = layer.mlp_hyper_connection.decode(hyper, pending)
             assert logits is not None
             pending = (layer.mlp(mixed[:, None]).reshape(rows, -1), logits)
-        _, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        multi, hidden, _ = self.hyper_connection_mixer.decode(hyper, pending)
+        if cache.geometry.include_mtp:
+            cache.target_hidden_states[write] = multi
         return hidden[:, None]
 
 
@@ -1067,10 +1088,18 @@ class Qwen4MTP(nn.Module):
     shared by the streams), then one QSA full-attention decoder layer with MoE and
     hyper-connections (no PLE), then the final mixer. Returns the mixed hidden
     [B, T, H] for the shared LM head and the pre-mixer multi stream [B, T, hc*H]
-    that seeds the next draft step. Its KV lives in cache full layer ``cache_layer``.
+    that seeds the next draft step. Its KV lives in ``MTP_GROUP`` (layer 0, shifted
+    by +1 physical token so prefix checkpoints never share a writable slot).
     """
 
-    def __init__(self, config: Qwen4Config, cache_layer: int) -> None:
+    def __init__(
+        self,
+        config: Qwen4Config,
+        cache_layer: int = 0,
+        *,
+        cache_group: int = 2,
+        storage_shift: int = 1,
+    ) -> None:
         super().__init__()
         hidden, width, eps = config.hidden_size, config.hc_hidden_size, config.rms_norm_eps
         self.config = config
@@ -1079,7 +1108,17 @@ class Qwen4MTP(nn.Module):
         self.pre_fc_norm_embedding = Qwen4RMSNorm(hidden, eps)
         self.pre_fc_norm_hidden = Qwen4RMSNorm(width, eps)
         self.layers = nn.ModuleList(
-            [Qwen4DecoderLayer(config, 0, cache_layer, None, layer_type="full_attention")]
+            [
+                Qwen4DecoderLayer(
+                    config,
+                    0,
+                    cache_layer,
+                    None,
+                    layer_type="full_attention",
+                    cache_group=cache_group,
+                    storage_shift=storage_shift,
+                )
+            ]
         )
         self.hyper_connection_mixer = Qwen4GatedResidual(config, use_combine=False)
 
@@ -1144,8 +1183,8 @@ class Qwen4ForCausalLM(nn.Module):
         self.config = config
         self.model = _Backbone(config)
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
-        # Checkpoint keys ``mtp.*`` land here; its KV is the cache's last full layer.
-        self.mtp = Qwen4MTP(config, config.full_layer_count) if include_mtp else None
+        # Checkpoint keys ``mtp.*`` land here; its KV lives in MTP_GROUP (layer 0, shift +1).
+        self.mtp = Qwen4MTP(config) if include_mtp else None
 
     @property
     def language_model(self) -> Qwen4TextModel:

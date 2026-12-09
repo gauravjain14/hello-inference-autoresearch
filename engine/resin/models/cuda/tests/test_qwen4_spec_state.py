@@ -99,11 +99,12 @@ def test_verify_rows_lists_each_rows_queries_consecutively():
     ]
 
 
-def test_verify_queries_score_their_own_rows_blocks():
+@pytest.mark.parametrize("shift", [0, 1])
+def test_verify_queries_score_their_own_rows_blocks(shift):
     """Verify block (T queries per row) == each query scored alone on its row."""
-    generator = torch.Generator().manual_seed(3)
+    generator = torch.Generator().manual_seed(3 + shift)
     rows, per_row, num_blocks, heads, dim, rotary, layer = 3, 3, 96, 2, 32, 16, 1
-    pages = num_blocks * BLOCK // PAGE
+    pages = -(-(num_blocks * BLOCK + shift) // PAGE)
     table = torch.randperm(rows * pages + 2, generator=generator)[: rows * pages].view(rows, pages)
     index_rows = torch.randn(
         (rows * pages + 2) * ROWS_PER_UNIT, dim, generator=generator
@@ -117,10 +118,11 @@ def test_verify_queries_score_their_own_rows_blocks():
     angles = torch.cat((angles, angles), dim=-1)
     cos, sin = angles.cos().to(torch.bfloat16), angles.sin().to(torch.bfloat16)
 
-    row_tables = scores_ops.index_page_rows(cache, rows, num_blocks, BLOCK)
+    row_tables = scores_ops.index_page_rows(cache, rows, num_blocks, BLOCK, shift=shift)
     verify_tables = indexing.verify_rows(row_tables, per_row)
     got = scores_ops.block_scores(
-        index_rows, verify_tables, layer, queries, positions, weight, EPS, cos, sin, BLOCK
+        index_rows, verify_tables, layer, queries, positions, weight, EPS, cos, sin, BLOCK,
+        shift=shift,
     )
     assert got.shape == (rows * per_row, num_blocks)
     for query in range(rows * per_row):
@@ -128,6 +130,7 @@ def test_verify_queries_score_their_own_rows_blocks():
         alone = scores_ops.block_scores(
             index_rows, row_tables[row : row + 1], layer, queries[query : query + 1],
             positions[query : query + 1], weight, EPS, cos, sin, BLOCK,
+            shift=shift,
         )
         torch.testing.assert_close(got[query : query + 1], alone)
 
@@ -165,18 +168,19 @@ def test_verify_queries_read_their_own_rows_pages():
 @pytest.mark.parametrize(
     "rows",
     [
+        [(0, 1)],  # single-token fresh prompt: no prefill MTP pass
         [(0, 5)],  # one fresh prompt
         [(3, 4)],  # a later chunk
+        [(4096, 1)],  # single-token suffix after a prefix-cache hit
         [(0, 1), (7, 3), (0, 4), (2, 1)],  # fresh single token, chunks
-        [(0, 3), (0, 1), (0, 6)],  # fresh rows only (the target's own plan)
+        [(0, 3), (0, 1), (0, 6)],  # fresh rows with a 1-token row omitted
     ],
 )
 def test_draft_prefill_plan_pairs_stream_at_p_with_token_after(rows):
-    """Every pass at position p reads the stream at p and the token at p + 1 (the
-    sampled anchor after the chunk's last token); every position from the one
-    before the chunk (0 when fresh) through the last token gets exactly one pass,
-    and each row's seed is its anchor pass. Fresh rows keep the target's spans and
-    positions."""
+    """Every pass at logical position p reads the stream at p and the token at
+    p + 1, writing shifted MTP physical slot p + 1 strictly inside each row's
+    writable prefill lease [context, context + length - 1] (never touching
+    shared prefix slots < context and never exceeding the prefill lease)."""
     contexts = [context for context, _ in rows]
     lengths = [length for _, length in rows]
     ends = list(itertools.accumulate(lengths))
@@ -188,38 +192,37 @@ def test_draft_prefill_plan_pairs_stream_at_p_with_token_after(rows):
     ]
     plan = packing.draft_prefill_plan(starts, ends, contexts)
 
-    # Encoded values: previous[r] is row r's stream at context - 1, multi[i] the
-    # stream at packed token i's position; ids are (row, position) of each token,
-    # anchors sitting one past each row's last token.
     previous = [(row, contexts[row] - 1) for row in range(count)]
     streams = previous + [(token_row[i], token_position[i]) for i in range(total)]
-    ids = [(token_row[i], token_position[i]) for i in range(total)] + [
-        (row, contexts[row] + lengths[row]) for row in range(count)
-    ]
+    ids = [(token_row[i], token_position[i]) for i in range(total)]
 
-    assert len(plan.spans) == len(plan.firsts) == len(plan.seeds) == count
-    assert plan.spans[0][0] == 0 and plan.spans[-1][1] == len(plan.ids)
+    expected_rows = tuple(
+        row for row, (context, length) in enumerate(rows) if context > 0 or length > 1
+    )
+    assert plan.rows == expected_rows
+    assert len(plan.spans) == len(plan.firsts) == len(plan.rows)
     assert len(plan.ids) == len(plan.streams) == len(plan.positions)
+    if not expected_rows:
+        assert plan.ids == ()
+        return
+    assert plan.spans[0][0] == 0 and plan.spans[-1][1] == len(plan.ids)
     seen = set()
-    for row, (first, last) in enumerate(plan.spans):
-        assert plan.firsts[row] == max(contexts[row] - 1, 0)
-        assert plan.seeds[row] == last - 1
-        assert ids[plan.ids[last - 1]] == (row, contexts[row] + lengths[row])
+    for span_index, (row, (first, last)) in enumerate(zip(plan.rows, plan.spans, strict=True)):
+        assert plan.firsts[span_index] == max(contexts[row] - 1, 0)
         for entry in range(first, last):
             position = plan.positions[entry]
-            assert position == plan.firsts[row] + entry - first
+            assert position == plan.firsts[span_index] + entry - first
             assert ids[plan.ids[entry]] == (row, position + 1), (entry, plan)
             assert streams[plan.streams[entry]] == (row, position), (entry, plan)
+            physical = position + 1
+            assert contexts[row] <= physical < contexts[row] + lengths[row]
             seen.add((row, position))
-        if row + 1 < count:
-            assert plan.spans[row + 1][0] == last
+        if span_index + 1 < len(plan.spans):
+            assert plan.spans[span_index + 1][0] == last
     expected = {
         (row, position)
-        for row in range(count)
-        for position in range(max(contexts[row] - 1, 0), contexts[row] + lengths[row])
+        for row in expected_rows
+        for position in range(max(contexts[row] - 1, 0), contexts[row] + lengths[row] - 1)
     }
     assert seen == expected
     assert len(plan.ids) == len(expected)
-    if all(context == 0 for context in contexts):
-        assert plan.spans == tuple(zip(starts, ends, strict=True))
-        assert list(plan.positions) == token_position

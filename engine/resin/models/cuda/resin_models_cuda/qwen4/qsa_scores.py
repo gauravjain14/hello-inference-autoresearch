@@ -35,7 +35,7 @@ PAGE_TOKENS = 128
 _TILE = 16  # blocks per program
 
 
-@triton.jit
+@triton.jit(do_not_specialize=("page_rows_stride", "layer_rows", "num_blocks"))
 def _block_scores_kernel(
     index_rows,
     page_rows,
@@ -56,6 +56,7 @@ def _block_scores_kernel(
     ROTARY: tl.constexpr,
     HEADS: tl.constexpr,
     TILE: tl.constexpr,
+    SHIFT: tl.constexpr,
 ):
     tile = tl.program_id(0)
     row = tl.program_id(1)
@@ -71,7 +72,7 @@ def _block_scores_kernel(
         pooled = tl.zeros([TILE, DIM], dtype=tl.float32)
         pooled_partner = tl.zeros([TILE, DIM], dtype=tl.float32)
         for offset in tl.static_range(BLOCK):
-            token = blocks * BLOCK + offset
+            token = blocks * BLOCK + offset + SHIFT
             base = tl.load(page_rows + row * page_rows_stride + token // PAGE, mask=live, other=0)
             address = index_rows + (base + layer_rows + token % PAGE)[:, None] * DIM
             pooled += tl.load(address + dims[None, :], mask=live[:, None], other=0.0).to(
@@ -108,12 +109,18 @@ def _block_scores_kernel(
     tl.store(scores + row * num_blocks + blocks, result, mask=blocks < num_blocks)
 
 
-def index_page_rows(cache: Any, rows: int, num_blocks: int, block: int) -> Tensor:
+def index_page_rows(
+    cache: Any, rows: int, num_blocks: int, block: int, *, group: int = 0, shift: int = 0
+) -> Tensor:
     """[rows, pages] first ``index_rows`` row of layer 0's keys in each 128-token page."""
-    pages = -(-num_blocks * block // PAGE_TOKENS)
+    if shift < 0:
+        raise ValueError(f"index_page_rows shift must be non-negative, got {shift}")
+    pages = -(-(num_blocks * block + shift) // PAGE_TOKENS)
     device = cache.index_rows.device
     starts = torch.arange(pages, device=device) * PAGE_TOKENS
-    return cache.index_key_rows(0, starts.expand(rows, -1)).contiguous()
+    if group == 0:
+        return cache.index_key_rows(0, starts.expand(rows, -1)).contiguous()
+    return cache.index_key_rows(0, starts.expand(rows, -1), group=group).contiguous()
 
 
 def block_scores_reference(
@@ -127,11 +134,13 @@ def block_scores_reference(
     cos: Tensor,
     sin: Tensor,
     block: int,
+    *,
+    shift: int = 0,
 ) -> Tensor:
     """PyTorch form of ``block_scores`` (``block_keys`` + ``select_blocks`` math)."""
     rows = queries.shape[0]
     num_blocks, rotary = cos.shape
-    tokens = torch.arange(num_blocks * block, device=queries.device)
+    tokens = torch.arange(num_blocks * block, device=queries.device) + shift
     address = page_rows[:, tokens // PAGE_TOKENS] + layer * PAGE_TOKENS + tokens % PAGE_TOKENS
     raw = index_rows[address]
     pooled = raw.view(rows, num_blocks, block, -1).float().mean(2).to(raw.dtype)
@@ -159,15 +168,21 @@ def block_scores(
     cos: Tensor,
     sin: Tensor,
     block: int,
+    *,
+    shift: int = 0,
 ) -> Tensor:
     """[rows, num_blocks] FP32 block scores, -inf past each row's complete blocks.
 
     ``queries`` [rows, heads, dim] normalized, rotated index queries (one per cache
-    row); ``positions`` [rows]; ``cos``/``sin`` [num_blocks, rotary] at block starts.
+    row); ``positions`` [rows]; ``cos``/``sin`` [num_blocks, rotary] at block starts;
+    ``shift`` is the physical token-offset shift in the cache (1 for MTP_GROUP).
     """
+    if shift < 0:
+        raise ValueError(f"block_scores shift must be non-negative, got {shift}")
     if not queries.is_cuda:
         return block_scores_reference(
-            index_rows, page_rows, layer, queries, positions, norm_weight, eps, cos, sin, block
+            index_rows, page_rows, layer, queries, positions, norm_weight, eps, cos, sin, block,
+            shift=shift,
         )
     rows, heads, dim = queries.shape
     num_blocks, rotary = cos.shape
@@ -180,7 +195,7 @@ def block_scores(
             raise ValueError(f"{name} must be contiguous BF16")
     if page_rows.shape[0] != rows or page_rows.stride(-1) != 1:
         raise ValueError("page_rows must be [rows, pages] with unit column stride")
-    if page_rows.shape[1] * PAGE_TOKENS < num_blocks * block:
+    if page_rows.shape[1] * PAGE_TOKENS < num_blocks * block + shift:
         raise ValueError("page_rows does not cover the block range")
     if positions.shape != (rows,):
         raise ValueError("one position per query row")
@@ -206,6 +221,7 @@ def block_scores(
         ROTARY=rotary,
         HEADS=heads,
         TILE=_TILE,
+        SHIFT=shift,
         num_warps=4,
     )
     return scores
