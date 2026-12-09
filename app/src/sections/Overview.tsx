@@ -23,7 +23,7 @@ export function NowSection() {
   const startPt = startExp?.pts[conc]
   const isRunning = d.runMeta?.status === 'running'
   const showLiveCompanion = d.builds.length === 1 && isRunning && !!t.runId
-  const vllmFailedAtConc = v?.valid === false || (t.context >= 65536 && t.model.includes('Qwen4') && conc === 16 && val(v, 'tput') === undefined)
+  const vllmUnmeasuredAtConc = val(v, 'tput') === undefined
   return (
     <section className="section" id="now" style={{ marginTop: 40 }}>
       <SectionHead
@@ -77,8 +77,8 @@ export function NowSection() {
               )}
               {r !== undefined ? (
                 <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM {num(val(v, 'tput'))} · <b>{r.toFixed(2)}×</b></div>
-              ) : vllmFailedAtConc ? (
-                <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM timed out (&gt;25 min) during c={conc} warmup · Arc 0 errors</div>
+              ) : vllmUnmeasuredAtConc ? (
+                <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>Ref · vLLM not yet measured at c={conc}</div>
               ) : null}
               <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>{b.about}</div>
             </button>
@@ -137,11 +137,9 @@ export function NowSection() {
               foot={
                 ref !== undefined
                   ? <><span>Ref · vLLM {fmtM(k, ref)}</span><Delta a={ours} b={ref} better={def.better} /></>
-                  : vllmFailedAtConc && startV !== undefined && ours !== undefined
-                    ? <><span>{k === 'tput' ? `Start ${fmtM(k, startV)} · vLLM timed out` : `Start ${fmtM(k, startV)}`}</span><Delta a={ours} b={startV} better={def.better} /></>
-                    : vllmFailedAtConc
-                      ? <span style={{ color: k === 'tput' ? 'var(--arc-ink)' : 'var(--ink-3)' }}>vLLM timed out (&gt;25 min) at c={conc}</span>
-                      : <span>Not measured on vLLM</span>
+                  : startV !== undefined && ours !== undefined
+                    ? <><span>Start {fmtM(k, startV)}</span><Delta a={ours} b={startV} better={def.better} /></>
+                    : <span>Not measured on vLLM</span>
               } />
           )
         })}
@@ -152,7 +150,7 @@ export function NowSection() {
         ) : (
           <Tile k="otput" label="Output throughput" about="Generated output tokens per second per GPU at this concurrency."
             value={isNum(val(m, 'otput')) ? <>{fmtM('otput', val(m, 'otput'))}<small>tok/s per GPU</small></> : <NotMeasured />}
-            foot={isNum(val(v, 'otput')) ? <><span>Ref · vLLM {fmtM('otput', val(v, 'otput'))}</span><Delta a={val(m, 'otput')} b={val(v, 'otput')} better="up" /></> : vllmFailedAtConc ? <span>vLLM timed out at c={conc}</span> : <span>Generated tokens only</span>} />
+            foot={isNum(val(v, 'otput')) ? <><span>Ref · vLLM {fmtM('otput', val(v, 'otput'))}</span><Delta a={val(m, 'otput')} b={val(v, 'otput')} better="up" /></> : <span>Generated tokens only</span>} />
         )}
         <Tile k="acc" label="Accuracy · GSM8K" about="1,319 grade-school maths questions. A change may not drop more than 1 point below vLLM."
           value={isNum(build?.gsm8k) ? <>{build!.gsm8k!.toFixed(2)}<small>%</small></> : <NotMeasured />}

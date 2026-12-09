@@ -40,7 +40,7 @@ export function RegimeDiffCard({
     {
       dim: 'Verified H200 result',
       shortVal: '17,243 tok/s Nightly (1.22× vLLM @ c=16) · 13,505 Stable',
-      longVal: '49,799 tok/s @ c=16 (+40.6% vs start, 0 err; vLLM timed out >25 min) · 153.5 p90i & 0.70 s TTFT @ c=8',
+      longVal: '49,799 tok/s @ c=16 (+40.6% vs start, 0 err, 300 s fast) · 153.5 p90i & 0.70 s TTFT @ c=8 (3,600 s official running)',
     },
   ]
 

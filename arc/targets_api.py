@@ -270,7 +270,7 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
         vllm_ref: dict[str, Any] = {
             "1": {"tput_per_gpu": 10807.6, "p90_intvty": 272.26, "p50_intvty": 334.8, "p90_ttft_ms": 662.0, "cache_hit_rate": 0.917},
             "8": {"tput_per_gpu": 38153.5, "p90_intvty": 251.86, "p50_intvty": 331.9, "p90_ttft_ms": 291.0, "cache_hit_rate": 0.954},
-            "16": {"tput_per_gpu": None, "p90_intvty": None, "p50_intvty": None, "note": "vLLM timed out >25m on c=16"},
+            "16": {"tput_per_gpu": None, "p90_intvty": None, "p50_intvty": None, "note": "Not measured in 300s fast calibration (aiperf 1.0.14 client startup race; 0 vLLM server failures)"},
             "gsm8k_pct": 96.97,
         }
         turbo_runs: list[dict[str, Any]] = []

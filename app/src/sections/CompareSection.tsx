@@ -45,13 +45,12 @@ export function CompareSection() {
         </div>
         {activeView === 'bars' ? <CompareBars series={shown} k={k} concs={d.concs} /> : <Pareto series={shown} concs={d.concs} />}
         {t.context >= 65536 && t.model.includes('Qwen4') && val(t.vllm[16], 'tput') === undefined && (
-          <div className="callout amber" style={{ marginTop: 14, padding: '11px 14px', fontSize: 13 }}>
+          <div className="callout" style={{ marginTop: 14, padding: '11px 14px', fontSize: 13 }}>
             <div>
-              <b style={{ color: 'var(--ink)' }}>vLLM reference failed at 16 users (131K):</b>{' '}
-              On the exact same 1× H200 and trace, <span className="mono">vllm/vllm-openai:qwen4</span> recorded{' '}
-              <b>0 completed requests</b>, 2 warmup crashes (<span className="mono">AttributeError</span>), and hung for{' '}
-              <b>25.0 min</b> until <span className="mono">SIGTERM</span>. Arc’s Stable build served all{' '}
-              <b>191 requests</b> at <b>49,332 tok/s/GPU</b> with <b>0 errors</b> and <b>96.66% GSM8K</b>.
+              <b style={{ color: 'var(--ink)' }}>c=16 reference note:</b>{' '}
+              The earlier 300 s fast-mode <span className="mono">c=16</span> calibration point was invalidated by a client-side{' '}
+              <span className="mono">agentx-harness 1.0.14</span> worker startup race (<span className="mono">0</span> vLLM server failures).
+              Full official 3,600 s (<span className="mono">c=1, 8, 16</span>) measurements for both Arc and vLLM are queued on identical 1× H200 containers.
             </div>
           </div>
         )}

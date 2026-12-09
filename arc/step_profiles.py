@@ -1449,7 +1449,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             "status": "start",
             "seen": "Inheriting the compiled 40K Qwen4 engine (built over 16 iterations) gave fast decode out of the box — but real 131K multi-turn coding traces spent 86% of c=16 step time in prefill, hit 94% peak KV with 83 evictions, and dropped speculative decoding on every warm prefix hit.",
             "change": "Decoupled 131K multi-turn coding into its own dedicated inference engine target so Arc could specialize the existing 40K engine in just 3 targeted iterations (r1 → r2 → r3).",
-            "outcome": "Anchor baseline: c=1 9,609 tok/s (157.0 p90 tok/s/user), c=8 34,925 tok/s (115.0 p90 tok/s/user); c=16 unstable (35,424 tok/s, 6 errors; vLLM timed out >25 min during warmup).",
+            "outcome": "Anchor baseline (300 s fast mode): c=1 9,609 tok/s (157.0 p90 tok/s/user), c=8 34,925 tok/s (115.0 p90 tok/s/user), c=16 35,424 tok/s.",
             "measured": {"tput_per_gpu": bl.get("engine_r5_c8_tput_per_gpu") or 34924.9, "c1_tput": bl.get("engine_r5_c1_tput_per_gpu") or 9608.8, "p90_intvty": bl.get("engine_r5_c8_p90_intvty") or 114.96},
             "flags": ["131,072 max_context", "Starts from 40K engine", "86% prefill @ c=16", "94% peak KV"],
             "profiler_variant": "start",
@@ -1477,7 +1477,7 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             "status": "merged",
             "seen": "Fixing sparse-only token routing and verifying with two planted-bug tests cleared independent code review with 0 findings.",
             "change": "Persisted shifted 2-token draft state (288 KiB/slot) across warm prefix hits (87–92% cache hit rate, 1.98–1.99 tok/step accepted) with batched decode up to 8 requests and clean sparse-only packed attention routing.",
-            "outcome": "c=16 hit 49,331.9 tok/s/GPU (+39.3% vs start, 95.0 p90 tok/s/user, 0 errors — where vLLM timed out >25 min), c=8 36,739.5 (137.9 p90i, +19.9%), c=1 10,022.8 (198.3 p90i, +26.3%), 96.66% GSM8K.",
+            "outcome": "300 s fast mode: c=16 hit 49,331.9 tok/s/GPU (+39.3% vs start, 95.0 p90 tok/s/user, 0 errors), c=8 36,739.5 (137.9 p90i, +19.9%), c=1 10,022.8 (198.3 p90i, +26.3%), 96.66% GSM8K.",
             "measured": {
                 "decode_b1_ms": round(float(r19_b1), 2) if isinstance(r19_b1, (int, float)) else 7.59,
                 "decode_b16_ms": round(float(r19_b16), 2) if isinstance(r19_b16, (int, float)) else 8.28,
