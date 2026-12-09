@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Info, Seg, Skeleton } from '../components/ui'
 import { RegimeDiffCard } from '../components/RegimeDiffCard'
 import { apiPost, reload, URLS, useApi } from '../lib/api'
+import { PUBLIC } from '../lib/public'
 import { when, num } from '../lib/format'
 import { buildExps, buildsFor, ctxLabel, val, type Target } from '../lib/model'
 import { plainSpec } from '../lib/vocab'
@@ -85,8 +86,8 @@ export function Deploy() {
             No single binary compromises between short prompts and 131K–1M coding sessions.
           </p>
         </div>
-        <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px' }}>
-          Optimize a new model →
+        <a href={PUBLIC ? '#/request' : '#/optimize'} className="btn primary" style={{ height: 40, padding: '0 18px' }}>
+          {PUBLIC ? 'Request a model →' : 'Optimize a new model →'}
         </a>
       </div>
 
@@ -108,7 +109,8 @@ export function Deploy() {
         </div>
       </div>
 
-      {/* 2. Interactive Traffic-Drift Switching Policy */}
+      {/* 2. Interactive Traffic-Drift Switching Policy (operator-only: hidden on the public site) */}
+      {!PUBLIC && (
       <div className="card" style={{ marginTop: 48 }}>
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
@@ -150,6 +152,8 @@ export function Deploy() {
         </div>
         {policyNote && <div className={`callout ${policyNote.tone}`} style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote.text}</div>}
       </div>
+
+      )}
 
       {/* 3. Verified Build Branches, Packaged Releases & Gateway Endpoints */}
       <h2 style={{ marginTop: 48 }}>Release artifacts &amp; serving endpoints</h2>

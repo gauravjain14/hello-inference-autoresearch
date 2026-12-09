@@ -8,11 +8,12 @@ import { ago, cleanRunSummary, isHostRefusal, num } from '../lib/format'
 import { ctxLabel, latestSnap, rawVal, solOf, val, workloadLabel, type Target } from '../lib/model'
 import { SolBars } from '../components/Sol'
 import { useRuns, useTarget, useTargets } from '../lib/useTarget'
+import { PUBLIC } from '../lib/public'
 
 export function Fleet() {
   const { targets, loading, error } = useTargets()
   const { runs } = useRuns()
-  const hwQ = useApi<any>(URLS.hardware, 20000)
+  const hwQ = useApi<any>(PUBLIC ? null : URLS.hardware, 20000)
   const now = useNow(10000)
   const [fleetGpus, setFleetGpus] = useState(64)
   const [roiModel, setRoiModel] = useState<'qwen4_2k' | 'qwen4_131k' | 'deepseek_1m'>('qwen4_2k')
@@ -89,8 +90,8 @@ export function Fleet() {
             </p>
           </div>
           <div className="row wrap gap-10">
-            <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px', fontSize: 13.5 }}>
-              Optimize a model →
+            <a href={PUBLIC ? '#/request' : '#/optimize'} className="btn primary" style={{ height: 40, padding: '0 18px', fontSize: 13.5 }}>
+              {PUBLIC ? 'Request a model →' : 'Optimize a model →'}
             </a>
             <a href="#/deploy" className="btn" style={{ height: 40, padding: '0 16px', fontSize: 13.5 }}>
               Deploy compiled engines
@@ -106,10 +107,12 @@ export function Fleet() {
             <div className="k"><span className={`dot ${climbing > 0 ? 'pulse' : 'idle'}`} />Live climbs</div>
             <div className="v">{climbing}</div>
           </div>
-          <div className="fleet-kpi">
-            <div className="k">Cluster GPU pool</div>
-            <div className="v">{hwQ.data ? `${hwQ.data.in_use ?? 0}/${hwQ.data.cap ?? '—'}` : '—'}</div>
-          </div>
+          {!PUBLIC && (
+            <div className="fleet-kpi">
+              <div className="k">Cluster GPU pool</div>
+              <div className="v">{hwQ.data ? `${hwQ.data.in_use ?? 0}/${hwQ.data.cap ?? '—'}` : '—'}</div>
+            </div>
+          )}
           <div className="fleet-kpi">
             <div className="k">Verified GPU-hours</div>
             <div className="v">{gpuh ? num(gpuh, 1) : '—'}</div>
@@ -216,7 +219,7 @@ export function Fleet() {
       )}
       {error && !targets.length && (
         <div className="callout rose" style={{ marginTop: 28 }}>
-          The Arc backend API did not answer ({error}) — retrying automatically.
+          {PUBLIC ? `The run data could not be loaded (${error}). Please reload in a minute.` : `The Arc backend API did not answer (${error}) — retrying automatically.`}
         </div>
       )}
 
@@ -288,7 +291,7 @@ function CustomRunsBlock({ eyebrow, title, items, now, busyRun, onDismiss }: {
           <div className="eyebrow" style={{ color: 'var(--violet)' }}>{eyebrow}</div>
           <h2 style={{ marginTop: 4, fontSize: 22 }}>{title}</h2>
         </div>
-        <a href="#/optimize" className="btn" style={{ height: 32, fontSize: 12.5 }}>+ Optimize another model</a>
+        {!PUBLIC && <a href="#/optimize" className="btn" style={{ height: 32, fontSize: 12.5 }}>+ Optimize another model</a>}
       </div>
       <div className="stack gap-12">
         {items.map((r) => {
@@ -325,7 +328,7 @@ function CustomRunsBlock({ eyebrow, title, items, now, busyRun, onDismiss }: {
                   <div className="tnum" style={{ fontWeight: 600 }}>${num(r.spend?.total_usd ?? 0, 2)} / ${num(r.budget_usd ?? 0, 0)}</div>
                   <div className="faint" style={{ fontSize: 12 }}>started {ago((r.created ?? 0) * 1000, now)}</div>
                 </div>
-                {!isRunning && (
+                {!isRunning && !PUBLIC && (
                   <button
                     type="button"
                     className="btn ghost"

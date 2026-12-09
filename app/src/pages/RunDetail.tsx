@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Drawer, RunPill, Skeleton, StatusPill } from '../components/ui'
 import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
+import { PUBLIC } from '../lib/public'
 import { ago, cleanGateReason, cleanRunSummary, isHostRefusal, num, when } from '../lib/format'
 import { ctxLabel } from '../lib/model'
 import { laneName } from '../lib/vocab'
@@ -93,7 +94,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
     return (
       <main className="page">
         <div className="crumbs"><a href="#/">Models</a><span>/</span><span>{rid}</span></div>
-        <div className="callout rose">Run <span className="mono">{rid}</span> was not found on the local orchestrator.</div>
+        <div className="callout rose">Run <span className="mono">{rid}</span> {PUBLIC ? 'is not part of the public record.' : 'was not found on the local orchestrator.'}</div>
       </main>
     )
   }
@@ -219,7 +220,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
                 Open full profiler &amp; discovery trace →
               </a>
             )}
-            {!isRefused && isRunning && (
+            {!PUBLIC && !isRefused && isRunning && (
               <>
                 <button
                   type="button"
@@ -256,7 +257,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
                 )}
               </>
             )}
-            {!isRefused && !isRunning && (
+            {!PUBLIC && !isRefused && !isRunning && (
               <>
                 {hitTimeline && (
                   <button type="button" className="btn primary" disabled={!!busy} onClick={() => doAction('extend')}>
@@ -268,12 +269,12 @@ export function RunDetailPage({ rid }: { rid: string }) {
                 </button>
               </>
             )}
-            {!isRunning && !matchedTarget && (
+            {!PUBLIC && !isRunning && !matchedTarget && (
               <button type="button" className="btn ghost" disabled={!!busy} onClick={() => doAction('dismiss')} style={{ color: 'var(--rose-ink)' }}>
                 {busy === 'dismiss' ? 'Dismissing…' : 'Dismiss from Models'}
               </button>
             )}
-            <a href="#/optimize" className="btn ghost">New climb</a>
+            {!PUBLIC && <a href="#/optimize" className="btn ghost">New climb</a>}
           </div>
           {msg && <div className={`callout ${msg.tone}`} style={{ marginTop: 12, padding: '10px 14px' }}>{msg.text}</div>}
         </div>
@@ -299,9 +300,11 @@ export function RunDetailPage({ rid }: { rid: string }) {
           <div>
             <b style={{ color: 'var(--rose-ink)' }}>Run refused during preflight / feasibility:</b>{' '}
             {phases.find((p) => p.state === 'refused')?.summary ?? run.headline}
-            <div style={{ marginTop: 8 }}>
-              <a href="#/optimize" className="btn" style={{ height: 30, fontSize: 12.5 }}>Re-configure on Optimize Studio →</a>
-            </div>
+            {!PUBLIC && (
+              <div style={{ marginTop: 8 }}>
+                <a href="#/optimize" className="btn" style={{ height: 30, fontSize: 12.5 }}>Re-configure on Optimize Studio →</a>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -313,7 +316,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
             <div className="eyebrow">Pipeline progress</div>
             <h2 style={{ fontSize: 20, marginTop: 4 }}>Autonomous compiler stages</h2>
           </div>
-          <span className="faint" style={{ fontSize: 12.5 }}>Auto-refreshing every 5 s</span>
+          <span className="faint" style={{ fontSize: 12.5 }}>{PUBLIC ? 'Refreshes every few minutes' : 'Auto-refreshing every 5 s'}</span>
         </div>
         <div className="stepper">
           {displayPhases.map((p, idx) => (
@@ -394,8 +397,8 @@ export function RunDetailPage({ rid }: { rid: string }) {
         </div>
       )}
 
-      {/* Live Operator Steering Nudge */}
-      {!isRefused && (
+      {/* Live Operator Steering Nudge (operator-only: hidden on the public site) */}
+      {!isRefused && !PUBLIC && (
         <div className="card" style={{ marginTop: 18 }}>
           <div className="row between wrap" style={{ gap: 10 }}>
             <div>

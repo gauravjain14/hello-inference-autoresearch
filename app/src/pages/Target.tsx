@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Drawer, RunPill, Seg, Skeleton } from '../components/ui'
 import { apiPost, reload, URLS, useNow } from '../lib/api'
+import { PUBLIC } from '../lib/public'
 import { ago, cleanRunSummary, displayIter, num, when } from '../lib/format'
 import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
 import { SolCard } from '../components/Sol'
@@ -136,10 +137,10 @@ export function TargetPage({ tkey }: { tkey: string }) {
               </a>
               {t.runId && (
                 <a href={`#/r/${encodeURIComponent(t.runId)}`} className={`btn ${isRunning ? 'primary' : ''}`}>
-                  {isRunning ? 'Steer live climb →' : 'Mission control & steering →'}
+                  {PUBLIC ? 'Run details →' : isRunning ? 'Steer live climb →' : 'Mission control & steering →'}
                 </a>
               )}
-              {t.runId && (
+              {t.runId && !PUBLIC && (
                 <button
                   className="btn"
                   disabled={!!busyAction}

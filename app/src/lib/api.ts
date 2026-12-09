@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { PUBLIC, loadManifest, snapshotUrl } from './public'
 
 // Shared reactive cache of API responses. Every view subscribes to the URLs it needs;
 // old data stays on screen while fresh polls arrive (zero skeleton flash on refresh).
@@ -21,7 +22,14 @@ export async function reload(url: string) {
   if (e.inflight) return e.inflight
   e.inflight = (async () => {
     try {
-      const r = await fetch(url, { headers: { accept: 'application/json' } })
+      let src = url
+      if (PUBLIC) {
+        // Public build: read the static snapshot; anything not exported is simply unavailable.
+        const m = await loadManifest()
+        if (m && !m.urls.includes(url)) throw new Error('not in public snapshot')
+        src = snapshotUrl(url)
+      }
+      const r = await fetch(src, { headers: { accept: 'application/json' } })
       if (!r.ok) throw new Error(`${r.status}`)
       e!.data = await r.json()
       e!.error = undefined
@@ -37,6 +45,7 @@ export async function reload(url: string) {
 }
 
 export async function apiPost<T = any>(url: string, body: unknown = {}): Promise<T> {
+  if (PUBLIC) throw new Error('This public view is read-only.')
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -66,6 +75,8 @@ export async function apiPost<T = any>(url: string, body: unknown = {}): Promise
 }
 
 function subscribe(url: string, every: number) {
+  // The public snapshot changes at most every few minutes: poll gently.
+  if (PUBLIC && every > 0) every = Math.max(every, 300000)
   let e = store.get(url)
   if (!e) {
     e = { every, subs: 0 }
