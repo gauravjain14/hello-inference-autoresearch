@@ -1424,17 +1424,34 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
     r19_b16 = next((r.get("wall_ms") for r in ((s_r19.get("step") or {}).get("regimes") or []) if r.get("batch") == 16), None)
     r19_gsm = (s_r19.get("accuracy") or {}).get("acc") or 0.9666
     s1 = ms_map.get("autonomous_specdec_r1_1_28") or ms_map.get("autonomous_agentx_131k_mtp2_persist") or {}
+    # Dynamically read current live round & active lane count from ledger so evolution never goes stale
+    cur_round = 19
+    active_lanes_count = 4
+    try:
+        loop_p = run_dir / "ledger" / "loop.jsonl"
+        if loop_p.is_file():
+            for ln in loop_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not ln.strip():
+                    continue
+                rec = json.loads(ln).get("rec") or {}
+                if rec.get("kind") == "round_start" and isinstance(rec.get("round"), int):
+                    cur_round = rec["round"]
+                    staffed = rec.get("staffed") or []
+                    if staffed:
+                        active_lanes_count = len(staffed)
+    except Exception:
+        pass
     chapters = [
         {
             "id": "r5_start",
             "version": "Start · engine",
-            "title": "Starting 131K AgentX engine on 1× H200 (prefill & KV pressure exposed)",
+            "title": "Starting 131K multi-turn coding engine on 1× H200 (prefill & KV pressure exposed)",
             "status": "start",
-            "seen": "Unlike the 40K fixed build (89% decode-bound, 13% KV), real 131K multi-turn coding traces spent 86% of c=16 step time in prefill, hit 94% peak KV with 83 evictions, and dropped MTP speculation on every warm prefix hit.",
-            "change": "Decoupled 131K AgentX into its own static target so long-context multi-turn traces get dedicated prefix-state persistence, chunked prefill, and KV management.",
-            "outcome": "Anchor baseline: c=1 9,609 tok/s (157.0 p90i), c=8 34,925 tok/s (115.0 p90i); c=16 unstable before prefix-state fix (vLLM also failed warmup at c=16).",
+            "seen": "Unlike the 40K fixed build (89% decode-bound, 13% KV), real 131K multi-turn coding traces spent 86% of c=16 step time in prefill, hit 94% peak KV with 83 evictions, and dropped speculative decoding on every warm prefix hit.",
+            "change": "Decoupled 131K multi-turn coding into its own static target so long-context sessions get dedicated prefix-state persistence, chunked prefill, and KV management.",
+            "outcome": "Anchor baseline: c=1 9,609 tok/s (157.0 p90 tok/s/user), c=8 34,925 tok/s (115.0 p90 tok/s/user); c=16 unstable (35,424 tok/s, 6 errors; vLLM timed out >25 min during warmup).",
             "measured": {"tput_per_gpu": bl.get("engine_r5_c8_tput_per_gpu") or 34924.9, "c1_tput": bl.get("engine_r5_c1_tput_per_gpu") or 9608.8, "p90_intvty": bl.get("engine_r5_c8_p90_intvty") or 114.96},
-            "flags": ["131,072 max_context", "AgentX traces", "86% prefill @ c=16", "94% peak KV"],
+            "flags": ["131,072 max_context", "Multi-turn coding traces", "86% prefill @ c=16", "94% peak KV"],
             "profiler_variant": "start",
         },
         {
@@ -1442,25 +1459,25 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
             "version": "Gate · r1-1-28",
             "title": "Review gate caught packed sparse-attention routing bug before merge",
             "status": "rejected",
-            "seen": "Persisting shifted MTP-2 288 KiB prefix state lifted c=16 to 48,304 tok/s (+38%), passing speed and 96.66% GSM8K.",
-            "change": "Independent code review blocked merge on F1 (_PackedAttention.run_gated skipped token index_copy when dense=None, misrouting mixed single/multi-token all-sparse batches).",
-            "outcome": "Held from Stable until fixed and covered by planted-bug negative controls — proving speed gains never bypass correctness.",
+            "seen": "Persisting shifted 2-token draft state (288 KiB/slot) across prefix hits lifted c=16 to 48,304 tok/s (+38%), passing speed and 96.66% GSM8K.",
+            "change": "Independent code review blocked merge on a high-severity routing bug: mixed single/multi-token all-sparse batches skipped output scatter when dense attention was absent.",
+            "outcome": "Held from Stable until fixed and covered by planted-bug tests — proving speed gains never bypass correctness.",
             "measured": {
                 "tput_per_gpu": s1.get("c16_tput_per_gpu") or 48303.6,
                 "p90_intvty": s1.get("c16_p90_intvty") or 106.82,
                 "gsm8k_accuracy": s1.get("gsm8k_accuracy") or 0.9666,
             },
-            "flags": ["MTP_GROUP=2 288 KiB persist", "blocked by review F1", "commit c1db511895"],
+            "flags": ["2-token draft cache persist", "blocked by code review", "commit c1db511895"],
             "exp_tag": "g-specdec-r1-1-28",
         },
         {
             "id": "cleared_r19",
             "version": "Stable · cleared-r19",
-            "title": "Merged 131K Stable: shifted MTP-2 prefix persistence + zero-finding review (49,332 tok/s)",
+            "title": "Merged 131K Stable: warm-prefix 2-token speculation + zero-finding review (49,332 tok/s)",
             "status": "shipped",
-            "seen": "Fixing F1 token routing and verifying with two planted-bug negative controls cleared independent review with 0 findings.",
-            "change": "Persisted shifted MTP-2 288 KiB draft state across warm prefix hits (87–92% cache hit rate, AL=1.98–1.99) with batched decode up to 8 requests and clean all-sparse packed attention routing.",
-            "outcome": "Merged into 131K Stable: c=16 hit 49,331.9 tok/s/GPU (+39.3%, 95.0 p90i, 0 errors — where vLLM failed warmup), c=8 36,739.5 (137.9 p90i, +19.9%), c=1 10,022.8 (198.3 p90i, +26.3%), 96.66% GSM8K.",
+            "seen": "Fixing sparse-only token routing and verifying with two planted-bug tests cleared independent code review with 0 findings.",
+            "change": "Persisted shifted 2-token draft state (288 KiB/slot) across warm prefix hits (87–92% cache hit rate, 1.98–1.99 tok/step accepted) with batched decode up to 8 requests and clean sparse-only packed attention routing.",
+            "outcome": "Merged into 131K Stable: c=16 hit 49,331.9 tok/s/GPU (+39.3% vs start, 95.0 p90 tok/s/user, 0 errors — where vLLM timed out >25 min), c=8 36,739.5 (137.9 p90 tok/s/user, +19.9%), c=1 10,022.8 (198.3 p90 tok/s/user, +26.3%), 96.66% GSM8K.",
             "measured": {
                 "decode_b1_ms": round(float(r19_b1), 2) if isinstance(r19_b1, (int, float)) else 7.59,
                 "decode_b16_ms": round(float(r19_b16), 2) if isinstance(r19_b16, (int, float)) else 8.28,
@@ -1473,21 +1490,21 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
                 "gsm8k_accuracy": r19_gsm,
                 "errors": 0,
             },
-            "flags": ["MTP_GROUP=2 prefix persist", "AL=1.98 @ 87–92% hit", "0 review findings", "2/2 negctl passed", "commit 8bb2441ef5"],
+            "flags": ["2-token draft cache persist", "1.98 tok/step @ 87–92% hit", "0 review findings", "2/2 planted-bug tests passed", "commit 8bb2441ef5"],
             "exp_tag": "cleared-r19",
             "profiler_variant": "merged",
             "spec_ref": "qwen131_mtp",
         },
         {
-            "id": "r19_active",
-            "version": "Climbing · Round 19",
-            "title": "Active 4-lane autonomous wave: chunked prefill TTFT, fused QSA prefill, c=16 batched MTP & KV headroom",
+            "id": f"r{cur_round}_active",
+            "version": f"Climbing · Round {cur_round}",
+            "title": f"Active {active_lanes_count}-lane autonomous wave: chunked prefill TTFT, fused QSA prefill, c=16 batched speculation & KV headroom",
             "status": "pending",
             "seen": "With c=16 throughput at 49.3K, the profiler shows 131K's remaining gap vs vLLM is prefill queuing (1.17 s c=8 TTFT vs 0.29 s), 86% prefill step share, and 4096-tok coarse state alignment.",
-            "change": "4 parallel Neon lanes are live on H200: compute-ridge chunked prefill + decode-turn interleaving + 512-tok state alignment + gmu=0.92 (sched-r19-1), fused QSA prefill (kernels-r19-2), SPEC_MAX_BATCH=16 (specdec-r19-3), and boundary-retention prefix checkpointing (sched-r19-4).",
-            "outcome": "In progress on Paid-Tier Neon — steer or inspect live agents directly in Mission Control.",
+            "change": f"{active_lanes_count} parallel compiler agents are active on H200: 8K chunked prefill + decode-turn interleaving + 92% HBM budget, fused QSA prefill + merged input GEMMs, batched 16-request speculative decode (64-row MoE), and boundary-retention prefix checkpointing.",
+            "outcome": "Evaluating live on H200 — inspect active lanes or send a steering direction in Mission Control.",
             "measured": {},
-            "flags": ["4 parallel H200 lanes", "chunked prefill + interleaving", "fused QSA prefill", "SPEC_MAX_BATCH=16"],
+            "flags": [f"{active_lanes_count} parallel H200 lanes", "8K chunked prefill + interleaving", "fused QSA prefill", "16-req batched speculation"],
         },
     ]
     return {"target_id": target_id, "summary": {"start_tput": 35423.6, "end_tput": p16.get("tput_per_gpu") or 49331.9}, "chapters": chapters}

@@ -70,7 +70,7 @@ def index() -> dict:
 @app.get("/hardware")
 def hardware() -> dict:
     return {"cap": cap(), "in_use": in_use(), "price_source": PRICE_SOURCE,
-            "gpus": [{"type": k, **{f: v[f] for f in ("mem_gb", "hbm_tbs", "usd_per_h", "cc")}} for k, v in GPUS.items()]}
+            "gpus": [{"type": k, **{f: v[f] for f in ("mem_gb", "hbm_tbs", "usd_per_h", "cc")}, "launchable": bool(v.get("launchable", True))} for k, v in GPUS.items()]}
 
 
 @app.post("/feasibility")

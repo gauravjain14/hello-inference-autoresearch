@@ -54,7 +54,7 @@ export function TimeSection() {
 
       {/* 2. DISTANCE TO HARDWARE SPEED OF LIGHT (FLOOR BARS) */}
       {latest ? (
-        <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+        <div className="grid opt-grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
           <div className="card">
             <div className="row between" style={{ alignItems: 'flex-end' }}>
               <div>
@@ -128,7 +128,11 @@ function RooflineFormulaCard({ rf, gauges }: { rf: NonNullable<import('../lib/mo
           </p>
         </div>
         <div className="stack gap-4" style={{ textAlign: 'right' }}>
-          <span className="chip mono" style={{ fontSize: 11.5 }}>{rf.source}</span>
+          <span className="chip" style={{ fontSize: 11.5 }}>
+            {String(rf.source ?? '')
+              .replace(/^arc\/accounting\.py\s*\((.+)\)$/i, 'Automated hardware probe · $1')
+              .replace(/^arc\/roofline\.py\s*\((.+)\)$/i, 'Physics roofline · $1')}
+          </span>
           <span className="muted" style={{ fontSize: 12 }}>{rf.hw_summary}</span>
         </div>
       </div>

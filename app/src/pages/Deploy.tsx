@@ -151,10 +151,48 @@ export function Deploy() {
         {policyNote && <div className={`callout ${policyNote.tone}`} style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote.text}</div>}
       </div>
 
-      {/* 3. Packaged Releases & Gateway Endpoints */}
-      <h2 style={{ marginTop: 48 }}>Packaged releases &amp; endpoints</h2>
-      <p className="muted" style={{ marginTop: 6, maxWidth: 720 }}>Verified engine releases recorded in run ledgers and active serving endpoints.</p>
+      {/* 3. Verified Build Branches, Packaged Releases & Gateway Endpoints */}
+      <h2 style={{ marginTop: 48 }}>Release artifacts &amp; serving endpoints</h2>
+      <p className="muted" style={{ marginTop: 6, maxWidth: 740 }}>
+        Verified git build branches, ledger release snapshots, and live gateway endpoints.
+      </p>
       <div className="stack gap-12" style={{ marginTop: 18 }}>
+        {targets.length > 0 && (
+          <div className="card" style={{ padding: 20 }}>
+            <div className="row between wrap" style={{ marginBottom: 12, gap: 8 }}>
+              <h3 style={{ fontSize: 16 }}>Verified static build branches</h3>
+              <span className="faint" style={{ fontSize: 12 }}>Pinned per model, topology &amp; context regime</span>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="tbl" style={{ fontSize: 12.5 }}>
+                <thead>
+                  <tr>
+                    <th style={{ textAlign: 'left' }}>Build</th>
+                    <th style={{ textAlign: 'left' }}>Hardware</th>
+                    <th style={{ textAlign: 'left' }}>Regime</th>
+                    <th style={{ textAlign: 'left' }}>Stable branch</th>
+                    <th style={{ textAlign: 'left' }}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {targets.map((t) => (
+                    <tr key={t.id}>
+                      <td style={{ textAlign: 'left', fontWeight: 600 }}>{t.name}</td>
+                      <td style={{ textAlign: 'left' }}>{t.gpus}× {t.gpu} · {t.parLabel}</td>
+                      <td style={{ textAlign: 'left' }}>{ctxLabel(t.context)} · {t.workloadKind === 'agentx' ? 'Multi-turn coding' : 'Fixed prompts'}</td>
+                      <td style={{ textAlign: 'left' }} className="mono">{t.gitBranch ?? 'main'}</td>
+                      <td style={{ textAlign: 'left' }}>
+                        <span className={`pill ${t.releaseStatus === 'ready' ? 'arc' : 'amber'}`} style={{ height: 20, fontSize: 11, padding: '0 8px' }}>
+                          {t.releaseStatus === 'ready' ? 'Release ready' : 'Active climb'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         {targets.filter((t) => t.runId).map((t) => <Releases key={t.id} t={t} />)}
         <Endpoints />
       </div>
