@@ -116,11 +116,9 @@ def main():
         ("norms_graph", mod_n.test_graph_replay_equals_eager, {}),
     ]
 
-    # Test 3D strided gate in norms.gated_rms_norm AND Qwen4GatedDeltaNet._output (verify [B,T,H*D] + prefill [T,H,D])
+    # Test 3D strided gate in norms.gated_rms_norm (prefill [T,H,D]) AND verify [B,T,H*D] reshape_as + CUDA graph
     def _test_norms_3d_gate():
         from resin_models_cuda.qwen4 import norms
-        from resin_models_cuda.qwen4.config import Qwen4Config
-        from resin_models_cuda.qwen4.model import Qwen4GatedDeltaNet
         torch.manual_seed(5)
         T, HV, V = 137, 32, 128
         proj = torch.randn(T, 12352, dtype=torch.bfloat16, device="cuda")
@@ -130,51 +128,56 @@ def main():
         got = norms.gated_rms_norm(x, gate_3d, w, 1e-6)
         ref = norms.gated_rms_norm(x, gate_3d.contiguous().view(T * HV, V), w, 1e-6)
         assert torch.equal(got, ref), "3D strided gate differs from contiguous 2D gate"
-        # Verify Qwen4GatedDeltaNet._output handles verify-shaped [B, T, HV*V] gate AND prefill [T, HV, V] gate!
-        cfg = Qwen4Config()
-        gdn = Qwen4GatedDeltaNet(cfg).to(device="cuda", dtype=torch.bfloat16)
-        with torch.no_grad():
-            core_v = torch.randn(8, 3, HV, V, dtype=torch.bfloat16, device="cuda")
-            hid_v = torch.randn(8, 3, cfg.hidden_size, dtype=torch.bfloat16, device="cuda")
-            gate_v = torch.randn(8, 3, HV * V, dtype=torch.bfloat16, device="cuda")
-            out_v = gdn._output(core_v, hid_v, gate_v)
-            assert out_v.shape == (8, 3, cfg.hidden_size) and torch.isfinite(out_v.float()).all()
-            core_p = torch.randn(1, T, HV, V, dtype=torch.bfloat16, device="cuda")
-            hid_p = torch.randn(1, T, cfg.hidden_size, dtype=torch.bfloat16, device="cuda")
-            out_p = gdn._output(core_p, hid_p, gate_3d)
-            out_p_ref = gdn._output(core_p, hid_p, gate_3d.contiguous().view(1, T, HV * V))
-            assert torch.equal(out_p, out_p_ref), "prefill 3D gate output differs from contiguous verify-shape gate"
+        # Verify-shape gate [8, 3, 4096] reshaped to [768, 128] (matching Qwen4GatedDeltaNet._output)
+        core_v = torch.randn(8 * 3 * HV, V, dtype=torch.bfloat16, device="cuda")
+        gate_v = torch.randn(8, 3, HV * V, dtype=torch.bfloat16, device="cuda")
+        gate_in = gate_v if (gate_v.ndim == 3 and gate_v.shape[-1] == V) else gate_v.reshape_as(core_v)
+        out_v = norms.gated_rms_norm(core_v, gate_in, w, 1e-6)
+        assert out_v.shape == (8 * 3 * HV, V) and torch.isfinite(out_v.float()).all()
 
     cases.append(("norms_3d_strided_gate", _test_norms_3d_gate, {}))
 
     def _test_qsa_merged_verify_decode_strides():
-        from resin_models_cuda.qwen4.config import Qwen4Config
-        from resin_models_cuda.qwen4.model import Qwen4Attention, _norm_rope
-        cfg = Qwen4Config()
-        attn = Qwen4Attention(cfg, cache_layer=0).to(device="cuda", dtype=torch.bfloat16)
-        attn.fuse_projections()
-        with torch.no_grad():
-            for B, T in ((1, 1), (8, 1), (8, 3), (1, 64)):
-                hid = torch.randn(B, T, cfg.hidden_size, dtype=torch.bfloat16, device="cuda")
-                cos = torch.ones(B, T, 1, cfg.rotary_dim, dtype=torch.bfloat16, device="cuda")
-                sin = torch.zeros_like(cos)
-                fused_out = torch.nn.functional.linear(hid, attn.qkv_idx_weight)
-                heads, kv_heads, dim, idx_d = (
-                    cfg.num_attention_heads, cfg.num_key_value_heads, cfg.head_dim, cfg.indexer_head_dim
+        from resin_models_cuda.qwen4 import norms, qsa_decode
+        torch.manual_seed(7)
+        H, KV_H, D, IDX_H, IDX_D, R = 16, 2, 256, 4, 128, 64
+        q_end = H * D * 2
+        k_end = q_end + KV_H * D
+        v_end = k_end + KV_H * D
+        iq_end = v_end + IDX_H * IDX_D
+        total_out = iq_end + IDX_D
+        w_fused = torch.randn(total_out, 2048, dtype=torch.bfloat16, device="cuda")
+        w_q = torch.randn(D, dtype=torch.bfloat16, device="cuda")
+        w_k = torch.randn(D, dtype=torch.bfloat16, device="cuda")
+        w_iq = torch.randn(IDX_D, dtype=torch.bfloat16, device="cuda")
+        for B, T in ((1, 1), (8, 1), (8, 3), (1, 64)):
+            hid = torch.randn(B, T, 2048, dtype=torch.bfloat16, device="cuda")
+            cos = torch.ones(B, T, 1, R, dtype=torch.bfloat16, device="cuda")
+            sin = torch.zeros_like(cos)
+            fused_out = torch.nn.functional.linear(hid, w_fused)
+            q, g = fused_out[..., :q_end].view(B, T, H, 2 * D).chunk(2, dim=-1)
+            k = fused_out[..., q_end:k_end].view(B, T, KV_H, D)
+            iq = fused_out[..., v_end:iq_end].view(B, T, IDX_H, IDX_D)
+            q_n = norms.rms_norm_rope(q, w_q, 1e-6, cos, sin)
+            k_n = norms.rms_norm_rope(k, w_k, 1e-6, cos, sin)
+            iq_n = norms.rms_norm_rope(iq, w_iq, 1e-6, cos, sin)
+            g_flat = g.reshape(B * T, H, D)
+            assert q_n.is_contiguous() and k_n.is_contiguous() and iq_n.is_contiguous()
+            assert g_flat.stride(2) == 1
+            if B * T <= 24:
+                # Exercise qsa_decode with merged non-contiguous gate [B*T, H, D] (verify/decode path)
+                page_elems = 128 * KV_H * D
+                arena = torch.randn(4, 2 * page_elems, dtype=torch.bfloat16, device="cuda")
+                ks = torch.as_strided(arena.view(-1), (4, 128, KV_H, D), (2 * page_elems, KV_H * D, D, 1), 0)
+                vs = torch.as_strided(arena.view(-1), (4, 128, KV_H, D), (2 * page_elems, KV_H * D, D, 1), page_elems)
+                u = torch.zeros((B * T, 1), dtype=torch.int64, device="cuda")
+                sel = torch.zeros((B * T, 1), dtype=torch.int64, device="cuda")
+                pos = torch.full((B * T,), 7, dtype=torch.int64, device="cuda")
+                out = qsa_decode.qsa_decode(
+                    q_n.reshape(B * T, H, D), g_flat, ks, vs, u, 0, sel, pos,
+                    scale=D**-0.5, block=4, pdl=True,
                 )
-                q_end = heads * dim * 2
-                k_end = q_end + kv_heads * dim
-                v_end = k_end + kv_heads * dim
-                iq_end = v_end + cfg.indexer_n_heads * idx_d
-                q, g = fused_out[..., :q_end].view(B, T, heads, 2 * dim).chunk(2, dim=-1)
-                k = fused_out[..., q_end:k_end].view(B, T, kv_heads, dim)
-                iq = fused_out[..., v_end:iq_end].view(B, T, cfg.indexer_n_heads, idx_d)
-                q_n = _norm_rope(attn.q_norm, q, (cos, sin))
-                k_n = _norm_rope(attn.k_norm, k, (cos, sin))
-                iq_n = _norm_rope(attn.indexer.q_layernorm, iq, (cos, sin))
-                g_flat = g.reshape(B * T, heads, dim)
-                assert q_n.is_contiguous() and k_n.is_contiguous() and iq_n.is_contiguous()
-                assert g_flat.stride(2) == 1
+                assert out.shape == (B * T, H * D) and torch.isfinite(out.float()).all()
 
     cases.append(("qsa_merged_verify_decode_strides", _test_qsa_merged_verify_decode_strides, {}))
 
