@@ -437,7 +437,11 @@ class Qwen4GatedDeltaNet(nn.Module):
         core = core.reshape(-1, self.config.linear_value_head_dim)
         if gate is None:
             gate_in = self.in_proj_z(hidden).reshape_as(core)
-        elif gate.ndim == 3 and core.is_cuda:
+        elif (
+            gate.ndim == 3
+            and gate.shape[-1] == self.config.linear_value_head_dim
+            and core.is_cuda
+        ):
             gate_in = gate
         else:
             gate_in = gate.reshape_as(core)
