@@ -44,6 +44,17 @@ export function CompareSection() {
           />
         </div>
         {activeView === 'bars' ? <CompareBars series={shown} k={k} concs={d.concs} /> : <Pareto series={shown} concs={d.concs} />}
+        {t.context >= 65536 && t.model.includes('Qwen4') && val(t.vllm[16], 'tput') === undefined && (
+          <div className="callout amber" style={{ marginTop: 14, padding: '11px 14px', fontSize: 13 }}>
+            <div>
+              <b style={{ color: 'var(--ink)' }}>vLLM reference failed at 16 users (131K):</b>{' '}
+              On the exact same 1× H200 and trace, <span className="mono">vllm/vllm-openai:qwen4</span> recorded{' '}
+              <b>0 completed requests</b>, 2 warmup crashes (<span className="mono">AttributeError</span>), and hung for{' '}
+              <b>25.0 min</b> until <span className="mono">SIGTERM</span>. Arc’s Stable build served all{' '}
+              <b>191 requests</b> at <b>49,332 tok/s/GPU</b> with <b>0 errors</b> and <b>96.66% GSM8K</b>.
+            </div>
+          </div>
+        )}
         <div className="hr" />
         <Disclosure summary={<span className="muted">Full measured table</span>}>
           <div style={{ overflowX: 'auto' }}>
