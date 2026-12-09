@@ -111,7 +111,7 @@ if TYPE_CHECKING:
 
 _LOG = logging.getLogger(__name__)
 _CACHE_WORKSPACE_BYTES = 512 * 1024**2
-_ACTIVATION_RESERVE_BYTES = 12 * 1024**3
+_ACTIVATION_RESERVE_BYTES = int(2.5 * 1024**3)
 _QSA_WORKSPACE_BYTES = 128 * 1024**2
 SPEC_MAX_BATCH_ENV = "RESIN_QWEN4_SPEC_MAX_BATCH"
 
@@ -433,6 +433,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
 
         self.cache_geometry = Qwen4CacheGeometry.from_config(config, include_mtp=drafting)
         torch.cuda.synchronize(self.device)
+        torch.cuda.empty_cache()
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
         reserved = 1 + graph_scratch_parent_count(self.cache_geometry.packings, max_batch_size)
         # Prompt graph regions' static buffers are planned on top of the activation reserve.
@@ -450,7 +451,10 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             gpu_memory_utilization,
             self.cache_geometry.slab_bytes,
             reserved_parent_count=reserved,
-            overhead_bytes=_CACHE_WORKSPACE_BYTES + _ACTIVATION_RESERVE_BYTES + region_bytes,
+            overhead_bytes=_CACHE_WORKSPACE_BYTES
+            + _QSA_WORKSPACE_BYTES
+            + _ACTIVATION_RESERVE_BYTES
+            + region_bytes,
         )
         slab_capacity = capacity.parent_capacity
         if cache_slab_capacity is not None:
@@ -463,7 +467,34 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         )
         self._free_at_plan = free_memory
         self._planned_bytes = (
-            self.cache_capacity_plan.allocation_bytes + _CACHE_WORKSPACE_BYTES + region_bytes
+            self.cache_capacity_plan.allocation_bytes
+            + _CACHE_WORKSPACE_BYTES
+            + _QSA_WORKSPACE_BYTES
+            + region_bytes
+        )
+        ple_summary = [
+            (
+                layer_id,
+                "pinned-host-UVA"
+                if self._model.language_model.layers[layer_id].ple.ple_embedding.is_cpu_offloaded
+                else str(self._model.language_model.layers[layer_id].ple.ple_embedding.table.device),
+                tuple(self._model.language_model.layers[layer_id].ple.ple_embedding.table.shape),
+                self._model.language_model.layers[layer_id].ple.ple_embedding.table.nbytes
+                / 1024**3,
+            )
+            for layer_id in config.ple_layers
+        ]
+        _LOG.warning(
+            "Qwen4 memory plan: free_at_plan=%.2f GiB, cache_budget=%.2f GB (%.2f GiB), "
+            "slabs=%d (+%d reserved, %.2f GB alloc), activation_reserve=%.2f GiB, PLE=%s",
+            free_memory / 1024**3,
+            self.cache_capacity_plan.cache_budget_bytes / 1e9,
+            self.cache_capacity_plan.cache_budget_bytes / 1024**3,
+            self.cache_capacity_plan.parent_capacity,
+            self.cache_capacity_plan.reserved_parent_count,
+            self.cache_capacity_plan.allocation_bytes / 1e9,
+            _ACTIVATION_RESERVE_BYTES / 1024**3,
+            ple_summary,
         )
         self.cache_layout = self.cache_geometry.layout(slab_capacity)
         self._cache = Qwen4CacheArena(
@@ -728,6 +759,12 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
             for w_dtype in (torch.bfloat16, torch.float32):
                 g3_w = torch.ones((self.config.linear_value_head_dim,), dtype=w_dtype, device=device)
                 gated_rms_norm(g3_x, g3_g, g3_w, self.config.rms_norm_eps)
+            # Warm CPU-offloaded PLE UVA gather kernel outside live serving traffic.
+            dummy_tok = torch.zeros((1, 1), dtype=torch.long, device=device)
+            for layer_id in self.config.ple_layers:
+                emb = self._model.language_model.layers[layer_id].ple.ple_embedding
+                if emb.is_cpu_offloaded:
+                    emb.lookup(dummy_tok, dummy_tok, dummy_tok)
             torch.cuda.empty_cache()
 
     def capture_cuda_graphs(self):
@@ -737,6 +774,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
         stats = super().capture_cuda_graphs()
         self._warm_qsa_kernels()
         torch.cuda.synchronize(self.device)
+        torch.cuda.empty_cache()
         free_after, _ = torch.cuda.mem_get_info(self.device)
         used = activation_reserve_use(
             self._free_at_plan, free_after, self._planned_bytes, _ACTIVATION_RESERVE_BYTES

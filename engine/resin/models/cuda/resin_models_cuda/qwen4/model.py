@@ -34,6 +34,7 @@ from resin_models_cuda.qwen4.moe_decode import (
 )
 from resin_models_cuda.qwen4.packing import PackedRows
 from resin_models_cuda.qwen4.pdl import decode_pdl
+from resin_models_cuda.qwen4.ple import ple_ngram_gather_dequant, resolve_table_device_ptr
 
 _LOG = logging.getLogger(__name__)
 
@@ -230,6 +231,20 @@ class Qwen4NGramEmbedding(nn.Module):
         self.register_buffer("table", torch.empty(0), persistent=False)
         self.register_buffer("row_scales", torch.empty(0), persistent=False)
         self.rows_per_scale = 0
+        self.table_device_ptr = 0
+
+    @property
+    def is_cpu_offloaded(self) -> bool:
+        return self.table.numel() > 0 and not self.table.is_cuda and self.table.is_pinned()
+
+    def set_table(self, table: Tensor, *, device_ptr: int | None = None) -> None:
+        self.table = table
+        if device_ptr is not None:
+            self.table_device_ptr = int(device_ptr)
+        elif table.numel() > 0 and (table.is_cuda or table.is_pinned()):
+            self.table_device_ptr = resolve_table_device_ptr(table)
+        else:
+            self.table_device_ptr = 0
 
     def row_ids(self, current: Tensor, previous: Tensor, second: Tensor) -> Tensor:
         m = self.multipliers
@@ -251,6 +266,26 @@ class Qwen4NGramEmbedding(nn.Module):
         """BF16 embeddings [B, T, ple_embed_dim] of each position's n-gram tokens."""
         if self.config.ngram_size != 3:
             raise ValueError("Qwen4 PLE supports ngram_size 3")
+        if current.is_cuda and not self.table.is_cuda:
+            if not self.table.is_pinned():
+                raise RuntimeError(
+                    "Qwen4 PLE table is on CPU without pinned memory; cannot run CUDA UVA lookup"
+                )
+            device_ptr = self.table_device_ptr or resolve_table_device_ptr(self.table)
+            self.table_device_ptr = device_ptr
+            return ple_ngram_gather_dequant(
+                current,
+                previous,
+                second,
+                table=self.table,
+                table_device_ptr=device_ptr,
+                row_scales=self.row_scales,
+                rows_per_scale=self.rows_per_scale,
+                multipliers=self.multipliers,
+                head_sizes=self.head_sizes,
+                head_offsets=self.head_offsets,
+                heads_per_ngram=self.config.heads_per_ngram,
+            )
         rows = self.row_ids(current, previous, second)  # [B, T, heads]
         values = self.table[rows].float()
         if self.rows_per_scale:
@@ -287,13 +322,17 @@ class Qwen4PLELayer(nn.Module):
         context: Tensor,
         conv_state: Tensor,
         packing: PackedRows | None = None,
+        *,
+        prefetched: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """hyper [B, T, hc*H]; context [B, 2] int64; conv_state [B, hc*H, 9] BF16.
 
         With ``packing``, B == 1 holds the packed rows and ``context``/``conv_state``
         hold one entry per row (as do the returned history and state).
         """
-        if packing is None:
+        if prefetched is not None:
+            embeddings, history = prefetched
+        elif packing is None:
             embeddings = self.ple_embedding(token_ids, context)
             history = torch.cat((context, token_ids.long()), dim=1)[:, -context.shape[1] :]
         else:
@@ -864,6 +903,55 @@ class Qwen4TextModel(nn.Module):
         embedded = torch.cat((frequencies, frequencies), dim=-1)
         return embedded.cos().to(dtype), embedded.sin().to(dtype)
 
+    def _start_ple_prefetch(
+        self,
+        token_ids: Tensor,
+        ple_states: tuple[Tensor, Tensor],
+        packing: PackedRows,
+    ) -> tuple[int, Tensor, Tensor, tuple[Tensor, Tensor, Tensor]] | None:
+        """Overlap the first CPU-offloaded PLE table lookup on a side stream while earlier layers run."""
+        if not token_ids.is_cuda or torch.cuda.is_current_stream_capturing():
+            return None
+        ple_index = next(
+            (i for i, layer in enumerate(self.layers) if isinstance(layer.ple, Qwen4PLELayer)),
+            None,
+        )
+        if ple_index is None or ple_index == 0:
+            return None
+        emb = self.layers[ple_index].ple.ple_embedding
+        if not emb.is_cpu_offloaded:
+            return None
+        stream = getattr(self, "_ple_stream", None)
+        if stream is None or stream.device != token_ids.device:
+            stream = torch.cuda.Stream(device=token_ids.device)
+            self._ple_stream = stream
+            self._ple_ready = torch.cuda.Event()
+            self._ple_done = torch.cuda.Event()
+        main_stream = torch.cuda.current_stream(token_ids.device)
+        current, previous, second, history = packing.ngram_shifts(
+            token_ids.long(), ple_states[0], emb.eos
+        )
+        self._ple_ready.record(main_stream)
+        current.record_stream(stream)
+        previous.record_stream(stream)
+        second.record_stream(stream)
+        with torch.cuda.stream(stream):
+            stream.wait_event(self._ple_ready)
+            embeddings = emb.lookup(current, previous, second)
+            self._ple_done.record(stream)
+        return ple_index, embeddings, history, (current, previous, second)
+
+    def _finish_ple_prefetch(
+        self,
+        prefetch: tuple[int, Tensor, Tensor, tuple[Tensor, Tensor, Tensor]],
+        device: torch.device,
+    ) -> tuple[Tensor, Tensor]:
+        _, embeddings, history, _ = prefetch
+        main_stream = torch.cuda.current_stream(device)
+        main_stream.wait_event(self._ple_done)
+        embeddings.record_stream(main_stream)
+        return embeddings, history
+
     def forward(
         self,
         token_ids: Tensor,
@@ -906,14 +994,22 @@ class Qwen4TextModel(nn.Module):
                 self.prefill_layer_region if prefill_region is None else prefill_region,
             )
         ple_out = None
+        ple_prefetch = self._start_ple_prefetch(token_ids, ple_states, packing)
         recurrent_out, convolution_out = [], []
         linear_index = 0
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
             if layer.ple is not None:
                 context, conv_state = ple_states
-                added, context, conv_state = layer.ple(
-                    hyper, token_ids, context, conv_state, packing
-                )
+                if ple_prefetch is not None and ple_prefetch[0] == index:
+                    prefetched = self._finish_ple_prefetch(ple_prefetch, token_ids.device)
+                    ple_prefetch = None
+                    added, context, conv_state = layer.ple(
+                        hyper, token_ids, context, conv_state, packing, prefetched=prefetched
+                    )
+                else:
+                    added, context, conv_state = layer.ple(
+                        hyper, token_ids, context, conv_state, packing
+                    )
                 hyper = hyper + added
                 ple_out = (context, conv_state)
             mixed, weights = layer.attn_hyper_connection(hyper)
@@ -971,6 +1067,7 @@ class Qwen4TextModel(nn.Module):
         mixed: Tensor | None = None
         logits: Tensor | None = None
         ple_out = None
+        ple_prefetch = self._start_ple_prefetch(token_ids, ple_states, packing)
         recurrent_out, convolution_out = [], []
         linear_index = 0
         for index, layer in enumerate(self.layers):
@@ -980,9 +1077,16 @@ class Qwen4TextModel(nn.Module):
                         hyper = apply_pending(hyper, pending, config.hc_count)
                         pending = None
                     context, conv_state = ple_states
-                    added, context, conv_state = layer.ple(
-                        hyper[None], token_ids, context, conv_state, packing
-                    )
+                    if ple_prefetch is not None and ple_prefetch[0] == index:
+                        prefetched = self._finish_ple_prefetch(ple_prefetch, token_ids.device)
+                        ple_prefetch = None
+                        added, context, conv_state = layer.ple(
+                            hyper[None], token_ids, context, conv_state, packing, prefetched=prefetched
+                        )
+                    else:
+                        added, context, conv_state = layer.ple(
+                            hyper[None], token_ids, context, conv_state, packing
+                        )
                     hyper = hyper + added[0]
                     ple_out = (context, conv_state)
                 hyper, mixed, logits = layer.attn_hyper_connection.decode(hyper, pending)

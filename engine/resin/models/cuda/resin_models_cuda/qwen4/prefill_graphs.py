@@ -74,14 +74,24 @@ def region_buffer_bytes(config, max_tokens: int) -> int:
     return max_tokens * columns * torch.bfloat16.itemsize
 
 
+_NEGATIVE_RESERVE_TOLERANCE_BYTES = 64 * 1024**2
+
+
 def activation_reserve_use(
     free_at_plan: int, free_after_capture: int, planned_bytes: int, reserve_bytes: int
 ) -> int:
     """Device bytes the graph captures (and everything else allocated after the cache plan
     besides the planned ``planned_bytes``: KV pool, workspace, region buffers) took out of
     the activation reserve; more than ``reserve_bytes`` is an error, since the KV pool was
-    sized on the assumption that it fits."""
+    sized on the assumption that it fits. A large negative value indicates stale
+    caching-allocator segments distorted ``free_at_plan`` and is also rejected."""
     used = free_at_plan - free_after_capture - planned_bytes
+    if used < -_NEGATIVE_RESERVE_TOLERANCE_BYTES:
+        raise RuntimeError(
+            f"CUDA graph capture memory accounting is negative ({used / 1024**3:.2f} GiB); "
+            "release caching-allocator segments with torch.cuda.empty_cache() before "
+            "measuring free_at_plan and free_after"
+        )
     if used > reserve_bytes:
         raise RuntimeError(
             f"CUDA graph capture took {used / 1024**3:.2f} GiB beyond the planned allocations; "
