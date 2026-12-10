@@ -503,7 +503,8 @@ def plan_round(
                             "--disallowedTools",
                             "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch",
                             "--max-budget-usd",
-                            "1.25",
+                            os.environ.get("ARC_ARCHITECT_MAX_USD", "1.25"),
+                            *agents.orchestrator_claude_flags(),
                         ]
                         run_cwd = str(checkout)
                     proc = subprocess.run(

@@ -273,6 +273,7 @@ def research_bottleneck(
                         "Edit,Write,Bash,NotebookEdit,Read,Glob,Grep",
                         "--max-budget-usd",
                         f"{max_budget_usd:.2f}",
+                        *agents.orchestrator_claude_flags(),
                     ]
                 drop_keys = {"ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}
                 if backend == "agy":

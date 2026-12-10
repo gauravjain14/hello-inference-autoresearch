@@ -90,6 +90,18 @@ AGENT_SETTINGS = {"includeCoAuthoredBy": False, "cleanupPeriodDays": 30,
                   "permissions": {"deny": ["WebFetch", "WebSearch"]}}
 AGENT_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
              "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+if os.environ.get("ARC_AGENT_MODEL", "").strip():  # the default model of every Claude agent: lanes, reviewers, kar's
+    AGENT_ENV["ANTHROPIC_MODEL"] = os.environ["ARC_AGENT_MODEL"].strip()
+
+
+def orchestrator_claude_flags() -> list[str]:
+    """Model and effort for the orchestrator's own Claude calls (Chief Architect, researcher): ARC_ORCHESTRATOR_MODEL,
+    ARC_ORCHESTRATOR_EFFORT. Empty when unset, so the Claude CLI's defaults apply."""
+    model = os.environ.get("ARC_ORCHESTRATOR_MODEL", "").strip()
+    effort = os.environ.get("ARC_ORCHESTRATOR_EFFORT", "").strip()
+    return [*(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+
+
 DRY_RUN_KNOBS = ("ARC_REPLAY", "ARC_MOCK_TAP", "ARC_MOCK_API_LIMIT")  # the mocks' own switches, passed to mock agents only
 
 
