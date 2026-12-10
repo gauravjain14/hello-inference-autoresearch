@@ -674,7 +674,7 @@ class RunSpec(BaseModel):
     model: str
     revision: str | None = None
     hardware: Hardware = Field(default_factory=Hardware)
-    budget_usd: float = Field(25.0, gt=0, le=800)
+    budget_usd: float = Field(25.0, gt=0, le=100_000)
     timeline_h: float = Field(4.0, gt=0, le=168)
     # stop cleanly after this phase (plan, feasibility, weights, hardware, ...): a run that only analyses or measures a part
     stop_after: Literal["plan", "feasibility", "weights", "hardware", "reference", "calibration", "engine", "profile",
