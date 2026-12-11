@@ -108,25 +108,31 @@ ALLOWED = {"--url", "--model", "--tokenizer", "--concurrency", "--benchmark-dura
            "--server-metrics", "--output-artifact-dir", "--public-dataset"}
 
 
-def check_argv(a: list[str], text: str | None = None) -> list[str]:
+def check_argv(a: list[str], text: str | None = None, max_context: int | None = None) -> list[str]:
     """Why this harness command is not the fixed benchmark; [] when it is. Every flag must be one the fixed benchmark
-    uses: an unknown flag is refused, so a new one can't slip in unseen."""
+    uses: an unknown flag is refused, so a new one can't slip in unseen. Models whose context window is below the
+    corpus peak (< 1M) pass InferenceX's --max-context-length <max_context> (loadgen.py)."""
     s = settings(text)
+    cap_ctx = int(max_context) if max_context is not None and int(max_context) < 1_000_000 else None
+    allowed = ALLOWED | ({"--max-context-length"} if cap_ctx is not None else set())
+    forbidden = tuple(f for f in FORBIDDEN if f != "--max-context-length") if cap_ctx is not None else FORBIDDEN
     bad = []
     if len(a) < 2 or Path(a[0]).name != "agentx" or a[1] != "profile":
         bad.append(f"not an `agentx profile` command: {a[:2]}")
     for flag in (x for x in a if isinstance(x, str) and x.startswith("--")):
         name = flag.split("=", 1)[0]
-        if name in FORBIDDEN:
+        if name in forbidden:
             bad.append(f"{name} is not allowed")
-        elif name not in ALLOWED:
+        elif name not in allowed:
             bad.append(f"{name} is not part of the fixed benchmark")
         elif "=" in flag:
             bad.append(f"{flag}: give the value as its own word, so it can be checked")
-    for flag in ALLOWED - {"--server-metrics"}:
+    for flag in allowed - {"--server-metrics"}:
         n = a.count(flag)
         if n != 1 and flag != "--tokenizer-trust-remote-code":
             bad.append(f"{flag} appears {n} times")
+    if cap_ctx is not None and _value(a, "--max-context-length") != str(cap_ctx):
+        bad.append(f"max-context-length {_value(a, '--max-context-length')!r}: the run's window is {cap_ctx}")
     if _value(a, "--benchmark-duration") != str(s["seconds"]):
         bad.append(f"duration {_value(a, '--benchmark-duration')!r}: the file says {s['seconds']}")
     if _value(a, "--public-dataset") != s["trace"]:
@@ -387,7 +393,7 @@ def _drop(args: list[str], flag: str) -> list[str]:
     return out
 
 
-def check_points(points: list[dict]) -> list[str]:
+def check_points(points: list[dict], max_context: int | None = None) -> list[str]:
     """After a run: every point's own recorded command (loadgen.run_point keeps argv without the program) must be the
     fixed one. Returns the reasons, one per bad point; [] when every point is fixed."""
     bad = []
@@ -396,7 +402,7 @@ def check_points(points: list[dict]) -> list[str]:
         if not a:
             bad.append(f"c{p.get('conc')}: no recorded command")
             continue
-        why = check_argv([AGENTX, *a])
+        why = check_argv([AGENTX, *a], max_context=max_context)
         p["fixed_benchmark"] = not why
         if why:
             p["not_fixed_because"] = why

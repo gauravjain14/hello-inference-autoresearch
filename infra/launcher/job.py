@@ -375,11 +375,11 @@ def _fixed_lock(spec: RunSpec, conc: list[int], duration: int, benchmark: str | 
     return ("refused, not the fixed benchmark (docs/benchmark_fixed.md): " + "; ".join(why)) if why else None
 
 
-def _check_fixed(res: dict, benchmark: str | None) -> None:
+def _check_fixed(res: dict, benchmark: str | None, max_context: int | None = None) -> None:
     """After a locked run: the command each load actually ran, checked again (the same check for both engines)."""
     from arc import fixed_benchmark as fb
     res["benchmark"] = benchmark or "fixed"
-    bad = fb.check_points(res.get("points") or [])
+    bad = fb.check_points(res.get("points") or [], max_context=max_context)
     if bad and not res.get("error"):
         res["error"] = "a load ran another command than the fixed benchmark's: " + " | ".join(bad)
 
@@ -421,7 +421,7 @@ def job_agentx(rid: str, spec: RunSpec, p: dict) -> dict:
     _recompute_points(res, d, spec.hardware.count)
     _replay_error(res)
     if locked:
-        _check_fixed(res, p.get("benchmark"))
+        _check_fixed(res, p.get("benchmark"), max_context=getattr(spec.workload, "max_context", None))
         if (why := fb.check_serve_args(spec.model, p.get("benchmark"), res.get("serve_args"))) and not res.get("error"):
             res["error"] = "the server ran another acceptance than the fixed benchmark's: " + "; ".join(why)
     (d / "agentx.json").write_text(json.dumps(res, indent=1, default=str))
@@ -570,7 +570,7 @@ def job_resin(rid: str, spec: RunSpec, p: dict) -> dict:
     _recompute_points(res, d, spec.hardware.count)
     _replay_error(res)
     if locked:
-        _check_fixed(res, p.get("benchmark"))
+        _check_fixed(res, p.get("benchmark"), max_context=getattr(spec.workload, "max_context", None))
         if not res.get("error") and res.get("points") and res.get("fresh_per_load") is not True:
             res["error"] = "the loads did not each run on a fresh server (the fixed benchmark's rule)"
         want_k = fb.per_model(spec.model)["draft_tokens"] if p.get("synthetic_al") is not None else None
