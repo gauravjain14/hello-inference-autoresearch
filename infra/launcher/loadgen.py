@@ -323,6 +323,19 @@ def ensure_tokenizer_ready(tokenizer: str, log=print) -> dict[str, str]:
     return {}
 
 
+_AIPERF_INIT_RACE = "has no attribute '_conversation_cache'"
+_AIPERF_WARMUP_ABORT = "Run aborted (warmup_failure)"
+
+
+def _has_aiperf_init_race(stdout_path: str) -> bool:
+    """Detect agentx-harness 1.0.14's 1ms startup race (Worker._conversation_cache not yet initialized)."""
+    try:
+        text = Path(stdout_path).read_text(errors="replace")
+    except OSError:
+        return False
+    return _AIPERF_INIT_RACE in text and _AIPERF_WARMUP_ABORT in text
+
+
 def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, log=print, *,
         health_url: str | None = None, deadline: float | None = None, rel: dict | None = None,
         hard_deadline: float | None = None) -> dict:
@@ -341,58 +354,76 @@ def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, l
         if idx + 1 < len(a):
             tok_env = ensure_tokenizer_ready(a[idx + 1], log=log)
     env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", **tok_env, **(env_extra or {})}
-    t0 = time.time()
-    failure, next_check, bad_since = None, t0 + rel["health_every_s"], None
-    seen, seen_at, noted, read_at = None, t0, 0.0, 0.0  # the harness's latest progress, and when it last moved
-    with open(f"{out_dir}/harness.stdout", "w") as fo, open(f"{out_dir}/harness.stderr", "w") as fe:
-        p = subprocess.Popen(a, stdout=fo, stderr=fe, env=env)
-        while p.poll() is None:
-            time.sleep(POLL_S)
-            now = time.time()
-            if alive is not None and not alive():
-                failure = _failure("engine_exited", t0, "the engine process exited during the load")
-            elif health_url and now >= next_check:
-                next_check = now + rel["health_every_s"]
-                if healthy(health_url, rel["health_timeout_s"]):
-                    bad_since = None
-                else:
-                    bad_since = bad_since or now
-                    if now - bad_since >= rel["unhealthy_after_s"]:
-                        failure = _failure("engine_unresponsive", t0, f"{health_url} failed every check for "
-                                                                      f"{now - bad_since:.0f} s")
-            if hard_deadline is not None and now - read_at >= PROGRESS_EVERY_S:  # followed from the start
-                read_at, got = now, returned(f"{out_dir}/harness.stdout")
-                if got != seen:
-                    seen, seen_at = got, now
-            if failure is None and deadline is not None and now >= deadline and p.poll() is None:
-                still = hard_deadline is not None and now < hard_deadline and now - seen_at < rel["stall_s"]
-                if still and now - noted >= 600:
-                    noted = now
-                    log(f"[harness] {now - deadline:.0f} s past the allowance; still returning requests ({seen}, the last "
-                        f"{now - seen_at:.0f} s ago): running on, at most until {hard_deadline - t0:.0f} s")
-                if not still:
-                    if hard_deadline is None:
-                        why = f"the load was still running at its limit, {deadline - t0:.0f} s after it started"
-                    elif now >= hard_deadline:
-                        why = (f"the load was still running at its hard ceiling, {hard_deadline - t0:.0f} s after it "
-                               f"started ({now - deadline:.0f} s past its allowance; last progress {seen})")
+    max_attempts = 3
+    stdout_path = f"{out_dir}/harness.stdout"
+    stderr_path = f"{out_dir}/harness.stderr"
+    artifacts_dir = f"{out_dir}/aiperf_artifacts"
+    for attempt in range(1, max_attempts + 1):
+        t0 = time.time()
+        failure, next_check, bad_since = None, t0 + rel["health_every_s"], None
+        seen, seen_at, noted, read_at = None, t0, 0.0, 0.0  # the harness's latest progress, and when it last moved
+        race_hit = False
+        with open(stdout_path, "w") as fo, open(stderr_path, "w") as fe:
+            p = subprocess.Popen(a, stdout=fo, stderr=fe, env=env)
+            while p.poll() is None:
+                time.sleep(POLL_S)
+                now = time.time()
+                if alive is not None and not alive():
+                    failure = _failure("engine_exited", t0, "the engine process exited during the load")
+                elif health_url and now >= next_check:
+                    next_check = now + rel["health_every_s"]
+                    if healthy(health_url, rel["health_timeout_s"]):
+                        bad_since = None
                     else:
-                        why = (f"no request returned for {now - seen_at:.0f} s past the allowance (a stall; last "
-                               f"progress {seen}), {now - t0:.0f} s after it started")
-                    failure = _failure("load_overran", t0, why)
-            if failure:
-                _end(p)
-                break
-    out = Path(f"{out_dir}/harness.stdout").read_text(errors="replace")
-    err = Path(f"{out_dir}/harness.stderr").read_text(errors="replace")
-    log(f"[harness] rc={p.returncode} in {(time.time() - t0) / 60:.1f} min"
-        + (f"; stopped: {failure['class']}: {failure['detail']}" if failure else ""))
-    back = replayed(a) if p.returncode == 0 and failure is None else None  # a load that broke is already no measurement
-    if back and back["why"]:
-        log(f"[harness] {back['why']}")
-    return {"rc": p.returncode, "minutes": round((time.time() - t0) / 60, 2), "stdout": out + "\n" + err,
-            "tail": (out + err)[-3000:], "failure": failure, "replay": back,
-            "extended_s": round(max(0.0, time.time() - deadline), 1) if deadline is not None and hard_deadline else 0.0}
+                        bad_since = bad_since or now
+                        if now - bad_since >= rel["unhealthy_after_s"]:
+                            failure = _failure("engine_unresponsive", t0, f"{health_url} failed every check for "
+                                                                          f"{now - bad_since:.0f} s")
+                # Catch agentx-harness 1.0.14 startup race early so it neither fails c=16 nor hangs 80 min on teardown.
+                if failure is None and now - t0 <= 120 and _has_aiperf_init_race(stdout_path):
+                    race_hit = True
+                    _end(p)
+                    break
+                if hard_deadline is not None and now - read_at >= PROGRESS_EVERY_S:  # followed from the start
+                    read_at, got = now, returned(stdout_path)
+                    if got != seen:
+                        seen, seen_at = got, now
+                if failure is None and deadline is not None and now >= deadline and p.poll() is None:
+                    still = hard_deadline is not None and now < hard_deadline and now - seen_at < rel["stall_s"]
+                    if still and now - noted >= 600:
+                        noted = now
+                        log(f"[harness] {now - deadline:.0f} s past the allowance; still returning requests ({seen}, the last "
+                            f"{now - seen_at:.0f} s ago): running on, at most until {hard_deadline - t0:.0f} s")
+                    if not still:
+                        if hard_deadline is None:
+                            why = f"the load was still running at its limit, {deadline - t0:.0f} s after it started"
+                        elif now >= hard_deadline:
+                            why = (f"the load was still running at its hard ceiling, {hard_deadline - t0:.0f} s after it "
+                                   f"started ({now - deadline:.0f} s past its allowance; last progress {seen})")
+                        else:
+                            why = (f"no request returned for {now - seen_at:.0f} s past the allowance (a stall; last "
+                                   f"progress {seen}), {now - t0:.0f} s after it started")
+                        failure = _failure("load_overran", t0, why)
+                if failure:
+                    _end(p)
+                    break
+        out = Path(stdout_path).read_text(errors="replace")
+        err = Path(stderr_path).read_text(errors="replace")
+        if failure is None and (race_hit or (p.returncode != 0 and _AIPERF_INIT_RACE in out and _AIPERF_WARMUP_ABORT in out)):
+            if attempt < max_attempts:
+                log(f"[harness] aiperf _conversation_cache startup race on attempt {attempt}/{max_attempts}; retrying in 3 s")
+                import shutil
+                shutil.rmtree(artifacts_dir, ignore_errors=True)
+                time.sleep(3)
+                continue
+        log(f"[harness] rc={p.returncode} in {(time.time() - t0) / 60:.1f} min"
+            + (f"; stopped: {failure['class']}: {failure['detail']}" if failure else ""))
+        back = replayed(a) if p.returncode == 0 and failure is None else None  # a load that broke is already no measurement
+        if back and back["why"]:
+            log(f"[harness] {back['why']}")
+        return {"rc": p.returncode, "minutes": round((time.time() - t0) / 60, 2), "stdout": out + "\n" + err,
+                "tail": (out + err)[-3000:], "failure": failure, "replay": back,
+                "extended_s": round(max(0.0, time.time() - deadline), 1) if deadline is not None and hard_deadline else 0.0}
 
 
 class Server:
