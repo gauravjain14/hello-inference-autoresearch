@@ -316,7 +316,7 @@ export function isBlocked(review: any) {
   return Array.isArray(review.findings) && review.findings.some((f: any) => f?.severity === 'blocking')
 }
 function statusOf(tag: string, verdict?: any): Status {
-  if (/^calibration/.test(tag)) return 'reference'
+  if (/^(?:calibration|vllm-)/.test(tag)) return 'reference'
   if (ENGINE_TAG.test(tag)) return 'engine'
   const v = verdict?.verdict
   if (!v) return 'pending'

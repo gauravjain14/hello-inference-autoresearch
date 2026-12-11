@@ -29,3 +29,10 @@ CREATE TABLE IF NOT EXISTS models (
   weights_bytes INTEGER,              -- NULL when the repo has no safetensors metadata
   checked_at    INTEGER NOT NULL      -- Unix ms
 );
+
+-- Live scrubbed orchestrator-to-subagent tree snapshots pushed every 60 s by the owner workstation.
+CREATE TABLE IF NOT EXISTS live_trees (
+  run_id      TEXT    PRIMARY KEY,
+  updated_at  INTEGER NOT NULL,
+  payload     TEXT    NOT NULL
+);

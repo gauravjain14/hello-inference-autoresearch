@@ -191,6 +191,24 @@ def main() -> int:
     manifest = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "source": "arc", "urls": sorted(ex.data)}
     (tmp / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    # Also emit compact scrubbed live-tree JSONs as static fallback for every exported run
+    arc_home = Path(os.environ.get("ARC_HOME") or str(ROOT))
+    if not (arc_home / "runs").is_dir() and (ROOT.parent / "arc-neon" / "runs").is_dir():
+        arc_home = ROOT.parent / "arc-neon"
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import export_live_tree
+        live_dir = tmp / "live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        for url in ex.data:
+            if url.startswith("/launcher/v1/runs/") and url.count("/") == 4:
+                rid = url.rsplit("/", 1)[-1]
+                rdir = arc_home / "runs" / rid
+                if (rdir / "spec.json").is_file():
+                    tree = export_live_tree.build_live_tree(rdir, max_rounds=6)
+                    (live_dir / f"{rid}.json").write_text(json.dumps(tree, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        print(f"[snapshot] warning: live-tree static fallback skipped: {e}", file=sys.stderr)
     if out.exists():
         shutil.rmtree(out)
     tmp.rename(out)

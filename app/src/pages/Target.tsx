@@ -5,6 +5,7 @@ import { PUBLIC } from '../lib/public'
 import { ago, cleanRunSummary, displayIter, num, when } from '../lib/format'
 import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
 import { SolCard } from '../components/Sol'
+import { AgentTreeBlock } from '../components/AgentTree'
 import { useTarget, useTargets, type TargetData } from '../lib/useTarget'
 import { NowSection, ConfigSection } from '../sections/Overview'
 import { CompareSection } from '../sections/CompareSection'
@@ -33,6 +34,7 @@ export const useCtx = () => useContext(C)!
 
 const SECTIONS = [
   { id: 'now', label: 'Now' },
+  { id: 'agents', label: 'Agent Tree' },
   { id: 'config', label: 'Config' },
   { id: 'climb', label: 'Timeline' },
   { id: 'time', label: 'Profiler & SoL' },
@@ -197,6 +199,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
         <SubNav active={active} ctx={ctx} />
 
         <NowSection />
+        {t.runId && <AgentTreeBlock runId={t.runId} />}
         <ConfigSection />
         <ClimbSection />
         <TimeSection />

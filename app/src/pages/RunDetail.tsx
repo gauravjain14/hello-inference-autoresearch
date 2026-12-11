@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Drawer, RunPill, Skeleton, StatusPill } from '../components/ui'
+import { AgentTreeBlock } from '../components/AgentTree'
 import { apiPost, reload, URLS, useApi, useNow } from '../lib/api'
 import { PUBLIC } from '../lib/public'
 import { ago, cleanGateReason, cleanRunSummary, isHostRefusal, num, when } from '../lib/format'
@@ -309,6 +310,11 @@ export function RunDetailPage({ rid }: { rid: string }) {
           </div>
         </div>
       )}
+
+      {/* Live Orchestrator -> Subagents Communication Tree */}
+      <div style={{ marginTop: 24 }}>
+        <AgentTreeBlock runId={rid} embedded />
+      </div>
 
       {/* 6-Stage Pipeline Stepper */}
       <div className="card" style={{ marginTop: 24 }}>

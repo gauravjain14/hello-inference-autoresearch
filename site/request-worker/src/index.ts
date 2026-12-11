@@ -41,6 +41,9 @@ const DTYPE_BYTES = new Map<string, number>([
 const FIT_FRACTION = 0.85; // weights may use at most this share of HBM; the rest is KV cache and activations
 
 const MAX_BODY_BYTES = 4096;
+const MAX_LIVE_BYTES = 256 * 1024;
+const RUN_ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
+const LIVE_CACHE_S = 15;
 const MAX_NOTE_CHARS = 280;
 const MAX_TOKEN_CHARS = 2048;
 const PER_VISITOR_PER_DAY = 10;
@@ -118,6 +121,15 @@ export default {
 
 async function route(req: Request, env: Env, ctx: ExecutionContext, url: URL, origin: string | null): Promise<Response> {
   if (req.method === 'OPTIONS') return preflight(origin);
+  if (url.pathname.startsWith('/v1/live/')) {
+    const rid = decodeURIComponent(url.pathname.slice('/v1/live/'.length));
+    return req.method === 'GET' ? getLiveTree(env, rid) : notAllowed('GET');
+  }
+  if (url.pathname.startsWith('/v1/admin/live/')) {
+    if ((env.ADMIN_TOKEN ?? '').length < 16) return fail(404, 'Not found');
+    const rid = decodeURIComponent(url.pathname.slice('/v1/admin/live/'.length));
+    return req.method === 'POST' || req.method === 'PUT' ? putLiveTree(req, env, rid) : notAllowed('POST, PUT');
+  }
   switch (url.pathname) {
     case '/v1/health':
       return req.method === 'GET' ? json({ ok: true }) : notAllowed('GET');
@@ -260,10 +272,10 @@ function validate(body: unknown): Vote {
   return { model, gpu, count: b.count, traffic: b.traffic, note, token };
 }
 
-/** The body as text, refusing more than MAX_BODY_BYTES however it is sent. */
-async function readBody(req: Request): Promise<string> {
-  const tooLarge = () => new HttpError(413, `The request is too large (${MAX_BODY_BYTES / 1024} KB at most)`);
-  if (Number(req.headers.get('Content-Length') ?? 0) > MAX_BODY_BYTES) throw tooLarge();
+/** The body as text, refusing more than maxBytes however it is sent. */
+async function readBody(req: Request, maxBytes: number = MAX_BODY_BYTES): Promise<string> {
+  const tooLarge = () => new HttpError(413, `The request is too large (${Math.round(maxBytes / 1024)} KB at most)`);
+  if (Number(req.headers.get('Content-Length') ?? 0) > maxBytes) throw tooLarge();
   if (!req.body) return '';
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -272,7 +284,7 @@ async function readBody(req: Request): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel().catch(() => undefined);
       throw tooLarge();
     }
@@ -577,4 +589,46 @@ function addressKey(ip: string): string {
   const head = ip.toLowerCase().split('::')[0].split(':');
   const groups = ip.includes('::') ? [...head, '0', '0', '0', '0'].slice(0, 4) : ip.toLowerCase().split(':').slice(0, 4);
   return `${groups.map((h) => (parseInt(h || '0', 16) || 0).toString(16)).join(':')}::/64`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// GET /v1/live/<run_id> & POST /v1/admin/live/<run_id>
+
+async function getLiveTree(env: Env, runId: string): Promise<Response> {
+  if (!RUN_ID_RE.test(runId)) throw bad('Invalid run id');
+  const row = await env.DB.prepare('SELECT payload, updated_at FROM live_trees WHERE run_id = ?')
+    .bind(runId)
+    .first<{ payload: string; updated_at: number }>();
+  if (!row) return fail(404, 'No live orchestration snapshot for this run yet');
+  return new Response(row.payload, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${LIVE_CACHE_S}, stale-while-revalidate=30`,
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+async function putLiveTree(req: Request, env: Env, runId: string): Promise<Response> {
+  if (!(await bearerOk(req, env.ADMIN_TOKEN ?? ''))) {
+    return fail(401, 'Admin token required', { 'WWW-Authenticate': 'Bearer' });
+  }
+  if (!RUN_ID_RE.test(runId)) throw bad('Invalid run id');
+  const raw = await readBody(req, MAX_LIVE_BYTES);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw bad('Live snapshot body is not valid JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw bad('Live snapshot body must be a JSON object');
+  }
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO live_trees (run_id, updated_at, payload) VALUES (?1, ?2, ?3)
+     ON CONFLICT(run_id) DO UPDATE SET updated_at = excluded.updated_at, payload = excluded.payload`,
+  ).bind(runId, now, raw).run();
+  return json({ ok: true, run_id: runId, updated_at: now, bytes: raw.length });
 }
