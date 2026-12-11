@@ -141,10 +141,9 @@ type NodeSelection =
 
 interface EdgeSpec {
   id: string
-  x1: number
-  y1: number
-  x2: number
-  y2: number
+  d: string
+  lx?: number
+  ly?: number
   color: string
   active: boolean
   label?: string
@@ -282,7 +281,7 @@ export function AgentTreeBlock({ runId, embedded = false }: { runId?: string; em
     }
   }, [activeRound, selected])
 
-  // Compute exact SVG curved connectors between real rendered node boxes
+  // Compute exact SVG connectors between real rendered node boxes (horizontal tree on tablet/desktop, clean left-trunk branches on mobile)
   const recomputeEdges = useCallback(() => {
     const box = canvasRef.current
     const orch = orchRef.current
@@ -295,59 +294,102 @@ export function AgentTreeBlock({ runId, embedded = false }: { runId?: string; em
     const ox = or.left - br.left + or.width / 2
     const oy = or.bottom - br.top
 
+    const laneRects = activeRound.lanes
+      .map((ln) => ({ ln, el: laneRefs.current[ln.agent] }))
+      .filter((x): x is { ln: LiveLane; el: HTMLButtonElement } => Boolean(x.el))
+      .map(({ ln, el }) => ({ ln, r: el.getBoundingClientRect() }))
+
+    // Detect stacked mobile layout (lanes at different vertical positions) vs side-by-side desktop/iPad layout
+    const isStacked =
+      laneRects.length >= 2 &&
+      Math.abs(laneRects[0].r.top - laneRects[1].r.top) > 24
+
+    const showLabels = !isStacked && br.width >= 900
     const next: EdgeSpec[] = []
     const mergedSet = new Set(activeRound.integration?.merged_levers ?? [])
 
-    for (const ln of activeRound.lanes) {
-      const el = laneRefs.current[ln.agent]
-      if (!el) continue
-      const lr = el.getBoundingClientRect()
-      const lx = lr.left - br.left + lr.width / 2
-      const ly = lr.top - br.top
-      const meta = statusMeta(ln.status)
-      next.push({
-        id: `orch->${ln.agent}`,
-        x1: ox,
-        y1: oy,
-        x2: lx,
-        y2: ly,
-        color: meta.color,
-        active: Boolean(meta.active),
-        label: `${laneName(ln.lane)} · ${ln.phase}`,
-      })
+    if (isStacked) {
+      // Mobile: clean vertical trunk on the left gutter branching right into each parallel subagent card (never crosses through cards)
+      const trunkX = 12
+      const startX = Math.max(trunkX, or.left - br.left + 16)
+      for (const { ln, r } of laneRects) {
+        const meta = statusMeta(ln.status)
+        const targetX = r.left - br.left - 3
+        const targetY = r.top - br.top + Math.min(34, r.height * 0.35)
+        const d = `M ${startX} ${oy} L ${startX} ${oy + 10} Q ${startX} ${oy + 16}, ${trunkX + 6} ${oy + 16} L ${trunkX + 6} ${oy + 16} Q ${trunkX} ${oy + 16}, ${trunkX} ${oy + 22} L ${trunkX} ${targetY - 8} Q ${trunkX} ${targetY}, ${trunkX + 8} ${targetY} L ${targetX} ${targetY}`
+        next.push({
+          id: `orch->${ln.agent}`,
+          d,
+          color: meta.color,
+          active: Boolean(meta.active),
+        })
+      }
+      if (activeRound.integration && integRef.current) {
+        const ir = integRef.current.getBoundingClientRect()
+        const iMeta = statusMeta(activeRound.integration.status)
+        const lastLane = laneRects[laneRects.length - 1]
+        const fromY = lastLane ? lastLane.r.bottom - br.top : oy
+        const ix = ir.left - br.left + ir.width / 2
+        const iy = ir.top - br.top - 4
+        next.push({
+          id: 'lanes->integ',
+          d: `M ${ix} ${fromY} L ${ix} ${iy}`,
+          color: iMeta.color,
+          active: activeRound.integration.status === 'running',
+        })
+      }
+    } else {
+      // Desktop & iPad (>= 720px): classic top-down tree with curved Bezier connectors
+      for (const { ln, r } of laneRects) {
+        const lx = r.left - br.left + r.width / 2
+        const ly = r.top - br.top
+        const meta = statusMeta(ln.status)
+        const midY = oy + (ly - oy) * 0.52
+        next.push({
+          id: `orch->${ln.agent}`,
+          d: `M ${ox} ${oy} C ${ox} ${midY}, ${lx} ${midY}, ${lx} ${ly - 4}`,
+          lx: (ox + lx) / 2,
+          ly: (oy + ly) / 2,
+          color: meta.color,
+          active: Boolean(meta.active),
+          label: showLabels ? `${laneName(ln.lane)} · ${ln.phase}` : undefined,
+        })
 
-      if (activeRound.integration && integRef.current && (ln.status === 'merged' || mergedSet.has(ln.lever))) {
+        if (activeRound.integration && integRef.current && (ln.status === 'merged' || mergedSet.has(ln.lever))) {
+          const ir = integRef.current.getBoundingClientRect()
+          const ix = ir.left - br.left + ir.width / 2
+          const iy = ir.top - br.top
+          const y1 = r.bottom - br.top
+          const mY = y1 + (iy - y1) * 0.52
+          const iMeta = statusMeta(activeRound.integration.status)
+          next.push({
+            id: `${ln.agent}->integ`,
+            d: `M ${lx} ${y1} C ${lx} ${mY}, ${ix} ${mY}, ${ix} ${iy - 4}`,
+            lx: (lx + ix) / 2,
+            ly: (y1 + iy) / 2,
+            color: iMeta.color,
+            active: activeRound.integration.status === 'running',
+            label: showLabels ? (activeRound.integration.status === 'running' ? 'merged → verifying' : 'merged') : undefined,
+          })
+        }
+      }
+
+      if (activeRound.integration && integRef.current && next.every((e) => !e.id.endsWith('->integ'))) {
         const ir = integRef.current.getBoundingClientRect()
         const ix = ir.left - br.left + ir.width / 2
         const iy = ir.top - br.top
+        const mY = oy + (iy - oy) * 0.52
         const iMeta = statusMeta(activeRound.integration.status)
         next.push({
-          id: `${ln.agent}->integ`,
-          x1: lx,
-          y1: lr.bottom - br.top,
-          x2: ix,
-          y2: iy,
+          id: 'orch->integ',
+          d: `M ${ox} ${oy} C ${ox} ${mY}, ${ix} ${mY}, ${ix} ${iy - 4}`,
+          lx: (ox + ix) / 2,
+          ly: (oy + iy) / 2,
           color: iMeta.color,
           active: activeRound.integration.status === 'running',
-          label: activeRound.integration.status === 'running' ? 'merged → verifying' : 'merged',
+          label: showLabels ? 'integration gate' : undefined,
         })
       }
-    }
-
-    // If round has integration without matching lanes (e.g. historical r24), connect orchestrator -> integration
-    if (activeRound.integration && integRef.current && next.every((e) => !e.id.endsWith('->integ'))) {
-      const ir = integRef.current.getBoundingClientRect()
-      const iMeta = statusMeta(activeRound.integration.status)
-      next.push({
-        id: 'orch->integ',
-        x1: ox,
-        y1: oy,
-        x2: ir.left - br.left + ir.width / 2,
-        y2: ir.top - br.top,
-        color: iMeta.color,
-        active: activeRound.integration.status === 'running',
-        label: 'integration gate',
-      })
     }
 
     setCanvasSize({ w: br.width, h: br.height })
@@ -457,25 +499,21 @@ export function AgentTreeBlock({ runId, embedded = false }: { runId?: string; em
               ))}
             </defs>
             {edges.map((e) => {
-              const midY = e.y1 + (e.y2 - e.y1) * 0.52
-              const d = `M ${e.x1} ${e.y1} C ${e.x1} ${midY}, ${e.x2} ${midY}, ${e.x2} ${e.y2 - 4}`
               const tone = e.color.replace(/^var\(--|\)$/g, '')
-              const lx = (e.x1 + e.x2) / 2
-              const ly = (e.y1 + e.y2) / 2
               return (
                 <g key={e.id}>
                   <path
-                    d={d}
+                    d={e.d}
                     fill="none"
                     stroke={e.color}
                     strokeWidth={e.active ? 2.2 : 1.7}
-                    strokeOpacity={e.active ? 0.9 : 0.55}
+                    strokeOpacity={e.active ? 0.9 : 0.6}
                     strokeDasharray={e.active ? '6 5' : undefined}
                     className={e.active ? 'tree-edge-flow' : undefined}
                     markerEnd={`url(#arrow-${tone})`}
                   />
-                  {e.label && (
-                    <g transform={`translate(${lx}, ${ly})`}>
+                  {e.label && e.lx !== undefined && e.ly !== undefined && (
+                    <g transform={`translate(${e.lx}, ${e.ly})`}>
                       <rect
                         x={-Math.max(44, e.label.length * 3.5 + 10)}
                         y={-10}

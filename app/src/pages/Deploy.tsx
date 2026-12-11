@@ -439,23 +439,23 @@ function Releases({ t }: { t: Target }) {
   return (
     <>
       {recs.filter((x: any) => x.version).map((x: any) => (
-        <div key={x.version} className="card row gap-24" style={{ alignItems: 'center', padding: 22 }}>
+        <div key={x.version} className="card row wrap gap-16" style={{ alignItems: 'center', padding: 22 }}>
           <span style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--sunk)', display: 'grid', placeItems: 'center', flex: 'none' }}>
             <svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 6l7-4 7 4v8l-7 4-7-4zM3 6l7 4 7-4M10 10v8" fill="none" stroke="var(--ink-2)" strokeWidth="1.5" strokeLinejoin="round" /></svg>
           </span>
-          <div style={{ flex: 1 }}>
-            <div className="row gap-8">
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div className="row gap-8 wrap">
               <b className="mono">{x.version}</b>
               <span className={`pill ${x.deployable ? 'arc' : 'rose'}`}>{x.deployable ? 'Ready to ship' : 'Not deployable'}</span>
               <span className="pill">{deployed(x.version) ? 'Deployed' : 'Archived snapshot'}</span>
             </div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{t.name} · {ctxLabel(t.context)} build · from {String(x.source ?? '').replace('integration gate ', '').replace('integration-r', 'merged round ')} · built {when(Date.parse(x.t))}</div>
           </div>
-          <div style={{ textAlign: 'right' }}>
+          <div className="hero-meta" style={{ textAlign: 'right' }}>
             <div className="label">Engine commit</div>
             <div className="mono" style={{ fontSize: 12.5 }}>{String(x.engine_commit).slice(0, 10)}</div>
           </div>
-          <div style={{ textAlign: 'right' }}>
+          <div className="hero-meta" style={{ textAlign: 'right' }}>
             <div className="label">Settings</div>
             <div style={{ fontSize: 12.5 }}>{num(x.measured_config?.max_batch)} running · {x.engine_settings?.draft_tokens ?? 0} draft tokens</div>
           </div>

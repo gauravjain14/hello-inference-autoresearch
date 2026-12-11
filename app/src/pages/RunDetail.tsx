@@ -198,7 +198,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
         </div>
       )}
 
-      <div className="row between wrap" style={{ gap: 20, alignItems: 'flex-start' }}>
+      <div className="row between wrap hero-split" style={{ gap: 20, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 320 }}>
           <div className="row gap-8 wrap" style={{ marginBottom: 12 }}>
             {matchedTarget?.releaseStatus === 'improving' && <span className="pill amber">Ongoing</span>}
@@ -281,7 +281,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
           {msg && <div className={`callout ${msg.tone}`} style={{ marginTop: 12, padding: '10px 14px' }}>{msg.text}</div>}
         </div>
 
-        <div className="card inset" style={{ minWidth: 260, padding: 18 }}>
+        <div className="card inset hero-meta" style={{ minWidth: 260, padding: 18 }}>
           <div className="label">GPU Spend vs Budget</div>
           <div className="row between" style={{ marginTop: 6, alignItems: 'baseline' }}>
             <span className="tnum" style={{ fontSize: 24, fontWeight: 620 }}>${num(spentUsd, 2)}</span>
