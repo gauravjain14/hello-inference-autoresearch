@@ -8,6 +8,7 @@ import { Deploy } from './pages/Deploy'
 import { Optimize } from './pages/Optimize'
 import { RunDetailPage } from './pages/RunDetail'
 import { RequestModel } from './pages/RequestModel'
+import { Benchmarks } from './pages/Benchmarks'
 import { PUBLIC, loadManifest } from './lib/public'
 
 function useHash() {
@@ -49,31 +50,35 @@ export function App() {
     ? 'model'
     : mRun
       ? 'run'
-      : PUBLIC && (path.startsWith('/request') || path.startsWith('/optimize') || isLegacyNew)
-        ? 'request'
-        : path.startsWith('/optimize') || isLegacyNew
-        ? 'optimize'
-        : path.startsWith('/deploy')
-          ? 'deploy'
-          : 'fleet'
+      : path.startsWith('/benchmarks')
+        ? 'benchmarks'
+        : PUBLIC && (path.startsWith('/request') || path.startsWith('/optimize') || isLegacyNew)
+          ? 'request'
+          : path.startsWith('/optimize') || isLegacyNew
+            ? 'optimize'
+            : path.startsWith('/deploy')
+              ? 'deploy'
+              : 'fleet'
 
   useEffect(() => {
     if (!path.includes('?s=')) window.scrollTo({ top: 0 })
     const title = page === 'deploy'
       ? 'Arc · Deploy & Traffic Governor'
-      : page === 'optimize'
-        ? 'Arc · Optimize a Model'
-        : page === 'request'
-        ? 'Arc · Request a model'
-        : page === 'run'
-          ? `Arc · Mission Control (${decodeURIComponent(mRun![1]).slice(0, 28)})`
-          : page === 'model'
-            ? `Arc · ${decodeURIComponent(mModel![1]).split('~')[0]}`
-            : 'Arc · Autonomous Inference Compiler'
+      : page === 'benchmarks'
+        ? 'Arc · H200 Kernel Benchmarks'
+        : page === 'optimize'
+          ? 'Arc · Optimize a Model'
+          : page === 'request'
+            ? 'Arc · Request a model'
+            : page === 'run'
+              ? `Arc · Mission Control (${decodeURIComponent(mRun![1]).slice(0, 28)})`
+              : page === 'model'
+                ? `Arc · ${decodeURIComponent(mModel![1]).split('~')[0]}`
+                : 'Arc · Autonomous Inference Compiler'
     document.title = title
   }, [page, mModel?.[1], mRun?.[1]])
 
-  const navSection = page === 'deploy' ? 'deploy' : page === 'optimize' || page === 'request' ? 'optimize' : 'models'
+  const navSection = page === 'deploy' ? 'deploy' : page === 'benchmarks' ? 'benchmarks' : page === 'optimize' || page === 'request' ? 'optimize' : 'models'
 
   return (
     <>
@@ -84,6 +89,7 @@ export function App() {
         </a>
         <nav className="nav">
           <a href="#/" className={navSection === 'models' ? 'on' : ''}>Models</a>
+          <a href="#/benchmarks" className={navSection === 'benchmarks' ? 'on' : ''}>Benchmarks</a>
           {PUBLIC
             ? <a href="#/request" className={navSection === 'optimize' ? 'on' : ''}>Request a model</a>
             : <a href="#/optimize" className={navSection === 'optimize' ? 'on' : ''}>Optimize</a>}
@@ -125,6 +131,7 @@ export function App() {
         </button>
       </header>
       {page === 'fleet' && <Fleet />}
+      {page === 'benchmarks' && <Benchmarks />}
       {page === 'model' && <TargetPage tkey={decodeURIComponent(mModel![1])} />}
       {page === 'run' && <RunDetailPage rid={decodeURIComponent(mRun![1])} />}
       {page === 'optimize' && <Optimize />}

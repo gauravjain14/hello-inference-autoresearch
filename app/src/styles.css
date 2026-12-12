@@ -558,6 +558,153 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
   background: var(--panel-2);
   border: 1px solid var(--line);
 }
+/* ── Kernel Benchmarks comparison ──────────────────────────────────── */
+.bench-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.bench-bar-row,
+.bench-pair-row {
+  display: grid;
+  grid-template-columns: minmax(132px, 168px) minmax(0, 1fr) 86px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.bench-pair-row {
+  grid-template-columns: minmax(132px, 168px) minmax(0, 1fr);
+}
+.bench-bar-row:hover,
+.bench-pair-row:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+.bench-bar-row.on,
+.bench-pair-row.on {
+  background: var(--arc-soft);
+  border-color: color-mix(in srgb, var(--arc) 35%, var(--line));
+}
+.bench-bar-lbl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 540;
+}
+.bench-fam-tag {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--sunk);
+  color: var(--ink-2);
+}
+.bench-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bench-div-track {
+  position: relative;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--sunk);
+  overflow: hidden;
+}
+.bench-div-mid {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--line-2);
+  z-index: 2;
+}
+.bench-div-fill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  transition: width 0.2s ease, left 0.2s ease;
+}
+.bench-bar-val {
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.bench-pair-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.bench-mini-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 62px;
+  align-items: center;
+  gap: 8px;
+}
+.bench-mini-track {
+  height: 9px;
+  border-radius: 4px;
+  background: var(--sunk);
+  overflow: hidden;
+}
+.bench-mini-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.2s ease;
+}
+.bench-mini-val {
+  font-size: 11.5px;
+  font-weight: 580;
+  text-align: right;
+  white-space: nowrap;
+}
+.bench-floor-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--ink);
+  opacity: 0.55;
+  z-index: 2;
+}
+.bench-shape-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) 88px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bench-shape-row:last-of-type {
+  border-bottom: 0;
+}
+.bench-shape-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bench-shape-delta {
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
 @media (min-width: 720px) and (max-width: 1080px) {
   .sol-card {
     flex-direction: column;
@@ -599,7 +746,14 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
   .section { margin-top: 42px; scroll-margin-top: 156px; }
   .section-head { flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 14px; }
   .grid { grid-template-columns: 1fr !important; }
-  .kpi-grid-4, .fleet-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .kpi-grid-4, .fleet-kpi-strip, .bench-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .bench-bar-row { grid-template-columns: minmax(0, 1fr) 76px; gap: 6px; }
+  .bench-bar-row .bench-div-track { grid-column: 1 / -1; order: 3; }
+  .bench-pair-row { grid-template-columns: 1fr; gap: 6px; }
+  .bench-shape-row { grid-template-columns: minmax(0, 1fr) 76px; gap: 6px; }
+  .bench-shape-row .bench-pair-bars { grid-column: 1 / -1; order: 3; }
+  .topbar .nav { overflow-x: auto; scrollbar-width: none; }
+  .topbar .nav::-webkit-scrollbar { display: none; }
   .config-grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 14px !important; }
   .hero-split { flex-direction: column; align-items: stretch !important; gap: 16px !important; }
   .hero-split > * { min-width: 0 !important; width: 100%; }
