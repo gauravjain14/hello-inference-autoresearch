@@ -4214,6 +4214,38 @@ class Orchestrator:
                  f", {fields['seconds']:.0f} s, ${fields['usd']:.2f}")
         return body
 
+    def _should_review_before_gate(self, req: dict) -> bool:
+        """Run the ~5-min CPU code review before launching a multi-hour real GPU gate so missing unit tests,
+        negative controls, or blocking findings never waste a duplicate multi-hour GPU gate.
+        Disabled for dry/mock tests, port bringup lanes, or when operator.json sets review_before_gate=false."""
+        if self.dry or self.mock_agents or req.get("lane") == "port":
+            return False
+        op = self._operator_settings() if hasattr(self, "_operator_settings") else {}
+        if not op:
+            try:
+                op = json.loads((ROOT / "state" / "operator.json").read_text())
+            except (OSError, ValueError):
+                op = {}
+        return bool(op.get("review_before_gate", True))
+
+    def _find_test_only_confirmed_ancestor(self, req: dict) -> dict | None:
+        """If an earlier confirmed gate for the same lane & lever tested an ancestor commit and the diff to
+        req['commit'] touches ONLY test/plant files (zero production code diff), reuse its GPU verdict."""
+        if req.get("lane") == "port":
+            return None
+        for g in reversed(self.read("gate")):
+            if (
+                g.get("kind") == "gate_verdict"
+                and g.get("verdict") == "confirmed"
+                and g.get("lane") == req.get("lane")
+                and g.get("lever") == req.get("lever")
+                and g.get("commit")
+                and g.get("commit") != req.get("commit")
+            ):
+                if review._is_test_only_descendant(str(g["commit"]), str(req["commit"])):
+                    return g
+        return None
+
     def run_gate(self, req: dict) -> dict:
         prior_pass = [g for g in self.read("gate") if g.get("kind") == "gate_verdict"
                       and g.get("lane") == req.get("lane") and g.get("commit") == req.get("commit")
@@ -4231,10 +4263,51 @@ class Orchestrator:
                               **self.proof_fields())
             self.anchor.commit()
             return stored
+        # Fast path: test/plant-only descendant of an already-confirmed gate on the same lever (zero engine code diff).
+        # Re-run CPU code review on the new commit, reuse the proven GPU measurements, and spend 0 GPU hours.
+        test_only_prev = self._find_test_only_confirmed_ancestor(req)
+        if test_only_prev is not None:
+            self.log(
+                f"test-only review fix detected for {req['request']} ({req['commit'][:10]} off confirmed "
+                f"{test_only_prev['request']} {str(test_only_prev['commit'])[:10]}): skipping duplicate GPU gate"
+            )
+            self.rec("gate", "gate_started", request=req["request"], agent=req["agent"])
+            rev = self.review_candidate(req)
+            self.guard()
+            reused = {
+                k: test_only_prev[k]
+                for k in ("rule", "fidelity", "accuracy", "points", "step_c1_ms", "ran", "switch", "perf")
+                if k in test_only_prev
+            }
+            v = {
+                "verdict": "confirmed",
+                "reason": f"reused {test_only_prev['request']} (test-only review fix; zero production code diff): {test_only_prev.get('reason', '')}",
+                "reused_from": test_only_prev["request"],
+                "review": rev,
+                **reused,
+            }
+            sha, stored = self.signed_record(
+                "gate", "gate_verdict", request=req["request"], agent=req["agent"],
+                lane=req.get("lane"), lever=req["lever"], change=req.get("change"),
+                branch=req.get("branch"), commit=req["commit"], **v,
+                **{"pass": True}, **self.proof_fields(),
+            )
+            with self._ledger_lock:
+                self.anchor.commit()
+            self.kb_from_gate(req, v, sha)
+            st = review.status(self.rid, stored)
+            blocked = not st["clear"]
+            self.set_lever(
+                req["lever"], "review_blocked" if blocked else "confirmed", owner=req["agent"],
+                evidence=self._blocked_text(st) if blocked else v.get("reason"),
+                branch=req.get("branch"), commit=req["commit"],
+            )
+            return v
         self.rec("gate", "gate_started", request=req["request"], agent=req["agent"])
         if req.get("lane") != "port":
             self.set_lever(req["lever"], "testing", owner=req["agent"], evidence=f"gate {req['request']}")
         ran, switch = "not recorded", None  # what the engine reports it ran, and the settings it ran with
+        pre_review: dict | None = None
         try:  # measure the exact commit, in a checkout of the orchestrator's own (the lane's clone may move on)
             with self._git_lock:
                 wt, _ = agents.worktree(self.rid, f"gate-{req['request']}", req["commit"], sparse=self.sparse)
@@ -4256,6 +4329,36 @@ class Orchestrator:
                             self.log(f"reusing completed H200 gate result for {req['request']} ({req['commit'][:10]})")
                     except (OSError, ValueError):
                         res = None
+                # Pre-gate CPU code review: catch blocking findings & missing negative controls in ~5 min
+                # BEFORE spending hours on a full official GPU gate.
+                if res is None and self._should_review_before_gate(req):
+                    self.log(f"running pre-gate code review for {req['request']} ({req['commit'][:10]}) before GPU gate")
+                    pre_review = self.review_candidate(req)
+                    pre_st = review.check_review(self.rid, req["request"], req["commit"], pre_review)
+                    if not pre_st["clear"]:
+                        why = (
+                            f"pre-gate review blocked before launching GPU gate ({self._blocked_text(pre_st)}); "
+                            f"fix the blocking findings/negative control and re-submit gate (no GPU time was spent)"
+                        )
+                        self.log(f"pre-gate review BLOCKED {req['request']} (0 GPU s spent): {self._blocked_text(pre_st)}")
+                        v = {"verdict": "pre_review_blocked", "reason": why[:700], "review": pre_review}
+                        self.guard()
+                        self.signed_record(
+                            "gate", "gate_verdict", request=req["request"], agent=req["agent"],
+                            lane=req.get("lane"), lever=req["lever"], change=req.get("change"),
+                            branch=req.get("branch"), commit=req["commit"], **v,
+                            **{"pass": False}, **self.proof_fields(), ran="skipped (pre-gate review blocked)",
+                            switch=switch,
+                        )
+                        with self._ledger_lock:
+                            self.anchor.commit()
+                        self.set_lever(
+                            req["lever"], "staffed", owner=req["agent"],
+                            evidence=f"pre-gate {self._blocked_text(pre_st)}"[:600],
+                            branch=req.get("branch"), commit=req["commit"],
+                        )
+                        return v
+                    self.log(f"pre-gate review CLEAR for {req['request']} — launching GPU gate")
                 if res is None:
                     res = self.engine_job(wt, tag=req["request"], diagnostic=False)
                 ran = res.get("attention_used") or "not recorded"  # the engine's own report, copied as it is
@@ -4332,7 +4435,8 @@ class Orchestrator:
             except Exception as e:  # noqa: BLE001
                 v = {"verdict": "failed", "reason": f"{type(e).__name__}: {e}"[:500]}
         if v["verdict"] == "confirmed" or (req.get("lane") == "port" and v["verdict"] == "neutral"):
-            v["review"] = self.review_candidate(req)  # only a change that would merge costs a review
+            # Reuse the pre-gate review already run on this exact commit instead of reviewing twice.
+            v["review"] = pre_review if pre_review is not None else self.review_candidate(req)
         self.guard()
         # pass, the run, model and GPU, the engine's report of what ran and the settings: what a capability proof reads
         sha, stored = self.signed_record("gate", "gate_verdict", request=req["request"], agent=req["agent"],

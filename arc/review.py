@@ -273,20 +273,15 @@ def negative_control(rid: str, commit: str) -> dict | None:
     return exact[-1] if exact else None
 
 
-def status(rid: str, gate: dict) -> dict:
-    """Whether a confirmed gate verdict may merge now. Not clear without a recorded review; otherwise its blocking
-    findings less accepted ones, and a passing negative control when the change touches the KV cache or graphs."""
-    if not signing.verify(gate):
-        return {"clear": False, "blocking": [{"id": "S0", "issue": "the gate record is not signed by the orchestrator"}],
-                "negative_control": "unknown (unsigned)", "accepted": []}
-    rev = gate.get("review")
+def check_review(rid: str, request: str, commit: str, rev: dict | None) -> dict:
+    """Evaluate blocking findings and negative-control requirement for a review dict (used both pre-gate and post-gate)."""
     if not rev:
         return {"clear": False, "blocking": [{"id": "R0", "issue": "no recorded review"}],
                 "negative_control": "unknown (not reviewed)", "accepted": []}
-    acc = accepted(rid, gate["request"])
+    acc = accepted(rid, request)
     blocking = [f for f in rev.get("findings") or [] if f.get("severity") != "minor" and f["id"] not in acc]
     need = rev.get("touches_kv_or_graphs") is not False or bool(rev.get("kv_graph_hits"))
-    nc = negative_control(rid, gate["commit"]) if need else None
+    nc = negative_control(rid, commit) if need else None
     if not need:
         ncs = "not needed"
     elif nc is None:
@@ -295,6 +290,15 @@ def status(rid: str, gate: dict) -> dict:
         ncs = "passed" if nc.get("passed") is True else "failed"
     ok_nc = ncs in ("not needed", "passed", "accepted without one")
     return {"clear": not blocking and ok_nc, "blocking": blocking, "negative_control": ncs, "accepted": sorted(acc)}
+
+
+def status(rid: str, gate: dict) -> dict:
+    """Whether a confirmed gate verdict may merge now. Not clear without a recorded review; otherwise its blocking
+    findings less accepted ones, and a passing negative control when the change touches the KV cache or graphs."""
+    if not signing.verify(gate):
+        return {"clear": False, "blocking": [{"id": "S0", "issue": "the gate record is not signed by the orchestrator"}],
+                "negative_control": "unknown (unsigned)", "accepted": []}
+    return check_review(rid, gate["request"], gate["commit"], gate.get("review"))
 
 
 # ---- the negative control ---------------------------------------------------------------------------------------
