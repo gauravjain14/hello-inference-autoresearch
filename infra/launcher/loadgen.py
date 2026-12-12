@@ -354,7 +354,7 @@ def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, l
         if idx + 1 < len(a):
             tok_env = ensure_tokenizer_ready(a[idx + 1], log=log)
     env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", **tok_env, **(env_extra or {})}
-    max_attempts = 3
+    max_attempts = 8
     stdout_path = f"{out_dir}/harness.stdout"
     stderr_path = f"{out_dir}/harness.stderr"
     artifacts_dir = f"{out_dir}/aiperf_artifacts"
@@ -411,10 +411,11 @@ def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, l
         err = Path(stderr_path).read_text(errors="replace")
         if failure is None and (race_hit or (p.returncode != 0 and _AIPERF_INIT_RACE in out and _AIPERF_WARMUP_ABORT in out)):
             if attempt < max_attempts:
-                log(f"[harness] aiperf _conversation_cache startup race on attempt {attempt}/{max_attempts}; retrying in 3 s")
+                delay = min(15, 3 + 2 * attempt)
+                log(f"[harness] aiperf _conversation_cache startup race on attempt {attempt}/{max_attempts}; retrying in {delay} s")
                 import shutil
                 shutil.rmtree(artifacts_dir, ignore_errors=True)
-                time.sleep(3)
+                time.sleep(delay)
                 continue
         log(f"[harness] rc={p.returncode} in {(time.time() - t0) / 60:.1f} min"
             + (f"; stopped: {failure['class']}: {failure['detail']}" if failure else ""))
