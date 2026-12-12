@@ -66,6 +66,7 @@ const DATA = rawData as BenchDataset
 type FilterKey = 'all' | 'qwen4' | 'deepseek' | 'prefill' | 'decode'
 type OverviewMetric = 'sol' | 'speedup' | 'hbm' | 'tc'
 type ShapeMetric = 'latency' | 'sol' | 'speedup'
+type ScaleMode = 'linear' | 'log'
 
 function fmtLatency(ms: number): string {
   if (ms < 1) return `${(ms * 1000).toFixed(1)} µs`
@@ -183,11 +184,13 @@ function DivergingLatencyChart({
 function PairedMetricChart({
   tasks,
   metric,
+  scale,
   selectedId,
   onSelect,
 }: {
   tasks: TaskBench[]
   metric: OverviewMetric
+  scale: ScaleMode
   selectedId: string
   onSelect: (id: string) => void
 }) {
@@ -198,16 +201,19 @@ function PairedMetricChart({
     return [t.neon_peak_tc_tflops, t.astra_peak_tc_tflops]
   }
   const allVals = tasks.flatMap((t) => getVals(t))
+  const posVals = allVals.filter((v) => v > 0)
   const maxVal = metric === 'sol'
     ? Math.max(60, ...allVals)
     : metric === 'hbm'
       ? 4.8
       : Math.max(1, ...allVals)
-  const logMax = Math.log10(Math.max(10, ...allVals)) + 0.15
+  const logLo = Math.log10(Math.max(1e-6, (posVals.length ? Math.min(...posVals) : 1) / 1.6))
+  const logHi = Math.log10(Math.max(1e-5, maxVal * 1.08))
+  const logSpan = Math.max(1e-6, logHi - logLo)
 
   const toPct = (v: number): number => {
     if (v <= 0) return 0
-    if (metric === 'speedup') return Math.min(100, Math.max(4, (Math.log10(Math.max(1, v)) / logMax) * 100))
+    if (scale === 'log') return Math.min(100, Math.max(3, ((Math.log10(v) - logLo) / logSpan) * 100))
     return Math.min(100, Math.max(2, (v / maxVal) * 100))
   }
 
@@ -218,13 +224,14 @@ function PairedMetricChart({
     return `${v.toFixed(0)}`
   }
 
+  const scaleLabel = scale === 'log' ? 'log10 scale' : 'linear scale'
   const unitHint = metric === 'sol'
-    ? 'Weighted H200 Speed-of-Light % (unified floor)'
+    ? `Weighted H200 Speed-of-Light % (unified floor · ${scaleLabel})`
     : metric === 'speedup'
-      ? 'Weighted geomean speedup vs PyTorch reference (log10 scale)'
+      ? `Weighted geomean speedup vs PyTorch reference (${scaleLabel})`
       : metric === 'hbm'
-        ? 'Peak achieved HBM bandwidth (TB/s · H200 peak 4.8 TB/s)'
-        : 'Peak achieved Tensor Core throughput (TFLOPS)'
+        ? `Peak achieved HBM bandwidth (TB/s · H200 peak 4.8 TB/s · ${scaleLabel})`
+        : `Peak achieved Tensor Core throughput (TFLOPS · ${scaleLabel})`
 
   return (
     <div className="stack gap-10">
@@ -270,20 +277,38 @@ function TaskShapeBreakdown({
   task,
   shapeMetric,
   onShapeMetric,
+  scale,
+  onScale,
 }: {
   task: TaskBench
   shapeMetric: ShapeMetric
   onShapeMetric: (m: ShapeMetric) => void
+  scale: ScaleMode
+  onScale: (s: ScaleMode) => void
 }) {
-  const maxVal = useMemo(() => {
-    if (shapeMetric === 'sol') {
-      return Math.max(50, ...task.shapes.flatMap((s) => [s.neon_sol_pct, s.astra_sol_pct]))
-    }
-    if (shapeMetric === 'speedup') {
-      return Math.max(1, ...task.shapes.flatMap((s) => [s.neon_speedup, s.astra_speedup]))
-    }
-    return Math.max(1e-6, ...task.shapes.flatMap((s) => [s.neon_ms, s.astra_ms]))
+  const { maxVal, logLo, logSpan } = useMemo(() => {
+    const vals = shapeMetric === 'sol'
+      ? task.shapes.flatMap((s) => [s.neon_sol_pct, s.astra_sol_pct])
+      : shapeMetric === 'speedup'
+        ? task.shapes.flatMap((s) => [s.neon_speedup, s.astra_speedup])
+        : task.shapes.flatMap((s) => [s.neon_ms, s.astra_ms, ...(s.floor_ms > 0 ? [s.floor_ms] : [])])
+    const pos = vals.filter((v) => v > 0)
+    const maxV = shapeMetric === 'sol'
+      ? Math.max(50, ...vals)
+      : shapeMetric === 'speedup'
+        ? Math.max(1, ...vals)
+        : Math.max(1e-6, ...vals)
+    const minPos = pos.length ? Math.min(...pos) : 1e-6
+    const lo = Math.log10(Math.max(1e-9, minPos / 1.6))
+    const hi = Math.log10(Math.max(1e-8, maxV * 1.08))
+    return { maxVal: maxV, logLo: lo, logSpan: Math.max(1e-6, hi - lo) }
   }, [task, shapeMetric])
+
+  const toPct = (v: number): number => {
+    if (v <= 0) return 0
+    if (scale === 'log') return Math.min(100, Math.max(3, ((Math.log10(v) - logLo) / logSpan) * 100))
+    return Math.min(100, Math.max(2, (v / maxVal) * 100))
+  }
 
   const ratioMeta = fmtRatio(task.latency_ratio)
 
@@ -304,16 +329,27 @@ function TaskShapeBreakdown({
           <h3 style={{ marginTop: 10, fontSize: 19 }}>{task.id}</h3>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{task.desc}</div>
         </div>
-        <Seg
-          size="sm"
-          value={shapeMetric}
-          onChange={onShapeMetric}
-          options={[
-            { value: 'latency', label: 'Latency (lower = better)' },
-            { value: 'sol', label: 'H200 SoL %' },
-            { value: 'speedup', label: 'Speedup vs Ref' },
-          ]}
-        />
+        <div className="row wrap gap-8">
+          <Seg
+            size="sm"
+            value={shapeMetric}
+            onChange={onShapeMetric}
+            options={[
+              { value: 'latency', label: 'Latency' },
+              { value: 'sol', label: 'H200 SoL %' },
+              { value: 'speedup', label: 'Speedup' },
+            ]}
+          />
+          <Seg
+            size="sm"
+            value={scale}
+            onChange={onScale}
+            options={[
+              { value: 'linear', label: 'Linear' },
+              { value: 'log', label: 'Log' },
+            ]}
+          />
+        </div>
       </div>
 
       {/* Per-shape visual bars */}
@@ -321,9 +357,9 @@ function TaskShapeBreakdown({
         {task.shapes.map((s) => {
           const nVal = shapeMetric === 'latency' ? s.neon_ms : shapeMetric === 'sol' ? s.neon_sol_pct : s.neon_speedup
           const aVal = shapeMetric === 'latency' ? s.astra_ms : shapeMetric === 'sol' ? s.astra_sol_pct : s.astra_speedup
-          const floorPct = shapeMetric === 'latency' ? Math.min(100, (s.floor_ms / maxVal) * 100) : null
-          const nPct = Math.min(100, Math.max(2, (nVal / maxVal) * 100))
-          const aPct = Math.min(100, Math.max(2, (aVal / maxVal) * 100))
+          const floorPct = shapeMetric === 'latency' && s.floor_ms > 0 ? toPct(s.floor_ms) : null
+          const nPct = toPct(nVal)
+          const aPct = toPct(aVal)
           const fmt = (v: number) =>
             shapeMetric === 'latency' ? fmtLatency(v) : shapeMetric === 'sol' ? `${v.toFixed(1)}%` : fmtSpeedup(v)
           const r = fmtRatio(s.latency_ratio)
@@ -372,11 +408,11 @@ function TaskShapeBreakdown({
             </div>
           )
         })}
-        {shapeMetric === 'latency' && (
-          <div className="faint" style={{ fontSize: 11.5 }}>
-            Vertical tick inside each latency track marks the H200 Speed-of-Light floor (<span className="mono">floor_ms</span>).
-          </div>
-        )}
+        <div className="faint" style={{ fontSize: 11.5 }}>
+          {shapeMetric === 'latency'
+            ? <>Lower is better · vertical tick marks H200 Speed-of-Light floor (<span className="mono">floor_ms</span>) · {scale === 'log' ? 'log10 scale (equal step = equal ratio)' : 'linear scale'}.</>
+            : <>Higher is better · {scale === 'log' ? 'log10 scale (equal step = equal ratio)' : 'linear scale'}.</>}
+        </div>
       </div>
 
       {/* Exact numbers table */}
@@ -458,7 +494,9 @@ function TaskShapeBreakdown({
 export function Benchmarks() {
   const [filter, setFilter] = useState<FilterKey>('all')
   const [overviewMetric, setOverviewMetric] = useState<OverviewMetric>('sol')
+  const [overviewScale, setOverviewScale] = useState<ScaleMode>('linear')
   const [shapeMetric, setShapeMetric] = useState<ShapeMetric>('latency')
+  const [shapeScale, setShapeScale] = useState<ScaleMode>('log')
   const [selectedId, setSelectedId] = useState<string>(DATA.tasks[0].id)
   const [showAllShapes, setShowAllShapes] = useState<boolean>(false)
 
@@ -614,19 +652,33 @@ export function Benchmarks() {
         <div className="card">
           <div className="row between wrap gap-8" style={{ marginBottom: 14 }}>
             <h3>Side-by-side metric</h3>
-            <Seg
-              size="sm"
-              value={overviewMetric}
-              onChange={setOverviewMetric}
-              options={[
-                { value: 'sol', label: 'SoL %' },
-                { value: 'speedup', label: 'Speedup' },
-                { value: 'hbm', label: 'HBM TB/s' },
-                { value: 'tc', label: 'TC TFLOPS' },
-              ]}
-            />
+            <div className="row wrap gap-6">
+              <Seg
+                size="sm"
+                value={overviewMetric}
+                onChange={(m) => {
+                  setOverviewMetric(m)
+                  setOverviewScale(m === 'speedup' ? 'log' : 'linear')
+                }}
+                options={[
+                  { value: 'sol', label: 'SoL %' },
+                  { value: 'speedup', label: 'Speedup' },
+                  { value: 'hbm', label: 'HBM TB/s' },
+                  { value: 'tc', label: 'TC TFLOPS' },
+                ]}
+              />
+              <Seg
+                size="sm"
+                value={overviewScale}
+                onChange={setOverviewScale}
+                options={[
+                  { value: 'linear', label: 'Linear' },
+                  { value: 'log', label: 'Log' },
+                ]}
+              />
+            </div>
           </div>
-          <PairedMetricChart tasks={filtered} metric={overviewMetric} selectedId={activeTask.id} onSelect={selectAndScroll} />
+          <PairedMetricChart tasks={filtered} metric={overviewMetric} scale={overviewScale} selectedId={activeTask.id} onSelect={selectAndScroll} />
         </div>
       </div>
 
@@ -757,6 +809,8 @@ export function Benchmarks() {
               task={t}
               shapeMetric={shapeMetric}
               onShapeMetric={setShapeMetric}
+              scale={shapeScale}
+              onScale={setShapeScale}
             />
           ))}
         </div>
