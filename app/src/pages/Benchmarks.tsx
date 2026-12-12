@@ -67,10 +67,6 @@ function fmtPct(p: number): string {
   return p >= 10 ? `${Math.round(p)}%` : `${p.toFixed(1)}%`
 }
 
-function fmtX(x: number): string {
-  return x >= 100 ? `${Math.round(x)}×` : `${x.toFixed(x >= 10 ? 1 : 2)}×`
-}
-
 /** ratio = Astra ms ÷ Neon ms, so > 1 means Neon is faster. */
 function lead(ratio: number): { who: Who; by: number } {
   return ratio >= 1 ? { who: 'neon', by: ratio } : { who: 'astra', by: 1 / ratio }
@@ -96,6 +92,7 @@ function Grid() {
 
 /** Two dots on a 0–100% speed-of-light axis, joined by a line. */
 function Dumbbell({ neon, astra }: { neon: number; astra: number }) {
+  const said = `${NAME.neon} ${fmtPct(neon)}, ${NAME.astra} ${fmtPct(astra)} of speed of light`
   const lo = Math.min(neon, astra)
   const hi = Math.max(neon, astra)
   const loWho: Who = neon <= astra ? 'neon' : 'astra'
@@ -104,8 +101,8 @@ function Dumbbell({ neon, astra }: { neon: number; astra: number }) {
   const hiVal = loWho === 'neon' ? astra : neon
   const loFitsLeft = lo >= 7
   return (
-    <div className="kb-track" aria-hidden="true">
-      <div className="kb-plot">
+    <div className="kb-track" role="img" aria-label={said}>
+      <div className="kb-plot" aria-hidden="true">
         <Grid />
         <span className="kb-seg" style={{ left: `${lo}%`, width: `${hi - lo}%` }} />
         <span className={`kb-dot ${loWho}`} style={{ left: `${lo}%` }} />
@@ -200,9 +197,9 @@ function ShapeTable({ k }: { k: Kernel }) {
         </tbody>
       </table>
       <p className="kb-foot">
-        Latency is the median over the timed runs. Speed of light (SoL) is the fastest the H200 could do this work. The PyTorch
-        reference was timed inside each run ({NAME.neon}&apos;s run first, then {NAME.astra}&apos;s). The weight is how much the
-        shape counts in the kernel&apos;s average.
+        Latency is the median over the timed runs. Speed of light (SoL) is the suite&apos;s model of the fastest the H200 could do
+        this work. The PyTorch reference column shows its time in {NAME.neon}&apos;s run, then in {NAME.astra}&apos;s: each run timed
+        it again on its own machine. The weight is how much the shape counts in the kernel&apos;s average.
       </p>
     </div>
   )
@@ -222,10 +219,6 @@ function KernelDetail({ k }: { k: Kernel }) {
         <ul className="kb-facts">
           <li>{wins}.</li>
           <li>Both pass all {k.checks} correctness checks.</li>
-          <li>
-            Against the unoptimized PyTorch reference: {NAME.neon} {fmtX(k.ref_speedup.neon)} faster, {NAME.astra}{' '}
-            {fmtX(k.ref_speedup.astra)} faster.
-          </li>
         </ul>
       </div>
       <AxisRow compact left="Input shape" right="Faster" />
@@ -330,14 +323,12 @@ export function Benchmarks() {
   }, [])
 
   const toggle = (id: string) => {
-    setOpen((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      const last = next.has(id) ? id : [...next].pop()
-      history.replaceState(null, '', last ? `#/benchmarks/${last}` : '#/benchmarks')
-      return next
-    })
+    const next = new Set(open)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    const last = next.has(id) ? id : [...next].pop()
+    history.replaceState(null, '', last ? `#/benchmarks/${last}` : '#/benchmarks')
+    setOpen(next)
   }
 
   const s = useMemo(() => {
@@ -373,7 +364,9 @@ export function Benchmarks() {
       <header className="kb-hero">
         <div className="eyebrow">Kernel benchmarks · {D.hardware}</div>
         <h1>
-          {NAME[s.leader]} is faster on {leaderK} of {s.ks.length} kernels.
+          {s.neonK === s.astraK
+            ? `${NAME.neon} and ${NAME.astra} each win ${s.neonK} of ${s.ks.length} kernels.`
+            : `${NAME[s.leader]} is faster on ${leaderK} of ${s.ks.length} kernels.`}
         </h1>
         <p className="kb-lede">
           {NAME.neon} and {NAME.astra} each optimized the same {s.ks.length} inference kernels from Qwen4 and DeepSeek V4.1.
@@ -399,7 +392,7 @@ export function Benchmarks() {
               {s.checks} <span>of {s.checks}</span>
             </div>
             <div className="kb-stat-l">correctness checks passed by each</div>
-            <div className="kb-stat-s">every output matches an FP64 reference</div>
+            <div className="kb-stat-s">outputs match the reference within tolerance</div>
           </div>
         </div>
       </header>
@@ -410,8 +403,8 @@ export function Benchmarks() {
           <div>
             <h2>How close each kernel gets to the hardware limit</h2>
             <p>
-              Each dot is one solution&apos;s speed as a share of the H200&apos;s <b>speed of light</b>, the fastest this work
-              could possibly run given the GPU&apos;s memory bandwidth and math throughput. Further right is faster.{' '}
+              Each dot is one solution&apos;s speed as a share of the H200&apos;s <b>speed of light</b>: the suite&apos;s model of
+              the fastest this work can run, set by the GPU&apos;s memory bandwidth and math throughput. Further right is faster.{' '}
               <b>Select a kernel</b> to see every input shape.
             </p>
           </div>
@@ -440,13 +433,15 @@ export function Benchmarks() {
             <h3>Same problems</h3>
             <p>
               Each kernel is a real bottleneck from serving these models. Both solutions run the same {s.shapes} input shapes,
-              inputs, unoptimized PyTorch reference and tolerances. An output must match an FP64 reference before it is timed.
+              inputs, unoptimized PyTorch reference and tolerances. Before it is timed, every output must match the reference within
+              the task&apos;s tolerance, and its error against an FP64 calculation must stay within set limits of the
+              reference&apos;s own error.
             </p>
           </div>
           <div>
             <h3>Timing</h3>
             <p>
-              Latency is the median of 12 to 40 timed runs on one H200, measured with CUDA events after flushing the L2 cache.
+              Latency is the median of 12 to 20 timed runs on one H200, measured with CUDA events after flushing the L2 cache.
               {neonDates.length > 0 && <> {NAME.neon}&apos;s results were measured on {neonDates.join(' and ')} (UTC).</>}{' '}
               {NAME.astra}&apos;s come from its own saved runs with an earlier copy of the same evaluator, which does not wait for the GPU
               to go idle before each timed run.
@@ -455,7 +450,7 @@ export function Benchmarks() {
           <div>
             <h3>Speed of light</h3>
             <p>
-              The larger of two times: moving the bytes the kernel must read and write at {hw.hbm_tbs} TB/s, or doing its math at{' '}
+              The larger of two times, at the evaluator&apos;s H200 rates: moving the bytes the kernel must read and write at {hw.hbm_tbs} TB/s, or doing its math at{' '}
               {hw.bf16_tflops.toLocaleString()} BF16, {hw.fp8_tflops.toLocaleString()} FP8 and {hw.fp32_tflops} FP32 TFLOPS. It is
               recomputed for every shape so both solutions share one floor.
             </p>
