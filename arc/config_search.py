@@ -33,17 +33,17 @@ class Knob:
 
 
 KNOBS: tuple[Knob, ...] = (
-    Knob("max_batch", (32, 64, 128, 256), 64, False, "restart",
-         "requests that share a decode step; the fidelity oracle scores each row alone, so its numbers do not move"),
-    Knob("gmu", (0.85, 0.90, 0.94), 0.90, False, "restart", "the GPU memory fraction for weights + KV pool"),
-    Knob("enable_overlap", (True, False), True, False, "restart",
-         "host scheduling of the next step overlaps the current one; the kernels are the same"),
     Knob("chunk", (2048, 4096, 8192, 16384), 8192, True, "restart",
          "the prefill chunk: moving its split points changes attention's accumulation order"),
-    Knob("prefix_cache", (True, False), True, True, "restart",
-         "a cached prefix reuses KV computed in an earlier pass with other chunk boundaries"),
+    Knob("gmu", (0.85, 0.90, 0.94), 0.90, False, "restart", "the GPU memory fraction for weights + KV pool"),
     Knob("draft_tokens", (0, 1, 2, 3, 4), 0, True, "restart",
          "speculative decoding: lossless in distribution, but the verify path runs other kernels", lane="specdec"),
+    Knob("max_batch", (32, 64, 128, 256), 64, False, "restart",
+         "requests that share a decode step; the fidelity oracle scores each row alone, so its numbers do not move"),
+    Knob("enable_overlap", (True, False), True, False, "restart",
+         "host scheduling of the next step overlaps the current one; the kernels are the same"),
+    Knob("prefix_cache", (True, False), True, True, "restart",
+         "a cached prefix reuses KV computed in an earlier pass with other chunk boundaries"),
     Knob("ARC_ROUTER_MODE", ("default", "fp32"), "default", True, "restart",
          "a gpt-oss fidelity probe (infra/launcher/routing_probe.py): FP32 router logits + torch.topk, which changes "
          "the experts a token picks; it is not a speed setting", where="env", off=True),
@@ -83,14 +83,23 @@ def settings() -> dict:
 
 
 def space(knobs: tuple[Knob, ...], lane_on: Callable[[str], bool], fidelity_gate: bool,
-          cfg: dict | None = None) -> tuple[list[Knob], list[dict]]:
-    """(the knobs to search, the refused ones with the reason). A numerics knob needs the run's fidelity gate."""
+          cfg: dict | None = None, *, max_conc: int | None = None, live_prune: bool = False) -> tuple[list[Knob], list[dict]]:
+    """(the knobs to search, the refused ones with the reason). A numerics knob needs the run's fidelity gate.
+    When `max_conc` / `live_prune` are passed (real GPU runs), drop values that cannot help the workload:
+    max_batch above max_conc, shrinking gmu below 0.90, or turning off prefix_cache / enable_overlap."""
     cfg = cfg or settings()
     out, refused = [], []
     for k in knobs:
         vals = tuple(cfg["values"].get(k.name, k.values))
+        if live_prune and k.name not in cfg["values"]:
+            if k.name == "max_batch" and max_conc is not None:
+                vals = tuple(v for v in vals if isinstance(v, (int, float)) and v <= max_conc)
+            elif k.name == "gmu":
+                vals = tuple(v for v in vals if isinstance(v, (int, float)) and v >= 0.90)
         if k.name in cfg["off"]:
             why = "turned off in the operator's settings"
+        elif live_prune and k.name in ("prefix_cache", "enable_overlap") and k.name not in cfg["on"]:
+            why = "turning off prefix_cache / enable_overlap regresses live workloads (operator can opt in via 'on')"
         elif k.off and k.name not in cfg["on"]:
             why = "off by default, not a speed setting (the operator's settings can turn it on)"
         elif not k.wired:
@@ -100,7 +109,9 @@ def space(knobs: tuple[Knob, ...], lane_on: Callable[[str], bool], fidelity_gate
         elif k.numerics and not fidelity_gate:
             why = "it can change numerics and this run has no fidelity gate (no reference oracle)"
         elif len(vals) < 2:
-            why = "fewer than two values to try"
+            why = (f"all candidate values exceed max concurrency ({max_conc})"
+                   if live_prune and k.name == "max_batch" and max_conc is not None
+                   else "fewer than two values to try")
         else:
             out.append(Knob(**{**k.__dict__, "values": vals}))
             continue

@@ -3140,7 +3140,11 @@ class Orchestrator:
         if not s["enabled"]:
             return None
         has_gate = bool((self.result("reference") or {}).get("oracle_file"))  # the fidelity gate's oracle
-        knobs, refused = config_search.space(config_search.KNOBS, self.spec.lanes.enabled, has_gate, s)
+        max_conc = max((int(c) for c in (self.spec.workload.conc or [])), default=None)
+        knobs, refused = config_search.space(
+            config_search.KNOBS, self.spec.lanes.enabled, has_gate, s,
+            max_conc=max_conc, live_prune=not self.dry,
+        )
         integ, _ = self.integration()
         f = integ / "arc_engine.json"
         # what the engine runs now: the settings its last accepted measurement recorded (the model's preset fills the

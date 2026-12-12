@@ -185,3 +185,14 @@ def test_a_combination_that_cannot_be_checked_is_not_adopted():
                 "ttft": 1.0, "cost_usd": 1}
     out = cs.Search(knobs, cs.incumbent(knobs, {}), measure, lambda p, c, d: 1.0, 1e6, s).run()
     assert out["winner"] is None and "could not all be checked" in out["stop"]
+
+
+def test_live_prune_drops_wasteful_knobs_and_oversized_batches():
+    knobs, refused = cs.space(cs.KNOBS, lambda lane: False, True, cs.DEFAULTS, max_conc=16, live_prune=True)
+    names = [k.name for k in knobs]
+    assert names == ["chunk", "gmu"]
+    assert next(k for k in knobs if k.name == "gmu").values == (0.90, 0.94)
+    why = {r["knob"]: r["why"] for r in refused}
+    assert "max concurrency (16)" in why["max_batch"]
+    assert "regresses live workloads" in why["prefix_cache"]
+    assert "regresses live workloads" in why["enable_overlap"]
