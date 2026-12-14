@@ -23,7 +23,7 @@ export function NowSection() {
   const startExp = d.exps?.find((e) => e.status === 'engine' && (!buildMode || e.pts[conc]?.mode === buildMode))
   const startPt = startExp?.pts[conc]
   const isRunning = d.runMeta?.status === 'running'
-  const showLiveCompanion = d.builds.length === 1 && isRunning && !!t.runId
+  const showLiveCompanion = d.builds.length <= 1 && isRunning && !!t.runId
   const vllmUnmeasuredAtConc = val(v, 'tput') === undefined
   return (
     <section className="section" id="now" style={{ marginTop: 40 }}>
@@ -91,7 +91,11 @@ export function NowSection() {
               <div className="row between wrap" style={{ gap: 8 }}>
                 <div className="row gap-8">
                   <span className="dot pulse" />
-                  <span style={{ fontWeight: 620, color: 'var(--arc-ink)' }}>Next wave climbing · Round {d.runMeta?.round || 1}</span>
+                  <span style={{ fontWeight: 620, color: 'var(--arc-ink)' }}>
+                    {d.builds.length === 0
+                      ? `Live bring-up · Phase ${d.runMeta?.phase || 'weights'}`
+                      : `Next wave climbing · Round ${d.runMeta?.round || 1}`}
+                  </span>
                 </div>
                 <span className="pill arc" style={{ height: 22, fontSize: 11 }}>
                   {d.runMeta?.gpus?.active ?? 0} GPUs active
@@ -102,7 +106,9 @@ export function NowSection() {
                 {cleanRunSummary(d.runMeta)}
               </div>
               <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>
-                Parallel autonomous lanes are optimizing kernels, speculative decoding, and prefill scheduling against this Stable build.
+                {d.builds.length === 0
+                  ? 'Downloading checkpoint weights, calibrating the live vLLM reference bar, and measuring the starting engine baseline before autonomous rounds begin.'
+                  : 'Parallel autonomous lanes are optimizing kernels, speculative decoding, and prefill scheduling against this Stable build.'}
               </div>
             </div>
             <div style={{ marginTop: 14, fontSize: 13, fontWeight: 600, color: 'var(--arc-ink)' }}>

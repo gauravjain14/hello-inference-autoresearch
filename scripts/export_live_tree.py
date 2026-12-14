@@ -151,6 +151,40 @@ def parse_agent_stream_tail(stream_path: Path) -> dict | None:
                     recent_actions.append(act)
             elif su.get("step_type") == "thought":
                 last_action = last_action or "Analyzing profiler & code"
+        # Codex exec --json format (GPT-6 / GPT-6.3 Astra)
+        elif ev.get("type") in ("item.completed", "item.started") and isinstance(ev.get("item"), dict):
+            it = ev["item"]
+            it_type = str(it.get("type") or "")
+            max_step += 1
+            if it_type == "command_execution":
+                cmd = str(it.get("command") or "")
+                if "lane_tools.py" in cmd:
+                    m = re.search(r"lane_tools\.py\s+([a-z0-9_-]+)", cmd)
+                    act = f"Calling lane_tools {m.group(1) if m else 'tool'}"
+                elif "pytest" in cmd or "cargo test" in cmd:
+                    act = "Running unit tests"
+                elif "git commit" in cmd:
+                    act = "Committing candidate patch"
+                elif "git diff" in cmd or "git status" in cmd:
+                    act = "Inspecting git diff"
+                else:
+                    act = "Running shell check"
+                last_action = act
+                if not recent_actions or recent_actions[-1] != act:
+                    recent_actions.append(act)
+            elif it_type == "file_change":
+                changes = it.get("changes") or []
+                fp = rel_repo_path(str((changes[0] or {}).get("path") or "")) if changes else ""
+                act = f"Editing {fp}" if fp else "Editing files"
+                last_action = act
+                if fp:
+                    last_file = fp
+                if not recent_actions or recent_actions[-1] != act:
+                    recent_actions.append(act)
+            elif it_type == "reasoning":
+                last_action = last_action or "Analyzing profiler & kernels"
+            elif it_type == "agent_message" and it.get("text"):
+                last_action = short_text(it["text"], 96)
         # Also handle Claude stream-json tool_use format if ever used
         elif ev.get("type") == "assistant":
             msg = ev.get("message") or {}
@@ -636,10 +670,21 @@ def build_live_tree(run_dir: Path, max_rounds: int = 6) -> dict:
             stream_tail = parse_agent_stream_tail(run_dir / "agents" / ag / "stream.jsonl")
             mb = micro_by_agent.get(ag) or {"total": 0, "ok": 0, "failed": 0, "usd": 0.0, "last_name": None, "running": None}
 
+            def _fmt_backend(rec: dict) -> str:
+                m = str(rec.get("mode") or "agy")
+                if m == "agy":
+                    return "Neon (agy)"
+                if m == "codex":
+                    bm = str(rec.get("backend_model") or "gpt-6-astra")
+                    ef = str(rec.get("backend_effort") or "xhigh")
+                    pretty = bm.replace("gpt-", "GPT-").replace("-astra", " Astra")
+                    return f"{pretty} ({ef})"
+                return m
+
             lanes_out.append({
                 "agent": ag,
                 "lane": arec.get("lane") or ag.split("-")[0],
-                "backend": "Neon (agy)" if (arec.get("mode") or "agy") == "agy" else str(arec.get("mode")),
+                "backend": _fmt_backend(arec),
                 "status": l_status,
                 "lever": lever,
                 "short_lever": short_text(lever, 86),
@@ -723,6 +768,14 @@ def build_live_tree(run_dir: Path, max_rounds: int = 6) -> dict:
     wl_label = f"{str(wl.get('mode') or 'official').title()} {wl.get('duration_s') or 3600:,} s · c={concs}"
     last_phase = phase_recs[-1] if phase_recs else {}
 
+    seen_modes = {str(r.get("mode") or "agy") for r in lane_agents.values()}
+    if "codex" in seen_modes and "agy" in seen_modes:
+        top_backend = "2× Neon + 1× Astra"
+    elif "codex" in seen_modes:
+        top_backend = "GPT Astra (codex)"
+    else:
+        top_backend = "Neon (agy)"
+
     doc = {
         "version": 1,
         "run_id": rid,
@@ -735,7 +788,7 @@ def build_live_tree(run_dir: Path, max_rounds: int = 6) -> dict:
         "phase_summary": short_text(last_phase.get("summary"), 160),
         "current_round": current_round,
         "active_gpus": active_gpus,
-        "backend": "Neon (agy)",
+        "backend": top_backend,
         "rounds": rounds_out,
     }
 
