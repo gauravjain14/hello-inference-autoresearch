@@ -21,13 +21,13 @@
     "max_context": 1048576,
     "workload": "agentx_semianalysis_cc_traces"
   },
-  "discovery_mode": "autonomous_neon_astra_sol",
+  "discovery_mode": "autonomous_neon_sol",
   "launcher_setting": "neon-tp4-v15",
   "run_id": "deepseek-v41-flash-1214-h200x4-1214",
   "base_template": "engine/resin",
   "specializations": [
     "Fresh Dec-14 DeepSeek-V4.1-Flash-1214 (552B MoE, 1M context, CED + CSA2) starting from verified TP4+EP4 Window-Only KV Publish engine (neon-tp4-v15)",
-    "Autonomous mixed-agent climb (2× Neon + 1× GPT Astra) gated against live vLLM v0.33.0 4× H200 reference on official 3,600 s AgentX c=1, 8, 16 + full GSM8K",
+    "Autonomous Neon climb (3× concurrent Neon agents) gated against live vLLM v0.33.0 4× H200 reference on official 3,600 s AgentX c=1, 8, 16 + full GSM8K",
     "Real DSpark (K=5) speculative draft verification (no forced acceptance) across 1M-context multi-turn coding traces"
   ],
   "baselines": {},
