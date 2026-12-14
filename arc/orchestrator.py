@@ -559,6 +559,12 @@ class Orchestrator:
     def job_minutes(self, job: str, params: dict | None = None) -> float:
         """The wall-minute cap of a job: its fixed part, and for jobs that run loads (one after another) each load."""
         extra = self.spec.reliability.start_extra_min if job in ("reference", "resin") else 0.0
+        if job in ("reference", "agentx", "resin"):
+            w_gb = float((self.result("feasibility") or {}).get("weights_gb") or 0.0)
+            if w_gb >= 300.0:
+                extra += 35.0
+            elif w_gb >= 100.0:
+                extra += 15.0
         if job not in ("agentx", "resin"):
             return JOB_MIN[job] + extra
         p, w = params or {}, self.spec.workload
