@@ -1099,6 +1099,58 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
     bl = t.get("baselines") or {}
     ms_map = t.get("verified_milestones") or {}
 
+    if "deepseek" in target_id.lower() and t.get("run_id"):
+        rid = str(t["run_id"])
+        loop_rows = _read_jsonl(RUNS / rid / "ledger" / "loop.jsonl")
+        phase_rows = _read_jsonl(RUNS / rid / "ledger" / "phases.jsonl")
+        last_phase = phase_rows[-1] if phase_rows else {}
+        chapters: list[dict[str, Any]] = [
+            {
+                "id": "start_1214",
+                "version": "Start · v15 base",
+                "title": "Day-0 bring-up on DeepSeek-V4.1-Flash-1214 starting from TP4+EP4 v15 engine",
+                "status": "start",
+                "seen": (
+                    "Fresh Dec-14 checkpoint (552B MoE, 1M context, identical tensor layout to DeepSeek-V4.1-Flash). "
+                    f"Current phase: {last_phase.get('phase') or 'weights'} — {str(last_phase.get('summary') or 'bringing up checkpoint & reference bar')[:180]}."
+                ),
+                "change": (
+                    "Starting directly on top of the verified TP4+EP4 neon-tp4-v15 engine (Window-Only SWA KV publish, "
+                    "8K chunks, ordered Humming MoE, sharded TP4 indexer, fused DSpark Markov, TF32 HC, NVLink BF16 AR) "
+                    "with real DSpark draft verification (no forced acceptance)."
+                ),
+                "outcome": "Awaiting live weights fetch, vLLM v0.33.0 reference bar (c=1/8/16 + full GSM8K), and neon-tp4-v15 baseline measurement before Round 1 autonomous climbs begin.",
+                "measured": {},
+                "flags": ["attn_tp=4", "ep=4", "chunk=8192", "gmu=0.92", "RESIN_M_WINDOW_PUBLISH=1", "real DSpark K=5"],
+            }
+        ]
+        for rec in loop_rows:
+            if rec.get("kind") == "integration" and rec.get("merged"):
+                rn = int(rec.get("round") or 0)
+                pts = {int(p["conc"]): p for p in ((rec.get("result") or {}).get("points") or []) if p.get("conc")}
+                p16 = pts.get(16) or {}
+                chapters.append({
+                    "id": f"integration_r{rn}",
+                    "version": f"Merged · r{rn}",
+                    "title": f"Round {rn} merge: {', '.join(str(x)[:60] for x in (rec.get('merged') or []))}",
+                    "status": "merged",
+                    "seen": f"Autonomous Round {rn} cleared fidelity, GSM8K, speed gate, and independent code review.",
+                    "change": "; ".join(str(x) for x in (rec.get("merged") or [])),
+                    "outcome": str(rec.get("reason") or "Merged into integration branch."),
+                    "measured": {
+                        **({"tput_per_gpu": p16.get("tput_per_gpu")} if p16.get("tput_per_gpu") is not None else {}),
+                        **({"p90_intvty": p16.get("p90_intvty")} if p16.get("p90_intvty") is not None else {}),
+                        "errors": int(p16.get("errors") or 0),
+                    },
+                    "flags": [f"r{rn} merged", str(rec.get("commit") or "")[:8]],
+                    "exp_tag": f"integration-r{rn}",
+                })
+        return {
+            "target_id": target_id,
+            "summary": {"total_versions": len(chapters), "dead_ends_caught": 0},
+            "chapters": chapters,
+        }
+
     if "deepseek" in target_id.lower():
         m_v1 = _extract_ds_metrics("neon-tp4-v1-profile-1204-143445.json")
         m_v2 = _extract_ds_metrics("neon-tp4-v2-profile-1204-152014.json")

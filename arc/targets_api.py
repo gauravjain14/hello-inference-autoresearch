@@ -282,7 +282,7 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
             "16": {"tput_per_gpu": 14146.4, "p90_intvty": 94.42, "p50_intvty": 103.93, "p50_ttft_ms": 116.0, "p50_itl_ms": 9.62, "cache_hit_rate": 0.466, "requests": 744},
             "gsm8k_pct": 96.97,
         }
-        turbo_runs = _qwen4_turbo_runs()
+        turbo_runs = _qwen4_turbo_runs() if "qwen4" in target_id.lower() else []
         best_turbo = None
         if turbo_runs:
             valid_turbo = [
@@ -505,7 +505,7 @@ def targets_payload() -> dict[str, Any]:
             entry["launcher_config"] = {
                 "setting": sname,
                 "label": setting.get("label"),
-                "gate": setting.get("gate"),
+                "gate": "pending" if item.get("run_id") else setting.get("gate"),
                 "engine": setting.get("engine") or {},
                 "scheduler": setting.get("scheduler") or {},
                 "decode_turns": setting.get("decode_turns"),
