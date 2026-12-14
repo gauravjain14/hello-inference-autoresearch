@@ -27,6 +27,8 @@ def pytest_configure(config: pytest.Config) -> None:
     # no test asks Hugging Face anything, in this process or one it starts: a day of suites hit its rate limit (429), and
     # what a test then saw depended on it. HF_HUB_OFFLINE=0 turns the network back on.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    # Starlette's TestClient addresses the app as http://testserver; arc/local_guard.py only answers local host names.
+    os.environ.setdefault("ARC_ALLOWED_HOSTS", "testserver")
     # the canonical home (arc/canonical.py) is never inherited: a test's home keeps its own state, and a test that wants
     # a canonical home sets ARC_CANONICAL itself
     os.environ.pop("ARC_CANONICAL", None)

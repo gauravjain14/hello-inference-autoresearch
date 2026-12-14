@@ -34,6 +34,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from arc import env as _arc_env  # noqa: F401  (auto-load ~/.config/arc/env)
+from arc import local_guard
 from arc import accounts, inflections, inkling_app, ledger, live2_app, oneuser_app, quality_app, spend, stages_app
 from arc.spec import PHASE_TITLES, PHASES
 
@@ -53,6 +54,7 @@ app = FastAPI(title="arc app API", version="1")
 app.add_middleware(CORSMiddleware, allow_origin_regex=r"https?://(127\.0\.0\.1|localhost)(:\d+)?",
                    allow_methods=["GET", "POST"], allow_headers=["*"])
 app.add_middleware(accounts.Guard)  # members and roles, when accounts are on (arc/accounts.py, docs/accounts.md)
+app.add_middleware(local_guard.LocalOnly)  # outermost: other websites can't drive this API through your browser
 
 
 def _ts(s) -> float | None:
