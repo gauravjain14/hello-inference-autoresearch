@@ -131,6 +131,22 @@ def _read_json(p: Path) -> dict[str, Any] | None:
         return None
 
 
+def _read_jsonl(p: Path) -> list[dict[str, Any]]:
+    if not p.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    for ln in p.read_text(errors="replace").splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            row = json.loads(ln)
+            out.append(row.get("rec", row) if isinstance(row, dict) else {})
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
 def _short_kernel_name(raw: str) -> str:
     s = raw.strip()
     if s.startswith("void "):

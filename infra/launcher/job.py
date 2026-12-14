@@ -100,13 +100,14 @@ def _watch_parent() -> None:
     threading.Thread(target=loop, daemon=True).start()
 
 
-def _call(app, fn, *args, **kw) -> dict:
+def _call(app, fn, *args, _heartbeat: bool = True, **kw) -> dict:
     """fn(*args, **kw) on Modal in a detached app: its call goes into RECORD, and the result comes back as `.remote()`
     gave it, with app_id, call_id and how it was collected. With ATTACH, the call already in RECORD is collected instead
     (nothing is started). A stop leaves the result INTERRUPTED, as before."""
     name = getattr(app, "name", None)
     try:
-        res = detached.collect(RECORD, name) if ATTACH else detached.call(app, fn, args, kw, RECORD, recorded=recorded)
+        res = detached.collect(RECORD, name) if ATTACH else detached.call(app, fn, args, kw, RECORD, recorded=recorded,
+                                                                          heartbeat=_heartbeat)
     except Exception as e:  # the function raised (as `.remote()` raised it): its call has ended all the same
         if call := getattr(e, "arc_call", None):
             CALLED.append(call[1])
@@ -261,7 +262,7 @@ def job_fetch(rid: str, spec: RunSpec, p: dict) -> dict:
     allow = rr.get("patterns") or (RESIN_PATTERNS if rr.get("revision") else DEFAULT_PATTERNS)
     _env(rid, "fetch", spec, p.get("timeout_s", 7200))
     from infra.launcher import fetch_app
-    res = _call(fetch_app.app, fetch_app.fetch, spec.model, rev, allow, IGNORE, rr.get("required_files") or [])
+    res = _call(fetch_app.app, fetch_app.fetch, spec.model, rev, allow, IGNORE, rr.get("required_files") or [], _heartbeat=False)
     d = _artifacts(rid, "fetch")
     (d / "fetch.json").write_text(json.dumps(res, indent=1))
     res["artifact"] = str((d / "fetch.json").relative_to(HOME))
@@ -290,7 +291,7 @@ def _fetch_folder(rid: str, spec: RunSpec, p: dict) -> dict:
             up = {"uploaded_from": path, "upload": "already on the volume"}
     else:
         sha, src = None, path.split(":", 1)[1].strip("/")
-    res = _call(fetch_app.app, fetch_app.adopt, spec.model, src, sha)
+    res = _call(fetch_app.app, fetch_app.adopt, spec.model, src, sha, _heartbeat=False)
     res.update(up or {})
     d = _artifacts(rid, "fetch")
     (d / "fetch.json").write_text(json.dumps(res, indent=1))
@@ -304,7 +305,7 @@ def job_inspect(rid: str, spec: RunSpec, p: dict) -> dict:
     path = spec.weights.path
     src = path.split(":", 1)[1].strip("/") if path and not spec.weights.local else None
     _env(rid, "inspect", spec, 900)
-    return _call(fetch_app.app, fetch_app.inspect, spec.model, spec.revision, src)
+    return _call(fetch_app.app, fetch_app.inspect, spec.model, spec.revision, src, _heartbeat=False)
 
 
 def _prompts() -> list[dict]:
@@ -605,8 +606,8 @@ def job_servable(rid: str, spec: RunSpec, p: dict) -> dict:
     _env(rid, f"servable-{p.get('slot', 0)}", spec, 1200, ref_image=image)
     from infra.launcher import vllm_app
     if p.get("engine") == "transformers":  # the Transformers reference in the same image (hf_ref.servable)
-        return _call(vllm_app.app, vllm_app.servable_hf, m["repo"], m["revision"])
-    return _call(vllm_app.app, vllm_app.servable, m["repo"], m["revision"], p.get("need_files") or None)
+        return _call(vllm_app.app, vllm_app.servable_hf, m["repo"], m["revision"], _heartbeat=False)
+    return _call(vllm_app.app, vllm_app.servable, m["repo"], m["revision"], p.get("need_files") or None, _heartbeat=False)
 
 
 def job_fetch_files(rid: str, spec: RunSpec, p: dict) -> dict:
@@ -618,7 +619,7 @@ def job_fetch_files(rid: str, spec: RunSpec, p: dict) -> dict:
         return {"files": {}, "note": "nothing to fetch"}
     _env(rid, "fetch-files", spec, p.get("timeout_s", 3600))
     from infra.launcher import fetch_app
-    res = _call(fetch_app.app, fetch_app.fetch, m["repo"], m["revision"], files, [])
+    res = _call(fetch_app.app, fetch_app.fetch, m["repo"], m["revision"], files, [], _heartbeat=False)
     res["requested"] = files
     return res
 
@@ -627,7 +628,7 @@ def job_hwprobe(rid: str, spec: RunSpec, p: dict) -> dict:
     """The bring-up probe on spec.hardware's GPUs; the result lands in runs/<rid>/artifacts/hwprobe/hwprobe.json."""
     _env(rid, "hwprobe", spec, p.get("timeout_s", 1200))
     from infra.launcher import hwprobe_app
-    res = _call(hwprobe_app.app, hwprobe_app.probe, bool(p.get("quick")))
+    res = _call(hwprobe_app.app, hwprobe_app.probe, bool(p.get("quick")), _heartbeat=False)
     app_id = res.pop("app_id", None)
     if res.get("error"):
         return {"error": res["error"], "app_id": app_id}
