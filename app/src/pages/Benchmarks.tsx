@@ -41,7 +41,7 @@ interface AgentResult {
   source: string
   floor_recomputed: boolean
   repeats?: { runs: number; min: number; max: number; source: string }
-  rerun?: { date: string; score: number; max_latency_diff_pct: number; ms: number[] }
+  rerun?: { date: string; score: number; max_latency_diff_pct: number; ms_geo: number; ms: number[] }
 }
 
 interface Bench {
@@ -81,9 +81,9 @@ const fmtX = (v: number) => `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}×`
 
 function fmtMs(ms: number): string {
   const us = ms * 1000
-  if (us < 10) return `${us.toFixed(2)} µs`
-  if (us < 1000) return `${us.toFixed(1)} µs`
-  return `${ms.toFixed(2)} ms`
+  if (us < 10) return `${us.toFixed(2)}\u00a0µs`
+  if (us < 1000) return `${us.toFixed(1)}\u00a0µs`
+  return `${ms.toFixed(2)}\u00a0ms`
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -675,16 +675,19 @@ function BenchmarkPage({ b }: { b: Bench }) {
     if (r.rerun) {
       notes.push(
         <>
-          A later re-run of {NAME[g]}'s code with the same evaluator ({fmtDate(r.rerun.date)}) scored {fmtX(r.rerun.score)}. Every input shape stayed
+          A later re-run of {NAME[g]}'s code with the same evaluator ({fmtDate(r.rerun.date)}) scored {fmtX(r.rerun.score)}. Its weighted average latency
+          was {Math.abs(100 * (r.rerun.ms_geo / r.ms_geo - 1)).toFixed(1)}% {r.rerun.ms_geo < r.ms_geo ? 'lower' : 'higher'} and every input shape stayed
           within {r.rerun.max_latency_diff_pct.toFixed(1)}% of the reported latency.
+          {r.rerun.ms_geo < r.ms_geo === r.rerun.score < r.score &&
+            ` The score moved the other way because that run timed the PyTorch reference ${r.rerun.score < r.score ? 'faster' : 'slower'}.`}
         </>,
       )
     }
     if (r.floor_recomputed) {
       notes.push(
         <>
-          {NAME[g]}'s saved run used an older speed-of-light model that left out FP32 work, so it saved slightly higher percentages. This page
-          recomputes speed of light with the current model for every agent.
+          {NAME[g]}'s saved run computed speed of light without the FP32 work, so its saved percentages are lower on the compute-bound shapes.
+          This page recomputes speed of light the same way for every agent.
         </>,
       )
     }
@@ -877,7 +880,8 @@ function BenchmarkPage({ b }: { b: Bench }) {
 
 function Methodology() {
   const r = D.rates
-  const astra8 = D.benchmarks.filter((b) => b.notes.some((n) => n.includes('earlier copy of the evaluator'))).length
+  const older = D.benchmarks.filter((b) => b.notes.some((n) => n.includes('earlier copy of the evaluator'))).length
+  const standalone = D.benchmarks.filter((b) => b.notes.some((n) => n.includes('standalone evaluator'))).length
   return (
     <section className="card kb-card kb-method" id="kb-method">
       <h2>Methodology</h2>
@@ -901,9 +905,9 @@ function Methodology() {
           <dt>Speed of light</dt>
           <dd>
             The fastest the H200 could do the work. For each input shape the suite's model counts the bytes that must cross HBM, the Tensor Core and
-            FP32 math, and for the four-GPU layer the NVLink all-reduces. The limit is the slowest of these at peak rates: {r.hbm_tbs} TB/s HBM;{' '}
-            {r.bf16_tflops} BF16, {r.fp8_tflops.toLocaleString('en-US')} FP8 and {r.fp32_tflops} FP32 TFLOPS; {r.nvlink_tbs * 1000} GB/s NVLink plus{' '}
-            {r.nvlink_lat_us} µs per all-reduce. Share of speed of light is that limit divided by the measured latency, so 100% would mean nothing is
+            FP32 math, and for the four-GPU layer the NVLink all-reduces. Each is timed at the H200 rates the suite measured ({r.hbm_tbs} TB/s HBM;{' '}
+            {r.bf16_tflops} BF16, {r.fp8_tflops.toLocaleString('en-US')} FP8 and {r.fp32_tflops} FP32 TFLOPS, with the math times added together;{' '}
+            {r.nvlink_tbs * 1000} GB/s NVLink plus {r.nvlink_lat_us} µs per all-reduce), and the limit is the longest of these times. Share of speed of light is that limit divided by the measured latency, so 100% would mean nothing is
             left to gain.
           </dd>
         </div>
@@ -925,9 +929,10 @@ function Methodology() {
         <div>
           <dt>Runs</dt>
           <dd>
-            Results come from each agent's saved full-mode runs on NVIDIA H200 through Modal. For {astra8} of the {D.benchmarks.length} benchmarks,
-            GPT-6.3 Astra's runs used an earlier copy of the evaluator that does not wait for the GPU to go idle before each timed run. Each benchmark
-            page lists its result files, run dates and any repeat runs.
+            Results come from each agent's saved full-mode runs on NVIDIA H200 through Modal. For {older} of the {D.benchmarks.length} benchmarks,
+            GPT-6.3 Astra's runs used an earlier copy of the evaluator that does not wait for the GPU to go idle before each timed run, which can make
+            short kernels look faster{standalone > 0 ? `; for ${standalone} it used its own standalone evaluator` : ''}. Each benchmark page says which
+            evaluator its runs used and lists the result files, with run dates where the files record them.
           </dd>
         </div>
       </dl>

@@ -62,7 +62,7 @@
    "fastest": "neon",
    "by": 1.1462534278765983,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used its own standalone evaluator, with the same inputs, shapes, reference code and operation counts as the suite."
    ],
    "shapes": [
     {
@@ -255,7 +255,7 @@
    "fastest": "neon",
    "by": 1.1393046612993203,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -417,7 +417,7 @@
    "fastest": "neon",
    "by": 1.2317386729685424,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -672,7 +672,7 @@
    "fastest": "neon",
    "by": 1.5661085117638833,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -803,7 +803,7 @@
    "fastest": "neon",
    "by": 1.0755550889918375,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -996,7 +996,7 @@
    "fastest": "astra",
    "by": 1.617678124494308,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -1189,7 +1189,7 @@
    "fastest": "astra",
    "by": 1.1557162529536817,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -1382,7 +1382,7 @@
    "fastest": "neon",
    "by": 1.010091269421395,
    "notes": [
-    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run. That can hide part of the launch time and make short kernels look faster; the size of the effect was not measured."
    ],
    "shapes": [
     {
@@ -1673,6 +1673,7 @@
       "date": "2026-12-14",
       "score": 168.195,
       "max_latency_diff_pct": 3.1725888324872997,
+      "ms_geo": 0.684702230929133,
       "ms": [
        0.1672,
        0.3052,
@@ -1687,7 +1688,7 @@
    "fastest": "astra",
    "by": 1.1511830598364021,
    "notes": [
-    "Both runs used the current evaluator, unchanged since December 12.",
+    "Both runs used the same timing code, unchanged since December 12.",
     "The speed-of-light model assumes each GPU holds the average number of routed experts. Real routing is uneven and the slowest GPU sets each run's time, so at small batch sizes the floor is optimistic."
    ],
    "shapes": [
@@ -1755,7 +1756,7 @@
     },
     {
      "name": "verify_b8_k4_64k",
-     "label": "Verify \u00b7 batch 8 \u00b7 4 draft tokens \u00b7 64K context",
+     "label": "Verify \u00b7 batch 8 \u00b7 4 tokens each \u00b7 64K context",
      "weight": 3,
      "floor_ms": 0.18098044403669722,
      "bound": "memory",

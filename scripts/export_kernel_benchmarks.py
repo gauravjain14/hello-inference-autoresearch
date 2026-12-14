@@ -95,7 +95,7 @@ def label_layer(name, a):
         return f"Prefill · {rows:,}-token chunk · {kfmt(ctx)} context · {idx}"
     batch = rows // nn
     if nn > 1:
-        return f"Verify · batch {batch} · {nn} draft tokens · {kfmt(ctx)} context"
+        return f"Verify · batch {batch} · {nn} tokens each · {kfmt(ctx)} context"
     return f"Decode · batch {batch} · {kfmt(ctx)} context"
 
 
@@ -103,25 +103,29 @@ def label_layer(name, a):
 
 NEON_DEC12 = "benchmarks/_runs/20261211-2008"
 ASTRA = f"{SUITE}/solutions/gpt-6p3-astra"
-OLD_EVAL = ("GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait "
-            "for the GPU to go idle before each timed run.")
+OLD_EVAL = ("GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle "
+            "before each timed run. That can hide part of the launch time and make short kernels look faster; "
+            "the size of the effect was not measured.")
+# solutions/gpt-6p3-astra/README.md: QSA came from Astra's standalone Qwen4 evaluator.
+STANDALONE_EVAL = ("GPT-6.3 Astra's run used its own standalone evaluator, with the same inputs, shapes, reference code "
+                   "and operation counts as the suite.")
 
 
-def single(fam, n, slug, **kw):
+def single(fam, n, slug, notes=(OLD_EVAL,), **kw):
     return dict(
         id=f"{fam}/{slug}",
         results={
             "neon": f"{NEON_DEC12}/{fam}/{n:02d}_{fam}__{slug}/results/final_full.json",
             "astra": f"{ASTRA}/{fam}/{slug}/full.json",
         },
-        notes=[OLD_EVAL],
+        notes=list(notes),
         **kw,
     )
 
 
 BENCHMARKS = [
     single("qwen4", 1, "prefill_qsa_attention", model="qwen4", phase="Prefill", gpus="1× H200",
-           title="Sparse attention",
+           title="Sparse attention", notes=(STANDALONE_EVAL,),
            blurb="Block-sparse attention for prompt processing: each new token attends to its top 512 blocks of earlier tokens.",
            label=label_qsa),
     single("qwen4", 2, "prefill_fp8_moe", model="qwen4", phase="Prefill", gpus="1× H200",
@@ -167,7 +171,7 @@ BENCHMARKS = [
         # A later re-run of GPT-6.3 Astra's exact code (same kernel.py / layer_ops.cu hashes) with the same evaluator.
         rerun={"astra": ".gemini/antigravity-cli/brain/5cfb48ea-4b5d-4d69-b1e6-53562befc84b/scratch/verify_astra_full_decoder/latest.json"},
         notes=[
-            "Both runs used the current evaluator, unchanged since December 12.",
+            "Both runs used the same timing code, unchanged since December 12.",
             "The speed-of-light model assumes each GPU holds the average number of routed experts. Real routing is uneven "
             "and the slowest GPU sets each run's time, so at small batch sizes the floor is optimistic.",
         ],
@@ -305,6 +309,7 @@ def main():
             extra.setdefault(g, {})["rerun"] = {
                 "date": date_of(rr["timestamp"]), "score": rr["geomean_speedup"],
                 "max_latency_diff_pct": 100 * max(diffs),
+                "ms_geo": wgeo([(b["candidate_ms"], x["weight"]) for b, x in zip(rr["benchmarks"], rows)]),
                 "ms": [b["candidate_ms"] for b in rr["benchmarks"]],
             }
         for g, e in extra.items():
