@@ -105,11 +105,36 @@ export function NowSection() {
               <div style={{ fontSize: 14, fontWeight: 540, marginTop: 14, color: 'var(--ink)', lineHeight: 1.45 }}>
                 {cleanRunSummary(d.runMeta)}
               </div>
-              <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>
-                {d.builds.length === 0
-                  ? 'Downloading checkpoint weights, calibrating the live vLLM reference bar, and measuring the starting engine baseline before autonomous rounds begin.'
-                  : 'Parallel autonomous lanes are optimizing kernels, speculative decoding, and prefill scheduling against this Stable build.'}
-              </div>
+              {d.builds.length === 0 && Array.isArray(d.runMeta?.phases) && d.runMeta.phases.length > 0 ? (
+                <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                  {(d.runMeta.phases as any[])
+                    .filter((ph) => ['weights', 'hardware', 'reference', 'calibration', 'engine', 'loop'].includes(ph.name))
+                    .map((ph) => {
+                      const done = ph.state === 'done'
+                      const running = ph.state === 'running'
+                      const icon = done ? '✓' : running ? '●' : '○'
+                      const col = done ? 'var(--ok, #16a34a)' : running ? 'var(--arc-ink)' : 'var(--faint)'
+                      const sum = String(ph.summary || (running ? 'running…' : 'queued')).replace(/\[[^\]]+\]/g, '').trim()
+                      return (
+                        <div key={ph.name} style={{ padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle, rgba(128,128,128,0.06))', border: running ? '1px solid var(--arc)' : '1px solid var(--line)' }}>
+                          <div className="row between" style={{ gap: 6, fontSize: 11.5, fontWeight: 600 }}>
+                            <span style={{ color: col }}>{icon} {ph.name}</span>
+                            <span className="faint mono" style={{ fontSize: 10.5 }}>{ph.state}</span>
+                          </div>
+                          <div className="muted" style={{ fontSize: 11.5, marginTop: 3, lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                            {sum}
+                          </div>
+                        </div>
+                      )
+                    })}
+                </div>
+              ) : (
+                <div className="muted" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.5 }}>
+                  {d.builds.length === 0
+                    ? 'Downloading checkpoint weights, calibrating the live vLLM reference bar, and measuring the starting engine baseline before autonomous rounds begin.'
+                    : 'Parallel autonomous lanes are optimizing kernels, speculative decoding, and prefill scheduling against this Stable build.'}
+                </div>
+              )}
             </div>
             <div style={{ marginTop: 14, fontSize: 13, fontWeight: 600, color: 'var(--arc-ink)' }}>
               Inspect live lanes &amp; steer climb →

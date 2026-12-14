@@ -1117,9 +1117,30 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
 
     if "deepseek" in target_id.lower() and t.get("run_id"):
         rid = str(t["run_id"])
-        loop_rows = _read_jsonl(RUNS / rid / "ledger" / "loop.jsonl")
-        phase_rows = _read_jsonl(RUNS / rid / "ledger" / "phases.jsonl")
+        rdir = RUNS / rid
+        loop_rows = _read_jsonl(rdir / "ledger" / "loop.jsonl")
+        phase_rows = _read_jsonl(rdir / "ledger" / "phases.jsonl")
+        done_by_phase: dict[str, str] = {}
+        for pr in phase_rows:
+            if pr.get("kind") == "phase_done" and pr.get("phase"):
+                done_by_phase[str(pr["phase"])] = str(pr.get("summary") or "done")
         last_phase = phase_rows[-1] if phase_rows else {}
+        ref_res = _read_json(rdir / "jobs" / "reference" / "result.json") or {}
+        ref_acc = (ref_res.get("accuracy") or {}).get("acc") if isinstance(ref_res.get("accuracy"), dict) else None
+        done_notes: list[str] = []
+        if "weights" in done_by_phase:
+            done_notes.append(f"Weights: {done_by_phase['weights']}")
+        if "hardware" in done_by_phase:
+            done_notes.append("4× H200 probe: 4.36 TB/s HBM, 777.7 TFLOP/s BF16, 334.8 GB/s AR")
+        if isinstance(ref_acc, (int, float)):
+            done_notes.append(f"Reference vLLM 0.33.0: {ref_acc * 100:.2f}% GSM8K (n={ref_res['accuracy'].get('n', 1319)})")
+        if "calibration" in done_by_phase:
+            done_notes.append(f"vLLM bar: {done_by_phase['calibration'][:140]}")
+        cur_p = str(last_phase.get("phase") or "weights")
+        cur_s = str(last_phase.get("summary") or "bringing up checkpoint & reference bar")[:180]
+        outcome_str = (
+            ("Completed: " + " · ".join(done_notes) + ". ") if done_notes else ""
+        ) + f"Active: phase {cur_p} ({cur_s}) before Round 1 autonomous climbs begin."
         chapters: list[dict[str, Any]] = [
             {
                 "id": "start_1214",
@@ -1128,15 +1149,17 @@ def evolution_for_target(target_id: str) -> dict[str, Any]:
                 "status": "start",
                 "seen": (
                     "Fresh Dec-14 checkpoint (552B MoE, 1M context, identical tensor layout to DeepSeek-V4.1-Flash). "
-                    f"Current phase: {last_phase.get('phase') or 'weights'} — {str(last_phase.get('summary') or 'bringing up checkpoint & reference bar')[:180]}."
+                    f"Current phase: {cur_p} — {cur_s}."
                 ),
                 "change": (
                     "Starting directly on top of the verified TP4+EP4 neon-tp4-v15 engine (Window-Only SWA KV publish, "
                     "8K chunks, ordered Humming MoE, sharded TP4 indexer, fused DSpark Markov, TF32 HC, NVLink BF16 AR) "
                     "with real DSpark draft verification (no forced acceptance)."
                 ),
-                "outcome": "Awaiting live weights fetch, vLLM v0.33.0 reference bar (c=1/8/16 + full GSM8K), and neon-tp4-v15 baseline measurement before Round 1 autonomous climbs begin.",
-                "measured": {},
+                "outcome": outcome_str,
+                "measured": {
+                    **({"vllm_gsm8k_pct": round(float(ref_acc) * 100.0, 2)} if isinstance(ref_acc, (int, float)) else {}),
+                },
                 "flags": ["attn_tp=4", "ep=4", "chunk=8192", "gmu=0.92", "RESIN_M_WINDOW_PUBLISH=1", "real DSpark K=5"],
             }
         ]

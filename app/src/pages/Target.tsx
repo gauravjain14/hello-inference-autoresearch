@@ -170,7 +170,16 @@ export function TargetPage({ tkey }: { tkey: string }) {
             <div className="label">Workload</div>
             <div style={{ fontWeight: 540 }}>{workloadLabel(d.run?.spec, t)}</div>
             <div className="faint" style={{ fontSize: 12.5 }}>{modeLabel(d.run?.spec, t)}</div>
-            {d.runMeta && <div className="faint" style={{ fontSize: 12.5 }}>Run spend ${num(d.runMeta.spend?.total_usd, 0)} · {num(d.runMeta.gpus?.gpu_hours, 1)} GPU-h · started {ago((d.runMeta.created ?? 0) * 1000, now)}</div>}
+            {d.runMeta && (() => {
+              const startedTs = (d.runMeta.created && d.runMeta.created > 1_000_000_000)
+                ? d.runMeta.created
+                : ((d.runMeta.phases as any[] | undefined)?.find((p) => p?.started > 1_000_000_000)?.started ?? 0)
+              return (
+                <div className="faint" style={{ fontSize: 12.5 }}>
+                  Run spend ${num(d.runMeta.spend?.total_usd, 0)} · {num(d.runMeta.gpus?.gpu_hours, 1)} GPU-h{startedTs > 0 ? ` · started ${ago(startedTs * 1000, now)}` : ''}
+                </div>
+              )
+            })()}
           </div>
         </div>
 

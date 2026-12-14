@@ -471,6 +471,76 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
     return out
 
 
+def _run_vllm_ref(rdir: Path) -> dict[str, Any]:
+    """Read live vLLM reference accuracy (reference/result.json) and calibration points from a run directory."""
+    vref: dict[str, Any] = {}
+    ref_res = _read_json(rdir / "jobs" / "reference" / "result.json") or {}
+    acc = (ref_res.get("accuracy") or {}).get("acc") if isinstance(ref_res.get("accuracy"), dict) else None
+    if isinstance(acc, (int, float)) and acc > 0.0:
+        vref["gsm8k_pct"] = round(float(acc) * 100.0, 2)
+        if isinstance(ref_res["accuracy"].get("n"), int):
+            vref["gsm8k_n"] = ref_res["accuracy"]["n"]
+    if ref_res.get("engine"):
+        vref["engine"] = ref_res["engine"]
+
+    def _add_pt(pt: dict[str, Any]) -> None:
+        c = int(pt.get("conc") or 0)
+        if c <= 0 or pt.get("valid") is False or int(pt.get("errors") or 0) > 0:
+            return
+        tput = pt.get("tput_per_gpu")
+        if not isinstance(tput, (int, float)) or tput <= 0:
+            return
+        entry: dict[str, Any] = {"tput_per_gpu": round(float(tput), 1)}
+        if isinstance(pt.get("output_tput_per_gpu"), (int, float)):
+            entry["output_tput_per_gpu"] = round(float(pt["output_tput_per_gpu"]), 1)
+        if isinstance(pt.get("p90_intvty"), (int, float)):
+            entry["p90_intvty"] = round(float(pt["p90_intvty"]), 2)
+        if isinstance(pt.get("p50_intvty"), (int, float)):
+            entry["p50_intvty"] = round(float(pt["p50_intvty"]), 2)
+        if isinstance(pt.get("p50_ttft"), (int, float)):
+            entry["p50_ttft_ms"] = round(float(pt["p50_ttft"]) * 1000.0, 1)
+        if isinstance(pt.get("p90_ttft"), (int, float)):
+            entry["p90_ttft_ms"] = round(float(pt["p90_ttft"]) * 1000.0, 1)
+        if isinstance(pt.get("p50_itl_ms"), (int, float)):
+            entry["p50_itl_ms"] = round(float(pt["p50_itl_ms"]), 2)
+        elif isinstance(pt.get("p50_itl"), (int, float)):
+            entry["p50_itl_ms"] = round(float(pt["p50_itl"]) * 1000.0, 2)
+        if isinstance(pt.get("p90_itl_ms"), (int, float)):
+            entry["p90_itl_ms"] = round(float(pt["p90_itl_ms"]), 2)
+        elif isinstance(pt.get("p90_itl"), (int, float)):
+            entry["p90_itl_ms"] = round(float(pt["p90_itl"]) * 1000.0, 2)
+        hit = pt.get("prefix_cache_hit_rate") if pt.get("prefix_cache_hit_rate") is not None else pt.get("cache_hit_rate")
+        if isinstance(hit, (int, float)):
+            entry["cache_hit_rate"] = round(float(hit), 4)
+        if isinstance(pt.get("acceptance_length"), (int, float)):
+            entry["acceptance_length"] = round(float(pt["acceptance_length"]), 3)
+        if isinstance(pt.get("requests"), (int, float)):
+            entry["requests"] = int(pt["requests"])
+        if pt.get("mode"):
+            entry["mode"] = str(pt["mode"])
+        if isinstance(pt.get("duration_s"), (int, float)):
+            entry["duration_s"] = int(pt["duration_s"])
+        vref[str(c)] = entry
+
+    jobs_dir = rdir / "jobs"
+    if jobs_dir.exists():
+        for jdir in sorted(jobs_dir.glob("calibration*")):
+            cres = _read_json(jdir / "result.json") or {}
+            for pt in cres.get("points") or []:
+                if isinstance(pt, dict):
+                    _add_pt(pt)
+    pts_f = rdir / "ledger" / "points.jsonl"
+    if pts_f.exists():
+        for ln in pts_f.read_text(errors="replace").splitlines():
+            try:
+                rec = json.loads(ln).get("rec") or {}
+            except json.JSONDecodeError:
+                continue
+            if rec.get("engine") == "vllm" or rec.get("role") == "bar":
+                _add_pt(rec)
+    return vref
+
+
 def targets_payload() -> dict[str, Any]:
     """Return full compiled targets payload for `GET /app/targets`."""
     if str(ROOT) not in sys.path:
@@ -492,10 +562,17 @@ def targets_payload() -> dict[str, Any]:
         }
         if "deepseek" in str(item.get("target_id", "")).lower():
             if item.get("run_id"):
-                entry["live_telemetry"] = _qwen4_live_telemetry(str(item["run_id"]), str(item.get("target_id", "")))
+                rid = str(item["run_id"])
+                rdir = ROOT / "runs" / rid
+                entry["live_telemetry"] = _qwen4_live_telemetry(rid, str(item.get("target_id", "")))
+                vref = _run_vllm_ref(rdir)
                 entry["live_telemetry"]["v0_c16_tput_per_gpu"] = None
-                entry["live_telemetry"]["vllm_c16_tput_per_gpu"] = None
-                entry["live_telemetry"]["vllm_ref"] = {}
+                entry["live_telemetry"]["vllm_ref"] = vref
+                entry["live_telemetry"]["vllm_c16_tput_per_gpu"] = (vref.get("16") or {}).get("tput_per_gpu")
+                eng_res = _read_json(rdir / "jobs" / "engine" / "result.json") or {}
+                for pt in eng_res.get("points") or []:
+                    if int(pt.get("conc") or 0) == 16 and pt.get("tput_per_gpu") is not None and int(pt.get("errors") or 0) == 0:
+                        entry["live_telemetry"]["v0_c16_tput_per_gpu"] = round(float(pt["tput_per_gpu"]), 1)
             else:
                 entry["live_telemetry"] = ds_live
             # Pull active launcher setting details
