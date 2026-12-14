@@ -111,11 +111,11 @@ STANDALONE_EVAL = ("GPT-6.3 Astra's run used its own standalone evaluator, with 
                    "and operation counts as the suite.")
 
 
-def single(fam, n, slug, notes=(OLD_EVAL,), **kw):
+def single(fam, n, slug, notes=(OLD_EVAL,), neon_file="final_full.json", **kw):
     return dict(
         id=f"{fam}/{slug}",
         results={
-            "neon": f"{NEON_DEC12}/{fam}/{n:02d}_{fam}__{slug}/results/final_full.json",
+            "neon": f"{NEON_DEC12}/{fam}/{n:02d}_{fam}__{slug}/results/{neon_file}",
             "astra": f"{ASTRA}/{fam}/{slug}/full.json",
         },
         notes=list(notes),
@@ -153,7 +153,10 @@ BENCHMARKS = [
            blurb="Latent attention while generating and verifying draft tokens, at 32K to 100K context.",
            label=label_mla_decode),
     single("deepseek", 4, "decode_mxfp4_moe", model="deepseek", phase="Decode", gpus="1 of 4× H200",
-           title="MXFP4 mixture of experts",
+           title="MXFP4 mixture of experts", neon_file="latest.json",
+           notes=(OLD_EVAL,
+                  "Neon's result is its last full run (Dec 12, 08:06 UTC), of the code published as its solution. "
+                  "An earlier full run of a different version (07:59 UTC) scored 680.5×."),
            blurb="The routed expert layer while generating: MXFP4 weights and MXFP8 activations, 384 experts split across 4 GPUs by expert (EP4) or within each expert (ETP4).",
            label=label_mxfp4),
     dict(
