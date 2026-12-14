@@ -65,7 +65,7 @@ export function App() {
     const title = page === 'deploy'
       ? 'Arc · Deploy & Traffic Governor'
       : page === 'benchmarks'
-        ? 'Arc · H200 Kernel Benchmarks'
+        ? 'Arc · Inference & Kernels Bench (H200)'
         : page === 'optimize'
           ? 'Arc · Optimize a Model'
           : page === 'request'
