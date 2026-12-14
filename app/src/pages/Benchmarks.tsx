@@ -1,18 +1,23 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Disclosure } from '../components/ui'
 import raw from '../data/kernelBenchmarks.json'
 import './benchmarks.css'
 
 /* Data: app/src/data/kernelBenchmarks.json, written by scripts/export_kernel_benchmarks.py
-   from the 16 saved full-mode H200 results (8 kernels × Neon, GPT-6.3 Astra). */
+   from saved full-mode H200 result files (one per agent per benchmark). The page is
+   written against any number of agents and benchmarks; colors follow the agent order. */
 
-type Who = 'neon' | 'astra'
+type AgentId = string
 
-interface Side {
+interface ShapeResult {
   ms: number
   min_ms: number | null
   ref_ms: number
   sol: number
+  saved_floor_ms: number
+  saved_sol: number
+  hbm_tbs: number | null
+  tflops: number | null
 }
 
 interface Shape {
@@ -20,466 +25,923 @@ interface Shape {
   label: string
   weight: number
   floor_ms: number
-  neon: Side
-  astra: Side & { saved_sol: number; saved_floor_ms: number }
-  ratio: number
+  bound: 'memory' | 'compute' | 'interconnect'
+  results: Record<AgentId, ShapeResult>
+  fastest: AgentId | null
+  by: number
 }
 
-interface Kernel {
+interface AgentResult {
+  sol: number
+  ms_geo: number
+  score: number
+  wins: number
+  checks_passed: number
+  measured: string | null
+  source: string
+  floor_recomputed: boolean
+  repeats?: { runs: number; min: number; max: number; source: string }
+  rerun?: { date: string; score: number; max_latency_diff_pct: number; ms: number[] }
+}
+
+interface Bench {
   id: string
   model: string
-  phase: 'prefill' | 'decode'
+  phase: string
+  gpus: string
   title: string
   blurb: string
   checks: number
-  ratio: number
-  sol: Record<Who, number>
-  ref_speedup: Record<Who, number>
-  wins: Record<Who, number>
-  astra_floor_recomputed: boolean
-  sources: { neon: string; astra: string; neon_measured_at: string | null }
+  agents: Record<AgentId, AgentResult>
+  fastest: AgentId | null
+  by: number
+  notes: string[]
   shapes: Shape[]
 }
 
 interface Dataset {
   hardware: string
-  h200_model: { hbm_tbs: number; bf16_tflops: number; fp8_tflops: number; fp32_tflops: number }
-  contenders: Record<Who, string>
+  rates: { hbm_tbs: number; bf16_tflops: number; fp8_tflops: number; fp32_tflops: number; nvlink_tbs: number; nvlink_lat_us: number }
+  agents: { id: AgentId; name: string }[]
   models: Record<string, { name: string; detail: string }>
-  kernels: Kernel[]
+  benchmarks: Bench[]
 }
 
-const D = raw as Dataset
-const NAME = D.contenders
-const OTHER: Record<Who, Who> = { neon: 'astra', astra: 'neon' }
+const D = raw as unknown as Dataset
+const AGENTS = D.agents
+const IDS = AGENTS.map((a) => a.id)
+const NAME: Record<AgentId, string> = Object.fromEntries(AGENTS.map((a) => [a.id, a.name]))
+const SLOT: Record<AgentId, number> = Object.fromEntries(AGENTS.map((a, i) => [a.id, i]))
+const MODEL_IDS = [...new Set(D.benchmarks.map((b) => b.model))]
 
-/* ── Formatting ──────────────────────────────────────────────────────── */
+/* ── Formatting & math ─────────────────────────────────────────────── */
+
+const fmtPct = (v: number) => `${v.toFixed(1)}%`
+const fmtX = (v: number) => `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}×`
 
 function fmtMs(ms: number): string {
   const us = ms * 1000
   if (us < 10) return `${us.toFixed(2)} µs`
-  if (ms < 1) return `${us.toFixed(1)} µs`
-  if (ms < 10) return `${ms.toFixed(2)} ms`
-  return `${ms.toFixed(1)} ms`
+  if (us < 1000) return `${us.toFixed(1)} µs`
+  return `${ms.toFixed(2)} ms`
 }
 
-function fmtPct(p: number): string {
-  return p >= 10 ? `${Math.round(p)}%` : `${p.toFixed(1)}%`
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+function fmtDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return `${MONTHS[m - 1]} ${d}, ${y}`
 }
 
-/** ratio = Astra ms ÷ Neon ms, so > 1 means Neon is faster. */
-function lead(ratio: number): { who: Who; by: number } {
-  return ratio >= 1 ? { who: 'neon', by: ratio } : { who: 'astra', by: 1 / ratio }
+const geomean = (xs: number[]) => Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length)
+const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0)
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** Agents ordered fastest first by a latency-like key (lower is better). */
+function byLatency(lat: Record<AgentId, number>): AgentId[] {
+  return [...IDS].sort((a, b) => lat[a] - lat[b])
 }
 
-function geomean(xs: number[]): number {
-  return Math.exp(xs.reduce((s, x) => s + Math.log(x), 0) / xs.length)
+const LATEST = D.benchmarks.flatMap((b) => IDS.map((g) => b.agents[g].measured)).filter(Boolean).sort().pop() as string
+const N_SHAPES = sum(D.benchmarks.map((b) => b.shapes.length))
+
+const BOUND: Record<Shape['bound'], string> = { memory: 'HBM bandwidth', compute: 'Tensor Core math', interconnect: 'NVLink' }
+
+/* ── Routing: #/benchmarks[?model=…] and #/benchmarks/<model>/<task> ── */
+
+function useBenchRoute() {
+  const [hash, setHash] = useState(location.hash)
+  useEffect(() => {
+    const f = () => setHash(location.hash)
+    window.addEventListener('hashchange', f)
+    return () => window.removeEventListener('hashchange', f)
+  }, [])
+  const [path, query] = hash.replace(/^#/, '').split('?')
+  const id = decodeURIComponent(path.replace(/^\/benchmarks\/?/, ''))
+  return { bench: D.benchmarks.find((b) => b.id === id) ?? null, model: new URLSearchParams(query ?? '').get('model') }
 }
 
-/* ── Chart pieces ────────────────────────────────────────────────────── */
+/* ── Small pieces ──────────────────────────────────────────────────── */
 
-const TICKS = [0, 25, 50, 75, 100]
-
-function Grid() {
-  return (
-    <>
-      {TICKS.map((t) => (
-        <span key={t} className={`kb-gl ${t === 100 ? 'limit' : ''}`} style={{ left: `${t}%` }} />
-      ))}
-    </>
-  )
-}
-
-/** Two dots on a 0–100% speed-of-light axis, joined by a line. */
-function Dumbbell({ neon, astra }: { neon: number; astra: number }) {
-  const said = `${NAME.neon} ${fmtPct(neon)}, ${NAME.astra} ${fmtPct(astra)} of speed of light`
-  const lo = Math.min(neon, astra)
-  const hi = Math.max(neon, astra)
-  const loWho: Who = neon <= astra ? 'neon' : 'astra'
-  const hiWho = OTHER[loWho]
-  const loVal = loWho === 'neon' ? neon : astra
-  const hiVal = loWho === 'neon' ? astra : neon
-  const loFitsLeft = lo >= 7
-  return (
-    <div className="kb-track" role="img" aria-label={said}>
-      <div className="kb-plot" aria-hidden="true">
-        <Grid />
-        <span className="kb-seg" style={{ left: `${lo}%`, width: `${hi - lo}%` }} />
-        <span className={`kb-dot ${loWho}`} style={{ left: `${lo}%` }} />
-        <span className={`kb-dot ${hiWho}`} style={{ left: `${hi}%` }} />
-        {loFitsLeft && (
-          <span className={`kb-val ${loWho} left`} style={{ right: `${100 - lo}%` }}>
-            {fmtPct(loVal)}
-          </span>
-        )}
-        <span className="kb-val right" style={{ left: `${hi}%` }}>
-          <span className={hiWho}>{fmtPct(hiVal)}</span>
-          {!loFitsLeft && <span className={loWho}>{fmtPct(loVal)}</span>}
-        </span>
-      </div>
-    </div>
-  )
-}
-
-function AxisRow({ compact, left, right }: { compact?: boolean; left?: string; right?: string }) {
-  return (
-    <div className={`kb-row kb-axis ${compact ? 'compact' : ''}`} aria-hidden="true">
-      <div className="kb-lbl">{left}</div>
-      <div className="kb-track">
-        <div className="kb-plot">
-          {TICKS.map((t) => (
-            <span key={t} className={`kb-tick ${t === 100 ? 'limit' : ''}`} style={{ left: `${t}%` }}>
-              {t === 100 ? (
-                <>
-                  <span className="full">Speed of light</span>
-                  <span className="short">100%</span>
-                </>
-              ) : (
-                `${t}%`
-              )}
-            </span>
-          ))}
-        </div>
-      </div>
-      <div className="kb-verdict">{right}</div>
-    </div>
-  )
+function Swatch({ id }: { id: AgentId }) {
+  return <i className={`kb-sw a${SLOT[id]}`} aria-hidden="true" />
 }
 
 function Legend() {
   return (
     <div className="kb-legend">
-      <span><i className="neon" />{NAME.neon}</span>
-      <span><i className="astra" />{NAME.astra}</span>
+      {AGENTS.map((a) => (
+        <span key={a.id}>
+          <Swatch id={a.id} />
+          {a.name}
+        </span>
+      ))}
     </div>
   )
 }
 
-/* ── Kernel detail (opens under its row) ────────────────────────────── */
-
-function ShapeTable({ k }: { k: Kernel }) {
+function ViewToggle({ view, setView }: { view: 'chart' | 'table'; setView: (v: 'chart' | 'table') => void }) {
   return (
-    <div className="kb-table-wrap">
-      <table className="tbl kb-table">
+    <div className="seg sm" role="group" aria-label="View">
+      <button className={view === 'chart' ? 'on' : ''} aria-pressed={view === 'chart'} onClick={() => setView('chart')}>Chart</button>
+      <button className={view === 'table' ? 'on' : ''} aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
+    </div>
+  )
+}
+
+function csvCell(v: unknown): string {
+  const s = v == null ? '' : String(v)
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function downloadCsv(benches: Bench[], filename: string) {
+  const head = ['benchmark', 'model', 'gpus', 'shape', 'description', 'weight', 'speed_of_light_ms', 'limit']
+  for (const g of IDS) head.push(`${g}_ms`, `${g}_pct_of_speed_of_light`, `${g}_pytorch_ms`)
+  head.push('fastest', 'faster_by')
+  const lines = [head.join(',')]
+  for (const b of benches) {
+    for (const s of b.shapes) {
+      const row: unknown[] = [b.id, D.models[b.model].name, b.gpus, s.name, s.label, s.weight, s.floor_ms.toFixed(5), BOUND[s.bound]]
+      for (const g of IDS) row.push(s.results[g].ms, s.results[g].sol.toFixed(2), s.results[g].ref_ms)
+      row.push(s.fastest ? NAME[s.fastest] : 'tie', s.by.toFixed(4))
+      lines.push(row.map(csvCell).join(','))
+    }
+  }
+  const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function DownloadButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="kb-dl" onClick={onClick} title="Download every input shape as CSV" aria-label="Download CSV">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2v8m0 0L4.8 6.8M8 10l3.2-3.2M3 13h10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      CSV
+    </button>
+  )
+}
+
+/* ── Leaderboard ───────────────────────────────────────────────────── */
+
+interface Standing {
+  id: AgentId
+  sol: number
+  score: number
+  benchWins?: number
+  shapeWins: number
+  checks: number
+}
+
+function Leaderboard({ rows, nBench, nShapes, nChecks, solNote }: { rows: Standing[]; nBench?: number; nShapes: number; nChecks: number; solNote: string }) {
+  return (
+    <div className="kb-scroll">
+      <table className="kb-lb">
         <thead>
           <tr>
-            <th>Input shape</th>
-            <th>Weight</th>
-            <th>Speed of light</th>
-            <th className="neon">{NAME.neon}</th>
-            <th className="astra">{NAME.astra}</th>
-            <th>Faster</th>
-            <th>{NAME.neon} % of SoL</th>
-            <th>{NAME.astra} % of SoL</th>
-            <th>PyTorch reference</th>
+            <th className="kb-rank">#</th>
+            <th>Agent</th>
+            <th className="kb-lb-sol">
+              Speed of light
+              <small>{solNote} · higher is better</small>
+            </th>
+            {nBench !== undefined && (
+              <th className="num">
+                Benchmarks won
+                <small>lower latency</small>
+              </th>
+            )}
+            <th className="num">
+              Input shapes won
+              <small>lower latency</small>
+            </th>
+            <th className="num">
+              Benchmark score
+              <small>speedup over PyTorch</small>
+            </th>
+            <th className="num">
+              Correctness
+              <small>checks passed</small>
+            </th>
           </tr>
         </thead>
         <tbody>
-          {k.shapes.map((s) => {
-            const l = lead(s.ratio)
-            return (
-              <tr key={s.name}>
-                <td>
-                  <div>{s.label}</div>
-                  <div className="mono faint kb-id">{s.name}</div>
+          {rows.map((r, i) => (
+            <tr key={r.id}>
+              <td className="kb-rank tnum">{i + 1}</td>
+              <td className="kb-lb-agent">
+                <span className="kb-agent">
+                  <Swatch id={r.id} />
+                  {NAME[r.id]}
+                </span>
+              </td>
+              <td className="kb-lb-sol" data-label="Speed of light">
+                <span className="kb-meter-v tnum">{fmtPct(r.sol)}</span>
+                <span className={`kb-meter a${SLOT[r.id]}`} aria-hidden="true">
+                  <span style={{ width: `${Math.min(100, r.sol)}%` }} />
+                </span>
+              </td>
+              {nBench !== undefined && (
+                <td className="num tnum" data-label="Benchmarks won">
+                  {r.benchWins} <span className="kb-of">of {nBench}</span>
                 </td>
-                <td>{s.weight}</td>
-                <td>{fmtMs(s.floor_ms)}</td>
-                <td className={l.who === 'neon' ? 'kb-win neon' : ''}>{fmtMs(s.neon.ms)}</td>
-                <td className={l.who === 'astra' ? 'kb-win astra' : ''}>{fmtMs(s.astra.ms)}</td>
-                <td className={`kb-win ${l.who}`}>{NAME[l.who]} {l.by.toFixed(2)}×</td>
-                <td>{s.neon.sol.toFixed(1)}%</td>
-                <td>{s.astra.sol.toFixed(1)}%</td>
-                <td className="faint">{fmtMs(s.neon.ref_ms)} · {fmtMs(s.astra.ref_ms)}</td>
-              </tr>
-            )
-          })}
+              )}
+              <td className="num tnum" data-label="Input shapes won">
+                {r.shapeWins} <span className="kb-of">of {nShapes}</span>
+              </td>
+              <td className="num tnum" data-label="Benchmark score">{fmtX(r.score)}</td>
+              <td className="num tnum" data-label="Correctness">
+                {r.checks} <span className="kb-of">of {nChecks}</span>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
-      <p className="kb-foot">
-        Latency is the median over the timed runs. Speed of light (SoL) is the suite&apos;s model of the fastest the H200 could do
-        this work. The PyTorch reference column shows its time in {NAME.neon}&apos;s run, then in {NAME.astra}&apos;s: each run timed
-        it again on its own machine. The weight is how much the shape counts in the kernel&apos;s average.
-      </p>
     </div>
   )
 }
 
-function KernelDetail({ k }: { k: Kernel }) {
-  const wins =
-    k.wins.astra === 0
-      ? `${NAME.neon} is faster on all ${k.shapes.length} input shapes`
-      : k.wins.neon === 0
-        ? `${NAME.astra} is faster on all ${k.shapes.length} input shapes`
-        : `${NAME.neon} is faster on ${k.wins.neon} of ${k.shapes.length} input shapes, ${NAME.astra} on ${k.wins.astra}`
+/* ── Speed-of-light bar chart (shared by the overview and each benchmark) ── */
+
+type ChartItem =
+  | { kind: 'group'; key: string; title: string; detail: string }
+  | {
+      kind: 'row'
+      key: string
+      href?: string
+      label: ReactNode
+      sub: ReactNode
+      values: Record<AgentId, number>
+      lead: AgentId | null
+      by: number
+      leadNote?: string
+      tip: (g: AgentId) => ReactNode
+    }
+
+const TICKS = [0, 25, 50, 75, 100]
+
+function Gridlines() {
   return (
-    <div className="kb-detail">
-      <div className="kb-detail-head">
-        <p className="kb-blurb">{k.blurb}</p>
-        <ul className="kb-facts">
-          <li>{wins}.</li>
-          <li>Both pass all {k.checks} correctness checks.</li>
-        </ul>
+    <>
+      {TICKS.slice(0, -1).map((t) => (
+        <span key={t} className="kb-grid" style={{ left: `${t}%` }} />
+      ))}
+      <span className="kb-ref" style={{ left: '100%' }} />
+    </>
+  )
+}
+
+function SolChart({ items, labelHead }: { items: ChartItem[]; labelHead: string }) {
+  const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode } | null>(null)
+
+  return (
+    <div className="kb-chart" onPointerLeave={() => setTip(null)}>
+      <div className="kb-row kb-axis" aria-hidden="true">
+        <div className="kb-lbl kb-colhead">{labelHead}</div>
+        <div className="kb-plot">
+          <span className="kb-reflabel">Speed of light</span>
+          {TICKS.map((t) => (
+            <span key={t} className={`kb-tick${t === 0 ? ' first' : ''}`} style={{ left: `${t}%` }}>
+              {t}%
+            </span>
+          ))}
+        </div>
+        <div className="kb-right kb-colhead">Faster · by</div>
       </div>
-      <AxisRow compact left="Input shape" right="Faster" />
-      {k.shapes.map((s) => {
-        const l = lead(s.ratio)
-        return (
-          <div className="kb-row kb-shape" key={s.name}>
+
+      {items.map((it) => {
+        if (it.kind === 'group') {
+          return (
+            <div key={it.key} className="kb-group">
+              <h3>{it.title}</h3>
+              <span>{it.detail}</span>
+            </div>
+          )
+        }
+        const body = (
+          <>
             <div className="kb-lbl">
-              <div className="kb-title sm">{s.label}</div>
-              <div className="kb-sub mono">{s.name}</div>
+              <div className="kb-name">{it.label}</div>
+              <div className="kb-sub">{it.sub}</div>
             </div>
-            <Dumbbell neon={s.neon.sol} astra={s.astra.sol} />
-            <div className="kb-verdict">
-              <div className={`kb-by ${l.who}`}>
-                {NAME[l.who]} {l.by.toFixed(2)}×
-              </div>
-              <div className="kb-sub">
-                <span className="neon">{fmtMs(s.neon.ms)}</span> vs <span className="astra">{fmtMs(s.astra.ms)}</span>
+            <div className="kb-plot">
+              <Gridlines />
+              <div className="kb-bars">
+                {IDS.map((g) => {
+                  const v = it.values[g]
+                  const inside = v > 86
+                  return (
+                    <div
+                      key={g}
+                      className={`kb-bar a${SLOT[g]}${inside ? ' inside' : ''}`}
+                      style={{ width: `${Math.min(100, v)}%` }}
+                      onPointerMove={(e) => setTip({ x: e.clientX, y: e.clientY, body: it.tip(g) })}
+                    >
+                      <span className="kb-val tnum">{fmtPct(v)}</span>
+                    </div>
+                  )
+                })}
               </div>
             </div>
+            <div className="kb-right">
+              {it.lead ? (
+                <div className="kb-lead">
+                  <Swatch id={it.lead} />
+                  <span className="kb-lead-n">{NAME[it.lead]}</span>
+                  <span className="kb-lead-x tnum">{fmtX(it.by)}</span>
+                </div>
+              ) : (
+                <div className="kb-lead">Tie</div>
+              )}
+              {it.leadNote && <div className="kb-lead-note tnum">{it.leadNote}</div>}
+            </div>
+            {it.href && (
+              <svg className="kb-chev" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+          </>
+        )
+        const aria = `${typeof it.label === 'string' ? it.label : ''}: ${IDS.map((g) => `${NAME[g]} ${fmtPct(it.values[g])} of speed of light`).join(', ')}`
+        return it.href ? (
+          <a key={it.key} className="kb-row kb-link" href={it.href} aria-label={`${aria}. Open details`}>
+            {body}
+          </a>
+        ) : (
+          <div key={it.key} className="kb-row" role="group" aria-label={aria}>
+            {body}
           </div>
         )
       })}
-      <div className="kb-detail-foot">
-        <Disclosure summary="All measurements">
-          <ShapeTable k={k} />
-        </Disclosure>
-        {k.astra_floor_recomputed && (
-          <p className="kb-note">
-            {NAME.astra}&apos;s saved result for this kernel used an older speed-of-light model that left out FP32 work, so
-            its file reports {k.shapes.map((s) => `${s.astra.saved_sol.toFixed(1)}%`).join(', ')}. Recomputed with the current model, as
-            shown, both solutions share one speed of light. Latencies are unchanged.
-          </p>
-        )}
-      </div>
+
+      {tip && (
+        <div className="kb-tip" style={{ left: Math.min(tip.x + 14, window.innerWidth - 250), top: Math.min(tip.y + 14, window.innerHeight - 150) }} role="presentation">
+          {tip.body}
+        </div>
+      )}
     </div>
   )
 }
 
-/* ── Kernel row ──────────────────────────────────────────────────────── */
-
-function KernelRow({ k, open, onToggle }: { k: Kernel; open: boolean; onToggle: () => void }) {
-  const l = lead(k.ratio)
-  const panelId = `kb-panel-${k.id.replace('/', '-')}`
+function TipBody({ g, value, lines }: { g: AgentId; value: string; lines: [string, string][] }) {
   return (
-    <div className={`kb-kernel ${open ? 'open' : ''}`} id={`kb-${k.id.replace('/', '-')}`}>
-      <button type="button" className="kb-row kb-main" aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
-        <div className="kb-lbl">
-          <div className="kb-title">{k.title}</div>
-          <div className="kb-sub">
-            {k.phase === 'prefill' ? 'Prefill' : 'Decode'} · {k.shapes.length} input shapes
-          </div>
-        </div>
-        <Dumbbell neon={k.sol.neon} astra={k.sol.astra} />
-        <div className="kb-verdict">
-          <div className={`kb-by ${l.who}`}>
-            {NAME[l.who]} {l.by.toFixed(2)}×
-          </div>
-          <div className="kb-sub">
-            {k.wins[l.who]} of {k.shapes.length} shapes
-          </div>
-          <svg className="kb-chev" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <path d="M3.5 5.25L7 8.75l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </div>
-      </button>
-      <div className="kb-panel" id={panelId} inert={!open}>
-        <div className="kb-panel-inner">
-          <KernelDetail k={k} />
-        </div>
+    <>
+      <div className="kb-tip-v tnum">{value}</div>
+      <div className="kb-tip-who">
+        <i className={`kb-key a${SLOT[g]}`} />
+        {NAME[g]} · of speed of light
       </div>
-    </div>
+      {lines.map(([k, v]) => (
+        <div key={k} className="kb-tip-l">
+          <span>{k}</span>
+          <b className="tnum">{v}</b>
+        </div>
+      ))}
+    </>
   )
 }
 
-/* ── Page ────────────────────────────────────────────────────────────── */
+/* ── Overview ──────────────────────────────────────────────────────── */
 
-function kernelFromHash(): string | null {
-  const m = location.hash.match(/^#\/benchmarks\/(.+)$/)
-  if (!m) return null
-  const id = decodeURIComponent(m[1])
-  return D.kernels.some((k) => k.id === id) ? id : null
+function standingsFor(benches: Bench[]): Standing[] {
+  return IDS.map((g) => ({
+    id: g,
+    sol: geomean(benches.map((b) => b.agents[g].sol)),
+    score: geomean(benches.map((b) => b.agents[g].score)),
+    benchWins: benches.filter((b) => b.fastest === g).length,
+    shapeWins: sum(benches.map((b) => b.shapes.filter((s) => s.fastest === g).length)),
+    checks: sum(benches.map((b) => b.agents[g].checks_passed)),
+  })).sort((a, b) => b.sol - a.sol)
 }
 
-export function Benchmarks() {
-  const [open, setOpen] = useState<Set<string>>(() => {
-    const id = kernelFromHash()
-    return new Set(id ? [id] : [])
-  })
-  const firstScroll = useRef(true)
+function Overview({ initialModel }: { initialModel: string | null }) {
+  const [model, setModel] = useState<string | null>(initialModel && MODEL_IDS.includes(initialModel) ? initialModel : null)
+  const [view, setView] = useState<'chart' | 'table'>('chart')
 
-  useEffect(() => {
-    // Deep link (#/benchmarks/<model>/<kernel>): bring the opened kernel into view once.
-    if (!firstScroll.current) return
-    firstScroll.current = false
-    const id = kernelFromHash()
-    if (id) {
-      requestAnimationFrame(() =>
-        document.getElementById(`kb-${id.replace('/', '-')}`)?.scrollIntoView({ block: 'start' }),
-      )
-    }
-  }, [])
-
-  const toggle = (id: string) => {
-    const next = new Set(open)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    const last = next.has(id) ? id : [...next].pop()
-    history.replaceState(null, '', last ? `#/benchmarks/${last}` : '#/benchmarks')
-    setOpen(next)
+  const pick = (m: string | null) => {
+    setModel(m)
+    history.replaceState(null, '', m ? `#/benchmarks?model=${m}` : '#/benchmarks')
   }
 
-  const s = useMemo(() => {
-    const ks = D.kernels
-    const neonK = ks.filter((k) => k.ratio > 1).length
-    const astraK = ks.filter((k) => k.ratio < 1).length
-    const shapes = ks.reduce((n, k) => n + k.shapes.length, 0)
-    const neonS = ks.reduce((n, k) => n + k.wins.neon, 0)
-    const astraS = ks.reduce((n, k) => n + k.wins.astra, 0)
-    const checks = ks.reduce((n, k) => n + k.checks, 0)
-    const overall = geomean(ks.map((k) => k.ratio))
-    const leader: Who = neonK >= astraK ? 'neon' : 'astra'
-    return { ks, neonK, astraK, shapes, neonS, astraS, checks, overall, leader }
-  }, [])
+  const benches = useMemo(() => D.benchmarks.filter((b) => !model || b.model === model), [model])
+  const standings = useMemo(() => standingsFor(benches), [benches])
+  const nShapes = sum(benches.map((b) => b.shapes.length))
+  const nChecks = sum(benches.map((b) => b.checks))
+  const [first, second] = standings
+  const lead = first.sol / second.sol
 
-  const overall = lead(s.overall)
-  const leaderK = s.leader === 'neon' ? s.neonK : s.astraK
-  const leaderS = overall.who === 'neon' ? s.neonS : s.astraS
-  const groups = Object.keys(D.models).map((m) => ({ key: m, ...D.models[m], kernels: s.ks.filter((k) => k.model === m) }))
-  const hw = D.h200_model
-  const neonDates = [
-    ...new Set(
-      s.ks
-        .map((k) => k.sources.neon_measured_at)
-        .filter((t): t is string => !!t)
-        .map((t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })),
-    ),
-  ]
+  const items: ChartItem[] = []
+  for (const m of MODEL_IDS) {
+    const group = benches.filter((b) => b.model === m)
+    if (!group.length) continue
+    items.push({ kind: 'group', key: m, title: D.models[m].name, detail: D.models[m].detail })
+    for (const b of group) {
+      items.push({
+        kind: 'row',
+        key: b.id,
+        href: `#/benchmarks/${b.id}`,
+        label: b.title,
+        sub: `${b.phase} · ${b.gpus} · ${plural(b.shapes.length, 'shape')}`,
+        values: Object.fromEntries(IDS.map((g) => [g, b.agents[g].sol])),
+        lead: b.fastest,
+        by: b.by,
+        tip: (g) => (
+          <TipBody
+            g={g}
+            value={fmtPct(b.agents[g].sol)}
+            lines={[
+              ['Input shapes won', `${b.agents[g].wins} of ${b.shapes.length}`],
+              ['Benchmark score', fmtX(b.agents[g].score)],
+            ]}
+          />
+        ),
+      })
+    }
+  }
 
   return (
-    <main className="page fadein kb-page">
-      {/* Hero: the answer first */}
-      <header className="kb-hero">
-        <div className="eyebrow">Kernel benchmarks · {D.hardware}</div>
-        <h1>
-          {s.neonK === s.astraK
-            ? `${NAME.neon} and ${NAME.astra} each win ${s.neonK} of ${s.ks.length} kernels.`
-            : `${NAME[s.leader]} is faster on ${leaderK} of ${s.ks.length} kernels.`}
-        </h1>
+    <>
+      <header className="kb-head">
+        <div className="eyebrow">Benchmarks · {D.hardware}</div>
+        <h1>Kernel benchmarks</h1>
         <p className="kb-lede">
-          {NAME.neon} and {NAME.astra} each optimized the same {s.ks.length} inference kernels from Qwen4 and DeepSeek V4.1.
-          Every solution passes every correctness check, so what remains is speed.
+          {AGENTS.map((a) => a.name).join(' and ')} each wrote optimized code for the same {D.benchmarks.length} inference workloads
+          from {MODEL_IDS.map((m) => D.models[m].name).join(' and ')}, from single kernels up to a full decoder layer on four GPUs.
+          Every solution passes the suite's correctness checks. This page compares how fast each one runs and how close it gets
+          to the H200's speed of light.
         </p>
-        <div className="kb-stats">
-          <div>
-            <div className="kb-stat-v tnum">{overall.by.toFixed(2)}×</div>
-            <div className="kb-stat-l">{NAME[overall.who]} is faster overall</div>
-            <div className="kb-stat-s">geometric mean of the {s.ks.length} kernels</div>
-          </div>
-          <div>
-            <div className="kb-stat-v tnum">
-              {leaderS} <span>of {s.shapes}</span>
-            </div>
-            <div className="kb-stat-l">input shapes where {NAME[overall.who]} is faster</div>
-            <div className="kb-stat-s">
-              {NAME[OTHER[overall.who]]} is faster on {overall.who === 'neon' ? s.astraS : s.neonS}
-            </div>
-          </div>
-          <div>
-            <div className="kb-stat-v tnum">
-              {s.checks} <span>of {s.checks}</span>
-            </div>
-            <div className="kb-stat-l">correctness checks passed by each</div>
-            <div className="kb-stat-s">outputs match the reference within tolerance</div>
-          </div>
+        <div className="kb-meta">
+          <span>{plural(D.benchmarks.length, 'benchmark')}</span>
+          <span>{N_SHAPES} input shapes</span>
+          <span>Updated {fmtDate(LATEST)}</span>
+          <button className="kb-linkbtn" onClick={() => document.getElementById('kb-method')?.scrollIntoView({ behavior: 'smooth' })}>
+            Methodology
+          </button>
         </div>
       </header>
 
-      {/* The chart */}
+      <div className="kb-filters">
+        <span className="kb-filter-l">Model</span>
+        <div className="seg" role="group" aria-label="Model">
+          <button className={!model ? 'on' : ''} aria-pressed={!model} onClick={() => pick(null)}>
+            All <span className="kb-count">{D.benchmarks.length}</span>
+          </button>
+          {MODEL_IDS.map((m) => (
+            <button key={m} className={model === m ? 'on' : ''} aria-pressed={model === m} onClick={() => pick(m)}>
+              {D.models[m].name} <span className="kb-count">{D.benchmarks.filter((b) => b.model === m).length}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <section className="card kb-card">
         <div className="kb-card-head">
           <div>
-            <h2>How close each kernel gets to the hardware limit</h2>
+            <h2>Leaderboard</h2>
             <p>
-              Each dot is one solution&apos;s speed as a share of the H200&apos;s <b>speed of light</b>: the suite&apos;s model of
-              the fastest this work can run, set by the GPU&apos;s memory bandwidth and math throughput. Further right is faster.{' '}
-              <b>Select a kernel</b> to see every input shape.
+              {plural(benches.length, 'benchmark')}, {nShapes} input shapes. Ranked by the share of speed of light each agent reaches on average.
             </p>
           </div>
-          <Legend />
         </div>
-
-        <AxisRow left="Kernel" right="Faster, by" />
-        {groups.map((g) => (
-          <Fragment key={g.key}>
-            <div className="kb-group">
-              <span className="kb-group-name">{g.name}</span>
-              <span className="kb-group-detail">{g.detail}</span>
-            </div>
-            {g.kernels.map((k) => (
-              <KernelRow key={k.id} k={k} open={open.has(k.id)} onToggle={() => toggle(k.id)} />
-            ))}
-          </Fragment>
-        ))}
+        <Leaderboard rows={standings} nBench={benches.length} nShapes={nShapes} nChecks={nChecks} solNote="geometric mean" />
+        <p className="kb-caption">
+          {lead > 1.0005 ? (
+            <>
+              On average {NAME[first.id]}'s code runs <b className="tnum">{fmtX(lead)}</b> faster than {NAME[second.id]}'s across{' '}
+              {benches.length === 1 ? 'this benchmark' : `these ${benches.length} benchmarks`} (geometric mean of the per-benchmark latency ratios).
+            </>
+          ) : (
+            <>On average the agents' code runs at the same speed across these benchmarks.</>
+          )}
+        </p>
       </section>
 
-      {/* Method */}
-      <section className="kb-method">
-        <h2>How it was measured</h2>
-        <div className="kb-method-grid">
+      <section className="card kb-card">
+        <div className="kb-card-head">
           <div>
-            <h3>Same problems</h3>
+            <h2>Speed of light by benchmark</h2>
             <p>
-              Each kernel is a real bottleneck from serving these models. Both solutions run the same {s.shapes} input shapes,
-              inputs, unoptimized PyTorch reference and tolerances. Before it is timed, every output must match the reference within
-              the task&apos;s tolerance, and its error against an FP64 calculation must stay within set limits of the
-              reference&apos;s own error.
+              Share of the H200's speed of light each solution reaches: the weighted geometric mean over the benchmark's input shapes.
+              Higher is better. Select a benchmark for its input shapes.
             </p>
           </div>
-          <div>
-            <h3>Timing</h3>
-            <p>
-              Latency is the median of 12 to 20 timed runs on one H200, measured with CUDA events after flushing the L2 cache.
-              {neonDates.length > 0 && <> {NAME.neon}&apos;s results were measured on {neonDates.join(' and ')} (UTC).</>}{' '}
-              {NAME.astra}&apos;s come from its own saved runs with an earlier copy of the same evaluator, which does not wait for the GPU
-              to go idle before each timed run.
-            </p>
-          </div>
-          <div>
-            <h3>Speed of light</h3>
-            <p>
-              The larger of two times, at the evaluator&apos;s H200 rates: moving the bytes the kernel must read and write at {hw.hbm_tbs} TB/s, or doing its math at{' '}
-              {hw.bf16_tflops.toLocaleString()} BF16, {hw.fp8_tflops.toLocaleString()} FP8 and {hw.fp32_tflops} FP32 TFLOPS. It is
-              recomputed for every shape so both solutions share one floor.
-            </p>
-          </div>
-          <div>
-            <h3>Averages</h3>
-            <p>
-              A kernel&apos;s figures are weighted geometric means over its input shapes, with the suite&apos;s weights. The overall{' '}
-              {overall.by.toFixed(2)}× is the plain geometric mean over the {s.ks.length} kernels. The suite&apos;s two 4-GPU problems
-              have no solutions yet and are not shown.
-            </p>
+          <div className="kb-tools">
+            <Legend />
+            <div className="kb-tools-row">
+              <ViewToggle view={view} setView={setView} />
+              <DownloadButton onClick={() => downloadCsv(benches, model ? `kernel-benchmarks-${model}.csv` : 'kernel-benchmarks.csv')} />
+            </div>
           </div>
         </div>
-        <Disclosure summary={`Source files (${s.ks.length * 2})`}>
-          <ul className="kb-sources">
-            {s.ks.map((k) => (
-              <li key={k.id}>
-                <div className="kb-src-k">{k.id}</div>
-                <div className="mono">
-                  <span className="neon">{NAME.neon}</span> {k.sources.neon}
-                </div>
-                <div className="mono">
-                  <span className="astra">{NAME.astra}</span> {k.sources.astra}
-                </div>
+        {view === 'chart' ? (
+          <SolChart items={items} labelHead="Benchmark" />
+        ) : (
+          <div className="kb-scroll">
+            <table className="kb-table">
+              <thead>
+                <tr>
+                  <th>Benchmark</th>
+                  <th>Model</th>
+                  <th>GPUs</th>
+                  {IDS.map((g) => (
+                    <th key={g} className="num">
+                      {NAME[g]}
+                      <small>% of speed of light</small>
+                    </th>
+                  ))}
+                  {IDS.map((g) => (
+                    <th key={g} className="num">
+                      {NAME[g]}
+                      <small>benchmark score</small>
+                    </th>
+                  ))}
+                  <th>Faster</th>
+                  <th className="num">By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {benches.map((b) => (
+                  <tr key={b.id}>
+                    <td>
+                      <a href={`#/benchmarks/${b.id}`} className="kb-tlink">
+                        {b.title}
+                      </a>
+                      <div className="kb-sub">{b.phase}</div>
+                    </td>
+                    <td>{D.models[b.model].name}</td>
+                    <td>{b.gpus}</td>
+                    {IDS.map((g) => (
+                      <td key={g} className="num tnum">{fmtPct(b.agents[g].sol)}</td>
+                    ))}
+                    {IDS.map((g) => (
+                      <td key={g} className="num tnum">{fmtX(b.agents[g].score)}</td>
+                    ))}
+                    <td>{b.fastest ? <span className="kb-agent"><Swatch id={b.fastest} />{NAME[b.fastest]}</span> : 'Tie'}</td>
+                    <td className="num tnum">{fmtX(b.by)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <Methodology />
+
+      <section className="kb-sources">
+        <Disclosure summary={<span>Result files ({D.benchmarks.length * IDS.length})</span>}>
+          <ul className="kb-files">
+            {D.benchmarks.map((b) =>
+              IDS.map((g) => (
+                <li key={`${b.id}-${g}`}>
+                  <span className="kb-agent">
+                    <Swatch id={g} />
+                    {NAME[g]}
+                  </span>
+                  <span className="mono">{b.agents[g].source}</span>
+                </li>
+              )),
+            )}
+          </ul>
+        </Disclosure>
+      </section>
+    </>
+  )
+}
+
+/* ── One benchmark ─────────────────────────────────────────────────── */
+
+function BenchmarkPage({ b }: { b: Bench }) {
+  const [view, setView] = useState<'chart' | 'table'>('chart')
+  const idx = D.benchmarks.indexOf(b)
+  const prev = D.benchmarks[idx - 1]
+  const next = D.benchmarks[idx + 1]
+  const model = D.models[b.model]
+
+  const standings: Standing[] = IDS.map((g) => ({
+    id: g,
+    sol: b.agents[g].sol,
+    score: b.agents[g].score,
+    shapeWins: b.agents[g].wins,
+    checks: b.agents[g].checks_passed,
+  })).sort((x, y) => y.sol - x.sol)
+
+  const order = byLatency(Object.fromEntries(IDS.map((g) => [g, b.agents[g].ms_geo])))
+  const scoreOrder = [...IDS].sort((x, y) => b.agents[y].score - b.agents[x].score)
+  const scoresDisagree = b.fastest !== null && scoreOrder[0] !== b.fastest
+
+  const items: ChartItem[] = b.shapes.map((s) => {
+    const fastFirst = byLatency(Object.fromEntries(IDS.map((g) => [g, s.results[g].ms])))
+    return {
+      kind: 'row',
+      key: s.name,
+      label: s.label,
+      sub: (
+        <>
+          <span className="mono">{s.name}</span> · weight {s.weight} · speed of light {fmtMs(s.floor_ms)}
+        </>
+      ),
+      values: Object.fromEntries(IDS.map((g) => [g, s.results[g].sol])),
+      lead: s.fastest,
+      by: s.by,
+      leadNote: fastFirst.map((g) => fmtMs(s.results[g].ms)).join(' vs '),
+      tip: (g) => (
+        <TipBody
+          g={g}
+          value={fmtPct(s.results[g].sol)}
+          lines={[
+            ['Latency', fmtMs(s.results[g].ms)],
+            ['Speed of light', `${fmtMs(s.floor_ms)} · ${BOUND[s.bound]}`],
+            ['PyTorch reference', fmtMs(s.results[g].ref_ms)],
+          ]}
+        />
+      ),
+    }
+  })
+
+  const notes: ReactNode[] = []
+  for (const g of IDS) {
+    const r = b.agents[g]
+    if (r.repeats) {
+      notes.push(
+        <>
+          {NAME[g]} reported the middle of {r.repeats.runs} runs of the same code, which scored {fmtX(r.repeats.min)} to {fmtX(r.repeats.max)}.
+        </>,
+      )
+    }
+    if (r.rerun) {
+      notes.push(
+        <>
+          A later re-run of {NAME[g]}'s code with the same evaluator ({fmtDate(r.rerun.date)}) scored {fmtX(r.rerun.score)}. Every input shape stayed
+          within {r.rerun.max_latency_diff_pct.toFixed(1)}% of the reported latency.
+        </>,
+      )
+    }
+    if (r.floor_recomputed) {
+      notes.push(
+        <>
+          {NAME[g]}'s saved run used an older speed-of-light model that left out FP32 work, so it saved slightly higher percentages. This page
+          recomputes speed of light with the current model for every agent.
+        </>,
+      )
+    }
+  }
+  for (const n of b.notes) notes.push(n)
+
+  return (
+    <>
+      <nav className="crumbs" aria-label="Breadcrumb">
+        <a href="#/benchmarks">Kernel benchmarks</a>
+        <span aria-hidden="true">/</span>
+        <a href={`#/benchmarks?model=${b.model}`}>{model.name}</a>
+        <span aria-hidden="true">/</span>
+        <span>{b.title}</span>
+      </nav>
+
+      <header className="kb-head kb-head-bench">
+        <div className="eyebrow">
+          {model.name} · {b.gpus} · {b.phase}
+        </div>
+        <h1>{b.title}</h1>
+        <p className="kb-lede">{b.blurb}</p>
+        <div className="kb-meta">
+          <span>{plural(b.shapes.length, 'input shape')}</span>
+          <span>{plural(b.checks, 'correctness check')}</span>
+          <span className="mono">{b.id}</span>
+        </div>
+      </header>
+
+      <section className="card kb-card">
+        <div className="kb-card-head">
+          <div>
+            <h2>Leaderboard</h2>
+            <p>Ranked by the share of speed of light reached, a weighted geometric mean over the input shapes.</p>
+          </div>
+        </div>
+        <Leaderboard rows={standings} nShapes={b.shapes.length} nChecks={b.checks} solNote="weighted geometric mean" />
+        <p className="kb-caption">
+          {b.fastest ? (
+            <>
+              {NAME[order[0]]}'s code runs <b className="tnum">{fmtX(b.by)}</b> faster than {NAME[order[1]]}'s on this benchmark (weighted geometric mean
+              of latency over {plural(b.shapes.length, 'input shape')}).
+              {scoresDisagree && (
+                <>
+                  {' '}The benchmark scores rank the other way because each run divides by the PyTorch reference time it measured itself, and those
+                  timings differ between runs.
+                </>
+              )}
+            </>
+          ) : (
+            <>Both agents' code runs at the same speed on this benchmark.</>
+          )}
+        </p>
+      </section>
+
+      <section className="card kb-card">
+        <div className="kb-card-head">
+          <div>
+            <h2>Speed of light by input shape</h2>
+            <p>
+              Share of the H200's speed of light each solution reaches on every input shape. Higher is better. Under each shape: its weight in the
+              average and its speed-of-light time. On the right: both latencies, fastest first.
+            </p>
+          </div>
+          <div className="kb-tools">
+            <Legend />
+            <div className="kb-tools-row">
+              <ViewToggle view={view} setView={setView} />
+              <DownloadButton onClick={() => downloadCsv([b], `${b.id.replace('/', '-')}.csv`)} />
+            </div>
+          </div>
+        </div>
+        {view === 'chart' ? (
+          <SolChart items={items} labelHead="Input shape" />
+        ) : (
+          <div className="kb-scroll">
+            <table className="kb-table">
+              <thead>
+                <tr>
+                  <th>Input shape</th>
+                  <th className="num">Weight</th>
+                  <th className="num">
+                    Speed of light
+                    <small>set by</small>
+                  </th>
+                  {IDS.map((g) => (
+                    <th key={g} className="num">
+                      {NAME[g]}
+                      <small>latency</small>
+                    </th>
+                  ))}
+                  <th>Faster</th>
+                  <th className="num">By</th>
+                  {IDS.map((g) => (
+                    <th key={g} className="num">
+                      {NAME[g]}
+                      <small>% of speed of light</small>
+                    </th>
+                  ))}
+                  {IDS.map((g) => (
+                    <th key={g} className="num">
+                      PyTorch
+                      <small>{NAME[g]}'s run</small>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {b.shapes.map((s) => (
+                  <tr key={s.name}>
+                    <td>
+                      {s.label}
+                      <div className="kb-sub mono">{s.name}</div>
+                    </td>
+                    <td className="num tnum">{s.weight}</td>
+                    <td className="num tnum">
+                      {fmtMs(s.floor_ms)}
+                      <div className="kb-sub">{BOUND[s.bound]}</div>
+                    </td>
+                    {IDS.map((g) => (
+                      <td key={g} className="num tnum">{fmtMs(s.results[g].ms)}</td>
+                    ))}
+                    <td>{s.fastest ? <span className="kb-agent"><Swatch id={s.fastest} />{NAME[s.fastest]}</span> : 'Tie'}</td>
+                    <td className="num tnum">{fmtX(s.by)}</td>
+                    {IDS.map((g) => (
+                      <td key={g} className="num tnum">{fmtPct(s.results[g].sol)}</td>
+                    ))}
+                    {IDS.map((g) => (
+                      <td key={g} className="num tnum">{fmtMs(s.results[g].ref_ms)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {notes.length > 0 && (
+        <section className="card kb-card kb-notes">
+          <h2>About these results</h2>
+          <ul>
+            {notes.map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="kb-sources">
+        <Disclosure summary={<span>Result files ({IDS.length})</span>}>
+          <ul className="kb-files">
+            {IDS.map((g) => (
+              <li key={g}>
+                <span className="kb-agent">
+                  <Swatch id={g} />
+                  {NAME[g]}
+                </span>
+                <span className="mono">{b.agents[g].source}</span>
+                {b.agents[g].measured && <span className="kb-sub">measured {fmtDate(b.agents[g].measured!)} (UTC)</span>}
               </li>
             ))}
           </ul>
         </Disclosure>
       </section>
-    </main>
+
+      <nav className="kb-pager" aria-label="Other benchmarks">
+        {prev ? (
+          <a href={`#/benchmarks/${prev.id}`}>
+            <span className="kb-sub">Previous</span>
+            <span>{prev.title}</span>
+            <span className="kb-sub">{D.models[prev.model].name} · {prev.phase}</span>
+          </a>
+        ) : (
+          <span />
+        )}
+        {next && (
+          <a href={`#/benchmarks/${next.id}`} className="next">
+            <span className="kb-sub">Next</span>
+            <span>{next.title}</span>
+            <span className="kb-sub">{D.models[next.model].name} · {next.phase}</span>
+          </a>
+        )}
+      </nav>
+    </>
   )
+}
+
+/* ── Methodology ───────────────────────────────────────────────────── */
+
+function Methodology() {
+  const r = D.rates
+  const astra8 = D.benchmarks.filter((b) => b.notes.some((n) => n.includes('earlier copy of the evaluator'))).length
+  return (
+    <section className="card kb-card kb-method" id="kb-method">
+      <h2>Methodology</h2>
+      <dl>
+        <div>
+          <dt>Benchmarks</dt>
+          <dd>
+            Each benchmark is a task in the H200 suite: an unoptimized PyTorch reference, input shapes taken from real serving with weights, and
+            correctness checks that add edge cases to the scored shapes. Agents may write any CUDA, Triton or PyTorch code. A solution must pass every
+            check before it is timed.
+          </dd>
+        </div>
+        <div>
+          <dt>Latency</dt>
+          <dd>
+            The median of 12 to 20 timed runs after warmup, with the L2 cache flushed before each run. On four GPUs, each run counts the slowest GPU.
+            Lower is better. A benchmark or shape is won by the agent with the lower latency.
+          </dd>
+        </div>
+        <div>
+          <dt>Speed of light</dt>
+          <dd>
+            The fastest the H200 could do the work. For each input shape the suite's model counts the bytes that must cross HBM, the Tensor Core and
+            FP32 math, and for the four-GPU layer the NVLink all-reduces. The limit is the slowest of these at peak rates: {r.hbm_tbs} TB/s HBM;{' '}
+            {r.bf16_tflops} BF16, {r.fp8_tflops.toLocaleString('en-US')} FP8 and {r.fp32_tflops} FP32 TFLOPS; {r.nvlink_tbs * 1000} GB/s NVLink plus{' '}
+            {r.nvlink_lat_us} µs per all-reduce. Share of speed of light is that limit divided by the measured latency, so 100% would mean nothing is
+            left to gain.
+          </dd>
+        </div>
+        <div>
+          <dt>Benchmark score</dt>
+          <dd>
+            The suite's own score: the weighted geometric mean of PyTorch reference latency divided by solution latency. Each run times the reference
+            itself, so two agents' scores divide by slightly different reference timings. Wins and rankings on this page use latency and speed of light,
+            which do not depend on the reference.
+          </dd>
+        </div>
+        <div>
+          <dt>Averages</dt>
+          <dd>
+            Within a benchmark: a weighted geometric mean over its input shapes, with the suite's weights. Across benchmarks: a plain geometric mean
+            that counts each benchmark once. "Faster by" is the ratio of the two latencies, or of their weighted geometric means for a whole benchmark.
+          </dd>
+        </div>
+        <div>
+          <dt>Runs</dt>
+          <dd>
+            Results come from each agent's saved full-mode runs on NVIDIA H200 through Modal. For {astra8} of the {D.benchmarks.length} benchmarks,
+            GPT-6.3 Astra's runs used an earlier copy of the evaluator that does not wait for the GPU to go idle before each timed run. Each benchmark
+            page lists its result files, run dates and any repeat runs.
+          </dd>
+        </div>
+      </dl>
+    </section>
+  )
+}
+
+/* ── Page ──────────────────────────────────────────────────────────── */
+
+export function Benchmarks() {
+  const { bench, model } = useBenchRoute()
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [bench?.id])
+
+  return <main className="page kb-page">{bench ? <BenchmarkPage key={bench.id} b={bench} /> : <Overview initialModel={model} />}</main>
 }

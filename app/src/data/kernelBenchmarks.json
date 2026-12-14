@@ -1,1305 +1,1881 @@
 {
  "hardware": "NVIDIA H200",
- "h200_model": {
+ "rates": {
   "hbm_tbs": 4.36,
   "bf16_tflops": 777.7,
   "fp8_tflops": 1417.0,
-  "fp32_tflops": 67.0
+  "fp32_tflops": 67.0,
+  "nvlink_tbs": 0.45,
+  "nvlink_lat_us": 10.0
  },
- "contenders": {
-  "neon": "Neon",
-  "astra": "GPT-6.3 Astra"
- },
+ "agents": [
+  {
+   "id": "neon",
+   "name": "Neon"
+  },
+  {
+   "id": "astra",
+   "name": "GPT-6.3 Astra"
+  }
+ ],
  "models": {
   "qwen4": {
    "name": "Qwen4 35B-A3B",
-   "detail": "FP8 \u00b7 1\u00d7 H200"
+   "detail": "FP8"
   },
   "deepseek": {
    "name": "DeepSeek V4.1 Flash",
-   "detail": "one GPU's share of a 4\u00d7 H200 deployment"
+   "detail": "MXFP4 experts \u00b7 FP8 attention"
   }
  },
- "kernels": [
+ "benchmarks": [
   {
    "id": "qwen4/prefill_qsa_attention",
    "model": "qwen4",
-   "phase": "prefill",
+   "phase": "Prefill",
+   "gpus": "1\u00d7 H200",
    "title": "Sparse attention",
    "blurb": "Block-sparse attention for prompt processing: each new token attends to its top 512 blocks of earlier tokens.",
    "checks": 10,
-   "ratio": 1.1462534278765981,
-   "sol": {
-    "neon": 17.236428860123887,
-    "astra": 15.03718849683519
+   "agents": {
+    "neon": {
+     "sol": 17.236428860123887,
+     "ms_geo": 0.5951607440272538,
+     "score": 86.375,
+     "wins": 5,
+     "checks_passed": 10,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/qwen4/01_qwen4__prefill_qsa_attention/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 15.03718849683519,
+     "ms_geo": 0.6822050429788264,
+     "score": 75.244,
+     "wins": 0,
+     "checks_passed": 10,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/prefill_qsa_attention/full.json",
+     "floor_recomputed": true
+    }
    },
-   "ref_speedup": {
-    "neon": 86.375,
-    "astra": 75.244
-   },
-   "wins": {
-    "neon": 5,
-    "astra": 0
-   },
-   "astra_floor_recomputed": true,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/qwen4/01_qwen4__prefill_qsa_attention/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/prefill_qsa_attention/full.json",
-    "neon_measured_at": "2026-12-12T05:07:17.404629+00:00"
-   },
+   "fastest": "neon",
+   "by": 1.1462534278765983,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "cont_64_ctx16k",
      "label": "64 new tokens \u00b7 16K cached",
      "weight": 2,
      "floor_ms": 0.009067566972477063,
-     "neon": {
-      "ms": 0.0888,
-      "min_ms": 0.0861,
-      "ref_ms": 2.9051,
-      "sol": 10.211224068104801,
-      "hbm_tbs": 0.445,
-      "tflops": 27.2
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.0888,
+       "min_ms": 0.0861,
+       "ref_ms": 2.9051,
+       "sol": 10.211224068104801,
+       "saved_floor_ms": 0.0091,
+       "saved_sol": 10.2,
+       "hbm_tbs": 0.445,
+       "tflops": 27.2
+      },
+      "astra": {
+       "ms": 0.1246,
+       "min_ms": 0.122,
+       "ref_ms": 2.8974,
+       "sol": 7.277341069403743,
+       "saved_floor_ms": 0.0091,
+       "saved_sol": 7.3,
+       "hbm_tbs": 0.317,
+       "tflops": null
+      }
      },
-     "astra": {
-      "ms": 0.1246,
-      "min_ms": 0.122,
-      "ref_ms": 2.8974,
-      "sol": 7.277341069403743,
-      "saved_sol": 7.3,
-      "saved_floor_ms": 0.0091,
-      "hbm_tbs": 0.317,
-      "tflops": null
-     },
-     "ratio": 1.4031531531531531
+     "fastest": "neon",
+     "by": 1.4031531531531531
     },
     {
      "name": "cont_256_ctx36k",
      "label": "256 new tokens \u00b7 36K cached",
      "weight": 2,
      "floor_ms": 0.02111882568807339,
-     "neon": {
-      "ms": 0.173,
-      "min_ms": 0.1713,
-      "ref_ms": 8.8642,
-      "sol": 12.207413692527972,
-      "hbm_tbs": 0.532,
-      "tflops": 63.7
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.173,
+       "min_ms": 0.1713,
+       "ref_ms": 8.8642,
+       "sol": 12.207413692527972,
+       "saved_floor_ms": 0.0211,
+       "saved_sol": 12.2,
+       "hbm_tbs": 0.532,
+       "tflops": 63.7
+      },
+      "astra": {
+       "ms": 0.1844,
+       "min_ms": 0.1812,
+       "ref_ms": 8.8718,
+       "sol": 11.452725427371686,
+       "saved_floor_ms": 0.0211,
+       "saved_sol": 11.5,
+       "hbm_tbs": 0.499,
+       "tflops": null
+      }
      },
-     "astra": {
-      "ms": 0.1844,
-      "min_ms": 0.1812,
-      "ref_ms": 8.8718,
-      "sol": 11.452725427371686,
-      "saved_sol": 11.5,
-      "saved_floor_ms": 0.0211,
-      "hbm_tbs": 0.499,
-      "tflops": null
-     },
-     "ratio": 1.0658959537572255
+     "fastest": "neon",
+     "by": 1.0658959537572255
     },
     {
      "name": "cont_1024_ctx16k",
      "label": "1,024 new tokens \u00b7 16K cached",
      "weight": 2,
      "floor_ms": 0.05330288232038215,
-     "neon": {
-      "ms": 0.2836,
-      "min_ms": 0.2803,
-      "ref_ms": 32.884,
-      "sol": 18.795092496608653,
-      "hbm_tbs": 0.234,
-      "tflops": 136.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.2836,
+       "min_ms": 0.2803,
+       "ref_ms": 32.884,
+       "sol": 18.795092496608653,
+       "saved_floor_ms": 0.0533,
+       "saved_sol": 18.8,
+       "hbm_tbs": 0.234,
+       "tflops": 136.9
+      },
+      "astra": {
+       "ms": 0.323,
+       "min_ms": 0.3164,
+       "ref_ms": 32.8964,
+       "sol": 16.502440346867537,
+       "saved_floor_ms": 0.0499,
+       "saved_sol": 15.5,
+       "hbm_tbs": 0.205,
+       "tflops": null
+      }
      },
-     "astra": {
-      "ms": 0.323,
-      "min_ms": 0.3164,
-      "ref_ms": 32.8964,
-      "sol": 16.502440346867537,
-      "saved_sol": 15.5,
-      "saved_floor_ms": 0.0499,
-      "hbm_tbs": 0.205,
-      "tflops": null
-     },
-     "ratio": 1.1389280677009872
+     "fastest": "neon",
+     "by": 1.1389280677009872
     },
     {
      "name": "prefill_4k_ctx4k",
      "label": "4,096 new tokens \u00b7 4K cached",
      "weight": 1,
      "floor_ms": 0.19772859051333536,
-     "neon": {
-      "ms": 0.6941,
-      "min_ms": 0.6864,
-      "ref_ms": 129.4757,
-      "sol": 28.487046609038373,
-      "hbm_tbs": 0.178,
-      "tflops": 207.4
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.6941,
+       "min_ms": 0.6864,
+       "ref_ms": 129.4757,
+       "sol": 28.487046609038373,
+       "saved_floor_ms": 0.1977,
+       "saved_sol": 28.5,
+       "hbm_tbs": 0.178,
+       "tflops": 207.4
+      },
+      "astra": {
+       "ms": 0.7121,
+       "min_ms": 0.7052,
+       "ref_ms": 129.4237,
+       "sol": 27.766969598839403,
+       "saved_floor_ms": 0.1851,
+       "saved_sol": 26.0,
+       "hbm_tbs": 0.174,
+       "tflops": null
+      }
      },
-     "astra": {
-      "ms": 0.7121,
-      "min_ms": 0.7052,
-      "ref_ms": 129.4237,
-      "sol": 27.766969598839403,
-      "saved_sol": 26.0,
-      "saved_floor_ms": 0.1851,
-      "hbm_tbs": 0.174,
-      "tflops": null
-     },
-     "ratio": 1.025932862699899
+     "fastest": "neon",
+     "by": 1.025932862699899
     },
     {
      "name": "prefill_36k_ctx0",
      "label": "34,813 new tokens \u00b7 2,051 cached",
      "weight": 3,
      "floor_ms": 1.843491982295195,
-     "neon": {
-      "ms": 7.5081,
-      "min_ms": 7.4995,
-      "ref_ms": 1115.5444,
-      "sol": 24.553375451781342,
-      "hbm_tbs": 0.13,
-      "tflops": 178.8
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 7.5081,
+       "min_ms": 7.4995,
+       "ref_ms": 1115.5444,
+       "sol": 24.553375451781342,
+       "saved_floor_ms": 1.8435,
+       "saved_sol": 24.6,
+       "hbm_tbs": 0.13,
+       "tflops": 178.8
+      },
+      "astra": {
+       "ms": 8.2265,
+       "min_ms": 8.1907,
+       "ref_ms": 1111.327,
+       "sol": 22.40918959819115,
+       "saved_floor_ms": 1.7261,
+       "saved_sol": 21.0,
+       "hbm_tbs": 0.119,
+       "tflops": null
+      }
      },
-     "astra": {
-      "ms": 8.2265,
-      "min_ms": 8.1907,
-      "ref_ms": 1111.327,
-      "sol": 22.40918959819115,
-      "saved_sol": 21.0,
-      "saved_floor_ms": 1.7261,
-      "hbm_tbs": 0.119,
-      "tflops": null
-     },
-     "ratio": 1.0956833286717012
+     "fastest": "neon",
+     "by": 1.0956833286717012
     }
    ]
   },
   {
    "id": "qwen4/prefill_fp8_moe",
    "model": "qwen4",
-   "phase": "prefill",
+   "phase": "Prefill",
+   "gpus": "1\u00d7 H200",
    "title": "FP8 mixture of experts",
    "blurb": "The expert layer for prompt processing: 256 FP8 experts, 8 chosen per token, plus a shared expert.",
    "checks": 7,
-   "ratio": 1.1393046612993203,
-   "sol": {
-    "neon": 47.53786586915312,
-    "astra": 41.72533255059146
+   "agents": {
+    "neon": {
+     "sol": 47.53786586915312,
+     "ms_geo": 0.961050263554154,
+     "score": 2.391,
+     "wins": 4,
+     "checks_passed": 7,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/qwen4/02_qwen4__prefill_fp8_moe/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 41.72533255059146,
+     "ms_geo": 1.0949290450101878,
+     "score": 2.223,
+     "wins": 0,
+     "checks_passed": 7,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/prefill_fp8_moe/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 2.391,
-    "astra": 2.223
-   },
-   "wins": {
-    "neon": 4,
-    "astra": 0
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/qwen4/02_qwen4__prefill_fp8_moe/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/prefill_fp8_moe/full.json",
-    "neon_measured_at": "2026-12-12T06:01:55.494972+00:00"
-   },
+   "fastest": "neon",
+   "by": 1.1393046612993203,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "cont_256_skew",
      "label": "256 tokens \u00b7 skewed routing",
      "weight": 2,
      "floor_ms": 0.18357052844036698,
-     "neon": {
-      "ms": 0.3228,
-      "min_ms": 0.3157,
-      "ref_ms": 0.9561,
-      "sol": 56.86819344497119,
-      "hbm_tbs": 2.479,
-      "tflops": 45.8
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.3228,
+       "min_ms": 0.3157,
+       "ref_ms": 0.9561,
+       "sol": 56.86819344497119,
+       "saved_floor_ms": 0.1836,
+       "saved_sol": 56.9,
+       "hbm_tbs": 2.479,
+       "tflops": 45.8
+      },
+      "astra": {
+       "ms": 0.4079,
+       "min_ms": 0.3958,
+       "ref_ms": 1.0555,
+       "sol": 45.00380692335548,
+       "saved_floor_ms": 0.1836,
+       "saved_sol": 45.0,
+       "hbm_tbs": 1.962,
+       "tflops": 36.2
+      }
      },
-     "astra": {
-      "ms": 0.4079,
-      "min_ms": 0.3958,
-      "ref_ms": 1.0555,
-      "sol": 45.00380692335548,
-      "saved_sol": 45.0,
-      "saved_floor_ms": 0.1836,
-      "hbm_tbs": 1.962,
-      "tflops": 36.2
-     },
-     "ratio": 1.26363073110285
+     "fastest": "neon",
+     "by": 1.26363073110285
     },
     {
      "name": "cont_1024",
      "label": "1,024 tokens \u00b7 uniform routing",
      "weight": 2,
      "floor_ms": 0.1883709064220183,
-     "neon": {
-      "ms": 0.3762,
-      "min_ms": 0.3699,
-      "ref_ms": 1.0128,
-      "sol": 50.07201127645357,
-      "hbm_tbs": 2.183,
-      "tflops": 157.2
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.3762,
+       "min_ms": 0.3699,
+       "ref_ms": 1.0128,
+       "sol": 50.07201127645357,
+       "saved_floor_ms": 0.1884,
+       "saved_sol": 50.1,
+       "hbm_tbs": 2.183,
+       "tflops": 157.2
+      },
+      "astra": {
+       "ms": 0.3892,
+       "min_ms": 0.3794,
+       "ref_ms": 1.1207,
+       "sol": 48.399513469172234,
+       "saved_floor_ms": 0.1884,
+       "saved_sol": 48.4,
+       "hbm_tbs": 2.11,
+       "tflops": 151.9
+      }
      },
-     "astra": {
-      "ms": 0.3892,
-      "min_ms": 0.3794,
-      "ref_ms": 1.1207,
-      "sol": 48.399513469172234,
-      "saved_sol": 48.4,
-      "saved_floor_ms": 0.1884,
-      "hbm_tbs": 2.11,
-      "tflops": 151.9
-     },
-     "ratio": 1.0345560871876662
+     "fastest": "neon",
+     "by": 1.0345560871876662
     },
     {
      "name": "prefill_4k_skew",
      "label": "4,096 tokens \u00b7 skewed routing",
      "weight": 2,
      "floor_ms": 0.1941428844036697,
-     "neon": {
-      "ms": 0.6082,
-      "min_ms": 0.5998,
-      "ref_ms": 1.4094,
-      "sol": 31.92089516666717,
-      "hbm_tbs": 1.392,
-      "tflops": 388.8
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.6082,
+       "min_ms": 0.5998,
+       "ref_ms": 1.4094,
+       "sol": 31.92089516666717,
+       "saved_floor_ms": 0.1941,
+       "saved_sol": 31.9,
+       "hbm_tbs": 1.392,
+       "tflops": 388.8
+      },
+      "astra": {
+       "ms": 0.6701,
+       "min_ms": 0.6551,
+       "ref_ms": 1.5345,
+       "sol": 28.9722256982047,
+       "saved_floor_ms": 0.1941,
+       "saved_sol": 29.0,
+       "hbm_tbs": 1.263,
+       "tflops": 352.9
+      }
      },
-     "astra": {
-      "ms": 0.6701,
-      "min_ms": 0.6551,
-      "ref_ms": 1.5345,
-      "sol": 28.9722256982047,
-      "saved_sol": 29.0,
-      "saved_floor_ms": 0.1941,
-      "hbm_tbs": 1.263,
-      "tflops": 352.9
-     },
-     "ratio": 1.1017757316672148
+     "fastest": "neon",
+     "by": 1.1017757316672148
     },
     {
      "name": "prefill_36k",
      "label": "36,864 tokens \u00b7 uniform routing",
      "weight": 4,
      "floor_ms": 1.7218500438100701,
-     "neon": {
-      "ms": 3.3317,
-      "min_ms": 3.3251,
-      "ref_ms": 6.8481,
-      "sol": 51.68082491851217,
-      "hbm_tbs": 0.335,
-      "tflops": 638.8
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 3.3317,
+       "min_ms": 3.3251,
+       "ref_ms": 6.8481,
+       "sol": 51.68082491851217,
+       "saved_floor_ms": 1.7219,
+       "saved_sol": 51.7,
+       "hbm_tbs": 0.335,
+       "tflops": 638.8
+      },
+      "astra": {
+       "ms": 3.8462,
+       "min_ms": 3.7919,
+       "ref_ms": 6.8568,
+       "sol": 44.767563928294685,
+       "saved_floor_ms": 1.7219,
+       "saved_sol": 44.8,
+       "hbm_tbs": 0.29,
+       "tflops": 553.4
+      }
      },
-     "astra": {
-      "ms": 3.8462,
-      "min_ms": 3.7919,
-      "ref_ms": 6.8568,
-      "sol": 44.767563928294685,
-      "saved_sol": 44.8,
-      "saved_floor_ms": 1.7219,
-      "hbm_tbs": 0.29,
-      "tflops": 553.4
-     },
-     "ratio": 1.154425668577603
+     "fastest": "neon",
+     "by": 1.154425668577603
     }
    ]
   },
   {
    "id": "qwen4/decode_fp8_moe",
    "model": "qwen4",
-   "phase": "decode",
+   "phase": "Decode",
+   "gpus": "1\u00d7 H200",
    "title": "FP8 mixture of experts",
    "blurb": "The same expert layer while generating: only 1 to 64 rows per step, so it is bound by memory bandwidth.",
    "checks": 12,
-   "ratio": 1.231738672968542,
-   "sol": {
-    "neon": 47.13836373256378,
-    "astra": 38.26977650945906
+   "agents": {
+    "neon": {
+     "sol": 47.13836373256378,
+     "ms_geo": 0.08424896125160863,
+     "score": 28.139,
+     "wins": 7,
+     "checks_passed": 12,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/qwen4/03_qwen4__decode_fp8_moe/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 38.26977650945906,
+     "ms_geo": 0.10377270373103457,
+     "score": 24.585,
+     "wins": 0,
+     "checks_passed": 12,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/decode_fp8_moe/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 28.139,
-    "astra": 24.585
-   },
-   "wins": {
-    "neon": 7,
-    "astra": 0
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/qwen4/03_qwen4__decode_fp8_moe/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/decode_fp8_moe/full.json",
-    "neon_measured_at": "2026-12-12T07:02:58.345384+00:00"
-   },
+   "fastest": "neon",
+   "by": 1.2317386729685424,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "decode_b1",
      "label": "Decode \u00b7 batch 1",
      "weight": 3,
      "floor_ms": 0.007459699082568806,
-     "neon": {
-      "ms": 0.0306,
-      "min_ms": 0.0293,
-      "ref_ms": 0.6594,
-      "sol": 24.378101577022242,
-      "hbm_tbs": 1.063,
-      "tflops": 1.9
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.0306,
+       "min_ms": 0.0293,
+       "ref_ms": 0.6594,
+       "sol": 24.378101577022242,
+       "saved_floor_ms": 0.0075,
+       "saved_sol": 24.4,
+       "hbm_tbs": 1.063,
+       "tflops": 1.9
+      },
+      "astra": {
+       "ms": 0.0412,
+       "min_ms": 0.0384,
+       "ref_ms": 0.81,
+       "sol": 18.106065734390306,
+       "saved_floor_ms": 0.0075,
+       "saved_sol": 18.1,
+       "hbm_tbs": 0.789,
+       "tflops": 1.4
+      }
      },
-     "astra": {
-      "ms": 0.0412,
-      "min_ms": 0.0384,
-      "ref_ms": 0.81,
-      "sol": 18.106065734390306,
-      "saved_sol": 18.1,
-      "saved_floor_ms": 0.0075,
-      "hbm_tbs": 0.789,
-      "tflops": 1.4
-     },
-     "ratio": 1.34640522875817
+     "fastest": "neon",
+     "by": 1.34640522875817
     },
     {
      "name": "verify_b1_k2",
      "label": "Verify \u00b7 batch 1 \u00b7 2 draft tokens",
      "weight": 3,
      "floor_ms": 0.018474614220183483,
-     "neon": {
-      "ms": 0.0466,
-      "min_ms": 0.0459,
-      "ref_ms": 0.9728,
-      "sol": 39.6450948930976,
-      "hbm_tbs": 1.729,
-      "tflops": 3.7
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.0466,
+       "min_ms": 0.0459,
+       "ref_ms": 0.9728,
+       "sol": 39.6450948930976,
+       "saved_floor_ms": 0.0185,
+       "saved_sol": 39.6,
+       "hbm_tbs": 1.729,
+       "tflops": 3.7
+      },
+      "astra": {
+       "ms": 0.0603,
+       "min_ms": 0.058,
+       "ref_ms": 1.0604,
+       "sol": 30.63783452766747,
+       "saved_floor_ms": 0.0185,
+       "saved_sol": 30.6,
+       "hbm_tbs": 1.336,
+       "tflops": 2.9
+      }
      },
-     "astra": {
-      "ms": 0.0603,
-      "min_ms": 0.058,
-      "ref_ms": 1.0604,
-      "sol": 30.63783452766747,
-      "saved_sol": 30.6,
-      "saved_floor_ms": 0.0185,
-      "hbm_tbs": 1.336,
-      "tflops": 2.9
-     },
-     "ratio": 1.2939914163090127
+     "fastest": "neon",
+     "by": 1.2939914163090127
     },
     {
      "name": "decode_b8",
      "label": "Decode \u00b7 batch 8",
      "weight": 2,
      "floor_ms": 0.04313855,
-     "neon": {
-      "ms": 0.0827,
-      "min_ms": 0.0808,
-      "ref_ms": 1.9229,
-      "sol": 52.16269649334946,
-      "hbm_tbs": 2.274,
-      "tflops": 5.6
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.0827,
+       "min_ms": 0.0808,
+       "ref_ms": 1.9229,
+       "sol": 52.16269649334946,
+       "saved_floor_ms": 0.0431,
+       "saved_sol": 52.2,
+       "hbm_tbs": 2.274,
+       "tflops": 5.6
+      },
+      "astra": {
+       "ms": 0.0984,
+       "min_ms": 0.0962,
+       "ref_ms": 2.0246,
+       "sol": 43.83998983739838,
+       "saved_floor_ms": 0.0431,
+       "saved_sol": 43.8,
+       "hbm_tbs": 1.911,
+       "tflops": 4.7
+      }
      },
-     "astra": {
-      "ms": 0.0984,
-      "min_ms": 0.0962,
-      "ref_ms": 2.0246,
-      "sol": 43.83998983739838,
-      "saved_sol": 43.8,
-      "saved_floor_ms": 0.0431,
-      "hbm_tbs": 1.911,
-      "tflops": 4.7
-     },
-     "ratio": 1.1898428053204353
+     "fastest": "neon",
+     "by": 1.1898428053204353
     },
     {
      "name": "decode_b16",
      "label": "Decode \u00b7 batch 16",
      "weight": 2,
      "floor_ms": 0.07529787522935778,
-     "neon": {
-      "ms": 0.1179,
-      "min_ms": 0.1169,
-      "ref_ms": 3.5421,
-      "sol": 63.86588229801338,
-      "hbm_tbs": 2.785,
-      "tflops": 7.8
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.1179,
+       "min_ms": 0.1169,
+       "ref_ms": 3.5421,
+       "sol": 63.86588229801338,
+       "saved_floor_ms": 0.0753,
+       "saved_sol": 63.9,
+       "hbm_tbs": 2.785,
+       "tflops": 7.8
+      },
+      "astra": {
+       "ms": 0.1486,
+       "min_ms": 0.1443,
+       "ref_ms": 3.6261,
+       "sol": 50.67151765098101,
+       "saved_floor_ms": 0.0753,
+       "saved_sol": 50.7,
+       "hbm_tbs": 2.209,
+       "tflops": 6.2
+      }
      },
-     "astra": {
-      "ms": 0.1486,
-      "min_ms": 0.1443,
-      "ref_ms": 3.6261,
-      "sol": 50.67151765098101,
-      "saved_sol": 50.7,
-      "saved_floor_ms": 0.0753,
-      "hbm_tbs": 2.209,
-      "tflops": 6.2
-     },
-     "ratio": 1.26039016115352
+     "fastest": "neon",
+     "by": 1.26039016115352
     },
     {
      "name": "verify_b8_k2",
      "label": "Verify \u00b7 batch 8 \u00b7 2 draft tokens",
      "weight": 2,
      "floor_ms": 0.10024723142201834,
-     "neon": {
-      "ms": 0.15,
-      "min_ms": 0.1485,
-      "ref_ms": 5.1394,
-      "sol": 66.83148761467889,
-      "hbm_tbs": 2.914,
-      "tflops": 9.2
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.15,
+       "min_ms": 0.1485,
+       "ref_ms": 5.1394,
+       "sol": 66.83148761467889,
+       "saved_floor_ms": 0.1002,
+       "saved_sol": 66.8,
+       "hbm_tbs": 2.914,
+       "tflops": 9.2
+      },
+      "astra": {
+       "ms": 0.1782,
+       "min_ms": 0.1758,
+       "ref_ms": 5.2423,
+       "sol": 56.25546095511692,
+       "saved_floor_ms": 0.1002,
+       "saved_sol": 56.3,
+       "hbm_tbs": 2.453,
+       "tflops": 7.8
+      }
      },
-     "astra": {
-      "ms": 0.1782,
-      "min_ms": 0.1758,
-      "ref_ms": 5.2423,
-      "sol": 56.25546095511692,
-      "saved_sol": 56.3,
-      "saved_floor_ms": 0.1002,
-      "hbm_tbs": 2.453,
-      "tflops": 7.8
-     },
-     "ratio": 1.188
+     "fastest": "neon",
+     "by": 1.188
     },
     {
      "name": "verify_b16_k2",
      "label": "Verify \u00b7 batch 16 \u00b7 2 draft tokens",
      "weight": 2,
      "floor_ms": 0.14627512958715594,
-     "neon": {
-      "ms": 0.2231,
-      "min_ms": 0.2211,
-      "ref_ms": 9.9351,
-      "sol": 65.56482724659612,
-      "hbm_tbs": 2.859,
-      "tflops": 12.4
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.2231,
+       "min_ms": 0.2211,
+       "ref_ms": 9.9351,
+       "sol": 65.56482724659612,
+       "saved_floor_ms": 0.1463,
+       "saved_sol": 65.6,
+       "hbm_tbs": 2.859,
+       "tflops": 12.4
+      },
+      "astra": {
+       "ms": 0.2457,
+       "min_ms": 0.241,
+       "ref_ms": 10.067,
+       "sol": 59.53403727600974,
+       "saved_floor_ms": 0.1463,
+       "saved_sol": 59.5,
+       "hbm_tbs": 2.596,
+       "tflops": 11.3
+      }
      },
-     "astra": {
-      "ms": 0.2457,
-      "min_ms": 0.241,
-      "ref_ms": 10.067,
-      "sol": 59.53403727600974,
-      "saved_sol": 59.5,
-      "saved_floor_ms": 0.1463,
-      "hbm_tbs": 2.596,
-      "tflops": 11.3
-     },
-     "ratio": 1.101299865531152
+     "fastest": "neon",
+     "by": 1.101299865531152
     },
     {
      "name": "verify_b16_k3",
      "label": "Verify \u00b7 batch 16 \u00b7 3 draft tokens",
      "weight": 1,
      "floor_ms": 0.1623355077981651,
-     "neon": {
-      "ms": 0.2477,
-      "min_ms": 0.2464,
-      "ref_ms": 13.1506,
-      "sol": 65.53714485190356,
-      "hbm_tbs": 2.857,
-      "tflops": 14.9
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.2477,
+       "min_ms": 0.2464,
+       "ref_ms": 13.1506,
+       "sol": 65.53714485190356,
+       "saved_floor_ms": 0.1623,
+       "saved_sol": 65.5,
+       "hbm_tbs": 2.857,
+       "tflops": 14.9
+      },
+      "astra": {
+       "ms": 0.2773,
+       "min_ms": 0.2727,
+       "ref_ms": 13.2758,
+       "sol": 58.54147414286517,
+       "saved_floor_ms": 0.1623,
+       "saved_sol": 58.5,
+       "hbm_tbs": 2.552,
+       "tflops": 13.3
+      }
      },
-     "astra": {
-      "ms": 0.2773,
-      "min_ms": 0.2727,
-      "ref_ms": 13.2758,
-      "sol": 58.54147414286517,
-      "saved_sol": 58.5,
-      "saved_floor_ms": 0.1623,
-      "hbm_tbs": 2.552,
-      "tflops": 13.3
-     },
-     "ratio": 1.1194993944287444
+     "fastest": "neon",
+     "by": 1.1194993944287444
     }
    ]
   },
   {
    "id": "qwen4/decode_gdn_recurrent",
    "model": "qwen4",
-   "phase": "decode",
+   "phase": "Decode",
+   "gpus": "1\u00d7 H200",
    "title": "Gated DeltaNet layer",
    "blurb": "The linear-attention layer while generating: updates a 32\u00d7128\u00d7128 FP32 state per sequence each step.",
    "checks": 8,
-   "ratio": 1.5661085117638838,
-   "sol": {
-    "neon": 46.46383627149088,
-    "astra": 29.668337744464075
+   "agents": {
+    "neon": {
+     "sol": 46.46383627149088,
+     "ms_geo": 0.051735966895598805,
+     "score": 15.639,
+     "wins": 3,
+     "checks_passed": 8,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/qwen4/04_qwen4__decode_gdn_recurrent/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 29.668337744464075,
+     "ms_geo": 0.08102413811953178,
+     "score": 9.801,
+     "wins": 0,
+     "checks_passed": 8,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/decode_gdn_recurrent/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 15.639,
-    "astra": 9.801
-   },
-   "wins": {
-    "neon": 3,
-    "astra": 0
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/qwen4/04_qwen4__decode_gdn_recurrent/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/qwen4/decode_gdn_recurrent/full.json",
-    "neon_measured_at": "2026-12-12T07:58:15.272778+00:00"
-   },
+   "fastest": "neon",
+   "by": 1.5661085117638833,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "decode_b1",
      "label": "Decode \u00b7 batch 1",
      "weight": 2,
      "floor_ms": 0.01646582018348624,
-     "neon": {
-      "ms": 0.0396,
-      "min_ms": 0.0388,
-      "ref_ms": 0.7873,
-      "sol": 41.58035399870262,
-      "hbm_tbs": 1.813,
-      "tflops": 1.7
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.0396,
+       "min_ms": 0.0388,
+       "ref_ms": 0.7873,
+       "sol": 41.58035399870262,
+       "saved_floor_ms": 0.0165,
+       "saved_sol": 41.6,
+       "hbm_tbs": 1.813,
+       "tflops": 1.7
+      },
+      "astra": {
+       "ms": 0.0686,
+       "min_ms": 0.0652,
+       "ref_ms": 0.759,
+       "sol": 24.002653328697143,
+       "saved_floor_ms": 0.0165,
+       "saved_sol": 24.0,
+       "hbm_tbs": 1.047,
+       "tflops": 1.0
+      }
      },
-     "astra": {
-      "ms": 0.0686,
-      "min_ms": 0.0652,
-      "ref_ms": 0.759,
-      "sol": 24.002653328697143,
-      "saved_sol": 24.0,
-      "saved_floor_ms": 0.0165,
-      "hbm_tbs": 1.047,
-      "tflops": 1.0
-     },
-     "ratio": 1.732323232323232
+     "fastest": "neon",
+     "by": 1.732323232323232
     },
     {
      "name": "decode_b8",
      "label": "Decode \u00b7 batch 8",
      "weight": 2,
      "floor_ms": 0.023456264220183484,
-     "neon": {
-      "ms": 0.0503,
-      "min_ms": 0.0492,
-      "ref_ms": 0.7926,
-      "sol": 46.6327320480785,
-      "hbm_tbs": 2.033,
-      "tflops": 10.7
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.0503,
+       "min_ms": 0.0492,
+       "ref_ms": 0.7926,
+       "sol": 46.6327320480785,
+       "saved_floor_ms": 0.0235,
+       "saved_sol": 46.6,
+       "hbm_tbs": 2.033,
+       "tflops": 10.7
+      },
+      "astra": {
+       "ms": 0.0782,
+       "min_ms": 0.0764,
+       "ref_ms": 0.8055,
+       "sol": 29.99522278795842,
+       "saved_floor_ms": 0.0235,
+       "saved_sol": 30.0,
+       "hbm_tbs": 1.308,
+       "tflops": 6.9
+      }
      },
-     "astra": {
-      "ms": 0.0782,
-      "min_ms": 0.0764,
-      "ref_ms": 0.8055,
-      "sol": 29.99522278795842,
-      "saved_sol": 30.0,
-      "saved_floor_ms": 0.0235,
-      "hbm_tbs": 1.308,
-      "tflops": 6.9
-     },
-     "ratio": 1.554671968190855
+     "fastest": "neon",
+     "by": 1.554671968190855
     },
     {
      "name": "decode_b16",
      "label": "Decode \u00b7 batch 16",
      "weight": 3,
      "floor_ms": 0.031445343119266056,
-     "neon": {
-      "ms": 0.063,
-      "min_ms": 0.061,
-      "ref_ms": 0.8353,
-      "sol": 49.913243046454056,
-      "hbm_tbs": 2.176,
-      "tflops": 17.1
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.063,
+       "min_ms": 0.061,
+       "ref_ms": 0.8353,
+       "sol": 49.913243046454056,
+       "saved_floor_ms": 0.0314,
+       "saved_sol": 49.9,
+       "hbm_tbs": 2.176,
+       "tflops": 17.1
+      },
+      "astra": {
+       "ms": 0.0927,
+       "min_ms": 0.0884,
+       "ref_ms": 0.8107,
+       "sol": 33.921621487881396,
+       "saved_floor_ms": 0.0314,
+       "saved_sol": 33.9,
+       "hbm_tbs": 1.479,
+       "tflops": 11.6
+      }
      },
-     "astra": {
-      "ms": 0.0927,
-      "min_ms": 0.0884,
-      "ref_ms": 0.8107,
-      "sol": 33.921621487881396,
-      "saved_sol": 33.9,
-      "saved_floor_ms": 0.0314,
-      "hbm_tbs": 1.479,
-      "tflops": 11.6
-     },
-     "ratio": 1.4714285714285715
+     "fastest": "neon",
+     "by": 1.4714285714285715
     }
    ]
   },
   {
    "id": "deepseek/prefill_sparse_mla",
    "model": "deepseek",
-   "phase": "prefill",
+   "phase": "Prefill",
+   "gpus": "1 of 4\u00d7 H200",
    "title": "Sparse MLA attention",
    "blurb": "Multi-head latent attention for prompt processing, read straight from FP8 and FP4 compressed KV pages.",
    "checks": 10,
-   "ratio": 1.0755550889918377,
-   "sol": {
-    "neon": 37.21310567411276,
-    "astra": 34.59897689572935
+   "agents": {
+    "neon": {
+     "sol": 37.21310567411276,
+     "ms_geo": 0.46136684780592196,
+     "score": 79.641,
+     "wins": 5,
+     "checks_passed": 10,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/deepseek/01_deepseek__prefill_sparse_mla/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 34.59897689572935,
+     "ms_geo": 0.49622546104978194,
+     "score": 73.421,
+     "wins": 0,
+     "checks_passed": 10,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/prefill_sparse_mla/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 79.641,
-    "astra": 73.421
-   },
-   "wins": {
-    "neon": 5,
-    "astra": 0
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/deepseek/01_deepseek__prefill_sparse_mla/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/prefill_sparse_mla/full.json",
-    "neon_measured_at": "2026-12-12T05:08:51.307479+00:00"
-   },
+   "fastest": "neon",
+   "by": 1.0755550889918375,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "prefill_512_c1_64k",
      "label": "512-token chunk \u00b7 64K context",
      "weight": 2,
      "floor_ms": 0.055226530744503025,
-     "neon": {
-      "ms": 0.179,
-      "min_ms": 0.175,
-      "ref_ms": 11.975,
-      "sol": 30.852810471789404,
-      "hbm_tbs": 0.411,
-      "tflops": 239.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.179,
+       "min_ms": 0.175,
+       "ref_ms": 11.975,
+       "sol": 30.852810471789404,
+       "saved_floor_ms": 0.0552,
+       "saved_sol": 30.9,
+       "hbm_tbs": 0.411,
+       "tflops": 239.9
+      },
+      "astra": {
+       "ms": 0.194,
+       "min_ms": 0.1893,
+       "ref_ms": 11.861,
+       "sol": 28.467283888919084,
+       "saved_floor_ms": 0.0552,
+       "saved_sol": 28.5,
+       "hbm_tbs": 0.379,
+       "tflops": 221.4
+      }
      },
-     "astra": {
-      "ms": 0.194,
-      "min_ms": 0.1893,
-      "ref_ms": 11.861,
-      "sol": 28.467283888919084,
-      "saved_sol": 28.5,
-      "saved_floor_ms": 0.0552,
-      "hbm_tbs": 0.379,
-      "tflops": 221.4
-     },
-     "ratio": 1.0837988826815643
+     "fastest": "neon",
+     "by": 1.0837988826815643
     },
     {
      "name": "prefill_2048_c1_8k",
      "label": "2,048-token chunk \u00b7 8K context",
      "weight": 1,
      "floor_ms": 0.2209061229780121,
-     "neon": {
-      "ms": 0.5527,
-      "min_ms": 0.5478,
-      "ref_ms": 47.1187,
-      "sol": 39.968540433872285,
-      "hbm_tbs": 0.5,
-      "tflops": 310.8
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.5527,
+       "min_ms": 0.5478,
+       "ref_ms": 47.1187,
+       "sol": 39.968540433872285,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 40.0,
+       "hbm_tbs": 0.5,
+       "tflops": 310.8
+      },
+      "astra": {
+       "ms": 0.6013,
+       "min_ms": 0.5929,
+       "ref_ms": 46.7187,
+       "sol": 36.738087972395164,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 36.7,
+       "hbm_tbs": 0.46,
+       "tflops": 285.7
+      }
      },
-     "astra": {
-      "ms": 0.6013,
-      "min_ms": 0.5929,
-      "ref_ms": 46.7187,
-      "sol": 36.738087972395164,
-      "saved_sol": 36.7,
-      "saved_floor_ms": 0.2209,
-      "hbm_tbs": 0.46,
-      "tflops": 285.7
-     },
-     "ratio": 1.0879319703274832
+     "fastest": "neon",
+     "by": 1.0879319703274832
     },
     {
      "name": "prefill_2048_c2_32k",
      "label": "2,048-token chunk \u00b7 32K context \u00b7 C2 layer",
      "weight": 2,
      "floor_ms": 0.2209061229780121,
-     "neon": {
-      "ms": 0.5556,
-      "min_ms": 0.549,
-      "ref_ms": 47.112,
-      "sol": 39.75992134233479,
-      "hbm_tbs": 0.498,
-      "tflops": 309.2
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.5556,
+       "min_ms": 0.549,
+       "ref_ms": 47.112,
+       "sol": 39.75992134233479,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 39.8,
+       "hbm_tbs": 0.498,
+       "tflops": 309.2
+      },
+      "astra": {
+       "ms": 0.6037,
+       "min_ms": 0.5916,
+       "ref_ms": 46.7066,
+       "sol": 36.592036272653985,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 36.6,
+       "hbm_tbs": 0.458,
+       "tflops": 284.6
+      }
      },
-     "astra": {
-      "ms": 0.6037,
-      "min_ms": 0.5916,
-      "ref_ms": 46.7066,
-      "sol": 36.592036272653985,
-      "saved_sol": 36.6,
-      "saved_floor_ms": 0.2209,
-      "hbm_tbs": 0.458,
-      "tflops": 284.6
-     },
-     "ratio": 1.0865730741540678
+     "fastest": "neon",
+     "by": 1.0865730741540678
     },
     {
      "name": "prefill_2048_c1_64k",
      "label": "2,048-token chunk \u00b7 64K context",
      "weight": 3,
      "floor_ms": 0.2209061229780121,
-     "neon": {
-      "ms": 0.5738,
-      "min_ms": 0.5677,
-      "ref_ms": 47.1688,
-      "sol": 38.49880149494809,
-      "hbm_tbs": 0.488,
-      "tflops": 299.4
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.5738,
+       "min_ms": 0.5677,
+       "ref_ms": 47.1688,
+       "sol": 38.49880149494809,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 38.5,
+       "hbm_tbs": 0.488,
+       "tflops": 299.4
+      },
+      "astra": {
+       "ms": 0.6065,
+       "min_ms": 0.5974,
+       "ref_ms": 46.7606,
+       "sol": 36.42310354130455,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 36.4,
+       "hbm_tbs": 0.462,
+       "tflops": 283.3
+      }
      },
-     "astra": {
-      "ms": 0.6065,
-      "min_ms": 0.5974,
-      "ref_ms": 46.7606,
-      "sol": 36.42310354130455,
-      "saved_sol": 36.4,
-      "saved_floor_ms": 0.2209,
-      "hbm_tbs": 0.462,
-      "tflops": 283.3
-     },
-     "ratio": 1.0569884977344024
+     "fastest": "neon",
+     "by": 1.0569884977344024
     },
     {
      "name": "prefill_2048_c1_114k",
      "label": "2,048-token chunk \u00b7 114K context",
      "weight": 3,
      "floor_ms": 0.2209061229780121,
-     "neon": {
-      "ms": 0.5801,
-      "min_ms": 0.5743,
-      "ref_ms": 47.1349,
-      "sol": 38.080696945011574,
-      "hbm_tbs": 0.489,
-      "tflops": 296.2
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.5801,
+       "min_ms": 0.5743,
+       "ref_ms": 47.1349,
+       "sol": 38.080696945011574,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 38.1,
+       "hbm_tbs": 0.489,
+       "tflops": 296.2
+      },
+      "astra": {
+       "ms": 0.625,
+       "min_ms": 0.6164,
+       "ref_ms": 46.7867,
+       "sol": 35.34497967648194,
+       "saved_floor_ms": 0.2209,
+       "saved_sol": 35.3,
+       "hbm_tbs": 0.454,
+       "tflops": 274.9
+      }
      },
-     "astra": {
-      "ms": 0.625,
-      "min_ms": 0.6164,
-      "ref_ms": 46.7867,
-      "sol": 35.34497967648194,
-      "saved_sol": 35.3,
-      "saved_floor_ms": 0.2209,
-      "hbm_tbs": 0.454,
-      "tflops": 274.9
-     },
-     "ratio": 1.0774004481985866
+     "fastest": "neon",
+     "by": 1.0774004481985866
     }
    ]
   },
   {
    "id": "deepseek/prefill_fp4_indexer",
    "model": "deepseek",
-   "phase": "prefill",
+   "phase": "Prefill",
+   "gpus": "1 of 4\u00d7 H200",
    "title": "FP4 lightning indexer",
    "blurb": "Scores every earlier token in FP4 and keeps the top-k for sparse attention, at 64K to 128K context.",
    "checks": 11,
-   "ratio": 0.6181699467022241,
-   "sol": {
-    "neon": 12.0105526945097,
-    "astra": 19.429208356994494
+   "agents": {
+    "neon": {
+     "sol": 12.0105526945097,
+     "ms_geo": 2.440419661494632,
+     "score": 35.766,
+     "wins": 0,
+     "checks_passed": 11,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/deepseek/02_deepseek__prefill_fp4_indexer/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 19.429208356994494,
+     "ms_geo": 1.508594092077196,
+     "score": 57.824,
+     "wins": 5,
+     "checks_passed": 11,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/prefill_fp4_indexer/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 35.766,
-    "astra": 57.824
-   },
-   "wins": {
-    "neon": 0,
-    "astra": 5
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/deepseek/02_deepseek__prefill_fp4_indexer/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/prefill_fp4_indexer/full.json",
-    "neon_measured_at": "2026-12-12T06:09:12.150817+00:00"
-   },
+   "fastest": "astra",
+   "by": 1.617678124494308,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "prefill_512_c2_64k",
      "label": "512 tokens \u00b7 64K context \u00b7 dense C2 layer",
      "weight": 2,
      "floor_ms": 0.11257742726761394,
-     "neon": {
-      "ms": 0.8254,
-      "min_ms": 0.8229,
-      "ref_ms": 9.455,
-      "sol": 13.639135845361515,
-      "hbm_tbs": 0.009,
-      "tflops": 165.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.8254,
+       "min_ms": 0.8229,
+       "ref_ms": 9.455,
+       "sol": 13.639135845361515,
+       "saved_floor_ms": 0.1126,
+       "saved_sol": 13.6,
+       "hbm_tbs": 0.009,
+       "tflops": 165.9
+      },
+      "astra": {
+       "ms": 0.6277,
+       "min_ms": 0.6189,
+       "ref_ms": 9.5769,
+       "sol": 17.93490955354691,
+       "saved_floor_ms": 0.1126,
+       "saved_sol": 17.9,
+       "hbm_tbs": 0.012,
+       "tflops": 218.1
+      }
      },
-     "astra": {
-      "ms": 0.6277,
-      "min_ms": 0.6189,
-      "ref_ms": 9.5769,
-      "sol": 17.93490955354691,
-      "saved_sol": 17.9,
-      "saved_floor_ms": 0.1126,
-      "hbm_tbs": 0.012,
-      "tflops": 218.1
-     },
-     "ratio": 0.76047976738551
+     "fastest": "astra",
+     "by": 1.3149593754978492
     },
     {
      "name": "prefill_2048_c2_64k",
      "label": "2,048 tokens \u00b7 64K context \u00b7 dense C2 layer",
      "weight": 3,
      "floor_ms": 0.44501194778727393,
-     "neon": {
-      "ms": 2.6032,
-      "min_ms": 2.6,
-      "ref_ms": 34.0482,
-      "sol": 17.094804386419558,
-      "hbm_tbs": 0.009,
-      "tflops": 207.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 2.6032,
+       "min_ms": 2.6,
+       "ref_ms": 34.0482,
+       "sol": 17.094804386419558,
+       "saved_floor_ms": 0.445,
+       "saved_sol": 17.1,
+       "hbm_tbs": 0.009,
+       "tflops": 207.9
+      },
+      "astra": {
+       "ms": 1.819,
+       "min_ms": 1.806,
+       "ref_ms": 34.0373,
+       "sol": 24.46464803668356,
+       "saved_floor_ms": 0.445,
+       "saved_sol": 24.5,
+       "hbm_tbs": 0.013,
+       "tflops": 297.5
+      }
      },
-     "astra": {
-      "ms": 1.819,
-      "min_ms": 1.806,
-      "ref_ms": 34.0373,
-      "sol": 24.46464803668356,
-      "saved_sol": 24.5,
-      "saved_floor_ms": 0.445,
-      "hbm_tbs": 0.013,
-      "tflops": 297.5
-     },
-     "ratio": 0.6987553779963122
+     "fastest": "astra",
+     "by": 1.4311159978009897
     },
     {
      "name": "prefill_2048_source_64k",
      "label": "2,048 tokens \u00b7 64K context \u00b7 C1 candidate source",
      "weight": 2,
      "floor_ms": 0.8900307937012186,
-     "neon": {
-      "ms": 6.8103,
-      "min_ms": 6.7945,
-      "ref_ms": 75.577,
-      "sol": 13.068892614146494,
-      "hbm_tbs": 0.006,
-      "tflops": 158.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 6.8103,
+       "min_ms": 6.7945,
+       "ref_ms": 75.577,
+       "sol": 13.068892614146494,
+       "saved_floor_ms": 0.89,
+       "saved_sol": 13.1,
+       "hbm_tbs": 0.006,
+       "tflops": 158.9
+      },
+      "astra": {
+       "ms": 4.29,
+       "min_ms": 4.2867,
+       "ref_ms": 75.1435,
+       "sol": 20.746638547813955,
+       "saved_floor_ms": 0.89,
+       "saved_sol": 20.7,
+       "hbm_tbs": 0.01,
+       "tflops": 252.3
+      }
      },
-     "astra": {
-      "ms": 4.29,
-      "min_ms": 4.2867,
-      "ref_ms": 75.1435,
-      "sol": 20.746638547813955,
-      "saved_sol": 20.7,
-      "saved_floor_ms": 0.89,
-      "hbm_tbs": 0.01,
-      "tflops": 252.3
-     },
-     "ratio": 0.6299281969957271
+     "fastest": "astra",
+     "by": 1.5874825174825173
     },
     {
      "name": "prefill_2048_ced_64k",
      "label": "2,048 tokens \u00b7 64K context \u00b7 CED candidate consumer",
      "weight": 3,
      "floor_ms": 0.22598952786239584,
-     "neon": {
-      "ms": 2.413,
-      "min_ms": 2.4056,
-      "ref_ms": 307.3775,
-      "sol": 9.36550053304583,
-      "hbm_tbs": 0.017,
-      "tflops": 113.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 2.413,
+       "min_ms": 2.4056,
+       "ref_ms": 307.3775,
+       "sol": 9.36550053304583,
+       "saved_floor_ms": 0.226,
+       "saved_sol": 9.4,
+       "hbm_tbs": 0.017,
+       "tflops": 113.9
+      },
+      "astra": {
+       "ms": 1.2685,
+       "min_ms": 1.2594,
+       "ref_ms": 306.4377,
+       "sol": 17.815492933574763,
+       "saved_floor_ms": 0.226,
+       "saved_sol": 17.8,
+       "hbm_tbs": 0.032,
+       "tflops": 216.6
+      }
      },
-     "astra": {
-      "ms": 1.2685,
-      "min_ms": 1.2594,
-      "ref_ms": 306.4377,
-      "sol": 17.815492933574763,
-      "saved_sol": 17.8,
-      "saved_floor_ms": 0.226,
-      "hbm_tbs": 0.032,
-      "tflops": 216.6
-     },
-     "ratio": 0.5256941566514712
+     "fastest": "astra",
+     "by": 1.9022467481277099
     },
     {
      "name": "prefill_2048_ced_128k",
      "label": "2,048 tokens \u00b7 128K context \u00b7 CED candidate consumer",
      "weight": 3,
      "floor_ms": 0.22598952786239584,
-     "neon": {
-      "ms": 2.4047,
-      "min_ms": 2.4008,
-      "ref_ms": 307.7772,
-      "sol": 9.397826251191244,
-      "hbm_tbs": 0.017,
-      "tflops": 114.3
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 2.4047,
+       "min_ms": 2.4008,
+       "ref_ms": 307.7772,
+       "sol": 9.397826251191244,
+       "saved_floor_ms": 0.226,
+       "saved_sol": 9.4,
+       "hbm_tbs": 0.017,
+       "tflops": 114.3
+      },
+      "astra": {
+       "ms": 1.3301,
+       "min_ms": 1.327,
+       "ref_ms": 306.6089,
+       "sol": 16.990416349326807,
+       "saved_floor_ms": 0.226,
+       "saved_sol": 17.0,
+       "hbm_tbs": 0.03,
+       "tflops": 206.6
+      }
      },
-     "astra": {
-      "ms": 1.3301,
-      "min_ms": 1.327,
-      "ref_ms": 306.6089,
-      "sol": 16.990416349326807,
-      "saved_sol": 17.0,
-      "saved_floor_ms": 0.226,
-      "hbm_tbs": 0.03,
-      "tflops": 206.6
-     },
-     "ratio": 0.5531251299538404
+     "fastest": "astra",
+     "by": 1.8079091797609201
     }
    ]
   },
   {
    "id": "deepseek/decode_sparse_mla",
    "model": "deepseek",
-   "phase": "decode",
+   "phase": "Decode",
+   "gpus": "1 of 4\u00d7 H200",
    "title": "Sparse MLA attention",
    "blurb": "Latent attention while generating and verifying draft tokens, at 32K to 100K context.",
    "checks": 9,
-   "ratio": 0.8652642873579781,
-   "sol": {
-    "neon": 8.436568619152345,
-    "astra": 9.750279472313357
+   "agents": {
+    "neon": {
+     "sol": 8.436568619152345,
+     "ms_geo": 0.08111845121457457,
+     "score": 35.618,
+     "wins": 0,
+     "checks_passed": 9,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/deepseek/03_deepseek__decode_sparse_mla/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 9.750279472313357,
+     "ms_geo": 0.07018889888176177,
+     "score": 40.216,
+     "wins": 5,
+     "checks_passed": 9,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/decode_sparse_mla/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 35.618,
-    "astra": 40.216
-   },
-   "wins": {
-    "neon": 0,
-    "astra": 5
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/deepseek/03_deepseek__decode_sparse_mla/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/decode_sparse_mla/full.json",
-    "neon_measured_at": "2026-12-12T07:09:25.935461+00:00"
-   },
+   "fastest": "astra",
+   "by": 1.1557162529536817,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "verify_b1_c1_32k",
      "label": "Verify \u00b7 batch 1 \u00b7 32K context",
      "weight": 2,
      "floor_ms": 0.0006471859071621448,
-     "neon": {
-      "ms": 0.0491,
-      "min_ms": 0.0466,
-      "ref_ms": 1.4941,
-      "sol": 1.3180975705949998,
-      "hbm_tbs": 0.023,
-      "tflops": 10.3
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.0491,
+       "min_ms": 0.0466,
+       "ref_ms": 1.4941,
+       "sol": 1.3180975705949998,
+       "saved_floor_ms": 0.0006,
+       "saved_sol": 1.3,
+       "hbm_tbs": 0.023,
+       "tflops": 10.3
+      },
+      "astra": {
+       "ms": 0.0296,
+       "min_ms": 0.0283,
+       "ref_ms": 1.3993,
+       "sol": 2.1864388755477866,
+       "saved_floor_ms": 0.0006,
+       "saved_sol": 2.2,
+       "hbm_tbs": 0.038,
+       "tflops": 17.0
+      }
      },
-     "astra": {
-      "ms": 0.0296,
-      "min_ms": 0.0283,
-      "ref_ms": 1.3993,
-      "sol": 2.1864388755477866,
-      "saved_sol": 2.2,
-      "saved_floor_ms": 0.0006,
-      "hbm_tbs": 0.038,
-      "tflops": 17.0
-     },
-     "ratio": 0.6028513238289206
+     "fastest": "astra",
+     "by": 1.6587837837837835
     },
     {
      "name": "decode_b16_q1_c1_100k",
      "label": "Decode \u00b7 batch 16 \u00b7 100K context",
      "weight": 2,
      "floor_ms": 0.0017258290857657195,
-     "neon": {
-      "ms": 0.0504,
-      "min_ms": 0.0476,
-      "ref_ms": 1.4184,
-      "sol": 3.4242640590589675,
-      "hbm_tbs": 0.111,
-      "tflops": 26.6
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.0504,
+       "min_ms": 0.0476,
+       "ref_ms": 1.4184,
+       "sol": 3.4242640590589675,
+       "saved_floor_ms": 0.0017,
+       "saved_sol": 3.4,
+       "hbm_tbs": 0.111,
+       "tflops": 26.6
+      },
+      "astra": {
+       "ms": 0.0416,
+       "min_ms": 0.0396,
+       "ref_ms": 1.3508,
+       "sol": 4.148627610013749,
+       "saved_floor_ms": 0.0017,
+       "saved_sol": 4.1,
+       "hbm_tbs": 0.134,
+       "tflops": 32.3
+      }
      },
-     "astra": {
-      "ms": 0.0416,
-      "min_ms": 0.0396,
-      "ref_ms": 1.3508,
-      "sol": 4.148627610013749,
-      "saved_sol": 4.1,
-      "saved_floor_ms": 0.0017,
-      "hbm_tbs": 0.134,
-      "tflops": 32.3
-     },
-     "ratio": 0.8253968253968254
+     "fastest": "astra",
+     "by": 1.2115384615384617
     },
     {
      "name": "verify_b16_c1_100k",
      "label": "Verify \u00b7 batch 16 \u00b7 100K context",
      "weight": 2,
      "floor_ms": 0.010354974514594316,
-     "neon": {
-      "ms": 0.0761,
-      "min_ms": 0.0733,
-      "ref_ms": 2.568,
-      "sol": 13.607062437049038,
-      "hbm_tbs": 0.234,
-      "tflops": 105.8
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.0761,
+       "min_ms": 0.0733,
+       "ref_ms": 2.568,
+       "sol": 13.607062437049038,
+       "saved_floor_ms": 0.0104,
+       "saved_sol": 13.6,
+       "hbm_tbs": 0.234,
+       "tflops": 105.8
+      },
+      "astra": {
+       "ms": 0.0674,
+       "min_ms": 0.0651,
+       "ref_ms": 2.5342,
+       "sol": 15.363463671504922,
+       "saved_floor_ms": 0.0104,
+       "saved_sol": 15.4,
+       "hbm_tbs": 0.264,
+       "tflops": 119.5
+      }
      },
-     "astra": {
-      "ms": 0.0674,
-      "min_ms": 0.0651,
-      "ref_ms": 2.5342,
-      "sol": 15.363463671504922,
-      "saved_sol": 15.4,
-      "saved_floor_ms": 0.0104,
-      "hbm_tbs": 0.264,
-      "tflops": 119.5
-     },
-     "ratio": 0.885676741130092
+     "fastest": "astra",
+     "by": 1.129080118694362
     },
     {
      "name": "verify_b32_c1_100k",
      "label": "Verify \u00b7 batch 32 \u00b7 100K context",
      "weight": 3,
      "floor_ms": 0.020709949029188632,
-     "neon": {
-      "ms": 0.1145,
-      "min_ms": 0.112,
-      "ref_ms": 4.7536,
-      "sol": 18.087291728549026,
-      "hbm_tbs": 0.311,
-      "tflops": 140.7
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.1145,
+       "min_ms": 0.112,
+       "ref_ms": 4.7536,
+       "sol": 18.087291728549026,
+       "saved_floor_ms": 0.0207,
+       "saved_sol": 18.1,
+       "hbm_tbs": 0.311,
+       "tflops": 140.7
+      },
+      "astra": {
+       "ms": 0.1116,
+       "min_ms": 0.107,
+       "ref_ms": 4.7223,
+       "sol": 18.557301997480856,
+       "saved_floor_ms": 0.0207,
+       "saved_sol": 18.6,
+       "hbm_tbs": 0.319,
+       "tflops": 144.3
+      }
      },
-     "astra": {
-      "ms": 0.1116,
-      "min_ms": 0.107,
-      "ref_ms": 4.7223,
-      "sol": 18.557301997480856,
-      "saved_sol": 18.6,
-      "saved_floor_ms": 0.0207,
-      "hbm_tbs": 0.319,
-      "tflops": 144.3
-     },
-     "ratio": 0.9746724890829694
+     "fastest": "astra",
+     "by": 1.0259856630824373
     },
     {
      "name": "verify_b32_c2_100k",
      "label": "Verify \u00b7 batch 32 \u00b7 100K context \u00b7 C2 layer",
      "weight": 3,
      "floor_ms": 0.020709949029188632,
-     "neon": {
-      "ms": 0.1151,
-      "min_ms": 0.1131,
-      "ref_ms": 4.7382,
-      "sol": 17.993005238217755,
-      "hbm_tbs": 0.309,
-      "tflops": 139.9
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 0.1151,
+       "min_ms": 0.1131,
+       "ref_ms": 4.7382,
+       "sol": 17.993005238217755,
+       "saved_floor_ms": 0.0207,
+       "saved_sol": 18.0,
+       "hbm_tbs": 0.309,
+       "tflops": 139.9
+      },
+      "astra": {
+       "ms": 0.1143,
+       "min_ms": 0.1104,
+       "ref_ms": 4.731,
+       "sol": 18.118940532973433,
+       "saved_floor_ms": 0.0207,
+       "saved_sol": 18.1,
+       "hbm_tbs": 0.312,
+       "tflops": 140.9
+      }
      },
-     "astra": {
-      "ms": 0.1143,
-      "min_ms": 0.1104,
-      "ref_ms": 4.731,
-      "sol": 18.118940532973433,
-      "saved_sol": 18.1,
-      "saved_floor_ms": 0.0207,
-      "hbm_tbs": 0.312,
-      "tflops": 140.9
-     },
-     "ratio": 0.9930495221546481
+     "fastest": "astra",
+     "by": 1.0069991251093613
     }
    ]
   },
   {
    "id": "deepseek/decode_mxfp4_moe",
    "model": "deepseek",
-   "phase": "decode",
+   "phase": "Decode",
+   "gpus": "1 of 4\u00d7 H200",
    "title": "MXFP4 mixture of experts",
    "blurb": "The routed expert layer while generating: MXFP4 weights and MXFP8 activations, 384 experts split across 4 GPUs by expert (EP4) or within each expert (ETP4).",
    "checks": 13,
-   "ratio": 1.0100912694213948,
-   "sol": {
-    "neon": 33.161954293991535,
-    "astra": 32.830651345979376
+   "agents": {
+    "neon": {
+     "sol": 33.161954293991535,
+     "ms_geo": 0.4022813822591095,
+     "score": 680.531,
+     "wins": 4,
+     "checks_passed": 13,
+     "measured": "2026-12-12",
+     "source": "benchmarks/_runs/20261211-2008/deepseek/04_deepseek__decode_mxfp4_moe/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 32.830651345979376,
+     "ms_geo": 0.40634091207069734,
+     "score": 709.479,
+     "wins": 4,
+     "checks_passed": 13,
+     "measured": null,
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/decode_mxfp4_moe/full.json",
+     "floor_recomputed": false
+    }
    },
-   "ref_speedup": {
-    "neon": 680.531,
-    "astra": 709.479
-   },
-   "wins": {
-    "neon": 4,
-    "astra": 4
-   },
-   "astra_floor_recomputed": false,
-   "sources": {
-    "neon": "benchmarks/_runs/20261211-2008/deepseek/04_deepseek__decode_mxfp4_moe/results/final_full.json",
-    "astra": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseek/decode_mxfp4_moe/full.json",
-    "neon_measured_at": "2026-12-12T07:59:46.366126+00:00"
-   },
+   "fastest": "neon",
+   "by": 1.010091269421395,
+   "notes": [
+    "GPT-6.3 Astra's run used an earlier copy of the evaluator, which does not wait for the GPU to go idle before each timed run."
+   ],
    "shapes": [
     {
      "name": "decode_c1_t6",
      "label": "6 tokens \u00b7 EP4",
      "weight": 3,
      "floor_ms": 0.034531871559633026,
-     "neon": {
-      "ms": 0.1385,
-      "min_ms": 0.1364,
-      "ref_ms": 225.4077,
-      "sol": 24.932759248832507,
-      "hbm_tbs": 1.087,
-      "tflops": 4.1
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.1385,
+       "min_ms": 0.1364,
+       "ref_ms": 225.4077,
+       "sol": 24.932759248832507,
+       "saved_floor_ms": 0.0345,
+       "saved_sol": 24.9,
+       "hbm_tbs": 1.087,
+       "tflops": 4.1
+      },
+      "astra": {
+       "ms": 0.1435,
+       "min_ms": 0.1392,
+       "ref_ms": 225.7835,
+       "sol": 24.06402199277563,
+       "saved_floor_ms": 0.0345,
+       "saved_sol": 24.1,
+       "hbm_tbs": 1.049,
+       "tflops": 3.9
+      }
      },
-     "astra": {
-      "ms": 0.1435,
-      "min_ms": 0.1392,
-      "ref_ms": 225.7835,
-      "sol": 24.06402199277563,
-      "saved_sol": 24.1,
-      "saved_floor_ms": 0.0345,
-      "hbm_tbs": 1.049,
-      "tflops": 3.9
-     },
-     "ratio": 1.0361010830324908
+     "fastest": "neon",
+     "by": 1.0361010830324908
     },
     {
      "name": "decode_b1_t24",
      "label": "24 tokens \u00b7 EP4",
      "weight": 3,
      "floor_ms": 0.10793591559633027,
-     "neon": {
-      "ms": 0.2528,
-      "min_ms": 0.2475,
-      "ref_ms": 228.947,
-      "sol": 42.69616914411798,
-      "hbm_tbs": 1.862,
-      "tflops": 8.7
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.2528,
+       "min_ms": 0.2475,
+       "ref_ms": 228.947,
+       "sol": 42.69616914411798,
+       "saved_floor_ms": 0.1079,
+       "saved_sol": 42.7,
+       "hbm_tbs": 1.862,
+       "tflops": 8.7
+      },
+      "astra": {
+       "ms": 0.2684,
+       "min_ms": 0.263,
+       "ref_ms": 229.046,
+       "sol": 40.21457362009324,
+       "saved_floor_ms": 0.1079,
+       "saved_sol": 40.2,
+       "hbm_tbs": 1.753,
+       "tflops": 8.2
+      }
      },
-     "astra": {
-      "ms": 0.2684,
-      "min_ms": 0.263,
-      "ref_ms": 229.046,
-      "sol": 40.21457362009324,
-      "saved_sol": 40.2,
-      "saved_floor_ms": 0.1079,
-      "hbm_tbs": 1.753,
-      "tflops": 8.2
-     },
-     "ratio": 1.0617088607594938
+     "fastest": "neon",
+     "by": 1.0617088607594938
     },
     {
      "name": "decode_b8_t192",
      "label": "192 tokens \u00b7 EP4",
      "weight": 2,
      "floor_ms": 0.37198858348623853,
-     "neon": {
-      "ms": 0.7933,
-      "min_ms": 0.7858,
-      "ref_ms": 236.9339,
-      "sol": 46.89128746832705,
-      "hbm_tbs": 2.044,
-      "tflops": 28.7
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.7933,
+       "min_ms": 0.7858,
+       "ref_ms": 236.9339,
+       "sol": 46.89128746832705,
+       "saved_floor_ms": 0.372,
+       "saved_sol": 46.9,
+       "hbm_tbs": 2.044,
+       "tflops": 28.7
+      },
+      "astra": {
+       "ms": 0.7807,
+       "min_ms": 0.7689,
+       "ref_ms": 236.9319,
+       "sol": 47.64808293662592,
+       "saved_floor_ms": 0.372,
+       "saved_sol": 47.6,
+       "hbm_tbs": 2.077,
+       "tflops": 29.2
+      }
      },
-     "astra": {
-      "ms": 0.7807,
-      "min_ms": 0.7689,
-      "ref_ms": 236.9319,
-      "sol": 47.64808293662592,
-      "saved_sol": 47.6,
-      "saved_floor_ms": 0.372,
-      "hbm_tbs": 2.077,
-      "tflops": 29.2
-     },
-     "ratio": 0.9841169797050295
+     "fastest": "astra",
+     "by": 1.0161393621109263
     },
     {
      "name": "decode_b32_t768",
      "label": "768 tokens \u00b7 EP4",
      "weight": 2,
      "floor_ms": 0.41834842568807334,
-     "neon": {
-      "ms": 1.192,
-      "min_ms": 1.1851,
-      "ref_ms": 251.8221,
-      "sol": 35.096344436918905,
-      "hbm_tbs": 1.53,
-      "tflops": 65.0
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 1.192,
+       "min_ms": 1.1851,
+       "ref_ms": 251.8221,
+       "sol": 35.096344436918905,
+       "saved_floor_ms": 0.4183,
+       "saved_sol": 35.1,
+       "hbm_tbs": 1.53,
+       "tflops": 65.0
+      },
+      "astra": {
+       "ms": 1.3521,
+       "min_ms": 1.3401,
+       "ref_ms": 251.9835,
+       "sol": 30.940642385036114,
+       "saved_floor_ms": 0.4183,
+       "saved_sol": 30.9,
+       "hbm_tbs": 1.349,
+       "tflops": 57.3
+      }
      },
-     "astra": {
-      "ms": 1.3521,
-      "min_ms": 1.3401,
-      "ref_ms": 251.9835,
-      "sol": 30.940642385036114,
-      "saved_sol": 30.9,
-      "saved_floor_ms": 0.4183,
-      "hbm_tbs": 1.349,
-      "tflops": 57.3
-     },
-     "ratio": 1.134312080536913
+     "fastest": "neon",
+     "by": 1.134312080536913
     },
     {
      "name": "decode_b64_t1536",
      "label": "1,536 tokens \u00b7 EP4",
      "weight": 2,
      "floor_ms": 0.42276603302752286,
-     "neon": {
-      "ms": 1.7382,
-      "min_ms": 1.7277,
-      "ref_ms": 276.9553,
-      "sol": 24.322059200754968,
-      "hbm_tbs": 1.06,
-      "tflops": 90.0
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 1.7382,
+       "min_ms": 1.7277,
+       "ref_ms": 276.9553,
+       "sol": 24.322059200754968,
+       "saved_floor_ms": 0.4228,
+       "saved_sol": 24.3,
+       "hbm_tbs": 1.06,
+       "tflops": 90.0
+      },
+      "astra": {
+       "ms": 2.1689,
+       "min_ms": 2.1552,
+       "ref_ms": 277.4007,
+       "sol": 19.49218650133814,
+       "saved_floor_ms": 0.4228,
+       "saved_sol": 19.5,
+       "hbm_tbs": 0.85,
+       "tflops": 72.2
+      }
      },
-     "astra": {
-      "ms": 2.1689,
-      "min_ms": 2.1552,
-      "ref_ms": 277.4007,
-      "sol": 19.49218650133814,
-      "saved_sol": 19.5,
-      "saved_floor_ms": 0.4228,
-      "hbm_tbs": 0.85,
-      "tflops": 72.2
-     },
-     "ratio": 1.2477850650097801
+     "fastest": "neon",
+     "by": 1.2477850650097801
     },
     {
      "name": "etp_c1_t6",
      "label": "6 tokens \u00b7 ETP4",
      "weight": 3,
      "floor_ms": 0.03669496513761467,
-     "neon": {
-      "ms": 0.1567,
-      "min_ms": 0.154,
-      "ref_ms": 308.6682,
-      "sol": 23.417335761081475,
-      "hbm_tbs": 1.021,
-      "tflops": 4.1
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.1567,
+       "min_ms": 0.154,
+       "ref_ms": 308.6682,
+       "sol": 23.417335761081475,
+       "saved_floor_ms": 0.0367,
+       "saved_sol": 23.4,
+       "hbm_tbs": 1.021,
+       "tflops": 4.1
+      },
+      "astra": {
+       "ms": 0.1287,
+       "min_ms": 0.1239,
+       "ref_ms": 395.5662,
+       "sol": 28.512016423943024,
+       "saved_floor_ms": 0.0367,
+       "saved_sol": 28.5,
+       "hbm_tbs": 1.243,
+       "tflops": 4.9
+      }
      },
-     "astra": {
-      "ms": 0.1287,
-      "min_ms": 0.1239,
-      "ref_ms": 395.5662,
-      "sol": 28.512016423943024,
-      "saved_sol": 28.5,
-      "saved_floor_ms": 0.0367,
-      "hbm_tbs": 1.243,
-      "tflops": 4.9
-     },
-     "ratio": 0.8213146139119336
+     "fastest": "astra",
+     "by": 1.2175602175602176
     },
     {
      "name": "etp_b1_t24",
      "label": "24 tokens \u00b7 ETP4",
      "weight": 2,
      "floor_ms": 0.12737553027522935,
-     "neon": {
-      "ms": 0.3244,
-      "min_ms": 0.3218,
-      "ref_ms": 368.3758,
-      "sol": 39.264960010859845,
-      "hbm_tbs": 1.712,
-      "tflops": 7.9
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.3244,
+       "min_ms": 0.3218,
+       "ref_ms": 368.3758,
+       "sol": 39.264960010859845,
+       "saved_floor_ms": 0.1274,
+       "saved_sol": 39.3,
+       "hbm_tbs": 1.712,
+       "tflops": 7.9
+      },
+      "astra": {
+       "ms": 0.3065,
+       "min_ms": 0.3014,
+       "ref_ms": 388.947,
+       "sol": 41.55808491850876,
+       "saved_floor_ms": 0.1274,
+       "saved_sol": 41.6,
+       "hbm_tbs": 1.812,
+       "tflops": 8.3
+      }
      },
-     "astra": {
-      "ms": 0.3065,
-      "min_ms": 0.3014,
-      "ref_ms": 388.947,
-      "sol": 41.55808491850876,
-      "saved_sol": 41.6,
-      "saved_floor_ms": 0.1274,
-      "hbm_tbs": 1.812,
-      "tflops": 8.3
-     },
-     "ratio": 0.9448212083847102
+     "fastest": "astra",
+     "by": 1.0584013050570964
     },
     {
      "name": "etp_b8_t192",
      "label": "192 tokens \u00b7 ETP4",
      "weight": 2,
      "floor_ms": 0.36464710458715593,
-     "neon": {
-      "ms": 0.8076,
-      "min_ms": 0.802,
-      "ref_ms": 369.2969,
-      "sol": 45.151944599697366,
-      "hbm_tbs": 1.969,
-      "tflops": 25.2
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.8076,
+       "min_ms": 0.802,
+       "ref_ms": 369.2969,
+       "sol": 45.151944599697366,
+       "saved_floor_ms": 0.3646,
+       "saved_sol": 45.2,
+       "hbm_tbs": 1.969,
+       "tflops": 25.2
+      },
+      "astra": {
+       "ms": 0.7861,
+       "min_ms": 0.7787,
+       "ref_ms": 391.8707,
+       "sol": 46.386859761754984,
+       "saved_floor_ms": 0.3646,
+       "saved_sol": 46.4,
+       "hbm_tbs": 2.022,
+       "tflops": 25.9
+      }
      },
-     "astra": {
-      "ms": 0.7861,
-      "min_ms": 0.7787,
-      "ref_ms": 391.8707,
-      "sol": 46.386859761754984,
-      "saved_sol": 46.4,
-      "saved_floor_ms": 0.3646,
-      "hbm_tbs": 2.022,
-      "tflops": 25.9
+     "fastest": "astra",
+     "by": 1.0273502098969596
+    }
+   ]
+  },
+  {
+   "id": "deepseektp4/full_decoder_layer",
+   "model": "deepseek",
+   "phase": "Prefill and decode",
+   "gpus": "4\u00d7 H200",
+   "title": "Full decoder layer",
+   "blurb": "A complete DeepSeek V4.1 Flash layer running on four GPUs: indexer and sparse attention split by heads (TP4), 384 MXFP4 experts split by expert (EP4), a sharded shared expert, and the all-reduces between them.",
+   "checks": 10,
+   "agents": {
+    "neon": {
+     "sol": 20.17549228868791,
+     "ms_geo": 0.7935598682943956,
+     "score": 146.126,
+     "wins": 2,
+     "checks_passed": 10,
+     "measured": "2026-12-14",
+     "source": "benchmarks/_runs/20261213-1140/deepseektp4/01_deepseektp4__full_decoder_layer/results/final_full.json",
+     "floor_recomputed": false
+    },
+    "astra": {
+     "sol": 23.225684946597486,
+     "ms_geo": 0.6893428994752326,
+     "score": 171.161,
+     "wins": 4,
+     "checks_passed": 10,
+     "measured": "2026-12-12",
+     "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseektp4/full_decoder_layer/full.json",
+     "floor_recomputed": false,
+     "repeats": {
+      "runs": 3,
+      "min": 170.711,
+      "max": 173.01,
+      "source": "inference-and-kernels-bench/h200/solutions/gpt-6p3-astra/deepseektp4/full_decoder_layer/repeats.json"
      },
-     "ratio": 0.9733779098563646
+     "rerun": {
+      "date": "2026-12-14",
+      "score": 168.195,
+      "max_latency_diff_pct": 3.1725888324872997,
+      "ms": [
+       0.1672,
+       0.3052,
+       0.5816,
+       0.7206,
+       1.5014,
+       3.2394
+      ]
+     }
+    }
+   },
+   "fastest": "astra",
+   "by": 1.1511830598364021,
+   "notes": [
+    "Both runs used the current evaluator, unchanged since December 12.",
+    "The speed-of-light model assumes each GPU holds the average number of routed experts. Real routing is uneven and the slowest GPU sets each run's time, so at small batch sizes the floor is optimistic."
+   ],
+   "shapes": [
+    {
+     "name": "decode_b1_32k",
+     "label": "Decode \u00b7 batch 1 \u00b7 32K context",
+     "weight": 3,
+     "floor_ms": 0.020461213761467888,
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.2508,
+       "min_ms": 0.2409,
+       "ref_ms": 17.9358,
+       "sol": 8.15837869277029,
+       "saved_floor_ms": 0.0205,
+       "saved_sol": 8.2,
+       "hbm_tbs": 0.356,
+       "tflops": 1.5
+      },
+      "astra": {
+       "ms": 0.1686,
+       "min_ms": 0.1661,
+       "ref_ms": 18.6511,
+       "sol": 12.135951222697441,
+       "saved_floor_ms": 0.0205,
+       "saved_sol": 12.1,
+       "hbm_tbs": 0.529,
+       "tflops": 2.2
+      }
+     },
+     "fastest": "astra",
+     "by": 1.4875444839857652
+    },
+    {
+     "name": "decode_b8_64k",
+     "label": "Decode \u00b7 batch 8 \u00b7 64K context",
+     "weight": 2,
+     "floor_ms": 0.0650018864678899,
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.4087,
+       "min_ms": 0.4037,
+       "ref_ms": 51.6265,
+       "sol": 15.904547704401736,
+       "saved_floor_ms": 0.065,
+       "saved_sol": 15.9,
+       "hbm_tbs": 0.693,
+       "tflops": 7.2
+      },
+      "astra": {
+       "ms": 0.3152,
+       "min_ms": 0.3058,
+       "ref_ms": 51.5531,
+       "sol": 20.622425909863548,
+       "saved_floor_ms": 0.065,
+       "saved_sol": 20.6,
+       "hbm_tbs": 0.899,
+       "tflops": 9.3
+      }
+     },
+     "fastest": "astra",
+     "by": 1.2966370558375635
+    },
+    {
+     "name": "verify_b8_k4_64k",
+     "label": "Verify \u00b7 batch 8 \u00b7 4 draft tokens \u00b7 64K context",
+     "weight": 3,
+     "floor_ms": 0.18098044403669722,
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.6459,
+       "min_ms": 0.6413,
+       "ref_ms": 120.5759,
+       "sol": 28.01988605615377,
+       "saved_floor_ms": 0.181,
+       "saved_sol": 28.0,
+       "hbm_tbs": 1.222,
+       "tflops": 18.1
+      },
+      "astra": {
+       "ms": 0.577,
+       "min_ms": 0.5709,
+       "ref_ms": 122.1374,
+       "sol": 31.365761531489987,
+       "saved_floor_ms": 0.181,
+       "saved_sol": 31.4,
+       "hbm_tbs": 1.368,
+       "tflops": 20.3
+      }
+     },
+     "fastest": "astra",
+     "by": 1.119410745233969
+    },
+    {
+     "name": "decode_b64_100k",
+     "label": "Decode \u00b7 batch 64 \u00b7 100K context",
+     "weight": 2,
+     "floor_ms": 0.2962977144495412,
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 0.8533,
+       "min_ms": 0.8463,
+       "ref_ms": 161.2699,
+       "sol": 34.723744808337194,
+       "saved_floor_ms": 0.2963,
+       "saved_sol": 34.7,
+       "hbm_tbs": 1.514,
+       "tflops": 27.4
+      },
+      "astra": {
+       "ms": 0.7278,
+       "min_ms": 0.7177,
+       "ref_ms": 162.6943,
+       "sol": 40.71141995734285,
+       "saved_floor_ms": 0.2963,
+       "saved_sol": 40.7,
+       "hbm_tbs": 1.775,
+       "tflops": 32.2
+      }
+     },
+     "fastest": "astra",
+     "by": 1.1724374828249517
+    },
+    {
+     "name": "prefill_512_dense_16k",
+     "label": "Prefill \u00b7 512-token chunk \u00b7 16K context \u00b7 dense index",
+     "weight": 2,
+     "floor_ms": 0.4379219057339449,
+     "bound": "memory",
+     "results": {
+      "neon": {
+       "ms": 1.3983,
+       "min_ms": 1.3853,
+       "ref_ms": 244.8906,
+       "sol": 31.31816532460451,
+       "saved_floor_ms": 0.4379,
+       "saved_sol": 31.3,
+       "hbm_tbs": 1.365,
+       "tflops": 109.3
+      },
+      "astra": {
+       "ms": 1.5029,
+       "min_ms": 1.4679,
+       "ref_ms": 254.3626,
+       "sol": 29.138459360832055,
+       "saved_floor_ms": 0.4379,
+       "saved_sol": 29.1,
+       "hbm_tbs": 1.27,
+       "tflops": 101.7
+      }
+     },
+     "fastest": "neon",
+     "by": 1.0748051205034683
+    },
+    {
+     "name": "prefill_2048_ced_100k",
+     "label": "Prefill \u00b7 2,048-token chunk \u00b7 100K context \u00b7 CED index",
+     "weight": 3,
+     "floor_ms": 0.6856284898171268,
+     "bound": "compute",
+     "results": {
+      "neon": {
+       "ms": 3.1357,
+       "min_ms": 3.1312,
+       "ref_ms": 602.9656,
+       "sol": 21.86524507501122,
+       "saved_floor_ms": 0.6856,
+       "saved_sol": 21.9,
+       "hbm_tbs": 0.654,
+       "tflops": 238.8
+      },
+      "astra": {
+       "ms": 3.2543,
+       "min_ms": 3.2402,
+       "ref_ms": 605.6985,
+       "sol": 21.06838612964775,
+       "saved_floor_ms": 0.6856,
+       "saved_sol": 21.1,
+       "hbm_tbs": 0.63,
+       "tflops": 230.1
+      }
+     },
+     "fastest": "neon",
+     "by": 1.0378224957744684
     }
    ]
   }
