@@ -2058,7 +2058,7 @@ class Orchestrator:
         """The published InferenceX bar for this model + hardware + reference engine, when one exists, and the
         harness's error against it at each measured concurrency (lessons #3). InferenceX publishes official-mode
         runs (3,600 s, 10 warmups per lane); a fast-mode point is flagged as not like for like (lessons #6)."""
-        if "DeepSeek-V4.1-Flash" not in self.spec.model:
+        if self.spec.model != "deepseek-ai/DeepSeek-V4.1-Flash":
             return None
         try:
             rows = json.loads((ROOT / "data/infx/dsv41flash_benchmarks.json").read_text())
@@ -3415,7 +3415,7 @@ class Orchestrator:
         return "Lossy numerics are not allowed by the owner: a change that narrows weights or the KV cache is rejected."
 
     def start_agent(self, name: str, lane: str, wt: Path, branch: str, lever: dict, extra: dict | None = None,
-                    port_reason: str | None = None) -> dict:
+                    port_reason: str | None = None, backend: str | None = None) -> dict:
         rows = self.latest_rows()
         feas = self.result("feasibility") or {}
         ref = self.result("reference") or {}
@@ -3447,11 +3447,13 @@ class Orchestrator:
             {"agent": name, "lane": lane, "lever": lever.get("lever"),  # more arrives while it works
              "round": getattr(self, "round_no", 0), "brief_note": "\n\n".join(note_parts) or None}, agents.LANE_TOOLS)
         try:
+            use_backend = backend or agents.active_backend()
             rec = agents.start(self.rid, name, lane, brief, wt, mock=self.mock_agents,
                                budget_usd=lever.get("budget_usd") or self.meter.cap_for(name),
                                extra={**(extra or {}), **lever},
                                model=self.spec.lanes.agent_model,
-                               model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(name))
+                               backend=use_backend,
+                               model_socket=None if use_backend in ("agy", "codex") else self.proxy_socket(name))
         except agents.SandboxUnavailable as e:  # fail closed: no lane runs unsandboxed
             raise Halt("sandbox", f"lanes refused: no working sandbox ({e})") from e
         self.rec("agents", "agent_start", **rec, branch=branch, base_commit=lever.get("review_base") or agents.head(wt),
@@ -3504,7 +3506,24 @@ class Orchestrator:
                 idx += 1
                 cand = f"{pk['lane']}-r{self.round_no}-{idx}"
             named.append((cand, pk))
-        for name, pk in self.steer.propose_lanes(self.round_no, named):  # `lane-<agent>`: the owner may veto or edit
+        proposed = self.steer.propose_lanes(self.round_no, named)  # `lane-<agent>`: the owner may veto or edit
+        mix = agents.agent_mix()
+        slot_backends: list[str | None] = [None] * len(proposed)
+        if mix and not self.mock_agents:
+            codex_slots = [m for m in mix if m == "codex"]
+            other_slots = [m for m in mix if m != "codex"] or [agents.active_backend()]
+            # Prefer assigning Codex (Astra) to kernels/step lanes where it excels, else last slot(s).
+            preferred = [idx for idx, (_, pk) in enumerate(proposed) if pk.get("lane") in ("kernels", "step")]
+            fallback = [idx for idx in reversed(range(len(proposed))) if idx not in preferred]
+            codex_idxs = set((preferred + fallback)[:len(codex_slots)])
+            o_i = 0
+            for idx in range(len(proposed)):
+                if idx in codex_idxs:
+                    slot_backends[idx] = "codex"
+                else:
+                    slot_backends[idx] = other_slots[o_i % len(other_slots)]
+                    o_i += 1
+        for slot_i, (name, pk) in enumerate(proposed):
             if pk.get("base_commit") and not pk.get("review_base"):
                 pk = {**pk, "review_base": base}
             wt, branch = agents.lane_clone(self.rid, name, pk.get("base_commit") or base, sparse=self.sparse)
@@ -3524,7 +3543,7 @@ class Orchestrator:
                                    evidence=f"round {self.round_no}: agent {name} resumed", resume_agent=None)
                 started.append(name)
                 continue
-            rec = self.start_agent(name, pk["lane"], wt, branch, pk, port_reason=port_reason)
+            rec = self.start_agent(name, pk["lane"], wt, branch, pk, port_reason=port_reason, backend=slot_backends[slot_i])
             self.steer.acted(f"lane-{name}", f"{name} started")
             if pk["lane"] != "port":
                 self.set_lever(pk["lever"], "staffed", owner=name, evidence=f"round {self.round_no}: agent {name}")
@@ -3552,9 +3571,11 @@ class Orchestrator:
                 if verdicts else "")
         note = (f"The model API cut your session off ({str(out.get('result'))[:200]}). Nothing else changed: continue the "
                 f"same task in the same clone, from where you stopped. {last}You have ${left:.2f} left of your budget.")
+        prev_mode = str(r.get("mode") or agents.active_backend())
         rec = agents.start(self.rid, n, r["lane"], note, Path(r["worktree"]), mock=self.mock_agents, budget_usd=left,
                            extra={"lever": r.get("lever"), "resumed": tries + 1}, model=self.spec.lanes.agent_model,
-                           model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(n),
+                           backend=prev_mode,
+                           model_socket=None if prev_mode in ("agy", "codex") else self.proxy_socket(n),
                            resume_session=agents.session_id(self.rid, n) or r.get("session"))
         self.rec("agents", "agent_resumed", agent=n, lane=r["lane"], attempt=tries + 1, pid=rec["pid"],
                  session=rec["session"], budget_usd=left, summary=f"{n} resumed (attempt {tries + 1}), ${left:.2f} left")
@@ -5163,13 +5184,15 @@ class Orchestrator:
                 self.set_lever(
                     lever, "proposed",
                     evidence=f"requeued: confirmed commit had merge conflict; staffing fresh lane to resolve merge conflict (attempt {attempts + 1}/2)",
-                    base_commit=str(commit),
+                    base_commit=None,
                     review_fix=True,
                     brief_note=(
-                        f"Continuing confirmed commit `{str(commit)[:10]}` from `{st.get('owner')}`, which passed gate "
-                        f"and review alone but hit a merge conflict against integration ({st.get('evidence')}). Merge "
-                        f"or rebase onto the latest integration head preserving BOTH integration's merged optimizations "
-                        f"and your confirmed optimization, verify tests/negctl on your final HEAD, and submit to gate."
+                        f"Your worktree starts cleanly on the LATEST integration HEAD. Confirmed commit "
+                        f"`{str(commit)[:10]}` from `{st.get('owner')}` passed gate and review alone but hit a merge "
+                        f"conflict against integration ({st.get('evidence')}). Apply `{str(commit)[:10]}`'s optimization "
+                        f"onto your current HEAD (inspect via `git show {str(commit)[:10]}` / cherry-pick, keeping BOTH "
+                        f"integration's merged wins and this optimization), verify tests/negctl on your final HEAD, and "
+                        f"submit to gate."
                     ),
                 )
                 self.log(f"requeued merge-conflicted confirmed lever ({attempts + 1}/2): {lever[:80]}")
@@ -5595,7 +5618,7 @@ class Orchestrator:
             return {"branch": branch, "merged": [], "conflicts": conflicts, "verdict": "conflicts only"}
         tag = tag or f"integration-r{self.round_no}"
         try:
-            res = self._reuse_integration_result(integ, tag)
+            res = self._reuse_integration_result(integ, tag, confirmed=confirmed if len(merged) == 1 else None)
             if res is None:
                 res = self.engine_job(integ, tag=tag, diagnostic=True)
             v = self.judge(res) if not res.get("error") else {"verdict": "failed", "reason": res["error"][:400]}
@@ -5630,40 +5653,48 @@ class Orchestrator:
         return {"branch": branch, "merged": [], "reverted": merged, "conflicts": conflicts, "verdict": v["verdict"],
                 "reason": v["reason"]}
 
-    def _reuse_integration_result(self, integ: Path, tag: str) -> dict | None:
-        """Crash-resume zero-waste reuse: if a detached integration job for `tag` already wrote a clean,
-        complete H200 `result.json` whose engine tree SHA matches `integ` HEAD^{tree}, reuse it instead of
-        burning another 30-minute H200 integration run."""
+    def _reuse_integration_result(self, integ: Path, tag: str, confirmed: list[dict] | None = None) -> dict | None:
+        """Zero-waste reuse: if a detached integration job for `tag` OR the single merged winner's completed gate
+        already wrote a clean, complete H200 `result.json` whose engine tree SHA matches `integ` HEAD^{tree},
+        reuse it instead of burning another multi-hour GPU integration run."""
         if self.dry:
             return None
-        saved_p = self.dir / "jobs" / tag / "result.json"
-        if not saved_p.is_file():
+        cands: list[tuple[str, Path]] = [(tag, self.dir / "jobs" / tag / "result.json")]
+        if confirmed and len(confirmed) == 1 and confirmed[0].get("request"):
+            req_tag = str(confirmed[0]["request"])
+            cands.append((req_tag, self.dir / "jobs" / req_tag / "result.json"))
+        head_commit = agents.head(integ)
+        if not head_commit:
             return None
-        try:
-            cand_res = json.loads(saved_p.read_text())
-            if cand_res.get("error"):
-                return None
-            pts = cand_res.get("points") or []
-            if not pts or len(pts) < len(self.spec.workload.conc) or not all(p.get("valid") is not False for p in pts):
-                return None
-            eng_commit = (((cand_res.get("code") or {}).get("engine") or {}).get("commit"))
-            head_commit = agents.head(integ)
-            if not eng_commit or not head_commit:
-                return None
-            matched = eng_commit == head_commit
-            if not matched:
-                t1 = subprocess.run(["git", "rev-parse", f"{eng_commit}^{{tree}}"], cwd=str(integ),
-                                    capture_output=True, text=True)
-                t2 = subprocess.run(["git", "rev-parse", f"{head_commit}^{{tree}}"], cwd=str(integ),
-                                    capture_output=True, text=True)
-                matched = (t1.returncode == 0 and t2.returncode == 0
-                           and bool(t1.stdout.strip()) and t1.stdout.strip() == t2.stdout.strip())
-            if matched:
-                self.log(f"reusing completed H200 integration result for {tag} "
-                         f"(head={head_commit[:10]}, measured={eng_commit[:10]})")
-                return cand_res
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return None
+        t2 = subprocess.run(["git", "rev-parse", f"{head_commit}^{{tree}}"], cwd=str(integ),
+                            capture_output=True, text=True)
+        head_tree = t2.stdout.strip() if t2.returncode == 0 else ""
+        for cand_tag, saved_p in cands:
+            if not saved_p.is_file():
+                continue
+            try:
+                cand_res = json.loads(saved_p.read_text())
+                if cand_res.get("error"):
+                    continue
+                pts = cand_res.get("points") or []
+                if not pts or len(pts) < len(self.spec.workload.conc) or not all(p.get("valid") is not False for p in pts):
+                    continue
+                if cand_tag != tag and not cand_res.get("step"):
+                    continue  # need step profile for accounting()
+                eng_commit = (((cand_res.get("code") or {}).get("engine") or {}).get("commit"))
+                if not eng_commit:
+                    continue
+                matched = eng_commit == head_commit
+                if not matched and head_tree:
+                    t1 = subprocess.run(["git", "rev-parse", f"{eng_commit}^{{tree}}"], cwd=str(integ),
+                                        capture_output=True, text=True)
+                    matched = (t1.returncode == 0 and bool(t1.stdout.strip()) and t1.stdout.strip() == head_tree)
+                if matched:
+                    self.log(f"reusing completed GPU result from {cand_tag} for {tag} "
+                             f"(head={head_commit[:10]}, measured={eng_commit[:10]}, identical tree)")
+                    return cand_res
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
         return None
 
     def abort_integration(self, integ: Path, merges: list[str], merged: list[str], why: str) -> None:

@@ -1,6 +1,10 @@
 {
  "about": "How the engine job starts DeepSeek-V4.1-Flash on 4x H200. One named setting per line; 'default' names the one in use. To switch, add a line and change 'default'. gate: passed, or the engine job refuses it. layouts: the only splits the job may start (the first is the gated one; the others still go through the gate).",
  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+ "models": [
+  "deepseek-ai/DeepSeek-V4.1-Flash",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+ ],
  "gpu": "H200",
  "count": 4,
  "layouts": [

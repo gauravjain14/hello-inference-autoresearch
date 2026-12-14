@@ -34,7 +34,7 @@ def _only(what: str, got: dict, allowed: set) -> None:
 
 def check(data: dict) -> dict:
     """The file's content, checked: every setting, not only the one in use."""
-    _only("settings file", data, {"about", "model", "gpu", "count", "layouts", "must_stay_off", "default", "settings"})
+    _only("settings file", data, {"about", "model", "models", "gpu", "count", "layouts", "must_stay_off", "default", "settings"})
     if not data["layouts"] or any(not ({"attn_dp", "cp", "ep"} <= set(x) <= {"attn_dp", "attn_tp", "cp", "ep"}) for x in data["layouts"]):
         raise SettingError("layouts: each one is {attn_dp, cp, ep[, attn_tp]}")
     if data["default"] not in data["settings"]:
@@ -72,9 +72,11 @@ def forbidden(data: dict, env: dict) -> str | None:
 
 
 def find(model: str, gpu: str, count: int) -> dict | None:
+    want = model.strip().lower()
     for f in FILES:
         d = json.loads(f.read_text())
-        if d["model"].lower() == model.strip().lower() and d["gpu"] == gpu.upper() and int(d["count"]) == int(count):
+        aliases = {d["model"].lower(), *(str(x).lower() for x in (d.get("models") or []))}
+        if want in aliases and d["gpu"] == gpu.upper() and int(d["count"]) == int(count):
             return check(d)  # only its own model depends on it: a mistake in this file never stops another model
     return None
 

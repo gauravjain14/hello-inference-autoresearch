@@ -491,7 +491,13 @@ def targets_payload() -> dict[str, Any]:
             "files": files,
         }
         if "deepseek" in str(item.get("target_id", "")).lower():
-            entry["live_telemetry"] = ds_live
+            if item.get("run_id"):
+                entry["live_telemetry"] = _qwen4_live_telemetry(str(item["run_id"]), str(item.get("target_id", "")))
+                entry["live_telemetry"]["v0_c16_tput_per_gpu"] = None
+                entry["live_telemetry"]["vllm_c16_tput_per_gpu"] = None
+                entry["live_telemetry"]["vllm_ref"] = {}
+            else:
+                entry["live_telemetry"] = ds_live
             # Pull active launcher setting details
             ds_cfg = _read_json(ROOT / "infra" / "launcher" / "deepseek_v41.json") or {}
             sname = item.get("launcher_setting") or "neon-tp4-v14"
@@ -526,7 +532,7 @@ def targets_payload() -> dict[str, Any]:
             entry["live_telemetry"] = _qwen4_live_telemetry(rid, str(item.get("target_id", "")))
         enriched.append(entry)
 
-    enriched.sort(key=lambda t: (int(t.get("display_order") or 99), str(t.get("target_id") or "")))
+    enriched.sort(key=lambda t: (int(t["display_order"]) if t.get("display_order") is not None else 99, str(t.get("target_id") or "")))
 
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

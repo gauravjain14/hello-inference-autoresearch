@@ -33,6 +33,8 @@ CODE = Path(__file__).resolve().parents[1]
 REF_IMAGES = {
     "deepseek-ai/DeepSeek-V4.1-Flash":
         "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214":
+        "vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e",
     "thinkingmachines/Inkling-2-Mini":
         "vllm/vllm-openai:nightly@sha256:206f242402932fa9b6d1a9f8887a52f0ff591c9764ed6f06177ff211d8b5f02a",
 }
@@ -42,20 +44,28 @@ BAR_ARGS = {"thinkingmachines/Inkling-2-Mini":
 # The model's own context window, so the harness replays every trace uncapped (InferenceX passes no cap at 1M or more;
 # loadgen.FULL_CONTEXT). DeepSeek: the recipe's max-model-len (line 35). Inkling: the Resin preset's context_length
 # (engine/resin/deploy/models.py, inkling2-mini); vLLM served it at that length in run inkling-2-mini-h200x1-1202-184257.
-CONTEXT = {"deepseek-ai/DeepSeek-V4.1-Flash": 1_048_576, "thinkingmachines/Inkling-2-Mini": 1_048_576}
+CONTEXT = {
+    "deepseek-ai/DeepSeek-V4.1-Flash": 1_048_576,
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": 1_048_576,
+    "thinkingmachines/Inkling-2-Mini": 1_048_576,
+}
 # Each load's container time is worked out from measured parts (timeout_s): the server's start, the harness's warm-up
 # (not bounded by the harness: docs/benchmark_fixed.md, Warm-up), the 3,600 s, and a drain. Seconds to ready, measured:
 READY_S = {("deepseek-ai/DeepSeek-V4.1-Flash", "vllm"): 1006,  # run fixedbench-deepseek-v4-1-flash-h200x4-1203, c16
+           ("deepseek-ai/DeepSeek-V4.1-Flash-1214", "vllm"): 1006,
            ("thinkingmachines/Inkling-2-Mini", "vllm"): 175,  # run fixedbench-inkling-2-mini-h200x1-1203, c16
            ("deepseek-ai/DeepSeek-V4.1-Flash", "resin"): 707,  # frozen-1203 proof B (deepseek_v41.json, 706.6 s)
+           ("deepseek-ai/DeepSeek-V4.1-Flash-1214", "resin"): 707,
            ("thinkingmachines/Inkling-2-Mini", "resin"): 139}  # run inkling-2-mini-h200x1-1203-121212 (138.9 s)
 # Seconds per returned warm-up request, measured at 16 users: vLLM DeepSeek 177 in 203 s; vLLM Inkling one about every
 # 36.4 s (137 from 390.1 s to 5,373.5 s, prefix cache on); our Inkling one every 60.7 s with the cache off (90 in
 # 5,461.7 s, run inkling-2-mini-h200x1-1203-121212), used for ours with the cache on too until that is measured. Our
 # DeepSeek's has not been measured: vLLM Inkling's 36.4 s, the slowest rate seen with the cache on, stands in for it.
 WARMUP_S_PER_REQUEST = {("deepseek-ai/DeepSeek-V4.1-Flash", "vllm"): 203 / 177,
+                        ("deepseek-ai/DeepSeek-V4.1-Flash-1214", "vllm"): 203 / 177,
                         ("thinkingmachines/Inkling-2-Mini", "vllm"): 36.4,
                         ("deepseek-ai/DeepSeek-V4.1-Flash", "resin"): 36.4,
+                        ("deepseek-ai/DeepSeek-V4.1-Flash-1214", "resin"): 36.4,
                         ("thinkingmachines/Inkling-2-Mini", "resin"): 60.7}
 DRAIN_S = 1_800  # the in-flight requests after the window, and the files: the harness's own grace, as an allowance
 

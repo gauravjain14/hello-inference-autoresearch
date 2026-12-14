@@ -41,6 +41,7 @@ from arc.gpu_lease import ROOT
 PY = arc_env.python_bin()
 CLAUDE = arc_env.cli_bin("claude", "ARC_CLAUDE")
 AGY = arc_env.cli_bin("agy", "ARC_AGY")
+CODEX = arc_env.cli_bin("codex", "ARC_CODEX")
 AGENT_BACKEND = os.environ.get("ARC_AGENT_BACKEND", "agy").strip().lower() or "agy"
 WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / f"{ROOT.name}-runs")))
 LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
@@ -133,6 +134,87 @@ def agy_binary() -> str:
     if found:
         return str(Path(found).resolve())
     return str(Path(AGY))
+
+
+def codex_binary() -> str:
+    """The real OpenAI Codex CLI executable (`codex`)."""
+    cand = os.environ.get("ARC_CODEX") or CODEX
+    if cand and Path(cand).exists():
+        return str(Path(cand).resolve())
+    for p in (
+        shutil.which("codex"),
+        str(Path.home() / ".nvm/versions/node/v22.14.0/bin/codex"),
+        "/usr/local/bin/codex",
+    ):
+        if p and Path(p).exists():
+            return str(Path(p).resolve())
+    return str(Path(CODEX or "codex"))
+
+
+def codex_model(rid: str | None = None) -> str:
+    """Model slug for Codex lane workers. Hot-overridable via runs/<rid>/codex_model.txt without restart."""
+    if rid:
+        p = ROOT / "runs" / rid / "codex_model.txt"
+        if p.is_file():
+            val = p.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+            if val and val[0].strip():
+                return val[0].strip()
+    return (os.environ.get("ARC_CODEX_MODEL") or "gpt-6-astra").strip() or "gpt-6-astra"
+
+
+def codex_effort(rid: str | None = None) -> str:
+    """Reasoning effort for Codex lane workers (high or xhigh). Hot-overridable via runs/<rid>/codex_effort.txt."""
+    if rid:
+        p = ROOT / "runs" / rid / "codex_effort.txt"
+        if p.is_file():
+            val = p.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+            if val and val[0].strip():
+                return val[0].strip()
+    return (os.environ.get("ARC_CODEX_EFFORT") or "xhigh").strip() or "xhigh"
+
+
+def codex_argv(*, cwd: Path, model: str, effort: str, resume_session: str | None = None) -> list[str]:
+    """Headless Codex CLI invocation (`codex exec --json`), reading the task brief from stdin (`-`)."""
+    if resume_session:
+        return [
+            codex_binary(), "exec", "resume", str(resume_session),
+            "--json",
+            "--skip-git-repo-check",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "-m", model,
+            "-c", f'model_reasoning_effort="{effort}"',
+            "-",
+        ]
+    return [
+        codex_binary(), "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "-C", str(cwd),
+        "-m", model,
+        "-c", f'model_reasoning_effort="{effort}"',
+        "-",
+    ]
+
+
+def agent_mix() -> list[str]:
+    """Configured per-slot coding backends, e.g. ARC_AGENT_MIX='agy,agy,codex'. Empty => active_backend() for all."""
+    raw = os.environ.get("ARC_AGENT_MIX", "").strip()
+    if not raw:
+        return []
+    out: list[str] = []
+    for tok in raw.split(","):
+        t = tok.strip().lower()
+        if t in ("neon", "antigravity", "agy"):
+            out.append("agy")
+        elif t in ("codex", "astra", "gpt"):
+            if Path(codex_binary()).is_file():
+                out.append("codex")
+            else:
+                out.append("agy")
+        elif t == "claude":
+            out.append("claude")
+    return out
 
 
 def active_backend() -> str:
@@ -504,7 +586,8 @@ def spool_dir(rid: str, agent: str) -> Path:
 
 def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool, budget_usd: float,
           extra: dict | None = None, model: str | None = None, read_only: bool = False,
-          add_dir: Path | None = None, model_socket: Path | None = None, resume_session: str | None = None) -> dict:
+          add_dir: Path | None = None, model_socket: Path | None = None, resume_session: str | None = None,
+          backend: str | None = None) -> dict:
     """Start one agent detached (its own process group) inside the sandbox (arc/sandbox.py). Returns its record.
     A lane agent works in `cwd`, its own clone: it reads arc/, its run's ledger and spec and the object stores its
     clone borrows, and writes only the clone, its spool and its isolated HOME. read_only: the reviewer (REVIEW_TOOLS,
@@ -538,6 +621,11 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
             ro.append(KAR_REPO)  # kar's driver runs inside the sandbox and sends GPU work as job requests
         rw.append(spool)
     env = {"HOME": str(home), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent, **AGENT_ENV}
+    chosen_backend = (backend or active_backend()).strip().lower()
+    if chosen_backend in ("neon", "antigravity"):
+        chosen_backend = "agy"
+    if chosen_backend in ("astra", "gpt"):
+        chosen_backend = "codex"
     if mock:
         cmd = [PY, str(ROOT / "arc" / "mock_agent.py"), "--run", rid, "--agent", agent, "--lane", lane,
                "--extra", json.dumps(extra or {})]
@@ -545,7 +633,51 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
         mode_name = "mock"
         allow_net = False
         use_socket = model_socket
-    elif active_backend() == "agy":
+    elif chosen_backend == "codex" and not read_only and Path(codex_binary()).is_file():
+        mode_name = "codex"
+        c_model = codex_model(rid)
+        c_effort = codex_effort(rid)
+        cmd = codex_argv(cwd=cwd, model=c_model, effort=c_effort, resume_session=resume_session)
+        codex_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET",
+                         "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+        }
+        codex_bin_dir = str(Path(codex_binary()).parent)
+        cur_path = codex_env.get("PATH", "/usr/bin:/bin")
+        if codex_bin_dir not in cur_path.split(":"):
+            codex_env["PATH"] = f"{codex_bin_dir}:{cur_path}"
+        codex_env.update({
+            "ARC_HOME": str(ROOT),
+            "ARC_RUN": rid,
+            "ARC_AGENT": agent,
+            **AGENT_ENV,
+        })
+        preamble = (
+            f"WORKSPACE RULES (STRICT):\n"
+            f"- Your isolated editable git clone is `{cwd}`. NEVER modify files under `{ROOT}` or `{ROOT}/state` or run `modal` or `git push`.\n"
+            f"- Use `{LANE_TOOLS}` for all GPU tests, microbenchmarks, negative controls (`negctl`), git commits/status, and submitting your candidate to the official gate (`gate`).\n"
+            f"- Do not stop early; iterate, verify tests/negctl on your final HEAD, and submit a gated candidate.\n\n"
+        )
+        prompt_bytes = (preamble + brief).encode("utf-8")
+        with open(stream, "ab") as out, open(d / "stderr.log", "ab") as err:
+            p = subprocess.Popen(cmd, cwd=str(cwd), stdout=out, stderr=err, stdin=subprocess.PIPE,
+                                 env=codex_env, start_new_session=True)
+            assert p.stdin is not None
+            try:
+                p.stdin.write(prompt_bytes)
+                p.stdin.close()
+            except OSError:
+                pass
+        (d / "pid").write_text(str(p.pid))
+        return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
+                "mode": mode_name, "backend_model": c_model, "backend_effort": c_effort,
+                "stream_file": str(stream.relative_to(ROOT)),
+                "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "codex-isolated-clone",
+                "spool": None if read_only else str(spool.relative_to(ROOT)),
+                "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
+                "allowed_tools": None if mock else (REVIEW_TOOLS if read_only else allowed_tools())}
+    elif chosen_backend == "agy":
         mode_name = "agy"
         settings_path = agy_settings_file(d / "agy_settings.json", read_only=read_only,
                                           clone=None if read_only else cwd, spool=None if read_only else spool)
@@ -672,6 +804,8 @@ def session_id(rid: str, agent: str) -> str | None:
                 cid = str(e["conversation_id"])
             elif isinstance(e.get("result"), dict) and e["result"].get("conversation_id"):
                 cid = str(e["result"]["conversation_id"])
+            elif e.get("thread_id"):
+                cid = str(e["thread_id"])
             elif e.get("session_id"):
                 cid = str(e["session_id"])
     return cid
@@ -718,6 +852,34 @@ def outcome(rid: str, agent: str) -> dict:
                 result=str(r.get("response") or r.get("error") or "")[:2000],
                 turns=int(r.get("num_turns") or res["turns"] or 1),
             )
+        # Codex exec --json schema
+        elif e.get("type") == "item.completed" and isinstance(e.get("item"), dict):
+            it = e["item"]
+            it_type = str(it.get("type") or "")
+            if it_type in ("command_execution", "file_change", "mcp_tool_call", "web_search"):
+                res["tool_calls"] += 1
+            elif it_type == "agent_message":
+                res["turns"] += 1
+                if it.get("text"):
+                    res["result"] = str(it["text"])[:2000]
+            elif it_type == "error" and it.get("message"):
+                res["result"] = str(it["message"])[:2000]
+        elif e.get("type") == "turn.completed":
+            usage = e.get("usage") if isinstance(e.get("usage"), dict) else None
+            if usage:
+                res["usage"] = {
+                    "input_tokens": int(usage.get("input_tokens") or 0),
+                    "output_tokens": int(usage.get("output_tokens") or 0),
+                    "thinking_tokens": int(usage.get("reasoning_output_tokens") or 0),
+                    "cache_read_tokens": int(usage.get("cached_input_tokens") or 0),
+                }
+            res["subtype"] = "success"
+            res["turns"] = max(res["turns"], 1)
+        elif e.get("type") == "turn.failed":
+            err = e.get("error")
+            msg = err.get("message") if isinstance(err, dict) else str(err or "")
+            res["subtype"] = "error"
+            res["result"] = str(msg)[:2000]
         # Legacy Claude stream-json schema
         elif e.get("type") == "assistant":
             res["turns"] += 1
@@ -730,7 +892,13 @@ def outcome(rid: str, agent: str) -> dict:
 
 
 # An agent the model API cut off (rate limit, overload, expired OAuth token) is resumed, not judged: arc/orchestrator.py _wait.
-API_LIMIT = re.compile(r"API Error[^\n]*?(\b401\b|\b429\b|\b529\b|rate limit|overloaded|token has expired|RESOURCE_EXHAUSTED|UNAVAILABLE)", re.I)
+API_LIMIT = re.compile(
+    r"(API Error[^\n]*?(\b401\b|\b404\b|\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|\b529\b|"
+    r"rate limit|overloaded|token has expired|RESOURCE_EXHAUSTED|UNAVAILABLE)|"
+    r"AGY_ERROR[^\n]*?(NOT_FOUND|UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL|RESOURCE_EXHAUSTED|\b404\b|\b429\b|\b50\d\b)|"
+    r"rate_limit_exceeded|too many requests|server_error)",
+    re.I,
+)
 API_RESUMES = 3
 API_BACKOFF_S = (120.0, 300.0, 600.0)
 
@@ -783,6 +951,8 @@ def result_text(rid: str, agent: str) -> str | None:
                 continue
             if e.get("event") == "result" and isinstance(e.get("result"), dict):
                 text = str(e["result"].get("response") or "")
+            elif e.get("type") == "item.completed" and isinstance(e.get("item"), dict) and e["item"].get("type") == "agent_message":
+                text = str(e["item"].get("text") or "")
             elif e.get("type") == "result":
                 text = str(e.get("result") or "")
     return text

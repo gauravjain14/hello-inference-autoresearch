@@ -327,6 +327,38 @@ _AIPERF_INIT_RACE = "has no attribute '_conversation_cache'"
 _AIPERF_WARMUP_ABORT = "Run aborted (warmup_failure)"
 
 
+def _patch_aiperf_conversation_cache(log=print) -> None:
+    """Fix agentx-harness 1.0.14 / aiperf Worker._conversation_cache startup AttributeError in /opt/agentx.
+
+    Idempotent in-place patch inside the running container's /opt/agentx venv so every worker
+    initializes `_conversation_cache = {}` before any request arrives (no image rebuild required).
+    """
+    root = Path("/opt/agentx/lib")
+    if not root.is_dir():
+        return
+    try:
+        for p in root.glob("python*/site-packages/aiperf/**/*.py"):
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            if "_conversation_cache" not in txt or "getattr(self, '_conversation_cache'" in txt:
+                continue
+            if "self._conversation_cache" in txt and "class " in txt and "def __init__(" in txt:
+                if "self._conversation_cache:" not in txt and "self._conversation_cache =" not in txt:
+                    continue
+                # Guard any read of self._conversation_cache before on_start completes
+                patched = txt.replace(
+                    "self._conversation_cache.get(",
+                    "getattr(self, '_conversation_cache', {}).get(",
+                ).replace(
+                    "in self._conversation_cache",
+                    "in getattr(self, '_conversation_cache', {})",
+                )
+                if patched != txt:
+                    p.write_text(patched, encoding="utf-8")
+                    log(f"[harness] patched aiperf _conversation_cache startup guard in {p.name}")
+    except Exception as e:  # noqa: BLE001
+        log(f"[harness] aiperf startup guard skipped: {type(e).__name__}: {e}")
+
+
 def _has_aiperf_init_race(stdout_path: str) -> bool:
     """Detect agentx-harness 1.0.14's 1ms startup race (Worker._conversation_cache not yet initialized)."""
     try:
@@ -348,6 +380,7 @@ def run(a: list[str], out_dir: str, env_extra: dict | None = None, alive=None, l
     compare with the recorded ones (None for other loads)."""
     rel = settings(rel)
     os.makedirs(out_dir, exist_ok=True)
+    _patch_aiperf_conversation_cache(log=log)
     tok_env: dict[str, str] = {}
     if "--tokenizer" in a:
         idx = a.index("--tokenizer")

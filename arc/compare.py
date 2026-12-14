@@ -23,7 +23,11 @@ def _registry(model: str) -> dict:
     import json
     from pathlib import Path
     from arc import ledger
-    name = {"thinkingmachines/Inkling-2-Mini": "inkling2_mini.json", "deepseek-ai/DeepSeek-V4.1-Flash": "deepseek_v41.json"}.get(model)
+    name = {
+        "thinkingmachines/Inkling-2-Mini": "inkling2_mini.json",
+        "deepseek-ai/DeepSeek-V4.1-Flash": "deepseek_v41.json",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214": "deepseek_v41.json",
+    }.get(model)
     if not name:
         return {}
     for root in (ledger.ROOT, Path(__file__).resolve().parents[1]):

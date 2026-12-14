@@ -202,7 +202,14 @@ def machine(model: str, text: str | None = None) -> dict:
 
 # The reference's precision for a model with an InferenceX config: DeepSeek's vLLM arm on H200 is fp4
 # (third_party/InferenceX/inferencex-e2e/configs/nvidia-master.yaml:5993). Inkling has no InferenceX config.
-REF_PRECISION = {"deepseek-ai/DeepSeek-V4.1-Flash": "fp4"}
+def _is_dsv41(model: str) -> bool:
+    return model.strip().lower().startswith("deepseek-ai/deepseek-v4.1-flash")
+
+
+REF_PRECISION = {
+    "deepseek-ai/DeepSeek-V4.1-Flash": "fp4",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": "fp4",
+}
 
 # Another harness version that replays, times and counts as the file's own one does: (other, the file's) -> evidence. A
 # published row run with it is the same test. Each entry cites the diff that proves it.
@@ -307,7 +314,7 @@ def oracle_server(model: str) -> dict:
     model's own recipe without its drafter and without per-load limits; {} for a model vLLM serves with its defaults.
     DeepSeek-V4.1-Flash needs its tokenizer mode, the language-only model and the Engram tables in host memory (the
     InferenceX recipe, lines 26-43)."""
-    if model == "deepseek-ai/DeepSeek-V4.1-Flash":
+    if _is_dsv41(model):
         return {"serve_extra": list(DSV41_ARGS), "serve_env": dict(DSV41_ENV)}
     return {}
 
@@ -358,14 +365,18 @@ def reference_server(model: str, conc: int, benchmark: str, bar_args: list[str] 
     import json
     if benchmark not in BENCHMARKS:
         raise FixedBenchmarkError(f"benchmark {benchmark!r}: one of {BENCHMARKS}")
-    if model == "deepseek-ai/DeepSeek-V4.1-Flash":
+    if _is_dsv41(model):
         seqs, graph = DSV41_PER_LOAD[conc]
         args = [*DSV41_ARGS, "--max-num-seqs", str(seqs), "--max-cudagraph-capture-size", str(graph)]
         env = dict(DSV41_ENV)
         if benchmark == "fixed":
-            spec = {**DSPARK5, "rejection_sample_method": "synthetic",
-                    "synthetic_acceptance_length": forced_al(model, benchmark)}
-            args += ["--speculative-config", json.dumps(spec)]  # as synthetic_acceptance.py:322-323 sets it
+            al = forced_al(model, benchmark)
+            if al is not None:
+                spec = {**DSPARK5, "rejection_sample_method": "synthetic",
+                        "synthetic_acceptance_length": al}
+            else:
+                spec = dict(DSPARK5)  # real DSpark draft verification on new checkpoints (e.g. 1214)
+            args += ["--speculative-config", json.dumps(spec)]
         source = "InferenceX recipe dsv41flash/vllm/h200-fp4-mtp/agentic.yaml"
     else:
         args, env = list(bar_args or []), {}

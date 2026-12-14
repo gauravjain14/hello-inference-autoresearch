@@ -25,6 +25,8 @@ LAYOUT_FROM_PLAN = True
 PORTS = [
     {"repo": "deepseek-ai/DeepSeek-V4.1-Flash", "gpus": ("H200",), "count": 4, "name": "deepseek-v41-hopper",
      "family": "deepseek_v41", "runner": "lane A Hopper port", "where": "infra/h200 (ADP4 x EP4, stage 1)"},
+    {"repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "gpus": ("H200",), "count": 4, "name": "deepseek-v41-1214-hopper",
+     "family": "deepseek_v41", "runner": "resin deepseek_v41", "where": "engine/resin (TP4 x EP4 Hopper)"},
 ]
 
 

@@ -73,7 +73,8 @@ QUANTITIES = {
                 "titles": re.compile(r"GSM8K|HumanEval|MATH|MMLU|quality", re.I), "stage": "v4"},
 }
 SHORT = {"thinkingmachines/Inkling-2-Mini": ("inkling", "he32", "trace", "ispeed"),
-         "deepseek-ai/DeepSeek-V4.1-Flash": ("dsv41", "deepseek")}
+         "deepseek-ai/DeepSeek-V4.1-Flash": ("dsv41", "deepseek"),
+         "deepseek-ai/DeepSeek-V4.1-Flash-1214": ("dsv41-1214", "deepseek-v41-flash-1214", "deepseek")}
 
 
 def _get(base: str, path: str) -> dict | None:

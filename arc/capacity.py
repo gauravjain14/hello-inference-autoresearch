@@ -20,7 +20,10 @@ from datetime import datetime
 
 from arc import gpu_lease
 
-MODEL_KEYS = (("inkling", "thinkingmachines/Inkling-2-Mini"), ("dsv41", "deepseek-ai/DeepSeek-V4.1-Flash"),
+MODEL_KEYS = (("inkling", "thinkingmachines/Inkling-2-Mini"),
+              ("deepseek-v41-flash-1214", "deepseek-ai/DeepSeek-V4.1-Flash-1214"),
+              ("dsv41-1214", "deepseek-ai/DeepSeek-V4.1-Flash-1214"),
+              ("dsv41", "deepseek-ai/DeepSeek-V4.1-Flash"),
               ("deepseek-v4-1-flash", "deepseek-ai/DeepSeek-V4.1-Flash"), ("qwen3", "Qwen/Qwen3-30B-A3B-Instruct-2507"),
               ("gpt-oss", "openai/gpt-oss-20b"))
 FIXED = re.compile(r"^lane-bench-fixed-(?P<model>.+?)-(?P<engine>resin|vllm)-(?:(?P<setting>.+?)-)?c(?P<conc>\d+)")

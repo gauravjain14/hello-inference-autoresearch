@@ -15,7 +15,11 @@ MAX_TOKENS = 2048  # the answer-length limit of a model the table below does not
 # (infra/bench/render.py LIMITS), so the app's reference answers as long as the quality basis did. At 2,048 tokens
 # DeepSeek-V4.1-Flash's reference cut 29 of 1,319 answers off (run deepseek-v4-1-flash-h200x4-1203-143750: 0.9591,
 # against the basis's 0.9666 at 16,384, where 1 was cut off).
-MODEL_MAX_TOKENS = {"deepseek-ai/DeepSeek-V4.1-Flash": 16384, "thinkingmachines/Inkling-2-Mini": 8192}
+MODEL_MAX_TOKENS = {
+    "deepseek-ai/DeepSeek-V4.1-Flash": 16384,
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": 16384,
+    "thinkingmachines/Inkling-2-Mini": 8192,
+}
 
 
 def max_tokens(model: str) -> int:
