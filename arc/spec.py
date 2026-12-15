@@ -712,6 +712,9 @@ class RunSpec(BaseModel):
     workload: Workload = Field(default_factory=Workload)
     goal: Goal = Field(default_factory=Goal)
     reference: Literal["vllm", "sglang"] = "vllm"
+    # Opt-in only: benchmarking external reference stacks (e.g. vLLM) is never done automatically — the orchestrator
+    # optimizes our own stack directly against hardware speed-of-light floors unless someone explicitly enables this.
+    calibrate_reference: bool = False
     fidelity: Fidelity = Field(default_factory=Fidelity)
     kernel_loop: KernelLoop = Field(default_factory=KernelLoop)
     overhead_loop: OverheadLoop = Field(default_factory=OverheadLoop)  # stage v3: host and launch overheads

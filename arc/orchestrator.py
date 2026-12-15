@@ -1990,6 +1990,13 @@ class Orchestrator:
                    "measurement")
             self.rec("decisions", "decision", summary=f"Calibration: no performance bar. {why}.")
             return {"points": [], "no_bar": why}, f"no performance bar: {why}"
+        if not self.spec.calibrate_reference:
+            why = (
+                "reference-stack throughput calibration is opt-in (calibrate_reference=false); "
+                "optimizing our own stack directly against hardware speed-of-light floors"
+            )
+            self.rec("decisions", "decision", summary=f"Calibration skipped (opt-in only). {why}.")
+            return {"points": [], "no_bar": why, "skipped": True}, "skipped (opt-in only): optimizing our stack directly"
         w = self.spec.workload
         if w.kind == "agentx" and w.mode == "official":
             res = self.fixed_calibration()
