@@ -520,14 +520,71 @@ class Orchestrator:
         self.serve_jobs(start=False)
 
     def live_agent_records(self) -> list[dict]:
-        """The agent_start records of lane agents still running. Reviewers are left out: the owner steers the work,
-        never the independent review of it."""
-        done = {r["agent"] for r in self.read("agents") if r.get("kind") == "agent_done"}
-        return [r for r in self.read("agents") if r.get("kind") == "agent_start" and r["agent"] not in done
-                and r.get("lane") != "review" and agents.alive(r["pid"])]
+        """The latest active records of lane agents still running (tracking resumed PIDs). Reviewers are left out:
+        the owner steers the work, never the independent review of it."""
+        recs: dict[str, dict] = {}
+        done: set[str] = set()
+        for r in self.read("agents"):
+            ag = r.get("agent")
+            if not ag or r.get("lane") == "review":
+                continue
+            k = r.get("kind")
+            if k == "agent_start":
+                recs[ag] = dict(r)
+                done.discard(ag)
+            elif k == "agent_resumed" and ag in recs:
+                recs[ag]["pid"] = r.get("pid")
+                done.discard(ag)
+            elif k == "agent_done":
+                done.add(ag)
+        return [r for ag, r in recs.items() if ag not in done and r.get("pid") and agents.alive(r["pid"])]
 
     def live_agents(self) -> list[str]:
         return [r["agent"] for r in self.live_agent_records()]
+
+    def stop_all_live_agents(self, reason: str = "orchestrator stopped") -> int:
+        """Stop every still-running lane/review agent started by this run so no orphan agents survive exit."""
+        recs: dict[str, dict] = {}
+        done: set[str] = set()
+        for r in self.read("agents"):
+            ag = r.get("agent")
+            if not ag:
+                continue
+            k = r.get("kind")
+            if k == "agent_start":
+                recs[ag] = dict(r)
+                done.discard(ag)
+            elif k == "agent_resumed" and ag in recs:
+                recs[ag]["pid"] = r.get("pid")
+                done.discard(ag)
+            elif k == "agent_done":
+                done.add(ag)
+        stopped = 0
+        for ag, r in recs.items():
+            pid = r.get("pid")
+            if ag not in done and pid and agents.alive(pid):
+                with contextlib.suppress(Exception):
+                    agents.stop(pid)
+                    stopped += 1
+        if stopped:
+            self.log(f"stopped {stopped} live agent(s) ({reason})")
+        return stopped
+
+    def reap_orphan_agents(self) -> int:
+        """On loop startup/resume, stop and close any leftover agents from a dead prior orchestrator so they
+        cannot steal gate slots or run concurrently alongside a newly staffed round."""
+        stopped = []
+        for r in self.live_agent_records():
+            pid = r.get("pid")
+            if pid and agents.alive(pid):
+                with contextlib.suppress(Exception):
+                    agents.stop(pid)
+                self.rec("agents", "agent_done", agent=r["agent"], lane=r.get("lane"),
+                         result="reaped orphan agent from prior orchestrator process")
+                stopped.append(r["agent"])
+        if stopped:
+            self.log(f"reaped {len(stopped)} orphan agent(s) from prior orchestrator: {', '.join(stopped)}")
+        return len(stopped)
 
     def stop_agent(self, agent: str) -> bool:
         """Stop one running agent (SIGTERM to its sandbox); its clone and branch stay. True if it was running."""
@@ -3723,10 +3780,11 @@ class Orchestrator:
                 done.add(r["agent"])
         try:
             self._wait(names, recs, done, t0, limit_s)
-        except Halt:
+        except BaseException:
             for n in names:
                 if n not in done and agents.alive(recs[n]["pid"]):
-                    agents.stop(recs[n]["pid"])
+                    with contextlib.suppress(Exception):
+                        agents.stop(recs[n]["pid"])
             raise
 
     def _wait(self, names: list[str], recs: dict, done: set, t0: float, limit_s: float) -> None:
@@ -5554,6 +5612,7 @@ class Orchestrator:
     def p_loop(self) -> tuple[dict, str]:
         if self.spec.stage == "v2":
             return self.p_loop_v2()
+        self.reap_orphan_agents()
         self.recover_integration()
         self.decider.settle()  # a layout switch that was never confirmed is switched back
         self.upgrade_reference()
@@ -6998,6 +7057,8 @@ def install_stop(o: Orchestrator) -> None:
     GPU job is held it raises nothing: it is passed on to the job, and the run ends once the job is confirmed ended
     (_run). Raising there could leave the check before it ends, and so free the GPU early."""
     def first():
+        with contextlib.suppress(Exception):
+            o.stop_all_live_agents("signal received")
         if o.holding_job:
             o.term_pending = True
             procs = list(getattr(o, "_active_procs", ())) or ([o.job_proc] if o.job_proc is not None else [])
