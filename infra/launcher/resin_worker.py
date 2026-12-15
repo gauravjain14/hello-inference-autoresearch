@@ -1122,6 +1122,24 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             print(f"[worker] fidelity: {json.dumps({kk: fid.get(kk) for kk in ('mean_abs_dlogprob', 'top1_agree', 'kl_k3_mean', 'kl_topk_mean', 'pass')})}", flush=True)
         elif lead:
             result["fidelity"] = {"error": "no oracle given", "pass": False}
+        # Fail fast on catastrophic fidelity collapse (e.g. broken kernel emitting gibberish):
+        # running 1,319 x 16,384-token GSM8K on gibberish never hits EOS and burns hours of GPUs.
+        fid_now = result.get("fidelity") or {}
+        catastrophic = (
+            bool(fid_now.get("nan_positions"))
+            or (fid_now.get("top1_agree") is not None and float(fid_now["top1_agree"]) < 0.50)
+            or (fid_now.get("kl_topk_mean") is not None and float(fid_now["kl_topk_mean"]) > 2.0)
+        )
+        if agree(engine, bool(lead and od and catastrophic)):
+            if lead:
+                msg = (f"catastrophic fidelity collapse (top1_agree={fid_now.get('top1_agree')}, "
+                       f"kl_topk_mean={fid_now.get('kl_topk_mean')}, nan={fid_now.get('nan_positions')}): "
+                       f"aborting before GSM8K/profiling/load")
+                result["error"] = msg
+                print(f"[worker] FAIL-FAST: {msg}", flush=True)
+                save()
+                status(st, state="error", error=msg)
+            return
         status(st, state="accuracy", ready_s=result["ready_s"])
 
         # 2. accuracy: the reference's GSM8K prompt ids, greedy
@@ -1139,6 +1157,9 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             ref_ok = g.get("ref_correct") or []
             if ref_ok:
                 acc["agree_with_ref"] = round(sum(a == b for a, b in zip(acc["correct"], ref_ok)) / len(ref_ok), 4)
+                if g.get("subset"):
+                    acc["subset"] = True
+                    acc["ref_acc"] = round(sum(bool(b) for b in ref_ok) / len(ref_ok), 4)
             acc.pop("correct", None)
             acc["seconds"] = round(time.time() - ta, 1)
             acc["truncated"] = sum(len(o) >= int(g.get("max_tokens", 2048)) for o in outs)
@@ -1183,7 +1204,8 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
                 snap = route_counts.snapshot(name)
                 if snap is not None and not name.startswith("("):
                     routes[name] = snap
-        prompt = (g.get("prompt_ids") or [tok.encode("Write a long story about a lighthouse keeper.").ids])[0]
+        prompt_pool_src = g.get("prompt_ids") or cfg.get("step_prompts") or [tok.encode("Write a long story about a lighthouse keeper.").ids]
+        prompt = prompt_pool_src[0]
         want = int(cfg.get("step_prompt_tokens") or 0)  # stage v2: the v1 scenario's prompt length (D1: 512 tokens)
         step_prompt = (prompt * (want // max(1, len(prompt)) + 1))[:want] if want else prompt
         regimes = []
@@ -1191,7 +1213,7 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
         if shapes:  # stage v2: the served traffic's own shapes, each request with its own history (read first)
             depths = [int(d) for d in cfg.get("step_prefill_depths") or []]
             need = max([c + STRIDE * u for u, c in shapes] + [max(depths, default=0) + (PREFILL_TIMED + 3) * int(e["chunk"])])
-            tpool = text_pool(g.get("prompt_ids") or [prompt], min(need, 4_000_000))
+            tpool = text_pool(prompt_pool_src, min(need, 4_000_000))
         for u, c in shapes:
             try:
                 hist = histories(tpool, u, c)
@@ -1214,7 +1236,7 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
             except Exception as ex:  # noqa: BLE001
                 regimes.append({"batch": b, "error": f"{type(ex).__name__}: {ex}"[:400]})
         depths = [int(d) for d in cfg.get("step_prefill_depths") or []]
-        pool = text_pool(g.get("prompt_ids") or [prompt], max(depths) + (PREFILL_TIMED + 3) * int(e["chunk"])) if depths else []
+        pool = text_pool(prompt_pool_src, max(depths) + (PREFILL_TIMED + 3) * int(e["chunk"])) if depths else []
         # stage v2 reads its shallow chunk from the same real text as the deep ones (one short prompt repeated sends
         # every token of the chunk to the same few experts)
         chunk_ids = pool[: e["chunk"]] if pool else (prompt * (e["chunk"] // max(1, len(prompt)) + 1))[: e["chunk"]]

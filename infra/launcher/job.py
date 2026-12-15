@@ -515,8 +515,30 @@ def job_resin(rid: str, spec: RunSpec, p: dict) -> dict:
             return {"error": "forced acceptance (synthetic_al) can't run with the gate's checks"}
         overrides = {**overrides, "synthetic_al": float(p["synthetic_al"])}
     oracle_files, gsm, evals = _load_oracle(p["oracle_file"]) if p.get("oracle_file") else ({}, {}, {})
+    step_prompts = list((gsm.get("prompt_ids") or [])[:32])
     if p.get("skip_accuracy"):
         gsm, evals = {}, {}
+    elif p.get("fast_accuracy_n") and gsm.get("prompt_ids"):
+        want_n = int(p["fast_accuracy_n"])
+        pids = gsm["prompt_ids"]
+        if 0 < want_n < len(pids):
+            stride = max(1, len(pids) // want_n)
+            idxs = list(range(0, len(pids), stride))[:want_n]
+            sub_ref = [gsm["ref_correct"][i] for i in idxs] if gsm.get("ref_correct") else []
+            gsm = {
+                **gsm,
+                "n": len(idxs),
+                "subset": True,
+                "subset_indices": idxs,
+                "prompt_ids": [pids[i] for i in idxs],
+                "golds": [gsm["golds"][i] for i in idxs],
+                **({"ref_correct": sub_ref} if sub_ref else {}),
+                **({"ref_texts": [gsm["ref_texts"][i] for i in idxs]} if gsm.get("ref_texts") else {}),
+            }
+            evals = {}
+    if not step_prompts and p.get("step_prompts_oracle"):
+        _, _g_sp, _ = _load_oracle(p["step_prompts_oracle"])
+        step_prompts = list((_g_sp.get("prompt_ids") or [])[:32])
     if p.get("overhead_ab"):  # the recorder's overhead A/B: the reference's GSM8K prompts only as text, no gate checks
         oracle_files, evals = {}, {}
     if p.get("engine_config"):  # a config-search point (arc/config_search.py): {"max_batch": 128, ...}
@@ -548,7 +570,8 @@ def job_resin(rid: str, spec: RunSpec, p: dict) -> dict:
                 **({"step_decode": [[int(u), int(c)] for u, c in p["step_decode"]]} if p.get("step_decode") else {}),
                 **({"comm_windows": True} if p.get("comm_windows") else {}),
                 **({"route_counts": True} if p.get("route_counts") else {}),
-                **({"overhead_ab": dict(p["overhead_ab"])} if p.get("overhead_ab") else {}))
+                **({"overhead_ab": dict(p["overhead_ab"])} if p.get("overhead_ab") else {}),
+                **({"step_prompts": step_prompts} if step_prompts else {}))
     if not res.get("error") and (why := _ran_other(topo, res.get("deployment"))):
         res["error"] = why  # never report another layout's numbers as the saved one's
     ran = ((res.get("deployment") or {}).get("settings") or {}).get("chunk")

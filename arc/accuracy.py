@@ -35,6 +35,19 @@ def _score(name: str, said: str, cand: dict | None, ref: dict | None, base: dict
         return {**out, "why": f"{name}: cannot pass: the reference has no score on it to compare with"}
     if not (_num(cand.get("acc")) and cand.get("n")):
         return {**out, "why": f"{name}: not measured on the candidate"}
+    # Fast candidate gate deterministic subset: compare candidate against the reference's exact score on those same questions.
+    if cand.get("subset") and _num(cand.get("ref_acc")):
+        n = int(cand["n"])
+        ref_acc = float(cand["ref_acc"])
+        out["ref_acc"] = ref_acc
+        drop = ref_acc - float(cand["acc"])
+        out["drop"] = round(drop, 5)
+        out["pass"] = drop <= tol + 1e-9
+        how = (f"{100 * drop:.2f} points below" if drop > 1e-9 else f"{-100 * drop:.2f} points above" if drop < -1e-9
+               else "equal to")
+        out["why"] = (f"{said} {cand['acc']} is {how} the reference's {ref_acc} on the same {n:,} stratified questions; "
+                      f"at most {100 * tol:g} point{'' if 100 * tol == 1 else 's'} below passes")
+        return out
     n = int(ref["n"])
     if int(cand["n"]) != n:
         return {**out, "why": f"{name}: not the same questions: the candidate answered {cand['n']}, the reference {n}"}

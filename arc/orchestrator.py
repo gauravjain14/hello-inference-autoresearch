@@ -2454,16 +2454,33 @@ class Orchestrator:
         return self.read("capabilities")[-1]
 
     def _fast_gate_params(self) -> dict | None:
-        """Fast candidate-gate parameters (c=max(conc), fast_gate_duration_s, fast mode) so candidate lanes turn
-        around in ~25-35 min while merged integration builds still run the full official soak."""
+        """Fast gate parameters (deterministic 'micro' stratified suite or 'fast' AgentX slice) so candidate
+        lanes turn around in <=20 min without blocking on 3,600 s official soaks."""
         if self.dry or self.spec.stage != "full":
             return None
         w = self.spec.workload
         dur = self.spec.lanes.fast_gate_duration_s
         if not dur or dur <= 0 or w.kind != "agentx" or w.duration <= dur or not w.conc:
             return None
-        conc = list(self.spec.lanes.fast_gate_conc or [max(w.conc)])
-        return {"fast_gate": True, "mode": "fast", "conc": conc, "duration_s": int(dur)}
+        mode = str(getattr(self.spec.lanes, "fast_gate_mode", None) or os.environ.get("ARC_FAST_GATE_MODE", "fast") or "fast")
+        default_conc = sorted({1, max(w.conc)}) if mode == "micro" else [max(w.conc)]
+        conc = list(self.spec.lanes.fast_gate_conc or default_conc)
+        out: dict = {"fast_gate": True, "mode": mode, "conc": conc, "duration_s": int(dur)}
+        fan = getattr(self.spec.lanes, "fast_accuracy_n", None)
+        if fan:
+            out["fast_accuracy_n"] = int(fan)
+        fsd = list(getattr(self.spec.lanes, "fast_step_decode", None) or [])
+        if fsd:
+            out["step_decode"] = [list(x) for x in fsd]
+        fsp = list(getattr(self.spec.lanes, "fast_step_prefill_depths", None) or [])
+        if fsp:
+            out["step_prefill_depths"] = [int(x) for x in fsp]
+        return out
+
+    def _fast_base_tag(self, head: str, fg: dict) -> str:
+        mode = str(fg.get("mode") or "fast")
+        prefix = "micro-base" if mode == "micro" else "fast-base"
+        return f"{prefix}-{head[:8]}"
 
     def fast_gate_baseline(self) -> dict | None:
         """Measure (once per integration HEAD commit) an apples-to-apples fast-gate baseline on integration HEAD
@@ -2475,19 +2492,21 @@ class Orchestrator:
         with self._fast_base_lock:
             integ, _ = self.integration()
             head = agents.head(integ)
-            tag = f"fast-base-{head[:8]}"
+            tag = self._fast_base_tag(head, fg)
             saved_p = self.dir / "jobs" / tag / "result.json"
             fres = None
             if saved_p.is_file():
                 try:
                     cand = json.loads(saved_p.read_text())
                     pts = cand.get("points") or []
-                    if not cand.get("error") and pts and all(p.get("valid") is not False for p in pts):
+                    want_mode = str(fg.get("mode") or "fast")
+                    if (not cand.get("error") and pts and all(p.get("valid") is not False for p in pts)
+                            and all((p.get("mode") or "fast") == want_mode for p in pts)):
                         fres = cand
                 except (OSError, ValueError):
                     fres = None
             if fres is None:
-                self.log(f"measuring fast-gate baseline {tag} ({fg['conc']} @ {fg['duration_s']}s fast) on integration {head[:8]}")
+                self.log(f"measuring fast-gate baseline {tag} ({fg['conc']} @ {fg['duration_s']}s {fg['mode']}) on integration {head[:8]}")
                 fres = self.engine_job(integ, tag=tag, diagnostic=False, fast_gate={**fg, "skip_accuracy": True, "no_oracle": True})
                 if fres.get("error") or not (fres.get("points") or []):
                     self.log(f"fast-gate baseline {tag} failed ({fres.get('error')}); falling back to official baseline")
@@ -2498,6 +2517,7 @@ class Orchestrator:
                 "points": fres.get("points") or official_base.get("points") or [],
                 "step": fres.get("step") or official_base.get("step"),
                 "fast_gate": True,
+                "fast_gate_mode": fg.get("mode"),
                 "fast_base_tag": tag,
             }
 
@@ -2506,7 +2526,7 @@ class Orchestrator:
         """benchmark: under the standard workload, which named benchmark the loads are ("fixed", or "v0" for v0 metrics,
         speculative decoding off; stage v0 passes it with its engine_config); the lock in job.py holds the job to it.
         engine_config: the engine settings to run, when the caller names them.
-        fast_gate: optional fast candidate-gate override (conc, duration_s, mode="fast", fast_gate=True)."""
+        fast_gate: optional fast candidate-gate override (conc, duration_s, mode="fast"|"micro", fast_gate=True)."""
         from arc import fixed_benchmark
         w = self.spec.workload
         ref = self.result("reference") or {}
@@ -2519,6 +2539,13 @@ class Orchestrator:
                 "fast_gate": True,
                 "mode": str(fast_gate.get("mode") or "fast"),
                 **({"skip_accuracy": True} if fast_gate.get("skip_accuracy") else {}),
+                **({"fast_accuracy_n": int(fast_gate["fast_accuracy_n"])}
+                   if fast_gate.get("fast_accuracy_n") and not fast_gate.get("skip_accuracy") else {}),
+                **({"step_decode": [list(x) for x in fast_gate["step_decode"]]} if fast_gate.get("step_decode") else {}),
+                **({"step_prefill_depths": [int(x) for x in fast_gate["step_prefill_depths"]]}
+                   if fast_gate.get("step_prefill_depths") else {}),
+                **({"step_prompts_oracle": ref.get("oracle_file")}
+                   if fast_gate.get("no_oracle") and ref.get("oracle_file") else {}),
             }
             oracle_f = None if fast_gate.get("no_oracle") else ref.get("oracle_file")
         else:
@@ -3689,7 +3716,14 @@ class Orchestrator:
             if pk["lane"] != "port":
                 self.set_lever(pk["lever"], "staffed", owner=name, evidence=f"round {self.round_no}: agent {name}")
             started.append(name)
-        self.wait_agents(started, limit_s=(10 * 60 if self.mock_agents else 6 * 3600))
+        lt_env = os.environ.get("ARC_LANE_TIMEOUT_S", "").strip()
+        lane_limit_s = (
+            10 * 60 if self.mock_agents else
+            int(lt_env) if lt_env.isdigit() else
+            int(self.spec.lanes.lane_timeout_s) if getattr(self.spec.lanes, "lane_timeout_s", None) else
+            6 * 3600
+        )
+        self.wait_agents(started, limit_s=lane_limit_s)
         self.guard()
         return [r for r in self.read("gate") if r.get("kind") == "gate_verdict" and r.get("agent") in started]
 
@@ -3814,9 +3848,17 @@ class Orchestrator:
                 return
             self.check()
             if time.time() - t0 - (self.steer.paused_s - held0) > limit_s:
-                for n in live:
-                    agents.stop(recs[n]["pid"])
-                self.log(f"agents over their time limit, stopped: {live}")
+                # Never cut off an agent that already submitted a gate currently executing in gate_threads.
+                active_gate_agents = set()
+                if self.gate_threads:
+                    for gr in self.read("gate"):
+                        if gr.get("kind") == "gate_requested" and gr.get("request") in self.gate_threads:
+                            active_gate_agents.add(gr.get("agent"))
+                to_stop = [n for n in live if n not in active_gate_agents]
+                if to_stop:
+                    for n in to_stop:
+                        agents.stop(recs[n]["pid"])
+                    self.log(f"agents over their time limit ({int(limit_s)}s), stopped: {to_stop}")
             time.sleep(self.poll)
 
     @staticmethod
@@ -4921,14 +4963,37 @@ class Orchestrator:
                 fid_ok, why_f = over is None, over or f"KL k3 {kl:.3g} is inside the owner's KL budget"
         broken = broken_output(res, self.result("reference"))  # NaN, empty or missing answers, the leak probe
         bpts = {p["conc"]: p for p in base.get("points") or [] if p.get("valid") is not False}
-        ratios, ttft_bad = [], False
+        ratios, p50_ratios, tput_ratios, out_tput_ratios, ttft_bad = [], [], [], [], False
+        micro_issues: list[str] = []
+        is_micro = any(p.get("micro_suite") or p.get("mode") == "micro" for p in (res.get("points") or []))
         for p in res.get("points") or []:
             b = bpts.get(p.get("conc"))
             if b and b.get("p90_intvty") and p.get("p90_intvty") and p.get("valid") is not False:
                 ratios.append(p["p90_intvty"] / b["p90_intvty"])
+                if b.get("p50_intvty") and p.get("p50_intvty"):
+                    p50_ratios.append(p["p50_intvty"] / b["p50_intvty"])
+                if b.get("tput_per_gpu") and p.get("tput_per_gpu"):
+                    tput_ratios.append(p["tput_per_gpu"] / b["tput_per_gpu"])
+                if b.get("output_tput_per_gpu") and p.get("output_tput_per_gpu"):
+                    out_tput_ratios.append(p["output_tput_per_gpu"] / b["output_tput_per_gpu"])
                 if (b.get("p90_ttft") and p.get("p90_ttft")
                         and p["p90_ttft"] > max(TTFT_FACTOR * b["p90_ttft"], b["p90_ttft"] + TTFT_NOISE_FLOOR_S)):
                     ttft_bad = True
+            # Hard micro-suite health checks: CUDA graph coverage, spec-dec acceptance, aborts/retractions.
+            if p.get("micro_suite") or p.get("mode") == "micro":
+                fp = p.get("forward_passes") or {}
+                bfp = (b or {}).get("forward_passes") or {}
+                if (fp.get("decode_none") or 0) > (bfp.get("decode_none") or 0):
+                    micro_issues.append(f"c{p.get('conc')}: eager decode fallback (decode_none={fp.get('decode_none')})")
+                if (fp.get("prefill_none") or 0) > (bfp.get("prefill_none") or 0):
+                    micro_issues.append(f"c{p.get('conc')}: eager prefill fallback (prefill_none={fp.get('prefill_none')})")
+                if (p.get("aborts") or 0) > ((b or {}).get("aborts") or 0):
+                    micro_issues.append(f"c{p.get('conc')}: aborted requests ({p.get('aborts')})")
+                if (p.get("retractions") or 0) > ((b or {}).get("retractions") or 0) + 2:
+                    micro_issues.append(f"c{p.get('conc')}: KV retractions rose ({p.get('retractions')})")
+                c_al, b_al = p.get("accept_length"), (b or {}).get("accept_length")
+                if c_al is not None and b_al is not None and (b_al - c_al) > 0.15:
+                    micro_issues.append(f"c{p.get('conc')}: spec-dec acceptance dropped {b_al:.3f} -> {c_al:.3f}")
         if ratios:
             delta = (_geomean(ratios) - 1) * 100
             metric = "p90 interactivity (geomean over concurrency points)"
@@ -4937,13 +5002,33 @@ class Orchestrator:
             cw = ((res.get("step") or {}).get("c1_itl_p50_ms"))
             delta = (bw / cw - 1) * 100 if bw and cw else 0.0
             metric = "c1 decode step time"
+        p50_delta = (_geomean(p50_ratios) - 1) * 100 if p50_ratios else 0.0
+        tput_delta = (_geomean(tput_ratios) - 1) * 100 if tput_ratios else 0.0
+        out_tput_delta = (_geomean(out_tput_ratios) - 1) * 100 if out_tput_ratios else 0.0
+        # Deterministic multi-batch / multi-context step-profile comparison (low <0.3% noise).
+        step_gains: dict[str, float] = {}
+        b_regs = {(r.get("batch"), r.get("context_tokens")): r.get("wall_ms")
+                  for r in ((base.get("step") or {}).get("regimes") or []) if r.get("wall_ms")}
+        for r in ((res.get("step") or {}).get("regimes") or []):
+            k = (r.get("batch"), r.get("context_tokens"))
+            if r.get("wall_ms") and k in b_regs and b_regs[k]:
+                lbl = f"b{k[0]}@{int(k[1]) // 1000}k" if k[1] else f"b{k[0]}"
+                step_gains[lbl] = round((b_regs[k] / r["wall_ms"] - 1.0) * 100.0, 2)
+        b_pre = ((base.get("step") or {}).get("prefill") or {}).get("wall_ms")
+        c_pre = ((res.get("step") or {}).get("prefill") or {}).get("wall_ms")
+        if b_pre and c_pre:
+            step_gains["prefill_8k"] = round((b_pre / c_pre - 1.0) * 100.0, 2)
+        best_step_lbl, best_step_gain = (max(step_gains.items(), key=lambda kv: kv[1]) if step_gains else (None, 0.0))
+        worst_step_lbl, worst_step_gain = (min(step_gains.items(), key=lambda kv: kv[1]) if step_gains else (None, 0.0))
         tt = [b["p90_ttft"] / p["p90_ttft"] for p in res.get("points") or [] for b in [bpts.get(p.get("conc"))]
               if b and b.get("p90_ttft") and p.get("p90_ttft")]
         ttft_gain = (_geomean(tt) - 1) * 100 if tt else 0.0
         if tt and ttft_gain < -TTFT_GEOMEAN_MAX_DROP_PCT:
             ttft_bad = True
         ph_gain = self._phase_gain(base, res, phase)
-        perf = {"metric": metric, "delta_pct": round(delta, 2), "ttft_gain_pct": round(ttft_gain, 2),
+        perf = {"metric": metric, "delta_pct": round(delta, 2), "p50_delta_pct": round(p50_delta, 2),
+                "tput_delta_pct": round(tput_delta, 2), "out_tput_delta_pct": round(out_tput_delta, 2),
+                "ttft_gain_pct": round(ttft_gain, 2), "step_gains_pct": step_gains,
                 "phase": phase, "phase_gain_pct": ph_gain, "ttft_regression": ttft_bad,
                 "ttft_noise_floor_s": TTFT_NOISE_FLOOR_S}
         # the user's SLO at every load point (arc/slo.py): breaking it where the baseline met it rejects, whatever the
@@ -4955,21 +5040,40 @@ class Orchestrator:
                  if sl["still_missed"] else "")
         still += (f"; misses the SLO at {'; '.join(sl['no_baseline'])} (the baseline has no point there)"
                   if sl["no_baseline"] else "")
+        win_thr = 2.0 if is_micro else 3.0
+        no_reg = delta > -1.5 and p50_delta > -1.5 and tput_delta > -1.5 and worst_step_gain > -3.0
         why_p = None
-        if delta >= 3.0:
+        if delta >= win_thr:
             why_p = f"{metric} {delta:+.1f}%"
+        elif (is_micro or res.get("fast_gate")) and p50_delta >= 2.5 and no_reg:
+            why_p = f"p50 interactivity {p50_delta:+.1f}% ({metric} {delta:+.1f}%)"
+        elif (is_micro or res.get("fast_gate")) and max(tput_delta, out_tput_delta) >= 2.5 and no_reg:
+            why_p = f"throughput {tput_delta:+.1f}% / out {out_tput_delta:+.1f}% ({metric} {delta:+.1f}%)"
         elif ttft_gain >= 5.0 and delta > -1.0:
             why_p = f"p90 TTFT {ttft_gain:+.1f}% faster ({metric} {delta:+.1f}%)"
+        elif (is_micro or res.get("fast_gate")) and best_step_lbl and best_step_gain >= 3.5 and no_reg:
+            why_p = f"step {best_step_lbl} {best_step_gain:+.1f}% faster ({metric} {delta:+.1f}%)"
         elif ph_gain is not None and ph_gain >= 20.0 and delta > -1.0:
             why_p = f"{phase} time -{ph_gain:.0f}% in the time accounting ({metric} {delta:+.1f}%)"
         elif sl["now_met"] and delta > -1.0:
             why_p = f"now meets the SLO at {', '.join(f'c{c}' for c in sl['now_met'])} ({metric} {delta:+.1f}%)"
         rel = failures.reliability(res)  # an engine failure during a measured point: a restart saved data, not this
-        slow = (f"{metric} {delta:+.1f}%" + ("; p90 TTFT regressed >10%" if ttft_bad else "")
-                if delta <= -3.0 or ttft_bad else None)
+        step_reg = (is_micro or res.get("fast_gate")) and worst_step_lbl and worst_step_gain <= -5.0
+        slow_parts = []
+        if delta <= -3.0:
+            slow_parts.append(f"{metric} {delta:+.1f}%")
+        if (is_micro or res.get("fast_gate")) and p50_delta <= -3.0:
+            slow_parts.append(f"p50 interactivity {p50_delta:+.1f}%")
+        if (is_micro or res.get("fast_gate")) and tput_delta <= -3.0:
+            slow_parts.append(f"throughput {tput_delta:+.1f}%")
+        if ttft_bad:
+            slow_parts.append("p90 TTFT regressed >10%")
+        if step_reg:
+            slow_parts.append(f"step {worst_step_lbl} regressed {worst_step_gain:+.1f}%")
+        slow = "; ".join(slow_parts) if slow_parts else None
         # each rule rejects on its own, and the reason lists every check that failed; `blocked` is all but the speed
-        blocked = [*broken, *(x for x, ok in ((why_l, lossy_ok), (why_a, acc_ok), (why_s, not why_s),
-                                              (rel["reason"], rel["pass"])) if not ok)]
+        blocked = [*broken, *micro_issues, *(x for x, ok in ((why_l, lossy_ok), (why_a, acc_ok), (why_s, not why_s),
+                                                             (rel["reason"], rel["pass"])) if not ok)]
         failed = [*blocked, *([slow] if slow else [])]
         alerts = [] if fid_ok else [f"not a rejection: {why_f}"]
         told = f"; ALERT, {alerts[0]}" if alerts else f"; {why_f}"
@@ -5762,11 +5866,29 @@ class Orchestrator:
             self.rec("loop", "integration_empty", round=self.round_no, conflicts=conflicts)
             return {"branch": branch, "merged": [], "conflicts": conflicts, "verdict": "conflicts only"}
         tag = tag or f"integration-r{self.round_no}"
+        fast_integ = bool(getattr(self.spec.lanes, "fast_integration", False)
+                          or os.environ.get("ARC_FAST_INTEGRATION", "").strip() == "1")
+        fg = self._fast_gate_params() if fast_integ else None
+        integ_base = None
         try:
-            res = self._reuse_integration_result(integ, tag, confirmed=confirmed if len(merged) == 1 else None)
-            if res is None:
-                res = self.engine_job(integ, tag=tag, diagnostic=True)
-            v = self.judge(res) if not res.get("error") else {"verdict": "failed", "reason": res["error"][:400]}
+            if fg:
+                # Fast blocking integration (<=20 min): full 1,319-Q GSM8K + fidelity + multi-regime step profile +
+                # deterministic stratified micro-suite at c=1 & c=16. Full 3x3,600s AgentX runs non-blocking nightly.
+                integ_base = self.fast_gate_baseline()
+                fg_integ = {**fg, "fast_accuracy_n": None}
+                res = self._reuse_integration_result(integ, tag, confirmed=confirmed if len(merged) == 1 else None,
+                                                     allow_fast=True)
+                if res is None:
+                    self.log(f"fast blocking integration {tag} ({fg_integ['conc']} @ {fg_integ['duration_s']}s "
+                             f"{fg_integ['mode']} + full GSM8K; official 3,600s deferred to nightly)")
+                    res = self.engine_job(integ, tag=tag, diagnostic=False, fast_gate=fg_integ)
+                v = (self.judge(res, base=integ_base) if not res.get("error")
+                     else {"verdict": "failed", "reason": res["error"][:400]})
+            else:
+                res = self._reuse_integration_result(integ, tag, confirmed=confirmed if len(merged) == 1 else None)
+                if res is None:
+                    res = self.engine_job(integ, tag=tag, diagnostic=True)
+                v = self.judge(res) if not res.get("error") else {"verdict": "failed", "reason": res["error"][:400]}
             self.quality_alert(tag, v.get("alerts") or [], v["verdict"])
         except BaseException as e:  # a stop, the budget, a yield, a crash: the combination was never gated
             self.abort_integration(integ, merges, merged, f"{type(e).__name__}: {e}"[:300])
@@ -5775,19 +5897,29 @@ class Orchestrator:
                  lever=f"integration of round {self.round_no}: " + "; ".join(merged)[:300], branch=branch,
                  commit=agents.head(integ), merged=merged if v["verdict"] in ("confirmed", "neutral") else [],
                  reverted=[] if v["verdict"] in ("confirmed", "neutral") else merged,
+                 **({"fast_integration": True, "official_pending": True} if fg else {}),
                  **{k: v.get(k) for k in ("verdict", "reason", "rule", "fidelity", "accuracy", "perf", "slo", "reliability", "alerts",
                                           "broken", "points")})
         if v["verdict"] in ("confirmed", "neutral"):
+            new_head = agents.head(integ)
+            if fg and not res.get("error") and (res.get("points") or []):
+                # Seed next round's fast/micro baseline directly from this merge gate (zero duplicate baseline run!).
+                fb_tag = self._fast_base_tag(new_head, fg)
+                fb_dir = self.dir / "jobs" / fb_tag
+                fb_dir.mkdir(parents=True, exist_ok=True)
+                (fb_dir / "result.json").write_text(json.dumps(res, indent=1, default=str))
+                self.log(f"seeded next-round baseline {fb_tag} directly from {tag} (0 duplicate GPU minutes)")
             for lv in merged:
                 self.set_lever(lv, "merged", evidence=f"merged into {branch} in round {self.round_no} "
-                                                      f"({agents.head(integ)[:8]}): {v['reason'][:200]}",
-                               merged_round=self.round_no, merged_commit=agents.head(integ))
+                                                      f"({new_head[:8]}): {v['reason'][:200]}",
+                               merged_round=self.round_no, merged_commit=new_head)
             self.rec("loop", "integration", round=self.round_no, branch=branch, merged=merged,
-                     commit=agents.head(integ), verdict=v["verdict"], reason=v["reason"], result=res)
-            self.record_points(res, role="ours", round_no=self.round_no, tag=tag)
+                     commit=new_head, verdict=v["verdict"], reason=v["reason"], result=res,
+                     **({"fast_integration": True, "official_pending": True} if fg else {}))
+            self.record_points(res, role="ours_micro" if fg else "ours", round_no=self.round_no, tag=tag)
             self.account(res, round_no=self.round_no, tag=tag)
             return {"branch": branch, "merged": merged, "conflicts": conflicts, "verdict": v["verdict"],
-                    "reason": v["reason"], "commit": agents.head(integ),
+                    "reason": v["reason"], "commit": new_head,
                     "delta_pct": (v.get("perf") or {}).get("delta_pct")}
         for c in reversed(merges):
             agents.revert_merge(integ, c)
@@ -5798,10 +5930,11 @@ class Orchestrator:
         return {"branch": branch, "merged": [], "reverted": merged, "conflicts": conflicts, "verdict": v["verdict"],
                 "reason": v["reason"]}
 
-    def _reuse_integration_result(self, integ: Path, tag: str, confirmed: list[dict] | None = None) -> dict | None:
+    def _reuse_integration_result(self, integ: Path, tag: str, confirmed: list[dict] | None = None,
+                                  allow_fast: bool = False) -> dict | None:
         """Zero-waste reuse: if a detached integration job for `tag` OR the single merged winner's completed gate
         already wrote a clean, complete H200 `result.json` whose engine tree SHA matches `integ` HEAD^{tree},
-        reuse it instead of burning another multi-hour GPU integration run."""
+        reuse it instead of burning another GPU integration run."""
         if self.dry:
             return None
         cands: list[tuple[str, Path]] = [(tag, self.dir / "jobs" / tag / "result.json")]
@@ -5814,15 +5947,22 @@ class Orchestrator:
         t2 = subprocess.run(["git", "rev-parse", f"{head_commit}^{{tree}}"], cwd=str(integ),
                             capture_output=True, text=True)
         head_tree = t2.stdout.strip() if t2.returncode == 0 else ""
+        ref_n = int((((self.result("reference") or {}).get("accuracy") or {}).get("n")) or 0)
         for cand_tag, saved_p in cands:
             if not saved_p.is_file():
                 continue
             try:
                 cand_res = json.loads(saved_p.read_text())
-                if cand_res.get("error") or cand_res.get("fast_gate"):
+                if cand_res.get("error"):
+                    continue
+                if cand_res.get("fast_gate") and not allow_fast:
+                    continue
+                # Integration ALWAYS requires full GSM8K accuracy (never reuse a fast subset candidate gate).
+                if allow_fast and ref_n and int(((cand_res.get("accuracy") or {}).get("n")) or 0) != ref_n:
                     continue
                 pts = cand_res.get("points") or []
-                if not pts or len(pts) < len(self.spec.workload.conc) or not all(p.get("valid") is not False for p in pts):
+                need_pts = 1 if allow_fast else len(self.spec.workload.conc)
+                if not pts or len(pts) < need_pts or not all(p.get("valid") is not False for p in pts):
                     continue
                 if cand_tag != tag and not cand_res.get("step"):
                     continue  # need step profile for accounting()

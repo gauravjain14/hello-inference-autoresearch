@@ -730,7 +730,8 @@ def resin(model_key: str, repo: str, revision: str | None, ctx: int, oracle_file
           profile_phase: dict | None = None, step_prompt_tokens: int | None = None, step_batches: list[int] | None = None,
           step_prefill_depths: list[int] | None = None, step_decode: list[list[int]] | None = None,
           overhead_ab: dict | None = None,
-          capture: str = "off", comm_windows: bool = False, route_counts: bool = False) -> dict:
+          capture: str = "off", comm_windows: bool = False, route_counts: bool = False,
+          step_prompts: list[list[int]] | None = None) -> dict:
     """capture (a load's records, infra/launcher/step_recorder.py): "full" (the engine's request log and step telemetry,
     and the runner's step recorder), "engine" (the engine's own records only), "off" (the default until their overhead
     is measured within noise). overhead_ab (resin_worker.overhead_ab): no load and no gate checks; the step recorder is
@@ -768,6 +769,7 @@ def resin(model_key: str, repo: str, revision: str | None, ctx: int, oracle_file
            "top_batch": min(top, eng["max_batch"]), "profile": profile, "fidelity_dir": f"{work}/fidelity", "flags": env_over,
            "step_prompt_tokens": step_prompt_tokens, "step_batches": step_batches, "step_prefill_depths": step_prefill_depths,
            "step_decode": step_decode,
+           **({"step_prompts": step_prompts} if step_prompts else {}),
            # each measured regime once more with every GPU recorded, for its comm accounting (arc/comm_accounting.py)
            **({"comm_windows": {"folder": f"{work}/comm"}} if comm_windows and NGPU > 1 else {}),
            # routed-expert counts per measured regime (infra/launcher/route_counts.py; the expert placement planner)
@@ -876,32 +878,49 @@ def resin(model_key: str, repo: str, revision: str | None, ctx: int, oracle_file
             # (run.py:79-87). The checks above ran once on the first start; these starts only serve, the same engine.
             fresh = bool(fresh_per_load)
             try:
-                def one(c: int) -> None:
-                    def argv(d: str, c: int = c) -> list[str]:
-                        return loadgen.argv(url=base, model=repo, tokenizer=ckpt, conc=c, duration=duration, mode=mode,
-                                            workload=workload, context=ctx, out_dir=f"{d}/aiperf_artifacts",
-                                            metrics_url=f"{base}/metrics", trace_file=trace_file)  # as the reference's
+                if mode == "micro":
+                    import micro_bench
+                    if not loadgen.ready([f"{base}/health", f"{base}/v1/models"], timeout_s=120.0):
+                        report.setdefault("error", "micro_bench: server did not pass readiness check")
+                    else:
+                        pts, meta = micro_bench.run_micro_suite(
+                            base=base, work=work, model=repo, tokenizer=ckpt, context=ctx,
+                            concs=[int(c) for c in conc], gpus=NGPU, gpu_names=gpus,
+                            per_sweep_cap_s=float(duration),
+                        )
+                        report["points"].extend(pts)
+                        report["micro_suite"] = meta
+                        for pt in pts:
+                            tier = host_tier_counters(fleets[-1])
+                            if tier is not None:
+                                pt["host_tier"] = report["host_tier"] = tier
+                else:
+                    def one(c: int) -> None:
+                        def argv(d: str, c: int = c) -> list[str]:
+                            return loadgen.argv(url=base, model=repo, tokenizer=ckpt, conc=c, duration=duration, mode=mode,
+                                                workload=workload, context=ctx, out_dir=f"{d}/aiperf_artifacts",
+                                                metrics_url=f"{base}/metrics", trace_file=trace_file)  # as the reference's
 
-                    def measure(d: str, r: dict, c: int = c) -> dict:
-                        return points.point(Path(f"{d}/aiperf_artifacts"), engine="resin", conc=c, gpus=NGPU, mode=mode,
-                                            duration_s=duration, gpu_names=gpus, stdout=r["stdout"],
-                                            **loadgen.schedule(workload, trace_file))
+                        def measure(d: str, r: dict, c: int = c) -> dict:
+                            return points.point(Path(f"{d}/aiperf_artifacts"), engine="resin", conc=c, gpus=NGPU, mode=mode,
+                                                duration_s=duration, gpu_names=gpus, stdout=r["stdout"],
+                                                **loadgen.schedule(workload, trace_file))
 
-                    pt = loadgen.run_point(srv, c, f"{work}/c{c}", argv, measure, duration_s=duration,
-                                           container_end=t0 + TIMEOUT,
-                                           live={"engine": "resin", "metrics_url": f"{base}/metrics",
-                                                 "publish": outbox.live, "host_tier_dir": work})  # every 3 min
-                    pt["fresh_server"] = fresh  # its own server start (the fixed benchmark), or one server for all loads
-                    tier = host_tier_counters(fleets[-1])
-                    if tier is not None:  # the host tier's copy counters as the live worker last wrote them
-                        pt["host_tier"] = report["host_tier"] = tier
-                    report["points"].append(pt)
-                    print(f"[resin] c{c}: {json.dumps({k: pt.get(k) for k in ('p90_intvty', 'tput_per_gpu', 'p90_ttft', 'requests', 'errors', 'valid', 'after_restart')})}",
-                          flush=True)
-                    report["files"].update(loadgen.collect_point(work, c, pt))
+                        pt = loadgen.run_point(srv, c, f"{work}/c{c}", argv, measure, duration_s=duration,
+                                               container_end=t0 + TIMEOUT,
+                                               live={"engine": "resin", "metrics_url": f"{base}/metrics",
+                                                     "publish": outbox.live, "host_tier_dir": work})  # every 3 min
+                        pt["fresh_server"] = fresh  # its own server start (the fixed benchmark), or one server for all loads
+                        tier = host_tier_counters(fleets[-1])
+                        if tier is not None:  # the host tier's copy counters as the live worker last wrote them
+                            pt["host_tier"] = report["host_tier"] = tier
+                        report["points"].append(pt)
+                        print(f"[resin] c{c}: {json.dumps({k: pt.get(k) for k in ('p90_intvty', 'tput_per_gpu', 'p90_ttft', 'requests', 'errors', 'valid', 'after_restart')})}",
+                              flush=True)
+                        report["files"].update(loadgen.collect_point(work, c, pt))
 
-                if why := loadgen.each_load(srv, conc, fresh, one):
-                    report.setdefault("error", why)
+                    if why := loadgen.each_load(srv, conc, fresh, one):
+                        report.setdefault("error", why)
                 if probe:
                     report["probe"] = _probe(base, repo, probe)
                 report["gpu_memory_left"] = _gpu_memory()
