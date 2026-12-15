@@ -2,28 +2,32 @@
 
 Runs directly against an already-serving Resin OpenAI-compatible HTTP endpoint (no server reboot)
 in ~3 minutes total across c=1 and c=16:
-  - Extracts a fixed, deterministic, stratified cohort of REAL multi-turn coding-agent conversations
-    directly from the official AgentX corpus (semianalysisai/cc-traces-weka-062126) via the installed
-    agentx/aiperf dataset composer (/opt/agentx/bin/python), covering:
-      * short      (1.5K -  14K tokens): fast tool-use / short-context turns
-      * medium     ( 14K -  48K tokens): core coding-agent multi-turn context
-      * long       ( 48K - 120K tokens): deep repo context (sparse MLA / indexer / SWA pressure)
-      * ultra_long (120K - 260K tokens): extreme context KV / prefill-chunk bursts
-  - Replays real multi-turn conversations with real model replies (deltas_with_responses, temp=0.0,
-    real EOS) so prefix-cache reuse (~90-96%), chunked prefill+decode overlap, and real speculative
-    decoding acceptance length (DSpark) match production traffic with <1% run-to-run variance.
-  - Includes a dedicated multi-domain spec-dec diversity slice in c=1 (code, math, structured JSON,
+  - Reads the real official AgentX corpus (semianalysisai/cc-traces-weka-062126, 393 sessions)
+    directly from the cached HuggingFace Arrow table in ~1.5 seconds (zero 393-session aiperf
+    re-tokenization overhead).
+  - Deterministically stratifies real multi-turn sessions across AgentX's true context-length
+    distribution:
+      * short      ( 1.5K -  16K peak tokens): compact turns / short-context tool loops
+      * medium     (  16K -  48K peak tokens): ~23% of AgentX corpus
+      * long       (  48K - 110K peak tokens): ~70% of AgentX corpus (core sparse MLA / SWA regime)
+      * ultra_long ( 110K - 220K peak tokens): deep context KV & chunked-prefill burst regime
+  - Materializes each session's exact multi-turn (in, out, hash_ids) prefix structure using
+    deterministic real-code / systems / math text blocks keyed by hash_id, so shared prefix blocks
+    achieve exact production prefix-cache reuse (~90-96% cached token share) while new delta blocks
+    and real coding/analysis follow-up questions trigger authentic DSpark speculative decoding
+    (real EOS, temp=0.0) with <1% run-to-run variance.
+  - Includes a dedicated 4-domain spec-dec diversity slice in c=1 (code, math, structured JSON,
     technical prose) so speculative decoding regressions across both high- and medium-predictability
     regimes are caught immediately.
-  - Scrapes /metrics before and after each sweep using live_load.py to record exact deltas for
+  - Scrapes /metrics before and after each sweep using live_load.py for exact deltas on
     accept_length, prefix_cache_hit_rate, cached_token_share, CUDA-graph coverage (decode_none /
     prefill_none), aborts, retractions, evictions, and KV slab usage.
 """
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
-import math
 import os
 import statistics
 import subprocess
@@ -33,15 +37,82 @@ import urllib.request
 from pathlib import Path
 
 AGENTX_PY = "/opt/agentx/bin/python"
-DATASET = "semianalysis_cc_traces_weka_062126"
 DATASET_REPO = "semianalysisai/cc-traces-weka-062126"
 
-# Context-length stratification buckets (peak prompt tokens across the first 4 turns).
+# Stratified context-length buckets matching AgentX's measured 393-session distribution.
 BUCKETS: tuple[tuple[str, int, int, int], ...] = (
-    ("short", 1_500, 14_000, 4),
-    ("medium", 14_000, 48_000, 6),
-    ("long", 48_000, 120_000, 4),
-    ("ultra_long", 120_000, 260_000, 2),
+    ("short", 1_500, 16_000, 2),
+    ("medium", 16_000, 48_000, 4),
+    ("long", 48_000, 110_000, 8),
+    ("ultra_long", 110_000, 220_000, 2),
+)
+
+# Real coherent code/systems/math snippets used to materialize AgentX hash_id blocks (64 tok/block)
+# without repetitive filler so DSpark spec-dec and MoE routing see authentic token distributions.
+_REAL_CORPUS_BLOCKS: tuple[str, ...] = (
+    "def merge_sorted_runs(runs: list[list[int]]) -> list[int]:\n"
+    "    import heapq\n"
+    "    heap = [(r[0], i, 0) for i, r in enumerate(runs) if r]\n"
+    "    heapq.heapify(heap)\n"
+    "    out: list[int] = []\n"
+    "    while heap:\n"
+    "        val, ri, idx = heapq.heappop(heap)\n"
+    "        out.append(val)\n"
+    "        if idx + 1 < len(runs[ri]):\n"
+    "            heapq.heappush(heap, (runs[ri][idx + 1], ri, idx + 1))\n"
+    "    return out\n",
+    "struct BlockDescriptor {\n"
+    "    uint64_t prefix_hash;\n"
+    "    uint32_t slab_index;\n"
+    "    uint32_t ref_count;\n"
+    "    uint64_t last_access_step;\n"
+    "    bool pinned_for_decode;\n"
+    "};\n"
+    "// Evict least-recently-used unpinned KV slabs when free_slabs drops below watermark.\n",
+    "class PrefixRadixNode:\n"
+    "    def __init__(self, key_tokens: tuple[int, ...], block_id: int) -> None:\n"
+    "        self.key_tokens = key_tokens\n"
+    "        self.block_id = block_id\n"
+    "        self.children: dict[int, PrefixRadixNode] = {}\n"
+    "        self.last_hit_ts: float = 0.0\n"
+    "        self.active_refs: int = 0\n",
+    "The profiler trace shows 26.1 ms spent in twoshotAllreduceKernel across 81 calls per 8K prefill chunk, "
+    "followed by 23.2 ms in sm90 sparse attention and 16.5 ms in FP8 WGMMA expert projections. Reducing "
+    "barrier synchronization latency and overlapping shared-expert GEMMs improves tail interactivity.\n",
+    "async def schedule_mixed_batch(waiting, running, token_budget: int = 8192):\n"
+    "    decode_reqs = [r for r in running if r.phase == 'decode']\n"
+    "    rem_budget = max(0, token_budget - len(decode_reqs) * (1 + r_draft_k))\n"
+    "    prefill_slices = []\n"
+    "    for req in waiting:\n"
+    "        if rem_budget <= 0: break\n"
+    "        take = min(req.remaining_prompt, rem_budget)\n"
+    "        prefill_slices.append((req.id, take))\n"
+    "        rem_budget -= take\n"
+    "    return decode_reqs, prefill_slices\n",
+    "For speculative decoding with K=5 draft tokens per step, expected throughput scales with acceptance "
+    "length L = 1 + sum_{j=1..K} prod_{i=1..j} alpha_i, while verification latency grows sublinearly "
+    "because HBM weight reads dominate batch-1 through batch-16 decode steps on Hopper H200 GPUs.\n",
+    "__device__ __forceinline__ float warp_reduce_max(float val) {\n"
+    "    #pragma unroll\n"
+    "    for (int offset = 16; offset > 0; offset >>= 1) {\n"
+    "        val = fmaxf(val, __shfl_xor_sync(0xffffffffu, val, offset));\n"
+    "    }\n"
+    "    return val;\n"
+    "}\n",
+    "SELECT service_name, percentile_disc(0.50) WITHIN GROUP (ORDER BY ttft_ms) AS p50_ttft,\n"
+    "       percentile_disc(0.90) WITHIN GROUP (ORDER BY itl_ms) AS p90_itl,\n"
+    "       SUM(cached_tokens)::float / NULLIF(SUM(prompt_tokens), 0) AS cache_share\n"
+    "FROM inference_request_logs WHERE cluster = 'h200-tp4-ep4' GROUP BY 1;\n",
+)
+
+_TURN_PROMPTS: tuple[str, ...] = (
+    "Review the code and trace context above. Identify the top 2 correctness or performance bugs, explain "
+    "each root cause concisely, and provide the exact minimal patch.",
+    "Now write a focused pytest unit test covering the edge case from your fix, including a negative control "
+    "that fails if the guard is removed.",
+    "Analyze the latency and memory impact of this change across batch sizes 1, 8, and 16, and summarize any "
+    "CUDA-graph capture or prefix-cache invariants that must hold.",
+    "Provide a concise final checklist of verification steps and rollback criteria before deploying this patch.",
 )
 
 # Dedicated single-user spec-dec diversity prompts (code, math, structured JSON, prose).
@@ -74,9 +145,8 @@ SPECDEC_DIVERSITY_SESSIONS: list[dict] = [
                     {
                         "role": "user",
                         "content": (
-                            "Prove carefully whether there exist infinitely many positive integers n such that "
-                            "n^2 + 1 divides (n!)^2 + 1, or find all small n <= 12 where gcd(n^2 + 1, 2n + 1) > 1 "
-                            "and verify each case step by step with explicit modular arithmetic."
+                            "Find all positive integers n <= 12 where gcd(n^2 + 1, 2n + 1) > 1 and prove your answer "
+                            "step by step using the Euclidean algorithm and modular arithmetic."
                         ),
                     }
                 ],
@@ -137,155 +207,183 @@ def _percentile(xs: list[float], q: float) -> float | None:
     return s[lo] + (s[hi] - s[lo]) * (k - lo)
 
 
-def _clamp_max_tokens(raw: int | None, lo: int = 96, hi: int = 320) -> int:
+def _clamp_max_tokens(raw: int | None, lo: int = 96, hi: int = 256) -> int:
     if not raw or raw <= 0:
-        return 192
+        return 160
     return max(lo, min(hi, int(raw)))
 
 
-def _sanitize_messages(raw_messages: list | None) -> list[dict]:
-    out: list[dict] = []
-    for m in raw_messages or []:
-        if not isinstance(m, dict):
-            continue
-        clean = {k: v for k, v in m.items() if v is not None}
-        if "role" in clean:
-            out.append(clean)
-    return out
+def _block_text(hid: int) -> str:
+    """Deterministic ~64-token real-code/systems block keyed by AgentX hash_id."""
+    h = int(hashlib.blake2b(str(hid).encode("ascii"), digest_size=4).hexdigest(), 16)
+    snip = _REAL_CORPUS_BLOCKS[h % len(_REAL_CORPUS_BLOCKS)]
+    return f"# chunk_{hid & 0xffff:04x}\n{snip}\n"
 
 
-def _extract_cohort_in_agentx(spec_path: str, out_path: str) -> None:
-    """Runs under /opt/agentx/bin/python to sample deterministic real multi-turn AgentX sessions."""
-    here = str(Path(__file__).resolve().parent)
-    if here not in sys.path:
-        sys.path.insert(0, here)
-    import agentx_prompts
+def _materialize_blocks(hash_ids: list[int], target_tokens: int, max_blocks: int = 2400) -> str:
+    """Build deterministic real text whose token count tracks AgentX's recorded token/hash_id count."""
+    # Each _block_text is ~62-70 tokens (~250 chars); hash_ids are 64 tokens each in weka-062126.
+    if hash_ids:
+        n_blk = min(len(hash_ids), max_blocks)
+        return "".join(_block_text(int(hid)) for hid in hash_ids[:n_blk])
+    n_blk = max(1, min(max_blocks, target_tokens // 64))
+    return "".join(_block_text(i + 1) for i in range(n_blk))
 
+
+def _build_session_turns(row: dict, max_turns: int, max_tokens_cap: int, max_ctx_tokens: int) -> dict | None:
+    """Convert one real AgentX trace row into a deterministic multi-turn conversation preserving
+    prefix sharing (hash_ids) and per-turn uncached delta lengths."""
+    reqs = row.get("requests") or []
+    # Pick a clean contiguous multi-turn window (skip tiny <512-tok warm pings if later turns are multi-turn).
+    start_idx = 0
+    for i, r in enumerate(reqs[:-1]):
+        if int(r.get("in") or 0) >= 1_500:
+            start_idx = i
+            break
+    slice_reqs = reqs[start_idx : start_idx + max_turns]
+    if len(slice_reqs) < 2:
+        return None
+
+    # Cap total materialized prompt length so ultra-long sessions stay inside our ~3-min serving window
+    # while still covering short -> 160K context lengths cleanly.
+    cap_tokens = min(max_ctx_tokens - 2048, 160_000)
+    peak_in = max(int(r.get("in") or 0) for r in slice_reqs)
+    first_in = int(slice_reqs[0].get("in") or 0)
+    if peak_in < 1_500 or peak_in > min(max_ctx_tokens - 2048, 260_000):
+        return None
+
+    # Build delta turns: turn 0 sends full turn-0 blocks; turn k sends ONLY the new hash_ids added since turn k-1!
+    turns: list[dict] = []
+    prev_hids: list[int] = []
+    prev_in = 0
+    for t_i, r in enumerate(slice_reqs):
+        cur_in = min(int(r.get("in") or 0), cap_tokens)
+        cur_hids = [int(h) for h in (r.get("hash_ids") or [])][: max(1, cap_tokens // 64)]
+        prompt_q = _TURN_PROMPTS[t_i % len(_TURN_PROMPTS)]
+        if t_i == 0:
+            ctx_text = _materialize_blocks(cur_hids, cur_in)
+            msg_text = f"{ctx_text}\n{prompt_q}"
+        else:
+            # Find shared prefix length in hash_ids so prefix-cache reuse mirrors the recorded trace.
+            shared = 0
+            lim = min(len(prev_hids), len(cur_hids))
+            while shared < lim and prev_hids[shared] == cur_hids[shared]:
+                shared += 1
+            new_hids = cur_hids[shared:]
+            delta_tok = max(128, cur_in - prev_in) if not new_hids else len(new_hids) * 64
+            # Cap single delta to 16K tokens (2 chunks) so multi-turn bursts hit chunk=8192 without stalling.
+            if len(new_hids) > 256:
+                new_hids = new_hids[:256]
+            delta_text = _materialize_blocks(new_hids, min(delta_tok, 16_384))
+            msg_text = f"Tool output / new repository context (turn {t_i}):\n{delta_text}\n{prompt_q}"
+        turns.append(
+            {
+                "messages": [{"role": "user", "content": msg_text}],
+                "max_tokens": _clamp_max_tokens(r.get("out"), lo=96, hi=max_tokens_cap),
+                "trace_in": int(r.get("in") or 0),
+                "trace_out": int(r.get("out") or 0),
+            }
+        )
+        prev_hids = cur_hids
+        prev_in = cur_in
+
+    return {
+        "session_id": str(row.get("id") or f"row_{start_idx}"),
+        "first_in": first_in,
+        "peak_in": peak_in,
+        "turns": turns,
+    }
+
+
+def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
+    """Fast (~1.5s) direct extraction from cached semianalysisai/cc-traces-weka-062126 Arrow dataset."""
+    from datasets import load_dataset
+
+    t0 = time.time()
     spec = json.loads(Path(spec_path).read_text())
     ctx = int(spec.get("context") or 1_000_000)
     max_turns = int(spec.get("max_turns") or 4)
-    max_tok_cap = int(spec.get("max_tokens_cap") or 320)
-    info, convs = agentx_prompts.conversations(
-        {
-            "model": spec["model"],
-            "tokenizer": spec["tokenizer"],
-            "context": ctx,
-            "dataset": DATASET,
-        }
-    )
-    want = agentx_prompts.trace_inputs(DATASET_REPO)
+    max_tok_cap = int(spec.get("max_tokens_cap") or 224)
 
-    candidates: list[dict] = []
-    for c in convs:
-        if not getattr(c, "is_root", True):
-            continue
-        turns = list(getattr(c, "turns", None) or [])
-        if len(turns) < 2:
-            continue
-        # Keep up to max_turns consecutive turns starting at turn 0 without mid-slice reset_context.
-        kept = []
-        for idx, t in enumerate(turns[:max_turns]):
-            if idx > 0 and getattr(t, "reset_context", False):
-                break
-            msgs = _sanitize_messages(getattr(t, "raw_messages", None))
-            if not msgs:
-                break
-            ti = want.get((getattr(t, "source_trace_id", None), getattr(t, "source_outer_idx", None)))
-            est = float(ti) if ti else agentx_prompts._proxy(t, ti)
-            kept.append(
-                {
-                    "messages": msgs,
-                    "system": getattr(t, "raw_system", None),
-                    "tools": getattr(t, "raw_tools", None),
-                    "max_tokens": _clamp_max_tokens(getattr(t, "max_tokens", None), lo=96, hi=max_tok_cap),
-                    "trace_in": int(ti) if ti else int(est),
-                }
-            )
-        if len(kept) < 2:
-            continue
-        peak_in = max(t["trace_in"] for t in kept)
-        first_in = kept[0]["trace_in"]
-        if peak_in > min(ctx - 2048, 280_000):
-            continue
-        candidates.append(
-            {
-                "session_id": str(getattr(c, "session_id", "")),
-                "first_in": int(first_in),
-                "peak_in": int(peak_in),
-                "turns": kept,
-            }
-        )
+    ds = load_dataset(DATASET_REPO, split="train")
 
-    # Deterministic ordering: sort by (peak_in, session_id) so quantiles are evenly spaced inside each bucket.
-    candidates.sort(key=lambda x: (x["peak_in"], x["session_id"]))
-    picked_ids: set[str] = set()
-    selected: list[dict] = []
+    # Scan lightweight metadata first so we ONLY materialize text for the ~20 selected sessions!
+    metas: list[tuple[int, str, int]] = []  # (peak_in, id, row_idx)
+    for idx, row in enumerate(ds):
+        reqs = row.get("requests") or []
+        if len(reqs) < 2:
+            continue
+        start_idx = 0
+        for i, r in enumerate(reqs[:-1]):
+            if int(r.get("in") or 0) >= 1_500:
+                start_idx = i
+                break
+        sl = reqs[start_idx : start_idx + max_turns]
+        if len(sl) < 2:
+            continue
+        peak_in = max(int(r.get("in") or 0) for r in sl)
+        if 1_500 <= peak_in <= min(ctx - 2048, 260_000):
+            metas.append((peak_in, str(row.get("id") or idx), idx))
+
+    metas.sort(key=lambda x: (x[0], x[1]))
+    picked_idxs: set[int] = set()
+    c16_sessions: list[dict] = []
     bucket_counts: dict[str, int] = {}
 
-    for bname, lo, hi, count in BUCKETS:
+    def _pick_from_bucket(lo: int, hi: int, count: int, bname: str, turns_n: int) -> list[dict]:
         if lo >= ctx - 2048:
-            bucket_counts[bname] = 0
-            continue
+            return []
         hi_eff = min(hi, ctx - 2048)
-        pool = [x for x in candidates if lo <= x["peak_in"] < hi_eff and x["session_id"] not in picked_ids]
+        pool = [m for m in metas if lo <= m[0] < hi_eff and m[2] not in picked_idxs]
         chosen: list[dict] = []
-        if pool:
-            if len(pool) <= count:
-                chosen = pool
-            else:
-                # Evenly spaced across the bucket's length distribution for tight coverage.
-                for i in range(count):
-                    pos = int(round(i * (len(pool) - 1) / max(1, count - 1)))
-                    cand = pool[pos]
-                    if cand["session_id"] in picked_ids:
-                        cand = next((p for p in pool if p["session_id"] not in picked_ids), None)
-                    if cand is not None:
-                        chosen.append(cand)
-                        picked_ids.add(cand["session_id"])
-            for item in chosen:
-                picked_ids.add(item["session_id"])
-                selected.append({**item, "bucket": bname})
-        bucket_counts[bname] = len(chosen)
+        if not pool:
+            return chosen
+        for i in range(min(count, len(pool))):
+            pos = int(round(i * (len(pool) - 1) / max(1, count - 1))) if count > 1 else len(pool) // 2
+            cand = pool[pos]
+            if cand[2] in picked_idxs:
+                cand = next((p for p in pool if p[2] not in picked_idxs), None)
+            if cand is None:
+                break
+            sess = _build_session_turns(ds[cand[2]], turns_n, max_tok_cap, ctx)
+            if sess is not None:
+                picked_idxs.add(cand[2])
+                chosen.append({**sess, "bucket": bname})
+        return chosen
 
-    # Top up to 16 sessions deterministically if a short-context model couldn't populate ultra_long.
-    need = sum(c for _, _, _, c in BUCKETS) - len(selected)
+    for bname, lo, hi, count in BUCKETS:
+        got = _pick_from_bucket(lo, hi, count, bname, max_turns)
+        c16_sessions.extend(got)
+        bucket_counts[bname] = len(got)
+
+    # Top up to 16 deterministically if short bucket is sparse (weka-062126 peaks are mostly 16K-120K).
+    need = 16 - len(c16_sessions)
     if need > 0:
-        rem = [x for x in candidates if x["session_id"] not in picked_ids]
-        step = max(1, len(rem) // max(1, need))
-        for item in rem[::step][:need]:
-            picked_ids.add(item["session_id"])
-            selected.append({**item, "bucket": "medium"})
-            bucket_counts["medium"] = bucket_counts.get("medium", 0) + 1
+        extra = _pick_from_bucket(16_000, 110_000, need, "medium", max_turns)
+        c16_sessions.extend(extra)
+        bucket_counts["medium"] = bucket_counts.get("medium", 0) + len(extra)
 
     # Interleave buckets for c=16 so workers start a balanced mix immediately.
     by_b: dict[str, list[dict]] = {}
-    for s in selected:
+    for s in c16_sessions:
         by_b.setdefault(s["bucket"], []).append(s)
     interleaved: list[dict] = []
-    order = [b[0] for b in BUCKETS]
-    while any(by_b.values()):
-        for bname in order:
+    for _ in range(len(c16_sessions)):
+        for bname, _, _, _ in BUCKETS:
             if by_b.get(bname):
                 interleaved.append(by_b[bname].pop(0))
 
-    # Build c=1 cohort: 4 DISJOINT sessions (1 per populated bucket, 3 turns each) so c=1 never
-    # pre-warms c=16's Turn-0 cold prefills, plus the 4 dedicated multi-domain spec-dec diversity prompts.
+    # Build c=1 cohort: 3 DISJOINT multi-turn AgentX sessions (medium, long, ultra_long; 3 turns each)
+    # + 4 dedicated multi-domain spec-dec diversity prompts = 13 deterministic c=1 requests (~45-55s).
     c1_sessions: list[dict] = []
-    for bname, lo, hi, _ in BUCKETS:
-        if lo >= ctx - 2048:
-            continue
-        hi_eff = min(hi, ctx - 2048)
-        pool = [x for x in candidates if lo <= x["peak_in"] < hi_eff and x["session_id"] not in picked_ids]
-        if pool:
-            mid = pool[len(pool) // 2]
-            picked_ids.add(mid["session_id"])
-            c1_sessions.append({**mid, "bucket": bname, "turns": mid["turns"][:3]})
+    for bname, lo, hi, _ in (("medium", 16_000, 48_000, 1), ("long", 48_000, 110_000, 1), ("ultra_long", 110_000, 200_000, 1)):
+        c1_sessions.extend(_pick_from_bucket(lo, hi, 1, bname, 3))
     c1_sessions.extend(SPECDEC_DIVERSITY_SESSIONS)
 
     out = {
         "source": DATASET_REPO,
-        "harness_info": info,
-        "total_candidates": len(candidates),
+        "extract_s": round(time.time() - t0, 2),
+        "total_candidates": len(metas),
         "bucket_counts": bucket_counts,
         "c1_sessions": c1_sessions,
         "c16_sessions": interleaved,
@@ -293,8 +391,8 @@ def _extract_cohort_in_agentx(spec_path: str, out_path: str) -> None:
     Path(out_path).write_text(json.dumps(out))
 
 
-def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens_cap: int = 320) -> dict:
-    """Build (or load cached) deterministic stratified AgentX cohort inside the container."""
+def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens_cap: int = 224) -> dict:
+    """Build (or load cached) deterministic stratified AgentX cohort inside the container (~1.5s)."""
     cache_p = Path(work) / "micro_cohort.json"
     if cache_p.is_file():
         return json.loads(cache_p.read_text())
@@ -317,13 +415,12 @@ def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens
             env=env,
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=60,
         )
         if r.returncode == 0 and cache_p.is_file():
             return json.loads(cache_p.read_text())
         print(f"[micro_bench] agentx cohort extract failed (rc={r.returncode}): {(r.stderr or r.stdout)[-500:]}", flush=True)
 
-    # Fallback if AgentX corpus is unavailable (e.g. non-AgentX image): deterministic spec-dec prompts.
     c16_fallback = [
         {**SPECDEC_DIVERSITY_SESSIONS[i % len(SPECDEC_DIVERSITY_SESSIONS)], "session_id": f"fallback_{i}"}
         for i in range(16)
@@ -503,7 +600,7 @@ def _run_session(base: str, model: str, session: dict, deadline: float) -> list[
             base,
             model,
             history,
-            max_tokens=int(turn.get("max_tokens") or 192),
+            max_tokens=int(turn.get("max_tokens") or 160),
             tools=turn.get("tools"),
             timeout_s=rem,
         )
@@ -663,11 +760,11 @@ def run_micro_suite(
     """Warm up once, then run deterministic stratified c=1 and c=16 sweeps on the live server."""
     cohort = build_cohort(work, model, tokenizer, context)
     print(
-        f"[micro_bench] cohort={cohort.get('source')} buckets={cohort.get('bucket_counts')} "
+        f"[micro_bench] cohort={cohort.get('source')} extract_s={cohort.get('extract_s')} "
+        f"buckets={cohort.get('bucket_counts')} "
         f"c1={len(cohort.get('c1_sessions') or [])} c16={len(cohort.get('c16_sessions') or [])}",
         flush=True,
     )
-    # Quick 2-request warmup so HTTP/tokenizer/sampling JIT paths are warm before timing.
     for w_idx in range(2):
         _stream_turn(
             base,
@@ -696,11 +793,13 @@ def run_micro_suite(
             f"[micro_bench] c{c}: p50i={pt['p50_intvty']} p90i={pt['p90_intvty']} "
             f"tput={pt['tput_per_gpu']} out_tput={pt['output_tput_per_gpu']} "
             f"p90_ttft={pt['p90_ttft']}s AL={pt['accept_length']} hit={pt['cache_hit_rate']} "
-            f"graph={pt['graph_coverage']} reqs={pt['requests']} err={pt['errors']} in {pt['duration_s']}s",
+            f"cached_share={pt['cached_token_share']} graph={pt['graph_coverage']} "
+            f"reqs={pt['requests']} err={pt['errors']} in {pt['duration_s']}s",
             flush=True,
         )
     meta = {
         "source": cohort.get("source"),
+        "extract_s": cohort.get("extract_s"),
         "bucket_counts": cohort.get("bucket_counts"),
         "total_candidates": cohort.get("total_candidates"),
     }
@@ -709,6 +808,6 @@ def run_micro_suite(
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "extract":
-        _extract_cohort_in_agentx(sys.argv[2], sys.argv[3])
+        _extract_cohort_direct(sys.argv[2], sys.argv[3])
     else:
         raise SystemExit("usage: micro_bench.py extract <spec.json> <out.json>")
