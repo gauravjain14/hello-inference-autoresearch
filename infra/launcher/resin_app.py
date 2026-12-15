@@ -880,8 +880,8 @@ def resin(model_key: str, repo: str, revision: str | None, ctx: int, oracle_file
             try:
                 if mode == "micro":
                     import micro_bench
-                    if not loadgen.ready([f"{base}/health", f"{base}/v1/models"], timeout_s=120.0):
-                        report.setdefault("error", "micro_bench: server did not pass readiness check")
+                    if err := loadgen.ready([f"{base}/health", f"{base}/v1/models"], timeout_s=120.0):
+                        report.setdefault("error", f"micro_bench: server not ready: {err}")
                     else:
                         pts, meta = micro_bench.run_micro_suite(
                             base=base, work=work, model=repo, tokenizer=ckpt, context=ctx,

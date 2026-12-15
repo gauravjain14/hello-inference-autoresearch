@@ -527,12 +527,15 @@ def decode_regime(engine, SamplingParams, prompt_ids: list[int], batch: int, ste
     total = 8 * (8 + steps_timed + steps_prof + 64)
     leases = [engine.submit(list(prompts[i] if prompts else prompt_ids) + [100 + i], sampling_params=SamplingParams(
         max_output_tokens=total, temperature=0.0, stop_token_ids=[])) for i in range(batch)] if lead else []
-    # run until every request is decoding (all prefills done): each step then yields one token per request
-    warm = 0
+    # run until every request is decoding (all prefills done): with K>0 specdec, len(ev) counts tokens not requests
+    warm, decoding_ids = 0, set()
     while engine.has_work() and warm < 400:
         ev = engine.step() or []
         warm += 1
-        if agree(engine, lead and len(ev) >= batch and warm >= 6):
+        step_ids = {getattr(e, "request_id", None) for e in ev if getattr(e, "request_id", None) is not None}
+        decoding_ids.update(step_ids)
+        all_decoding = (len(decoding_ids) >= batch and len(step_ids) >= batch) if step_ids else (len(ev) >= batch)
+        if agree(engine, lead and all_decoding and warm >= 6):
             break
     ctx = int(context_tokens or 4096)
     with RECORD(f"decode b{batch}" + (f" @{ctx // 1000}k" if ctx >= 1000 else "")):
