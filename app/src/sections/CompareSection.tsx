@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { CompareBars, Legend, Pareto, type Series } from '../charts/Compare'
+import { SingleUserSpeedCard } from '../components/SingleUserSpeedCard'
 import { Disclosure, SectionHead, Seg } from '../components/ui'
 import { useBuildColors, useCtx } from '../pages/Target'
 import { fmtM } from '../lib/metric'
@@ -74,6 +75,7 @@ export function CompareSection() {
           </div>
         )}
       </div>
+      <SingleUserSpeedCard targetKey={t.key} />
     </section>
   )
 }

@@ -4,6 +4,7 @@ import { apiPost, reload, URLS, useNow } from '../lib/api'
 import { ago, cleanRunSummary, displayIter, num, when } from '../lib/format'
 import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
 import { SolCard } from '../components/Sol'
+import { findAaSpeed } from '../components/SingleUserSpeedCard'
 import { useTarget, useTargets, type TargetData } from '../lib/useTarget'
 import { NowSection, ConfigSection } from '../sections/Overview'
 import { CompareSection } from '../sections/CompareSection'
@@ -53,7 +54,24 @@ export function TargetPage({ tkey }: { tkey: string }) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionMsg, setActionMsg] = useState<{ tone: 'arc' | 'rose'; text: string } | null>(null)
   const now = useNow(10000)
-  const active = useActiveSection()
+  const sections = useMemo(() => {
+    if (!t || !findAaSpeed(t.key)) return SECTIONS
+    const out = [...SECTIONS]
+    const idx = out.findIndex((s) => s.id === 'compare')
+    out.splice(idx >= 0 ? idx + 1 : out.length, 0, { id: 'aa-speed', label: 'Single-user c=1' })
+    return out
+  }, [t?.key])
+  const active = useActiveSection(sections)
+
+  useEffect(() => {
+    const q = location.hash.split('?')[1]
+    const targetSec = q ? new URLSearchParams(q).get('s') : null
+    if (targetSec && t) {
+      setTimeout(() => {
+        document.getElementById(targetSec)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 80)
+    }
+  }, [t?.key])
 
   useEffect(() => {
     if (!conc && d.concs.length) setConc(d.concs[d.concs.length - 1])
@@ -202,7 +220,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
           )
         })()}
 
-        <SubNav active={active} ctx={ctx} />
+        <SubNav active={active} ctx={ctx} sections={sections} />
 
         <NowSection />
         <ConfigSection />
@@ -219,7 +237,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
   )
 }
 
-function SubNav({ active, ctx }: { active: string; ctx: Ctx }) {
+function SubNav({ active, ctx, sections }: { active: string; ctx: Ctx; sections: { id: string; label: string }[] }) {
   const [stuck, setStuck] = useState(false)
   useEffect(() => {
     const f = () => setStuck(window.scrollY > 220)
@@ -230,7 +248,7 @@ function SubNav({ active, ctx }: { active: string; ctx: Ctx }) {
   return (
     <div className={`subnav ${stuck ? 'stuck' : ''}`}>
       <div className="links">
-        {SECTIONS.map((s) => (
+        {sections.map((s) => (
           <a key={s.id} href={`#/m/${encodeURIComponent(ctx.t.key)}?s=${s.id}`} className={active === s.id ? 'on' : ''}
             onClick={(e) => {
               e.preventDefault()
@@ -252,12 +270,12 @@ function SubNav({ active, ctx }: { active: string; ctx: Ctx }) {
   )
 }
 
-function useActiveSection() {
+function useActiveSection(sections: { id: string; label: string }[]) {
   const [active, setActive] = useState('now')
   useEffect(() => {
     const f = () => {
       let cur = 'now'
-      for (const s of SECTIONS) {
+      for (const s of sections) {
         const el = document.getElementById(s.id)
         if (el && el.getBoundingClientRect().top < 200) cur = s.id
       }
@@ -266,7 +284,7 @@ function useActiveSection() {
     window.addEventListener('scroll', f, { passive: true })
     f()
     return () => window.removeEventListener('scroll', f)
-  }, [])
+  }, [sections])
   return active
 }
 
