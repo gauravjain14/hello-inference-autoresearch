@@ -204,7 +204,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
             <span className="pill outline">{run.hardware?.count ?? spec.hardware?.count}× {run.hardware?.gpu ?? spec.hardware?.gpu}</span>
             <span className="pill outline">
               {spec.workload?.kind === 'agentx'
-                ? `AgentX · ${spec.workload?.max_context ? ctxLabel(spec.workload.max_context) : '131K'} ctx`
+                ? `AgentX · ${ctxLabel(spec.workload?.max_context ?? feas?.max_context ?? matchedTarget?.context ?? 131072)} ctx`
                 : `Fixed · ${spec.workload?.isl ?? '?'}→${spec.workload?.osl ?? '?'}`}
             </span>
             {run.round > 0 && <span className="pill arc">Round {run.round}</span>}
@@ -289,7 +289,12 @@ export function RunDetailPage({ rid }: { rid: string }) {
             <div className="bar-fill" style={{ width: `${spendPct}%`, background: spendPct > 85 ? 'var(--amber)' : 'var(--arc)' }} />
           </div>
           <div className="faint" style={{ fontSize: 12, marginTop: 10 }}>
-            {num(run.gpus?.gpu_hours ?? 0, 2)} GPU-h · {run.gpus?.active ?? 0} GPUs active · created {ago((run.created ?? 0) * 1000, now)}
+            {(() => {
+              const startedTs = (run.created && run.created > 1_000_000_000)
+                ? run.created
+                : (phases.find((p) => p?.started > 1_000_000_000)?.started ?? 0)
+              return `${num(run.gpus?.gpu_hours ?? 0, 2)} GPU-h · ${run.gpus?.active ?? 0} GPUs active${startedTs > 0 ? ` · started ${ago(startedTs * 1000, now)}` : ''}`
+            })()}
           </div>
         </div>
       </div>
@@ -576,7 +581,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
           )}
         </div>
 
-        <div className="card">
+        <div className="card" style={{ minWidth: 0 }}>
           <h3>Live agent &amp; decision log</h3>
           <p className="muted" style={{ fontSize: 13, margin: '4px 0 12px' }}>Latest autonomous lane actions and orchestrator decisions.</p>
           {agentRecs.length === 0 && decisionRecs.length === 0 ? (
@@ -584,7 +589,7 @@ export function RunDetailPage({ rid }: { rid: string }) {
           ) : (
             <div className="stack gap-8">
               {decisionRecs.slice(0, 5).map((d: any, i: number) => (
-                <div key={`dec-${i}`} className="card inset" style={{ padding: '10px 12px', fontSize: 12.5 }}>
+                <div key={`dec-${i}`} className="card inset" style={{ padding: '10px 12px', fontSize: 12.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                   <div className="faint" style={{ fontSize: 11 }}>{d.t ? when(Date.parse(d.t)) : ''} · decision</div>
                   <div style={{ marginTop: 3 }}>{d.summary}</div>
                 </div>

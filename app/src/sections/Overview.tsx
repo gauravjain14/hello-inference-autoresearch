@@ -161,7 +161,16 @@ export function NowSection() {
                 />
               )
             }
-            return <Tile key={k} k={k} label="Speculative decoding" value={<NotMeasured text="off or not measured" />} />
+            const draftK = t.raw.launcher_config?.engine?.draft_tokens
+            return (
+              <Tile
+                key={k}
+                k={k}
+                label="Speculative decoding"
+                value={<NotMeasured text={draftK ? 'not yet measured' : 'off or not measured'} />}
+                foot={ref !== undefined ? <span>Ref · vLLM {fmtM(k, ref)}</span> : draftK ? <span>Configured: {draftK} draft tokens</span> : undefined}
+              />
+            )
           }
           return (
             <Tile key={k} k={k} label={def.label}
@@ -217,6 +226,7 @@ export function ConfigSection() {
     p.max_batch ??= le.max_batch
     p.draft_tokens ??= le.draft_tokens
     p.max_context ??= le.context
+    p.chunk_prefill_tokens ??= le.chunk
   }
   p.max_context ??= t.context
   const f = d.run?.feasibility

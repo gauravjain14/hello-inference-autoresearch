@@ -498,13 +498,31 @@ function TargetCard({ t }: { t: Target }) {
           </>
         ) : t.runId ? (
           <div className="stack gap-8">
-            <div className="label">Latest verified trials</div>
-            {(d.exps ?? []).filter((e) => e.status !== 'reference' && e.status !== 'engine').slice(-4).reverse().map((e) => (
-              <div key={e.id} className="row gap-8" style={{ fontSize: 12.5 }}>
-                <StatusPill status={e.status} small />
-                <span className="muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{laneName(e.lane)}</span>
-              </div>
-            ))}
+            {(() => {
+              const trials = (d.exps ?? []).filter((e) => e.status !== 'reference' && e.status !== 'engine').slice(-4).reverse()
+              if (trials.length > 0) {
+                return (
+                  <>
+                    <div className="label">Latest verified trials</div>
+                    {trials.map((e) => (
+                      <div key={e.id} className="row gap-8" style={{ fontSize: 12.5 }}>
+                        <StatusPill status={e.status} small />
+                        <span className="muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{laneName(e.lane)}</span>
+                      </div>
+                    ))}
+                  </>
+                )
+              }
+              return (
+                <>
+                  <div className="label">Live bring-up · {d.runMeta?.gpus?.active ?? 0} GPUs active</div>
+                  <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.45 }}>{cleanRunSummary(d.runMeta) || 'Preparing baseline on H200'}</div>
+                  {t.vllmGsm8k !== undefined && (
+                    <div className="faint" style={{ fontSize: 12 }}>Ref · vLLM GSM8K {t.vllmGsm8k.toFixed(2)}% (1,319 Q)</div>
+                  )}
+                </>
+              )
+            })()}
           </div>
         ) : (
           <MilestoneMini t={t} />

@@ -233,13 +233,13 @@ export function parseTargets(api: any): Target[] {
     if (par.ep > 1) parts.push(`EP${par.ep}`)
     if (par.dp > 1) parts.push(`DP${par.dp}`)
     if (par.cp > 1) parts.push(`CP${par.cp}`)
-    const pulse = t.run_id ? pulses.find((x) => x?.run_id === t.run_id) : pulses.find((x) => x?.best_setting && t.launcher_setting && String(x.best_setting).startsWith(t.launcher_setting))
+    const pulse = t.live_telemetry ?? (t.run_id ? pulses.find((x) => x?.run_id === t.run_id) : pulses.find((x) => x?.best_setting && t.launcher_setting && String(x.best_setting).startsWith(t.launcher_setting)))
     // vLLM reference: the pulse's per-load reference if there is one, else the target's own baselines.
     let vllm: Pts = {}
     if (pulse?.vllm_ref) {
       for (const [c, v] of Object.entries<any>(pulse.vllm_ref)) {
         if (!/^\d+$/.test(c) || !v) continue
-        vllm[+c] = clean({ tput: v.tput_per_gpu, p90i: v.p90_intvty, p50i: v.p50_intvty, p50ttft: v.p50_ttft_ms, p90ttft: v.p90_ttft_ms, p50itl: v.p50_itl_ms, hit: v.cache_hit_rate, req: v.requests })
+        vllm[+c] = clean({ tput: v.tput_per_gpu, otput: v.output_tput_per_gpu, p90i: v.p90_intvty, p50i: v.p50_intvty, p50ttft: v.p50_ttft_ms, p90ttft: v.p90_ttft_ms, p50itl: v.p50_itl_ms, p90itl: v.p90_itl_ms, hit: v.cache_hit_rate, al: v.acceptance_length, req: v.requests })
       }
     } else {
       const vk = Object.fromEntries(Object.entries(t.baselines ?? {}).filter(([k]) => k.startsWith('vllm_')))
