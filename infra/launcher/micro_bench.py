@@ -392,10 +392,13 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
 
 
 def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens_cap: int = 224) -> dict:
-    """Build (or load cached) deterministic stratified AgentX cohort inside the container (~1.5s)."""
+    """Build (or load cached) deterministic stratified AgentX cohort inside the container."""
     cache_p = Path(work) / "micro_cohort.json"
+    vol_cache = Path("/results") / f"micro_cohort_agentx_v1_{int(context)}_{int(max_tokens_cap)}.json"
     if cache_p.is_file():
         return json.loads(cache_p.read_text())
+    if vol_cache.is_file():
+        return json.loads(vol_cache.read_text())
     spec_p = Path(work) / "micro_cohort_spec.json"
     spec_p.write_text(
         json.dumps(
@@ -415,9 +418,14 @@ def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens
             env=env,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=90,
         )
         if r.returncode == 0 and cache_p.is_file():
+            try:
+                if vol_cache.parent.is_dir():
+                    vol_cache.write_bytes(cache_p.read_bytes())
+            except OSError:
+                pass
             return json.loads(cache_p.read_text())
         print(f"[micro_bench] agentx cohort extract failed (rc={r.returncode}): {(r.stderr or r.stdout)[-500:]}", flush=True)
 
