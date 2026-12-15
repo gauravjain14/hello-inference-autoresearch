@@ -197,6 +197,7 @@ class Orchestrator:
         self._tls = threading.local()
         self._job_lock = threading.Lock()
         self._git_lock = threading.Lock()
+        self._fast_base_lock = threading.Lock()
         self._serve_jobs_lock = threading.Lock()
         self._active_procs: set[subprocess.Popen] = set()
         self._holding_jobs = 0
@@ -588,7 +589,7 @@ class Orchestrator:
         FRESH_START_MIN, an assumption. 0 for every other job."""
         p, w = params or {}, self.spec.workload
         conc = w.conc if p.get("conc") is None else p["conc"]
-        if not (job == "resin" and conc and not p.get("search") and (
+        if not (job == "resin" and conc and not p.get("search") and not p.get("fast_gate") and (
                 p.get("benchmark") or (getattr(w, "kind", None) == "agentx" and getattr(w, "mode", None) == "official"))):
             return 0.0, ""  # (getattr: a workload without a kind, as test stand-ins have, is not the standard AgentX one)
         ready = float((self.result("engine") or {}).get("ready_s") or 0)  # this run's engine, timed
@@ -2395,24 +2396,88 @@ class Orchestrator:
                  reverify=m["reverify"], summary=f"{len(m['enabled'])} on, {len(m['skipped'])} off")
         return self.read("capabilities")[-1]
 
+    def _fast_gate_params(self) -> dict | None:
+        """Fast candidate-gate parameters (c=max(conc), fast_gate_duration_s, fast mode) so candidate lanes turn
+        around in ~25-35 min while merged integration builds still run the full official soak."""
+        if self.dry or self.spec.stage != "full":
+            return None
+        w = self.spec.workload
+        dur = self.spec.lanes.fast_gate_duration_s
+        if not dur or dur <= 0 or w.kind != "agentx" or w.duration <= dur or not w.conc:
+            return None
+        conc = list(self.spec.lanes.fast_gate_conc or [max(w.conc)])
+        return {"fast_gate": True, "mode": "fast", "conc": conc, "duration_s": int(dur)}
+
+    def fast_gate_baseline(self) -> dict | None:
+        """Measure (once per integration HEAD commit) an apples-to-apples fast-gate baseline on integration HEAD
+        so fast candidate gates compare like-for-like (same mode, duration_s, conc) while keeping official
+        accuracy/fidelity from self.baseline()."""
+        fg = self._fast_gate_params()
+        if not fg:
+            return None
+        with self._fast_base_lock:
+            integ, _ = self.integration()
+            head = agents.head(integ)
+            tag = f"fast-base-{head[:8]}"
+            saved_p = self.dir / "jobs" / tag / "result.json"
+            fres = None
+            if saved_p.is_file():
+                try:
+                    cand = json.loads(saved_p.read_text())
+                    pts = cand.get("points") or []
+                    if not cand.get("error") and pts and all(p.get("valid") is not False for p in pts):
+                        fres = cand
+                except (OSError, ValueError):
+                    fres = None
+            if fres is None:
+                self.log(f"measuring fast-gate baseline {tag} ({fg['conc']} @ {fg['duration_s']}s fast) on integration {head[:8]}")
+                fres = self.engine_job(integ, tag=tag, diagnostic=False, fast_gate={**fg, "skip_accuracy": True, "no_oracle": True})
+                if fres.get("error") or not (fres.get("points") or []):
+                    self.log(f"fast-gate baseline {tag} failed ({fres.get('error')}); falling back to official baseline")
+                    return None
+            official_base = self.baseline() or {}
+            return {
+                **official_base,
+                "points": fres.get("points") or official_base.get("points") or [],
+                "step": fres.get("step") or official_base.get("step"),
+                "fast_gate": True,
+                "fast_base_tag": tag,
+            }
+
     def engine_job(self, src: Path, tag: str, diagnostic: bool, engine_config: dict | None = None,
-                   benchmark: str = "fixed") -> dict:
+                   benchmark: str = "fixed", fast_gate: dict | None = None) -> dict:
         """benchmark: under the standard workload, which named benchmark the loads are ("fixed", or "v0" for v0 metrics,
         speculative decoding off; stage v0 passes it with its engine_config); the lock in job.py holds the job to it.
-        engine_config: the engine settings to run, when the caller names them."""
+        engine_config: the engine settings to run, when the caller names them.
+        fast_gate: optional fast candidate-gate override (conc, duration_s, mode="fast", fast_gate=True)."""
         from arc import fixed_benchmark
         w = self.spec.workload
         ref = self.result("reference") or {}
         v2 = self.spec.stage == "v2"  # a kernel test: no benchmark load, no diagnostic load (docs/v2_deepseek.md)
-        # the fixed benchmark forces the acceptance its per-model row names (DeepSeek 3.51; None: real), for the loads only
-        # (a v2 kernel test has none, and a forced length with the gate's checks and no lock is refused by job.py)
-        forced = {"benchmark": benchmark, "synthetic_al": fixed_benchmark.forced_al(self.spec.model, benchmark)} if (
-            w.kind == "agentx" and w.mode == "official" and not v2) else {}
+        if fast_gate:
+            forced = {}
+            conc = list(fast_gate["conc"])
+            dur = int(fast_gate["duration_s"])
+            fg_extra = {
+                "fast_gate": True,
+                "mode": str(fast_gate.get("mode") or "fast"),
+                **({"skip_accuracy": True} if fast_gate.get("skip_accuracy") else {}),
+            }
+            oracle_f = None if fast_gate.get("no_oracle") else ref.get("oracle_file")
+        else:
+            # the fixed benchmark forces the acceptance its per-model row names (DeepSeek 3.51; None: real), for the loads only
+            # (a v2 kernel test has none, and a forced length with the gate's checks and no lock is refused by job.py)
+            forced = {"benchmark": benchmark, "synthetic_al": fixed_benchmark.forced_al(self.spec.model, benchmark)} if (
+                w.kind == "agentx" and w.mode == "official" and not v2) else {}
+            conc = [] if v2 else w.conc
+            dur = w.duration
+            fg_extra = {}
+            oracle_f = ref.get("oracle_file")
         # the layout saved when the engine phase started (never the latest plan): the engine job runs it or refuses
-        return self.job("resin", {"oracle_file": ref.get("oracle_file"), "ref_accuracy": ref.get("accuracy"),
-                                  "conc": [] if v2 else w.conc, "duration_s": w.duration, "resin_src": str(src),
+        return self.job("resin", {"oracle_file": oracle_f, "ref_accuracy": ref.get("accuracy"),
+                                  "conc": conc, "duration_s": dur, "resin_src": str(src),
                                   "diagnostic": diagnostic and not v2, "job_suffix": None if tag == "engine" else tag,
-                                  "layout": steering.deployed_plan(self.rid), **forced,
+                                  "layout": steering.deployed_plan(self.rid), **forced, **fg_extra,
                                   **({"engine_config": engine_config} if engine_config else {}),
                                   **({"step_prompt_tokens": self.spec.kernel_loop.step_prompt_tokens,
                                       "step_batches": list(self.spec.kernel_loop.step_batches),
@@ -4399,11 +4464,13 @@ class Orchestrator:
                         )
                         return v
                     self.log(f"pre-gate review CLEAR for {req['request']} — launching GPU gate")
+                fg = self._fast_gate_params() if req.get("lane") != "port" else None
+                fast_base = self.fast_gate_baseline() if (fg and res is None) else (self.fast_gate_baseline() if (res and res.get("fast_gate")) else None)
                 if res is None:
-                    res = self.engine_job(wt, tag=req["request"], diagnostic=False)
+                    res = self.engine_job(wt, tag=req["request"], diagnostic=False, fast_gate=fg if fast_base else None)
                 ran = res.get("attention_used") or "not recorded"  # the engine's own report, copied as it is
                 st = self.lever_states().get(req["lever"], {})
-                v = self.judge(res, st.get("phase"), req.get("lane")) if not res.get("error") else \
+                v = self.judge(res, st.get("phase"), req.get("lane"), base=fast_base if res.get("fast_gate") else None) if not res.get("error") else \
                     {"verdict": "failed", "reason": res["error"][:500]}
                 self.quality_alert(req["request"], v.get("alerts") or [], v["verdict"])
                 if not res.get("error"):
@@ -4764,8 +4831,8 @@ class Orchestrator:
                  if r.get("kind") in ("integration", "config_baseline", "layout_baseline") and r.get("result")]
         return integ[-1]["result"] if integ else (self.result("engine") or {})
 
-    def judge(self, res: dict, phase: str | None = None, lane: str | None = None) -> dict:
-        base = self.baseline()
+    def judge(self, res: dict, phase: str | None = None, lane: str | None = None, base: dict | None = None) -> dict:
+        base = base or self.baseline()
         thr = self.spec.fidelity.threshold
         fid, bfid = res.get("fidelity") or {}, base.get("fidelity") or {}
         kl, bkl = fid.get("kl_k3_mean"), bfid.get("kl_k3_mean")
@@ -5496,7 +5563,7 @@ class Orchestrator:
         rounds = [r for r in self.read("loop") if r.get("kind") == "round_done"]
         self.round_no = (rounds[-1]["round"] if rounds else 0)
         try:
-            if not (self.spec.origin and self.spec.origin.parent_commit):
+            if not (self.spec.setting or (self.spec.origin and self.spec.origin.parent_commit)):
                 self.tune("initial")  # a run whose winner phase predates the config search tunes before any lane starts
         except Halt as h:
             if h.kind == "stopped":
@@ -5693,7 +5760,7 @@ class Orchestrator:
                 continue
             try:
                 cand_res = json.loads(saved_p.read_text())
-                if cand_res.get("error"):
+                if cand_res.get("error") or cand_res.get("fast_gate"):
                     continue
                 pts = cand_res.get("points") or []
                 if not pts or len(pts) < len(self.spec.workload.conc) or not all(p.get("valid") is not False for p in pts):

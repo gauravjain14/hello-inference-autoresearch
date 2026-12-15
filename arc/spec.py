@@ -445,6 +445,11 @@ class Lanes(BaseModel):
     max_job_usd: float = Field(20.0, gt=0, le=10_000, allow_inf_nan=False)
     max_iterations: int = 2  # gates per lane agent
     max_concurrent: int = Field(3, ge=1, le=32)  # lane agents working at once (their gates share the run's GPUs)
+    # Fast candidate gate policy: when workload duration > fast_gate_duration_s, gate candidate lanes on
+    # fast_gate_conc (default [max(conc)]) for fast_gate_duration_s seconds + full fidelity + full GSM8K,
+    # keeping the full official soak for merged integration builds. Set to 0 or None to run full workload on every gate.
+    fast_gate_duration_s: int | None = Field(600, ge=0, le=3600)
+    fast_gate_conc: list[int] | None = None
     agents: Literal["auto", "mock", "agy", "claude"] = "auto"  # auto: mock in dry runs, headless Neon (agy) otherwise
     agent_model: str | None = None  # claude --model for lane agents (None: Claude Code's default)
 

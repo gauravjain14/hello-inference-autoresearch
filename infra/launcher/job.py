@@ -387,9 +387,9 @@ def _check_fixed(res: dict, benchmark: str | None, max_context: int | None = Non
 
 def _resin_locked(spec: RunSpec, p: dict, conc: list[int]) -> bool:
     """Whether an engine job is held to the fixed benchmark: a named benchmark, or the standard (official) AgentX
-    workload. Not held: a job with no loads (fidelity or profile only) and a config-search point (p["search"]), whose
-    numbers are labelled as not the fixed benchmark."""
-    if not conc or p.get("search"):
+    workload. Not held: a job with no loads (fidelity or profile only), a fast candidate gate (p["fast_gate"]),
+    and a config-search point (p["search"]), whose numbers are labelled as not the fixed benchmark."""
+    if not conc or p.get("search") or p.get("fast_gate"):
         return False
     return bool(p.get("benchmark")) or (spec.workload.kind == "agentx" and spec.workload.mode == "official")
 
@@ -529,10 +529,13 @@ def job_resin(rid: str, spec: RunSpec, p: dict) -> dict:
     os.environ["ARC_JOB_HOST_TIER_GB"] = str(float(overrides.get("prefix_cache_storage_gb") or 0))
     from infra.launcher import resin_app
     wl = spec.workload.model_dump(exclude={"trace_jsonl"})
+    run_mode = str(p.get("mode") or spec.workload.mode)
+    if p.get("fast_gate"):
+        wl = {**wl, "mode": run_mode, "conc": conc, "duration_s": duration}
     if p.get("search"):  # a short point: a timestamp replay is cut at its length, or it would replay the whole trace
         wl = loadgen.windowed(wl, duration)
     res = _call(resin_app.app, resin_app.resin, rr["name"], m["repo"], m["revision"], m["context"], oracle_files, gsm,
-                conc, duration, spec.workload.mode, wl, _trace_text(rid, spec), spec.fidelity.threshold, overrides,
+                conc, duration, run_mode, wl, _trace_text(rid, spec), spec.fidelity.threshold, overrides,
                 bool(p.get("profile", True)), p.get("ref_accuracy"), bool(p.get("diagnostic", False)),
                 int(p.get("diag_s", 300)), rid, evals=evals, topology=topo, preset=rr["engine"],
                 reliability=p.get("reliability"), **({"probe": p["probe"]} if p.get("probe") else {}),
@@ -578,9 +581,14 @@ def job_resin(rid: str, spec: RunSpec, p: dict) -> dict:
         ran_k = (res.get("engine_config") or {}).get("draft_tokens")
         if not res.get("error") and want_k is not None and ran_k != want_k:  # a forced length is per draft width
             res["error"] = f"the engine drafted {ran_k} tokens per step: the forced length is for {want_k} (the file)"
-    else:  # never shown as the fixed benchmark: a search point, or a workload that is not the standard one
+    else:  # never shown as the fixed benchmark: a search point, fast candidate gate, or non-standard workload
+        if p.get("fast_gate"):
+            res["fast_gate"] = True
         for pt in res.get("points") or []:
             pt.setdefault("fixed_benchmark", False)
+            if p.get("fast_gate"):
+                pt["mode"] = run_mode
+                pt["fast_gate"] = True
     (d / "resin.json").write_text(json.dumps(res, indent=1, default=str))
     return res
 
