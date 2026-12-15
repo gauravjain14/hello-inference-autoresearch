@@ -176,27 +176,65 @@ def _prefill_share(mix: dict) -> float | None:
     return (float(t.get("prefill") or 0.0) + float(t.get("mixed_prefill") or 0.0)) / total
 
 
-def workload_regime(workload: dict, points: list[dict], signals: dict | None) -> dict | None:
+def _estimate_point_prefill_share(pt: dict, step: dict | None = None) -> float | None:
+    """Physics-based prefill share fallback when optional inference-observe step tap is unavailable."""
+    reqs = float(pt.get("requests") or 0)
+    out_tok = float(pt.get("output_tokens") or 0)
+    ttft_s = float(pt.get("p50_ttft") or 0)
+    itl_s = (float(pt["p50_itl_ms"]) / 1000.0) if pt.get("p50_itl_ms") is not None else float(pt.get("p50_itl") or 0)
+    req_share = None
+    if reqs > 0 and ttft_s > 0 and out_tok > 0 and itl_s > 0:
+        pf_req = reqs * ttft_s
+        dec_req = out_tok * itl_s
+        if pf_req + dec_req > 0:
+            req_share = pf_req / (pf_req + dec_req)
+    gpu_share = None
+    pf = (step or {}).get("prefill") or {}
+    pf_wall_ms, pf_toks = float(pf.get("wall_ms") or 0), float(pf.get("tokens") or 0)
+    in_tok, span_s = float(pt.get("input_tokens") or 0), float(pt.get("span_s") or 0)
+    hit = pt.get("prefix_cache_hit_rate")
+    if pf_wall_ms > 0 and pf_toks > 0 and in_tok > 0 and span_s > 0 and hit is not None:
+        uncached = in_tok * max(0.0, 1.0 - float(hit))
+        pf_gpu_s = uncached * (pf_wall_ms / pf_toks / 1000.0)
+        gpu_share = min(0.99, pf_gpu_s / span_s)
+    vals = [v for v in (req_share, gpu_share) if v is not None]
+    if not vals:
+        return None
+    return max(0.01, min(0.99, max(vals)))
+
+
+def workload_regime(workload: dict, points: list[dict], signals: dict | None, step: dict | None = None) -> dict | None:
     """How the served workload's step time splits between prompt work and decode, at each concurrency point, from
-    the step tap of a diagnostic pass over that workload (one window per point). The workload's share is the mean
-    over its points; each point keeps its own share and bound. None when no point has step times: the regime is
-    then unknown, and no lever lane may start (docs/lessons.md #4)."""
+    the step tap of a diagnostic pass over that workload (one window per point), or derived from the measured
+    workload points + CUPTI step profile when optional inference-observe is not bundled. The workload's share is
+    the mean over its points; each point keeps its own share and bound."""
     sig = signals or {}
     shares = {}
     for c, mix in (sig.get("step_mix_by_conc") or {}).items():
         sh = _prefill_share(mix or {})
         if sh is not None:
             shares[int(c)] = round(sh, 4)
+    fallback_basis = None
+    if not shares and points:
+        for pt in points:
+            if not isinstance(pt, dict) or pt.get("valid") is False or pt.get("conc") is None:
+                continue
+            sh = _estimate_point_prefill_share(pt, step=step)
+            if sh is not None:
+                shares[int(pt["conc"])] = round(sh, 4)
+        if shares:
+            fallback_basis = "derived from measured workload points & CUPTI step profile (step tap unavailable)"
     if not shares or not points:
         return None
     mean = sum(shares.values()) / len(shares)
     bases = {str((sig.get("step_mix_by_conc") or {}).get(str(c), {}).get("basis") or "") for c in shares}
+    hit_rates = [float(p["prefix_cache_hit_rate"]) for p in points if isinstance(p, dict) and p.get("prefix_cache_hit_rate") is not None]
     return {"workload": workload, "measured_conc": sorted(shares), "shares": {str(c): v for c, v in shares.items()},
             "bound_by_conc": {str(c): ("prefill" if v >= 0.5 else "decode") for c, v in shares.items()},
             "prefill_share": round(mean, 3), "decode_share": round(1.0 - mean, 3),
             "bound": "prefill" if mean >= 0.5 else "decode",
-            "basis": "; ".join(sorted(b for b in bases if b)) or "summed step time per concurrency point",
-            "ttft": sig.get("ttft"), "prefix_hit_rate": sig.get("prefix_hit_rate")}
+            "basis": fallback_basis or "; ".join(sorted(b for b in bases if b)) or "summed step time per concurrency point",
+            "ttft": sig.get("ttft"), "prefix_hit_rate": sig.get("prefix_hit_rate") or (round(sum(hit_rates) / len(hit_rates), 4) if hit_rates else None)}
 
 
 def regime_matches(rec: dict, workload: dict) -> bool:

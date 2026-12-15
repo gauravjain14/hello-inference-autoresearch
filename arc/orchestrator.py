@@ -1329,6 +1329,12 @@ class Orchestrator:
         wr = self.workload_regime()
         if wr:
             return wr
+        base = self.baseline() or {}
+        if base.get("points") and not base.get("error"):
+            self.account(base, round_no=0, tag="engine-regime")
+            wr = self.workload_regime()
+            if wr:
+                return wr
         self.rec("decisions", "decision", summary=(
             f"No time accounting exists for the served workload ({self._workload_text()}). Measuring it with a "
             f"diagnostic pass before any lever lane starts (lessons #4: decode was optimized first on a workload that "
@@ -3038,7 +3044,7 @@ class Orchestrator:
         sha = self.rec("accounting", "accounting", round=round_no, tag=tag, rows=rows, summary=summ)
         if round_no == 0:
             self.kb_from_accounting(rows, sha, tag)
-        wr = accounting.workload_regime(self.workload_key(), res.get("points") or [], res.get("signals"))
+        wr = accounting.workload_regime(self.workload_key(), res.get("points") or [], res.get("signals"), step=res.get("step"))
         if wr:
             self.rec("accounting", "workload_regime", round=round_no, tag=tag, **wr,
                      summary=f"{self._workload_text()}: {wr['bound']}-bound, prefill {100 * wr['prefill_share']:.0f}% "
