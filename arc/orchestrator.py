@@ -3116,9 +3116,8 @@ class Orchestrator:
                      status="proposed", source="engine kernel plan (stand-in)")
 
     def p_winner(self) -> tuple[dict, str]:
-        # Skip redundant initial config sweep when continuing from a previously tuned parent commit;
-        # retuning still triggers automatically after any >=10% merge in p_loop().
-        tuned = None if (self.spec.origin and self.spec.origin.parent_commit) else self.tune("initial")
+        # Skip redundant initial config sweep when starting from a named setting or tuned parent commit.
+        tuned = None if (self.spec.setting or (self.spec.origin and self.spec.origin.parent_commit)) else self.tune("initial")
         self.architect_turn()
         n = self.winner_pass(0)
         return {"levers": n, "tuned": (tuned or {}).get("summary")}, f"{n} levers proposed for the open gaps"
@@ -3178,6 +3177,7 @@ class Orchestrator:
                                      "diagnostic": False, "profile": False, "skip_accuracy": True,
                                      "engine_config": conf, "engine_env": env, "job_suffix": f"tune-{key}",
                                      "layout": steering.deployed_plan(self.rid),  # the run's own, as engine_job's
+                                     **({"setting": self.spec.setting} if self.spec.setting else {}),
                                      "search": {"rep": rep, "restart_s": s["restart_s"]}}, f"tune-{key}-{n[0]}")
             if res.get("error"):
                 return {"error": str(res["error"])[:300]}

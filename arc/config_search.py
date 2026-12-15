@@ -56,7 +56,7 @@ KNOBS: tuple[Knob, ...] = (
 )
 
 DEFAULTS = {
-    "enabled": True,
+    "enabled": False,  # opt-in only: avoid wasteful blind config sweeps unless explicitly enabled
     "budget_frac": 0.15,  # share of the run's remaining GPU budget the first search may spend
     "retune_budget_frac": 0.05,  # share for a search after a big merge
     "retune_gain_pct": 10.0,  # an integration that moved the metric at least this much is a big merge
