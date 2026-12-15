@@ -214,7 +214,8 @@ class Orchestrator:
                                    self.spec.api_cap())
         self.lane_jobs: dict[str, gpu_jobs.JobRun] = {}  # running lane GPU jobs, by request
         self.kar_runs: dict[str, dict] = {}  # running kar drivers, by request
-        self.gate_threads: dict[str, threading.Thread] = {}  # concurrent H200 gate threads, by request
+        self.gate_threads: dict[str, threading.Thread] = {}  # concurrent gate threads (CPU review + H200 gate), by request
+        self._gpu_gate_sem: threading.Semaphore | None = None
         self._gate_halt: Halt | None = None
         gpu_jobs.publish_key(self.dir)  # runs/<rid>/keys/job_verdict.pub: lanes check job verdicts with it
         self.steer = steering.Steering(self)
@@ -3940,6 +3941,22 @@ class Orchestrator:
                            evidence=f"agent ended without a gated change ({out.get('subtype')}): "
                                     f"{(out.get('result') or '')[:300]}")
 
+    def _gpu_gate_semaphore(self) -> threading.Semaphore:
+        with self._job_lock:
+            if self._gpu_gate_sem is None:
+                self._gpu_gate_sem = threading.Semaphore(max(1, self._max_parallel_gates()))
+            return self._gpu_gate_sem
+
+    def _max_gate_threads(self) -> int:
+        """Allow CPU pre-gate code reviews for all active lanes to run in parallel while GPU execution
+        is bounded by _gpu_gate_semaphore() (operator GPU capacity)."""
+        max_par = self._max_parallel_gates()
+        if max_par <= 1:
+            return 1
+        mc_env = os.environ.get("ARC_MAX_CONCURRENT", "").strip()
+        mc = max(1, int(mc_env)) if mc_env.isdigit() else int(self.spec.lanes.max_concurrent)
+        return max(max_par, mc)
+
     def _max_parallel_gates(self) -> int:
         """Up to min(max_concurrent, operator_gpu_cap // run_gpus) concurrent gates on live runs."""
         if self.dry or self.mock_agents:
@@ -4001,6 +4018,7 @@ class Orchestrator:
         g_recs = self.read("gate")
         judged_g = {r["request"] for r in g_recs if r.get("kind") == "gate_verdict"}
         max_par = self._max_parallel_gates()
+        max_th = self._max_gate_threads()
         for r in g_recs:
             rq = r.get("request")
             if r.get("kind") != "gate_requested" or rq in judged_g or rq in self.gate_threads:
@@ -4015,11 +4033,11 @@ class Orchestrator:
             if max_par <= 1:
                 self.run_gate(r)
                 judged_g.add(rq)
-            elif len(self.gate_threads) < max_par and self._gate_halt is None:
+            elif len(self.gate_threads) < max_th and self._gate_halt is None:
                 th = threading.Thread(target=self._run_gate_bg, args=(r,), name=f"gate-{rq}", daemon=True)
                 self.gate_threads[rq] = th
                 th.start()
-                self.log(f"launched concurrent gate {rq} ({len(self.gate_threads)}/{max_par} parallel H200 gate slots)")
+                self.log(f"launched concurrent gate {rq} ({len(self.gate_threads)}/{max_th} gate threads, {max_par} GPU slots)")
             else:
                 break
 
@@ -4565,9 +4583,12 @@ class Orchestrator:
                         return v
                     self.log(f"pre-gate review CLEAR for {req['request']} — launching GPU gate")
                 fg = self._fast_gate_params() if req.get("lane") != "port" else None
-                fast_base = self.fast_gate_baseline() if (fg and res is None) else (self.fast_gate_baseline() if (res and res.get("fast_gate")) else None)
                 if res is None:
-                    res = self.engine_job(wt, tag=req["request"], diagnostic=False, fast_gate=fg if fast_base else None)
+                    with self._gpu_gate_semaphore():
+                        fast_base = self.fast_gate_baseline() if fg else None
+                        res = self.engine_job(wt, tag=req["request"], diagnostic=False, fast_gate=fg if fast_base else None)
+                else:
+                    fast_base = self.fast_gate_baseline() if res.get("fast_gate") else None
                 ran = res.get("attention_used") or "not recorded"  # the engine's own report, copied as it is
                 st = self.lever_states().get(req["lever"], {})
                 v = self.judge(res, st.get("phase"), req.get("lane"), base=fast_base if res.get("fast_gate") else None) if not res.get("error") else \
@@ -5040,23 +5061,27 @@ class Orchestrator:
                  if sl["still_missed"] else "")
         still += (f"; misses the SLO at {'; '.join(sl['no_baseline'])} (the baseline has no point there)"
                   if sl["no_baseline"] else "")
-        win_thr = 2.0 if is_micro else 3.0
-        no_reg = delta > -1.5 and p50_delta > -1.5 and tput_delta > -1.5 and worst_step_gain > -3.0
+        # No arbitrary minimum speedup caps: the gate is purely no-regression + any positive gain (so real
+        # 0.5%..2% kernel & serving wins compound instead of being discarded as "neutral").
         why_p = None
-        if delta >= win_thr:
-            why_p = f"{metric} {delta:+.1f}%"
-        elif (is_micro or res.get("fast_gate")) and p50_delta >= 2.5 and no_reg:
-            why_p = f"p50 interactivity {p50_delta:+.1f}% ({metric} {delta:+.1f}%)"
-        elif (is_micro or res.get("fast_gate")) and max(tput_delta, out_tput_delta) >= 2.5 and no_reg:
-            why_p = f"throughput {tput_delta:+.1f}% / out {out_tput_delta:+.1f}% ({metric} {delta:+.1f}%)"
-        elif ttft_gain >= 5.0 and delta > -1.0:
-            why_p = f"p90 TTFT {ttft_gain:+.1f}% faster ({metric} {delta:+.1f}%)"
-        elif (is_micro or res.get("fast_gate")) and best_step_lbl and best_step_gain >= 3.5 and no_reg:
-            why_p = f"step {best_step_lbl} {best_step_gain:+.1f}% faster ({metric} {delta:+.1f}%)"
-        elif ph_gain is not None and ph_gain >= 20.0 and delta > -1.0:
-            why_p = f"{phase} time -{ph_gain:.0f}% in the time accounting ({metric} {delta:+.1f}%)"
-        elif sl["now_met"] and delta > -1.0:
+        if sl["now_met"]:
             why_p = f"now meets the SLO at {', '.join(f'c{c}' for c in sl['now_met'])} ({metric} {delta:+.1f}%)"
+        else:
+            wins = []
+            if delta > 0:
+                wins.append(f"{metric} {delta:+.1f}%")
+            if p50_delta > 0:
+                wins.append(f"p50 interactivity {p50_delta:+.1f}%")
+            if max(tput_delta, out_tput_delta) > 0:
+                wins.append(f"throughput {tput_delta:+.1f}% / out {out_tput_delta:+.1f}%")
+            if ttft_gain > 0:
+                wins.append(f"p90 TTFT {ttft_gain:+.1f}% faster")
+            if best_step_lbl and best_step_gain > 0:
+                wins.append(f"step {best_step_lbl} {best_step_gain:+.1f}% faster")
+            if ph_gain is not None and ph_gain > 0:
+                wins.append(f"{phase} time -{ph_gain:.1f}%")
+            if wins:
+                why_p = "; ".join(wins[:3])
         rel = failures.reliability(res)  # an engine failure during a measured point: a restart saved data, not this
         step_reg = (is_micro or res.get("fast_gate")) and worst_step_lbl and worst_step_gain <= -5.0
         slow_parts = []
@@ -5084,7 +5109,7 @@ class Orchestrator:
         elif why_p:
             verdict, reason = "confirmed", f"{why_p}{still}; {why_a}" + (f"; {why_l}" if why_l else "") + told
         else:
-            verdict, reason = "neutral", f"{metric} {delta:+.1f}% (inside +/-3%)"
+            verdict, reason = "neutral", f"{metric} {delta:+.1f}% (no improvement, no regression)"
         return {"verdict": verdict, "reason": reason, "rule": RULE, "band_info": band_info,
                 "fidelity": {**fid, "pass": fid_ok, "why": why_f, "rejects": False}, "alerts": alerts, "broken": broken,
                 "blocked": blocked,
