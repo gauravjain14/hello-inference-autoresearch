@@ -451,6 +451,55 @@ def _scrape_raw(base: str) -> str:
         return ""
 
 
+def _metrics_sig(raw: str) -> tuple[float, float, float, float] | None:
+    if not raw:
+        return None
+    try:
+        try:
+            import live_load
+        except ImportError:
+            from infra.launcher import live_load
+        parsed = live_load.parse(raw)
+        ver = float(live_load.total(parsed, "resin:spec_verify_rows") or 0.0)
+        acc = float(live_load.total(parsed, "resin:spec_accepted_tokens") or 0.0)
+        fp = live_load.summarize(parsed, "resin", interval=False).get("forward_passes") or {}
+        dec = float(fp.get("decode_cuda_graph") or 0.0) + float(fp.get("decode_none") or 0.0)
+        pre = float(fp.get("prefill_cuda_graph") or 0.0) + float(fp.get("prefill_none") or 0.0)
+        return (ver, acc, dec, pre)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _scrape_settled(base: str, max_wait_s: float = 8.0, poll_s: float = 1.0,
+                    min_quiet_polls: int = 2) -> str:
+    """Wait briefly for Resin's async /metrics exporter to flush in-flight rank counters.
+
+    Without settling, short (~15s) c=1 sweeps miss the final 2-5s of decode/spec-dec counters
+    (including the tail spec-dec diversity prompts), spilling them into c=16 and causing noisy
+    false accept_length drops.
+    """
+    raw = _scrape_raw(base)
+    prev = _metrics_sig(raw)
+    if prev is None or max_wait_s <= 0:
+        return raw
+    deadline = time.monotonic() + float(max_wait_s)
+    quiet = 0
+    while time.monotonic() < deadline:
+        time.sleep(min(float(poll_s), max(0.05, deadline - time.monotonic())))
+        nxt = _scrape_raw(base)
+        sig = _metrics_sig(nxt)
+        if nxt:
+            raw = nxt
+        if sig is not None and sig == prev:
+            quiet += 1
+            if quiet >= min_quiet_polls:
+                break
+        else:
+            prev = sig
+            quiet = 0
+    return raw
+
+
 def _metrics_summary(raw_before: str, raw_after: str) -> dict:
     try:
         import live_load
@@ -644,7 +693,7 @@ def run_sweep(
     cohort_source: str = DATASET_REPO,
 ) -> dict:
     """Run one deterministic concurrency sweep and return a points.py-compatible measurement dict."""
-    m0 = _scrape_raw(base)
+    m0 = _scrape_settled(base)
     t0 = time.perf_counter()
     deadline = time.time() + float(max_wall_s)
     records: list[dict] = []
@@ -661,7 +710,7 @@ def run_sweep(
                 records.extend(f.result())
 
     wall_s = max(time.perf_counter() - t0, 1e-3)
-    m1 = _scrape_raw(base)
+    m1 = _scrape_settled(base)
     ms = _metrics_summary(m0, m1)
 
     ok = [r for r in records if not r.get("error")]

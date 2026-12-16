@@ -5029,8 +5029,27 @@ class Orchestrator:
                 if (p.get("retractions") or 0) > ((b or {}).get("retractions") or 0) + 2:
                     micro_issues.append(f"c{p.get('conc')}: KV retractions rose ({p.get('retractions')})")
                 c_al, b_al = p.get("accept_length"), (b or {}).get("accept_length")
-                if c_al is not None and b_al is not None and (b_al - c_al) > 0.15:
-                    micro_issues.append(f"c{p.get('conc')}: spec-dec acceptance dropped {b_al:.3f} -> {c_al:.3f}")
+                if c_al is not None and b_al is not None:
+                    c_rows = float(p.get("spec_verify_rows") or 0.0)
+                    b_rows = float((b or {}).get("spec_verify_rows") or 0.0)
+                    al_tol = 0.30 if (len(res.get("points") or []) >= 2 and min(c_rows, b_rows) < 4000.0) else 0.15
+                    if (b_al - c_al) > al_tol:
+                        micro_issues.append(f"c{p.get('conc')}: spec-dec acceptance dropped {b_al:.3f} -> {c_al:.3f}")
+        # Combined verify-row-weighted spec-dec acceptance across all micro sweeps (immune to per-sweep flush boundary bleed).
+        m_pts = [p for p in (res.get("points") or []) if p.get("micro_suite") or p.get("mode") == "micro"]
+        if len(m_pts) >= 2:
+            c_rows_tot = sum(float(p.get("spec_verify_rows") or 0.0) for p in m_pts)
+            c_acc_tot = sum(float(p.get("spec_accepted_tokens") or 0.0) for p in m_pts)
+            b_m_pts = [bpts[p.get("conc")] for p in m_pts if p.get("conc") in bpts]
+            b_rows_tot = sum(float(b.get("spec_verify_rows") or 0.0) for b in b_m_pts)
+            b_acc_tot = sum(float(b.get("spec_accepted_tokens") or 0.0) for b in b_m_pts)
+            if c_rows_tot > 0 and b_rows_tot > 0:
+                c_comb_al = 1.0 + c_acc_tot / c_rows_tot
+                b_comb_al = 1.0 + b_acc_tot / b_rows_tot
+                if (b_comb_al - c_comb_al) > 0.15:
+                    micro_issues.append(
+                        f"combined: spec-dec acceptance dropped {b_comb_al:.3f} -> {c_comb_al:.3f}"
+                    )
         if ratios:
             delta = (_geomean(ratios) - 1) * 100
             metric = "p90 interactivity (geomean over concurrency points)"
