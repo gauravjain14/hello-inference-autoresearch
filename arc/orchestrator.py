@@ -2483,7 +2483,7 @@ class Orchestrator:
         prefix = "micro-base" if mode == "micro" else "fast-base"
         return f"{prefix}-{head[:8]}"
 
-    def fast_gate_baseline(self) -> dict | None:
+    def fast_gate_baseline(self, head: str | None = None) -> dict | None:
         """Measure (once per integration HEAD commit) an apples-to-apples fast-gate baseline on integration HEAD
         so fast candidate gates compare like-for-like (same mode, duration_s, conc) while keeping official
         accuracy/fidelity from self.baseline()."""
@@ -2492,7 +2492,7 @@ class Orchestrator:
             return None
         with self._fast_base_lock:
             integ, _ = self.integration()
-            head = agents.head(integ)
+            head = head or agents.head(integ)
             tag = self._fast_base_tag(head, fg)
             saved_p = self.dir / "jobs" / tag / "result.json"
             fres = None
@@ -5909,7 +5909,8 @@ class Orchestrator:
         self.guard()
         # write-ahead: a round's merges are on record before they exist, so a halt or a crash before its gate can
         # always be undone (abort_integration now, recover_integration on resume): no merge stays ungated
-        self.rec("loop", "integration_started", round=self.round_no, base=agents.head(integ),
+        pre_merge_head = agents.head(integ)
+        self.rec("loop", "integration_started", round=self.round_no, base=pre_merge_head,
                  levers=[v["lever"] for v in confirmed])
         for v in confirmed:
             m = agents.merge(integ, v["commit"])  # the gated, reviewed commit, not whatever the branch holds now
@@ -5934,7 +5935,7 @@ class Orchestrator:
             if fg:
                 # Fast blocking integration (<=20 min): full 1,319-Q GSM8K + fidelity + multi-regime step profile +
                 # deterministic stratified micro-suite at c=1 & c=16. Full 3x3,600s AgentX runs non-blocking nightly.
-                integ_base = self.fast_gate_baseline()
+                integ_base = self.fast_gate_baseline(head=pre_merge_head)
                 fg_integ = {**fg, "fast_accuracy_n": None}
                 res = self._reuse_integration_result(integ, tag, confirmed=confirmed if len(merged) == 1 else None,
                                                      allow_fast=True)
