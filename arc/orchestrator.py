@@ -2464,7 +2464,7 @@ class Orchestrator:
         if not dur or dur <= 0 or w.kind != "agentx" or w.duration <= dur or not w.conc:
             return None
         mode = str(getattr(self.spec.lanes, "fast_gate_mode", None) or os.environ.get("ARC_FAST_GATE_MODE", "fast") or "fast")
-        default_conc = sorted({1, max(w.conc)}) if mode == "micro" else [max(w.conc)]
+        default_conc = sorted(set(w.conc)) if mode == "micro" else [max(w.conc)]
         conc = list(self.spec.lanes.fast_gate_conc or default_conc)
         out: dict = {"fast_gate": True, "mode": mode, "conc": conc, "duration_s": int(dur)}
         fan = getattr(self.spec.lanes, "fast_accuracy_n", None)
@@ -2501,8 +2501,21 @@ class Orchestrator:
                     cand = json.loads(saved_p.read_text())
                     pts = cand.get("points") or []
                     want_mode = str(fg.get("mode") or "fast")
+                    want_concs = {int(c) for c in (fg.get("conc") or [])}
+                    got_concs = {int(p.get("conc") or 0) for p in pts}
+                    schema_ok = (
+                        want_mode != "micro"
+                        or all(
+                            p.get("p50_itl_ms") is not None
+                            and p.get("p90_itl_ms") is not None
+                            and (p.get("acceptance_length") is not None or p.get("spec_verify_rows") in (None, 0))
+                            for p in pts
+                        )
+                    )
                     if (not cand.get("error") and pts and all(p.get("valid") is not False for p in pts)
-                            and all((p.get("mode") or "fast") == want_mode for p in pts)):
+                            and all((p.get("mode") or "fast") == want_mode for p in pts)
+                            and (not want_concs or want_concs.issubset(got_concs))
+                            and schema_ok):
                         fres = cand
                 except (OSError, ValueError):
                     fres = None
@@ -5002,39 +5015,65 @@ class Orchestrator:
         bpts = {p["conc"]: p for p in base.get("points") or [] if p.get("valid") is not False}
         ratios, p50_ratios, tput_ratios, out_tput_ratios, ttft_bad = [], [], [], [], False
         micro_issues: list[str] = []
+        per_conc_regs: list[str] = []
         is_micro = any(p.get("micro_suite") or p.get("mode") == "micro" for p in (res.get("points") or []))
         for p in res.get("points") or []:
+            c_lbl = f"c{p.get('conc')}"
             b = bpts.get(p.get("conc"))
             if b and b.get("p90_intvty") and p.get("p90_intvty") and p.get("valid") is not False:
-                ratios.append(p["p90_intvty"] / b["p90_intvty"])
+                r_p90 = p["p90_intvty"] / b["p90_intvty"]
+                ratios.append(r_p90)
+                if (is_micro or res.get("fast_gate")) and r_p90 <= 0.985:
+                    per_conc_regs.append(f"{c_lbl} p90i {(r_p90 - 1) * 100:+.1f}%")
                 if b.get("p50_intvty") and p.get("p50_intvty"):
-                    p50_ratios.append(p["p50_intvty"] / b["p50_intvty"])
+                    r_p50 = p["p50_intvty"] / b["p50_intvty"]
+                    p50_ratios.append(r_p50)
+                    if (is_micro or res.get("fast_gate")) and r_p50 <= 0.985:
+                        per_conc_regs.append(f"{c_lbl} p50i {(r_p50 - 1) * 100:+.1f}%")
                 if b.get("tput_per_gpu") and p.get("tput_per_gpu"):
-                    tput_ratios.append(p["tput_per_gpu"] / b["tput_per_gpu"])
+                    r_tp = p["tput_per_gpu"] / b["tput_per_gpu"]
+                    tput_ratios.append(r_tp)
+                    if (is_micro or res.get("fast_gate")) and r_tp <= 0.985:
+                        per_conc_regs.append(f"{c_lbl} tput {(r_tp - 1) * 100:+.1f}%")
                 if b.get("output_tput_per_gpu") and p.get("output_tput_per_gpu"):
-                    out_tput_ratios.append(p["output_tput_per_gpu"] / b["output_tput_per_gpu"])
-                if (b.get("p90_ttft") and p.get("p90_ttft")
-                        and p["p90_ttft"] > max(TTFT_FACTOR * b["p90_ttft"], b["p90_ttft"] + TTFT_NOISE_FLOOR_S)):
-                    ttft_bad = True
+                    r_otp = p["output_tput_per_gpu"] / b["output_tput_per_gpu"]
+                    out_tput_ratios.append(r_otp)
+                    if (is_micro or res.get("fast_gate")) and r_otp <= 0.985:
+                        per_conc_regs.append(f"{c_lbl} out_tput {(r_otp - 1) * 100:+.1f}%")
+                if b.get("p50_ttft") and p.get("p50_ttft"):
+                    if (is_micro or res.get("fast_gate")) and p["p50_ttft"] > max(1.02 * b["p50_ttft"], b["p50_ttft"] + 0.010):
+                        per_conc_regs.append(f"{c_lbl} p50_ttft {b['p50_ttft'] * 1000:.0f}->{p['p50_ttft'] * 1000:.0f}ms")
+                if b.get("p90_ttft") and p.get("p90_ttft"):
+                    if (is_micro or res.get("fast_gate")):
+                        if p["p90_ttft"] > max(1.05 * b["p90_ttft"], b["p90_ttft"] + 0.050):
+                            per_conc_regs.append(f"{c_lbl} p90_ttft {b['p90_ttft']:.2f}->{p['p90_ttft']:.2f}s")
+                    elif p["p90_ttft"] > max(TTFT_FACTOR * b["p90_ttft"], b["p90_ttft"] + TTFT_NOISE_FLOOR_S):
+                        ttft_bad = True
+                b_hit = b.get("prefix_cache_hit_rate") if b.get("prefix_cache_hit_rate") is not None else b.get("cache_hit_rate")
+                c_hit = p.get("prefix_cache_hit_rate") if p.get("prefix_cache_hit_rate") is not None else p.get("cache_hit_rate")
+                if (is_micro or res.get("fast_gate")) and b_hit is not None and c_hit is not None and (b_hit - c_hit) > 0.02:
+                    per_conc_regs.append(f"{c_lbl} cache_hit {b_hit:.3f}->{c_hit:.3f}")
             # Hard micro-suite health checks: CUDA graph coverage, spec-dec acceptance, aborts/retractions.
             if p.get("micro_suite") or p.get("mode") == "micro":
                 fp = p.get("forward_passes") or {}
                 bfp = (b or {}).get("forward_passes") or {}
                 if (fp.get("decode_none") or 0) > (bfp.get("decode_none") or 0):
-                    micro_issues.append(f"c{p.get('conc')}: eager decode fallback (decode_none={fp.get('decode_none')})")
+                    micro_issues.append(f"{c_lbl}: eager decode fallback (decode_none={fp.get('decode_none')})")
                 if (fp.get("prefill_none") or 0) > (bfp.get("prefill_none") or 0):
-                    micro_issues.append(f"c{p.get('conc')}: eager prefill fallback (prefill_none={fp.get('prefill_none')})")
+                    micro_issues.append(f"{c_lbl}: eager prefill fallback (prefill_none={fp.get('prefill_none')})")
                 if (p.get("aborts") or 0) > ((b or {}).get("aborts") or 0):
-                    micro_issues.append(f"c{p.get('conc')}: aborted requests ({p.get('aborts')})")
-                if (p.get("retractions") or 0) > ((b or {}).get("retractions") or 0) + 2:
-                    micro_issues.append(f"c{p.get('conc')}: KV retractions rose ({p.get('retractions')})")
-                c_al, b_al = p.get("accept_length"), (b or {}).get("accept_length")
+                    micro_issues.append(f"{c_lbl}: aborted requests ({p.get('aborts')})")
+                if (p.get("retractions") or 0) > ((b or {}).get("retractions") or 0):
+                    micro_issues.append(f"{c_lbl}: KV retractions rose ({p.get('retractions')})")
+                c_al = p.get("acceptance_length") if p.get("acceptance_length") is not None else p.get("accept_length")
+                b_al = ((b or {}).get("acceptance_length") if (b or {}).get("acceptance_length") is not None
+                        else (b or {}).get("accept_length"))
                 if c_al is not None and b_al is not None:
                     c_rows = float(p.get("spec_verify_rows") or 0.0)
                     b_rows = float((b or {}).get("spec_verify_rows") or 0.0)
-                    al_tol = 0.30 if (len(res.get("points") or []) >= 2 and min(c_rows, b_rows) < 4000.0) else 0.15
+                    al_tol = 0.15 if min(c_rows, b_rows) < 4000.0 else 0.10
                     if (b_al - c_al) > al_tol:
-                        micro_issues.append(f"c{p.get('conc')}: spec-dec acceptance dropped {b_al:.3f} -> {c_al:.3f}")
+                        micro_issues.append(f"{c_lbl}: spec-dec acceptance dropped {b_al:.3f} -> {c_al:.3f}")
         # Combined verify-row-weighted spec-dec acceptance across all micro sweeps (immune to per-sweep flush boundary bleed).
         m_pts = [p for p in (res.get("points") or []) if p.get("micro_suite") or p.get("mode") == "micro"]
         if len(m_pts) >= 2:
@@ -5046,7 +5085,7 @@ class Orchestrator:
             if c_rows_tot > 0 and b_rows_tot > 0:
                 c_comb_al = 1.0 + c_acc_tot / c_rows_tot
                 b_comb_al = 1.0 + b_acc_tot / b_rows_tot
-                if (b_comb_al - c_comb_al) > 0.15:
+                if (b_comb_al - c_comb_al) > 0.08:
                     micro_issues.append(
                         f"combined: spec-dec acceptance dropped {b_comb_al:.3f} -> {c_comb_al:.3f}"
                     )
@@ -5096,36 +5135,40 @@ class Orchestrator:
                  if sl["still_missed"] else "")
         still += (f"; misses the SLO at {'; '.join(sl['no_baseline'])} (the baseline has no point there)"
                   if sl["no_baseline"] else "")
-        # No arbitrary minimum speedup caps: the gate is purely no-regression + any positive gain (so real
-        # 0.5%..2% kernel & serving wins compound instead of being discarded as "neutral").
+        # Strict no-regression gate: confirm on ANY genuine improvement (>= 0.5% on at least one metric or
+        # step regime) ONLY when ZERO other metrics, concurrencies, or step regimes regress.
         why_p = None
         if sl["now_met"]:
             why_p = f"now meets the SLO at {', '.join(f'c{c}' for c in sl['now_met'])} ({metric} {delta:+.1f}%)"
         else:
             wins = []
-            if delta > 0:
+            if delta >= 0.5:
                 wins.append(f"{metric} {delta:+.1f}%")
-            if p50_delta > 0:
+            if p50_delta >= 0.5:
                 wins.append(f"p50 interactivity {p50_delta:+.1f}%")
-            if max(tput_delta, out_tput_delta) > 0:
+            if max(tput_delta, out_tput_delta) >= 0.5:
                 wins.append(f"throughput {tput_delta:+.1f}% / out {out_tput_delta:+.1f}%")
-            if ttft_gain > 0:
+            if ttft_gain >= 1.0:
                 wins.append(f"p90 TTFT {ttft_gain:+.1f}% faster")
-            if best_step_lbl and best_step_gain > 0:
+            if best_step_lbl and best_step_gain >= 0.5:
                 wins.append(f"step {best_step_lbl} {best_step_gain:+.1f}% faster")
-            if ph_gain is not None and ph_gain > 0:
+            if ph_gain is not None and ph_gain >= 1.0:
                 wins.append(f"{phase} time -{ph_gain:.1f}%")
             if wins:
                 why_p = "; ".join(wins[:3])
         rel = failures.reliability(res)  # an engine failure during a measured point: a restart saved data, not this
-        step_reg = (is_micro or res.get("fast_gate")) and worst_step_lbl and worst_step_gain <= -5.0
-        slow_parts = []
-        if delta <= -3.0:
+        step_reg_thr = -1.0 if (is_micro or res.get("fast_gate")) else -3.0
+        step_reg = worst_step_lbl and worst_step_gain <= step_reg_thr
+        agg_reg_thr = -1.0 if (is_micro or res.get("fast_gate")) else -3.0
+        slow_parts = list(per_conc_regs)
+        if delta <= agg_reg_thr:
             slow_parts.append(f"{metric} {delta:+.1f}%")
-        if (is_micro or res.get("fast_gate")) and p50_delta <= -3.0:
+        if (is_micro or res.get("fast_gate")) and p50_ratios and p50_delta <= agg_reg_thr:
             slow_parts.append(f"p50 interactivity {p50_delta:+.1f}%")
-        if (is_micro or res.get("fast_gate")) and tput_delta <= -3.0:
+        if (is_micro or res.get("fast_gate")) and tput_ratios and tput_delta <= agg_reg_thr:
             slow_parts.append(f"throughput {tput_delta:+.1f}%")
+        if (is_micro or res.get("fast_gate")) and out_tput_ratios and out_tput_delta <= agg_reg_thr:
+            slow_parts.append(f"output throughput {out_tput_delta:+.1f}%")
         if ttft_bad:
             slow_parts.append("p90 TTFT regressed >10%")
         if step_reg:
@@ -5956,12 +5999,12 @@ class Orchestrator:
             raise
         self.rec("gate", "gate_verdict", request=tag, agent="orchestrator", lane="integration",
                  lever=f"integration of round {self.round_no}: " + "; ".join(merged)[:300], branch=branch,
-                 commit=agents.head(integ), merged=merged if v["verdict"] in ("confirmed", "neutral") else [],
-                 reverted=[] if v["verdict"] in ("confirmed", "neutral") else merged,
+                 commit=agents.head(integ), merged=merged if v["verdict"] == "confirmed" else [],
+                 reverted=[] if v["verdict"] == "confirmed" else merged,
                  **({"fast_integration": True, "official_pending": True} if fg else {}),
                  **{k: v.get(k) for k in ("verdict", "reason", "rule", "fidelity", "accuracy", "perf", "slo", "reliability", "alerts",
                                           "broken", "points")})
-        if v["verdict"] in ("confirmed", "neutral"):
+        if v["verdict"] == "confirmed":
             new_head = agents.head(integ)
             if fg and not res.get("error") and (res.get("points") or []):
                 # Seed next round's fast/micro baseline directly from this merge gate (zero duplicate baseline run!).

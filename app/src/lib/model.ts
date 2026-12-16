@@ -16,10 +16,10 @@ export function pointToM(p: any): M {
     p90i: p.p90_intvty,
     p50ttft: isNum(p.p50_ttft) ? s2ms(p.p50_ttft) : p.p50_ttft_ms,
     p90ttft: isNum(p.p90_ttft) ? s2ms(p.p90_ttft) : p.p90_ttft_ms,
-    p50itl: p.p50_itl_ms,
-    p90itl: p.p90_itl_ms,
+    p50itl: p.p50_itl_ms ?? s2ms(p.p50_itl),
+    p90itl: p.p90_itl_ms ?? s2ms(p.p90_itl),
     hit: p.cache_hit_rate ?? p.prefix_cache_hit_rate,
-    al: p.acceptance_length,
+    al: p.acceptance_length ?? p.accept_length,
     req: p.requests,
     err: p.errors,
     valid: p.valid !== false && p.harness_valid !== false,
@@ -431,7 +431,9 @@ export function buildsFor(t: Target, exps?: Exp[]): Build[] {
         gsm8k: engGsm,
         status: 'engine',
         about: isOngoing
-          ? 'Latest merged checkpoint verified on the official 3,600 s benchmark (0 errors). Optimization is ongoing toward hardware speed of light.'
+          ? (engMode === 'official'
+            ? 'Latest merged checkpoint verified on the official 3,600 s benchmark (0 errors). Optimization is ongoing toward hardware speed of light.'
+            : 'Latest merged checkpoint verified on the stratified AgentX micro-suite (c=1, 8, 16) + full 1,319-Q GSM8K (0 errors). Official 3,600 s runs nightly.')
           : 'Last merged mainline build — cleared speed, accuracy, and independent code review. Deploy this channel for guaranteed production performance.',
       })
     }

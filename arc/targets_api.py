@@ -446,7 +446,7 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
             "c16_p90_intvty": round(float(c16["p90_intvty"]), 2) if c16.get("p90_intvty") is not None else None,
             "c16_p90_ttft_ms": round(float(c16["p90_ttft"]) * 1000.0, 1) if c16.get("p90_ttft") is not None else None,
             "c16_cache_hit_rate": round(float(c16["prefix_cache_hit_rate"]), 4) if c16.get("prefix_cache_hit_rate") is not None else None,
-            "c16_acceptance_length": round(float(c16["acceptance_length"]), 3) if c16.get("acceptance_length") is not None else None,
+            "c16_acceptance_length": round(float(c16["acceptance_length"] if c16.get("acceptance_length") is not None else c16["accept_length"]), 3) if (c16.get("acceptance_length") is not None or c16.get("accept_length") is not None) else None,
         }
         out["confirmed_gates"].append(entry)
         t16 = entry["c16_tput_per_gpu"] or 0.0

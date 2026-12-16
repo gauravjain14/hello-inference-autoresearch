@@ -373,12 +373,30 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
             if by_b.get(bname):
                 interleaved.append(by_b[bname].pop(0))
 
-    # Build c=1 cohort: 3 DISJOINT multi-turn AgentX sessions (medium, long, ultra_long; 3 turns each)
-    # + 4 dedicated multi-domain spec-dec diversity prompts = 13 deterministic c=1 requests (~45-55s).
+    # Build disjoint c=8 cohort (8 stratified multi-turn AgentX sessions across medium/long/ultra_long).
+    c8_buckets = (("short", 1_500, 16_000, 1), ("medium", 16_000, 48_000, 2), ("long", 48_000, 110_000, 4), ("ultra_long", 110_000, 220_000, 1))
+    c8_raw: list[dict] = []
+    for bname, lo, hi, count in c8_buckets:
+        c8_raw.extend(_pick_from_bucket(lo, hi, count, bname, max_turns))
+    if len(c8_raw) < 8:
+        c8_raw.extend(_pick_from_bucket(16_000, 110_000, 8 - len(c8_raw), "medium", max_turns))
+    c8_by_b: dict[str, list[dict]] = {}
+    for s in c8_raw:
+        c8_by_b.setdefault(s["bucket"], []).append(s)
+    c8_sessions: list[dict] = []
+    for _ in range(len(c8_raw)):
+        for bname, _, _, _ in BUCKETS:
+            if c8_by_b.get(bname):
+                c8_sessions.append(c8_by_b[bname].pop(0))
+
+    # Build c=1 cohort: 3 DISJOINT multi-turn AgentX sessions (medium, long, ultra_long; 4 turns each = 12 reqs)
+    # + 2x dedicated multi-domain spec-dec diversity prompts (8 reqs) = 20 deterministic c=1 requests (~28-35s)
+    # to keep c=1 median and throughput run-to-run variance tight.
     c1_sessions: list[dict] = []
     for bname, lo, hi, _ in (("medium", 16_000, 48_000, 1), ("long", 48_000, 110_000, 1), ("ultra_long", 110_000, 200_000, 1)):
-        c1_sessions.extend(_pick_from_bucket(lo, hi, 1, bname, 3))
+        c1_sessions.extend(_pick_from_bucket(lo, hi, 1, bname, max_turns))
     c1_sessions.extend(SPECDEC_DIVERSITY_SESSIONS)
+    c1_sessions.extend([{**s, "session_id": f"{s['session_id']}_r2"} for s in SPECDEC_DIVERSITY_SESSIONS])
 
     out = {
         "source": DATASET_REPO,
@@ -386,6 +404,7 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
         "total_candidates": len(metas),
         "bucket_counts": bucket_counts,
         "c1_sessions": c1_sessions,
+        "c8_sessions": c8_sessions,
         "c16_sessions": interleaved,
     }
     Path(out_path).write_text(json.dumps(out))
@@ -393,8 +412,8 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
 
 def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens_cap: int = 224) -> dict:
     """Build (or load cached) deterministic stratified AgentX cohort inside the container."""
-    cache_p = Path(work) / "micro_cohort.json"
-    vol_cache = Path("/results") / f"micro_cohort_agentx_v1_{int(context)}_{int(max_tokens_cap)}.json"
+    cache_p = Path(work) / "micro_cohort_v2.json"
+    vol_cache = Path("/results") / f"micro_cohort_agentx_v2_{int(context)}_{int(max_tokens_cap)}.json"
     if cache_p.is_file():
         return json.loads(cache_p.read_text())
     if vol_cache.is_file():
@@ -433,10 +452,15 @@ def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens
         {**SPECDEC_DIVERSITY_SESSIONS[i % len(SPECDEC_DIVERSITY_SESSIONS)], "session_id": f"fallback_{i}"}
         for i in range(16)
     ]
+    c8_fallback = [
+        {**SPECDEC_DIVERSITY_SESSIONS[i % len(SPECDEC_DIVERSITY_SESSIONS)], "session_id": f"fallback_c8_{i}"}
+        for i in range(8)
+    ]
     cohort = {
         "source": "fallback_specdec_diversity",
         "bucket_counts": {"specdec": len(c16_fallback)},
         "c1_sessions": list(SPECDEC_DIVERSITY_SESSIONS),
+        "c8_sessions": c8_fallback,
         "c16_sessions": c16_fallback,
     }
     cache_p.write_text(json.dumps(cohort))
@@ -636,8 +660,10 @@ def _stream_turn(base: str, model: str, messages: list[dict], max_tokens: int,
     }
 
 
-def _run_session(base: str, model: str, session: dict, deadline: float) -> list[dict]:
+def _run_session(base: str, model: str, session: dict, deadline: float, start_delay_s: float = 0.0) -> list[dict]:
     """Execute one multi-turn conversation sequentially with real model replies appended."""
+    if start_delay_s > 0.0:
+        time.sleep(min(float(start_delay_s), max(0.0, deadline - time.time())))
     rows: list[dict] = []
     history: list[dict] = []
     sid = session.get("session_id", "")
@@ -704,8 +730,14 @@ def run_sweep(
                 break
             records.extend(_run_session(base, model, s, deadline))
     else:
+        # Deterministic staggered launch prevents all N cold 60K-160K turn-0 prefills from slamming t=0.000
+        # simultaneously (eliminating artificial 20+ s burst-queueing TTFT while exercising steady concurrency).
+        stagger_s = 0.5
         with concurrent.futures.ThreadPoolExecutor(max_workers=conc) as pool:
-            futs = [pool.submit(_run_session, base, model, s, deadline) for s in sessions]
+            futs = [
+                pool.submit(_run_session, base, model, s, deadline, idx * stagger_s)
+                for idx, s in enumerate(sessions)
+            ]
             for f in concurrent.futures.as_completed(futs):
                 records.extend(f.result())
 
@@ -771,21 +803,31 @@ def run_sweep(
         "p50_intvty": round(1.0 / p50_itl, 2) if p50_itl else None,
         "p90_itl": round(p90_itl, 6) if p90_itl else None,
         "p50_itl": round(p50_itl, 6) if p50_itl else None,
+        "p90_itl_ms": round(p90_itl * 1000.0, 2) if p90_itl else None,
+        "p50_itl_ms": round(p50_itl * 1000.0, 2) if p50_itl else None,
         "tput_per_gpu": tput_per_gpu,
         "output_tput_per_gpu": out_tput_per_gpu,
         "p90_ttft": round(p90_ttft, 3) if p90_ttft is not None else None,
         "p50_ttft": round(p50_ttft, 3) if p50_ttft is not None else None,
+        "p90_ttft_ms": round(p90_ttft * 1000.0, 1) if p90_ttft is not None else None,
+        "p50_ttft_ms": round(p50_ttft * 1000.0, 1) if p50_ttft is not None else None,
         "requests": len(ok),
+        "requests_scored": len(ok),
         "requests_finished": len(ok),
         "requests_failed": len(errs),
         "errors": len(errs),
         "error_samples": [r["error"] for r in errs[:3]],
+        "input_tokens": total_prompt,
         "prompt_tokens": total_prompt,
         "output_tokens": total_output,
         "cache_hit_rate": ms["cache_hit_rate"],
         "prefix_cache_hit_rate": ms["cache_hit_rate"],
+        "cache_hit_source": "resin:cached_tokens / resin:prompt_tokens",
         "cached_token_share": ms["cached_token_share"],
+        "acceptance_length": ms["accept_length"],
         "accept_length": ms["accept_length"],
+        "acceptance_source": "1 + resin:spec_accepted_tokens / resin:spec_verify_rows",
+        "server_metrics": "resin",
         "spec_draft_tokens": ms["spec_draft_tokens"],
         "spec_accepted_tokens": ms["spec_accepted_tokens"],
         "spec_verify_rows": ms["spec_verify_rows"],
@@ -797,6 +839,7 @@ def run_sweep(
         "kv_slab_use": ms["kv_slab_use"],
         "by_bucket": by_bucket,
         "fresh_server": False,
+        "harness_valid": valid,
         "valid": valid,
         "invalid_reason": None if valid else f"micro_bench invalid (ok={len(ok)}, errs={len(errs)}, out={total_output})",
     }
@@ -819,7 +862,8 @@ def run_micro_suite(
     print(
         f"[micro_bench] cohort={cohort.get('source')} extract_s={cohort.get('extract_s')} "
         f"buckets={cohort.get('bucket_counts')} "
-        f"c1={len(cohort.get('c1_sessions') or [])} c16={len(cohort.get('c16_sessions') or [])}",
+        f"c1={len(cohort.get('c1_sessions') or [])} c8={len(cohort.get('c8_sessions') or [])} "
+        f"c16={len(cohort.get('c16_sessions') or [])}",
         flush=True,
     )
     for w_idx in range(2):
@@ -833,12 +877,18 @@ def run_micro_suite(
 
     pts: list[dict] = []
     for c in concs:
-        sessions = cohort["c1_sessions"] if int(c) <= 1 else cohort["c16_sessions"]
-        cap = min(float(per_sweep_cap_s), 90.0) if int(c) <= 1 else float(per_sweep_cap_s)
+        ci = int(c)
+        if ci <= 1:
+            sessions = cohort["c1_sessions"]
+        elif ci <= 8 and cohort.get("c8_sessions"):
+            sessions = cohort["c8_sessions"]
+        else:
+            sessions = cohort["c16_sessions"]
+        cap = min(float(per_sweep_cap_s), 90.0) if ci <= 1 else float(per_sweep_cap_s)
         pt = run_sweep(
             base=base,
             model=model,
-            conc=int(c),
+            conc=ci,
             sessions=sessions,
             gpus=gpus,
             gpu_names=gpu_names,
@@ -847,9 +897,9 @@ def run_micro_suite(
         )
         pts.append(pt)
         print(
-            f"[micro_bench] c{c}: p50i={pt['p50_intvty']} p90i={pt['p90_intvty']} "
-            f"tput={pt['tput_per_gpu']} out_tput={pt['output_tput_per_gpu']} "
-            f"p90_ttft={pt['p90_ttft']}s AL={pt['accept_length']} hit={pt['cache_hit_rate']} "
+            f"[micro_bench] c{ci}: p50i={pt['p50_intvty']} p90i={pt['p90_intvty']} "
+            f"itl_ms={pt['p50_itl_ms']}/{pt['p90_itl_ms']} tput={pt['tput_per_gpu']} out_tput={pt['output_tput_per_gpu']} "
+            f"ttft={pt['p50_ttft']}s/{pt['p90_ttft']}s AL={pt['acceptance_length']} hit={pt['cache_hit_rate']} "
             f"cached_share={pt['cached_token_share']} graph={pt['graph_coverage']} "
             f"reqs={pt['requests']} err={pt['errors']} in {pt['duration_s']}s",
             flush=True,
