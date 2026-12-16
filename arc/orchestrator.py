@@ -3825,6 +3825,8 @@ class Orchestrator:
     def _wait(self, names: list[str], recs: dict, done: set, t0: float, limit_s: float) -> None:
         held0 = self.steer.paused_s  # time the owner holds the run paused does not count against the agents
         paused: dict[str, float] = {}  # agent -> when it resumes (the model API cut it off)
+        review_grace: dict[str, float] = {}  # agent -> deadline after a pre_review_blocked verdict (12m fix grace)
+        seen_blocked: set[str] = set()
         while True:
             self.serve_requests()
             live = [n for n in names if n not in done and agents.alive(recs[n]["pid"])]
@@ -3848,14 +3850,28 @@ class Orchestrator:
                     raise h
                 return
             self.check()
+            # Grant a 12-min grace window whenever a pre-gate review blocks an agent near its time limit
+            # so it can fix blocking findings and re-submit instead of being killed 5s after review returns.
+            g_recs = self.read("gate")
+            judged_reqs = {gr.get("request") for gr in g_recs if gr.get("kind") == "gate_verdict"}
+            for gr in g_recs:
+                if (gr.get("kind") == "gate_verdict" and gr.get("verdict") == "pre_review_blocked"
+                        and gr.get("agent") in live and gr.get("request") not in seen_blocked):
+                    seen_blocked.add(gr["request"])
+                    ag = gr["agent"]
+                    if ag not in review_grace:
+                        review_grace[ag] = time.time() + 720.0
+                        self.log(f"granted 12m post-review fix grace to {ag} after {gr.get('request')}")
             if time.time() - t0 - (self.steer.paused_s - held0) > limit_s:
-                # Never cut off an agent that already submitted a gate currently executing in gate_threads.
-                active_gate_agents = set()
-                if self.gate_threads:
-                    for gr in self.read("gate"):
-                        if gr.get("kind") == "gate_requested" and gr.get("request") in self.gate_threads:
-                            active_gate_agents.add(gr.get("agent"))
-                to_stop = [n for n in live if n not in active_gate_agents]
+                # Never cut off an agent with an active or queued gate, or inside its post-review fix grace window.
+                now = time.time()
+                protected = {
+                    gr.get("agent") for gr in g_recs
+                    if gr.get("kind") == "gate_requested"
+                    and (gr.get("request") in self.gate_threads or gr.get("request") not in judged_reqs)
+                }
+                protected |= {ag for ag, until in review_grace.items() if now < until}
+                to_stop = [n for n in live if n not in protected]
                 if to_stop:
                     for n in to_stop:
                         agents.stop(recs[n]["pid"])
