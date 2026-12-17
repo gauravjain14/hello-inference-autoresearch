@@ -373,7 +373,16 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
             if by_b.get(bname):
                 interleaved.append(by_b[bname].pop(0))
 
-    # Build disjoint c=8 cohort (8 stratified multi-turn AgentX sessions across medium/long/ultra_long).
+    # Build c=1 cohort FIRST so its exact sessions remain invariant regardless of other concurrencies:
+    # 3 DISJOINT multi-turn AgentX sessions (medium, long, ultra_long; 4 turns each = 12 reqs)
+    # + 2x dedicated multi-domain spec-dec diversity prompts (8 reqs) = 20 deterministic c=1 requests.
+    c1_sessions: list[dict] = []
+    for bname, lo, hi, _ in (("medium", 16_000, 48_000, 1), ("long", 48_000, 110_000, 1), ("ultra_long", 110_000, 200_000, 1)):
+        c1_sessions.extend(_pick_from_bucket(lo, hi, 1, bname, max_turns))
+    c1_sessions.extend(SPECDEC_DIVERSITY_SESSIONS)
+    c1_sessions.extend([{**s, "session_id": f"{s['session_id']}_r2"} for s in SPECDEC_DIVERSITY_SESSIONS])
+
+    # Build disjoint c=8 cohort (8 stratified multi-turn AgentX sessions across short/medium/long/ultra_long).
     c8_buckets = (("short", 1_500, 16_000, 1), ("medium", 16_000, 48_000, 2), ("long", 48_000, 110_000, 4), ("ultra_long", 110_000, 220_000, 1))
     c8_raw: list[dict] = []
     for bname, lo, hi, count in c8_buckets:
@@ -389,15 +398,6 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
             if c8_by_b.get(bname):
                 c8_sessions.append(c8_by_b[bname].pop(0))
 
-    # Build c=1 cohort: 3 DISJOINT multi-turn AgentX sessions (medium, long, ultra_long; 4 turns each = 12 reqs)
-    # + 2x dedicated multi-domain spec-dec diversity prompts (8 reqs) = 20 deterministic c=1 requests (~28-35s)
-    # to keep c=1 median and throughput run-to-run variance tight.
-    c1_sessions: list[dict] = []
-    for bname, lo, hi, _ in (("medium", 16_000, 48_000, 1), ("long", 48_000, 110_000, 1), ("ultra_long", 110_000, 200_000, 1)):
-        c1_sessions.extend(_pick_from_bucket(lo, hi, 1, bname, max_turns))
-    c1_sessions.extend(SPECDEC_DIVERSITY_SESSIONS)
-    c1_sessions.extend([{**s, "session_id": f"{s['session_id']}_r2"} for s in SPECDEC_DIVERSITY_SESSIONS])
-
     out = {
         "source": DATASET_REPO,
         "extract_s": round(time.time() - t0, 2),
@@ -412,8 +412,8 @@ def _extract_cohort_direct(spec_path: str, out_path: str) -> None:
 
 def build_cohort(work: str, model: str, tokenizer: str, context: int, max_tokens_cap: int = 224) -> dict:
     """Build (or load cached) deterministic stratified AgentX cohort inside the container."""
-    cache_p = Path(work) / "micro_cohort_v2.json"
-    vol_cache = Path("/results") / f"micro_cohort_agentx_v2_{int(context)}_{int(max_tokens_cap)}.json"
+    cache_p = Path(work) / "micro_cohort_v3.json"
+    vol_cache = Path("/results") / f"micro_cohort_agentx_v3_{int(context)}_{int(max_tokens_cap)}.json"
     if cache_p.is_file():
         return json.loads(cache_p.read_text())
     if vol_cache.is_file():
@@ -660,7 +660,21 @@ def _stream_turn(base: str, model: str, messages: list[dict], max_tokens: int,
     }
 
 
-def _run_session(base: str, model: str, session: dict, deadline: float, start_delay_s: float = 0.0) -> list[dict]:
+def _isolate_turn0_messages(messages: list[dict], sweep_tag: str | None) -> list[dict]:
+    """Prepend a sweep-unique token header to turn-0 content so sequential c=1/c=8/c=16 sweeps on the same
+    warm server NEVER warm each other's prefix cache while preserving exact intra-sweep & multi-turn reuse."""
+    if not sweep_tag or not messages:
+        return list(messages)
+    out = [dict(m) for m in messages]
+    first = out[0]
+    content = first.get("content")
+    if isinstance(content, str):
+        first["content"] = f"# sweep_isolation={sweep_tag}\n{content}"
+    return out
+
+
+def _run_session(base: str, model: str, session: dict, deadline: float,
+                 start_delay_s: float = 0.0, sweep_tag: str | None = None) -> list[dict]:
     """Execute one multi-turn conversation sequentially with real model replies appended."""
     if start_delay_s > 0.0:
         time.sleep(min(float(start_delay_s), max(0.0, deadline - time.time())))
@@ -676,8 +690,11 @@ def _run_session(base: str, model: str, session: dict, deadline: float, start_de
             sys_c = turn["system"]
             if not isinstance(sys_c, str):
                 sys_c = json.dumps(sys_c)
-            history.append({"role": "system", "content": sys_c})
-        history.extend(turn.get("messages") or [])
+            history.append({"role": "system", "content": f"# sweep_isolation={sweep_tag}\n{sys_c}" if sweep_tag else sys_c})
+        turn_msgs = turn.get("messages") or []
+        if tidx == 0 and not turn.get("system"):
+            turn_msgs = _isolate_turn0_messages(turn_msgs, sweep_tag)
+        history.extend(turn_msgs)
         rem = max(30.0, min(180.0, deadline - time.time() + 15.0))
         res = _stream_turn(
             base,
@@ -724,18 +741,18 @@ def run_sweep(
     deadline = time.time() + float(max_wall_s)
     records: list[dict] = []
 
+    sweep_tag = f"c{int(conc)}"
     if conc <= 1:
         for s in sessions:
             if time.time() >= deadline:
                 break
-            records.extend(_run_session(base, model, s, deadline))
+            records.extend(_run_session(base, model, s, deadline, sweep_tag=sweep_tag))
     else:
-        # Deterministic staggered launch prevents all N cold 60K-160K turn-0 prefills from slamming t=0.000
-        # simultaneously (eliminating artificial 20+ s burst-queueing TTFT while exercising steady concurrency).
-        stagger_s = 0.5
+        # Tight deterministic stagger (~2s total ramp) avoids a millisecond TCP burst without starving steady concurrency.
+        stagger_s = round(min(0.25, 2.0 / max(1, len(sessions) - 1)), 3) if len(sessions) > 1 else 0.0
         with concurrent.futures.ThreadPoolExecutor(max_workers=conc) as pool:
             futs = [
-                pool.submit(_run_session, base, model, s, deadline, idx * stagger_s)
+                pool.submit(_run_session, base, model, s, deadline, idx * stagger_s, sweep_tag)
                 for idx, s in enumerate(sessions)
             ]
             for f in concurrent.futures.as_completed(futs):

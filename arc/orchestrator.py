@@ -5847,11 +5847,13 @@ class Orchestrator:
                 return self.finish(self.stop_verdict([], [], [], halt=h))
             if self.steer.redirect:  # the owner redirected the run: re-plan before ranking
                 self.replan()
+            capped_early = self.spec.max_rounds is not None and self.round_no > self.spec.max_rounds
             try:
-                self.kloop.turn()  # one round of kernel tasks from the profile; nobody asks for them
-                self.oloop.turn()  # overhead sites from the profile phase's records, proposed as levers
-                self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
-                self.architect_turn()  # holistic SoL + structural diagnosis, web research, & strategic campaign planning
+                if not capped_early:
+                    self.kloop.turn()  # one round of kernel tasks from the profile; nobody asks for them
+                    self.oloop.turn()  # overhead sites from the profile phase's records, proposed as levers
+                    self.forge_turn()  # synthesize model/hw M1..M10 milestones & tractable cross-op fusion backlog
+                    self.architect_turn()  # holistic SoL + structural diagnosis, web research, & strategic campaign planning
                 self.serve_requests()  # finish any gate/negctl already queued before a timeline/stop halt
                 self._drain_gates()
                 cleared = self.cleared()

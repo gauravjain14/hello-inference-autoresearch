@@ -376,16 +376,21 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
     # Scan points.jsonl for live peak c16 and c1 interactivity
     pts_f = qdir / "points.jsonl"
     if pts_f.exists():
-        best_c16 = out["best_c16_tput_per_gpu"]
-        best_c1_p90 = out["best_c1_p90_intvty"]
-        best_c1_p50 = out["best_c1_p50_intvty"]
-        latest_c16 = out["latest_specdec_c16_tput_per_gpu"]
+        raw_pts: list[dict[str, Any]] = []
         for ln in pts_f.read_text(errors="replace").splitlines():
             try:
                 rec = json.loads(ln).get("rec") or {}
             except json.JSONDecodeError:
                 continue
-            if rec.get("engine") != "resin":
+            if rec.get("engine") == "resin":
+                raw_pts.append(rec)
+        has_official_pts = any((r.get("mode") == "official" and r.get("valid") is not False) for r in raw_pts)
+        best_c16 = out["best_c16_tput_per_gpu"]
+        best_c1_p90 = out["best_c1_p90_intvty"]
+        best_c1_p50 = out["best_c1_p50_intvty"]
+        latest_c16 = out["latest_specdec_c16_tput_per_gpu"]
+        for rec in raw_pts:
+            if has_official_pts and rec.get("mode") != "official":
                 continue
             conc = int(rec.get("conc") or 0)
             tput = rec.get("tput_per_gpu")
@@ -417,11 +422,19 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
                 if rec.get("verdict") == "confirmed" or rec.get("pass"):
                     confirmed_reqs[req] = rec
     jobs_dir = rdir / "jobs"
-    best_conf_c16 = 0.0
+    loaded_confirmed: list[tuple[str, dict[str, Any], dict[str, Any], bool]] = []
     for req, vrec in confirmed_reqs.items():
         res = _read_json(jobs_dir / req / "result.json")
         if not res or not isinstance(res.get("points"), list):
             continue
+        is_off = any(
+            pt.get("mode") == "official" and pt.get("valid") is not False and int(pt.get("errors") or 0) == 0
+            for pt in res["points"]
+        )
+        loaded_confirmed.append((req, vrec, res, is_off))
+    has_official_conf = any(is_off for _, _, _, is_off in loaded_confirmed)
+    best_conf_c16 = 0.0
+    for req, vrec, res, is_off in loaded_confirmed:
         pts_by_c: dict[int, dict[str, Any]] = {}
         for pt in res["points"]:
             c = int(pt.get("conc") or 0)
@@ -436,6 +449,7 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
             "request": req,
             "commit": str(vrec.get("commit") or "")[:10],
             "lane": vrec.get("lane"),
+            "mode": "official" if is_off else str((c16 or c8 or c1).get("mode") or "fast"),
             "timestamp": vrec.get("t"),
             "gsm8k_pct": acc_pct,
             "c1_tput_per_gpu": round(float(c1["tput_per_gpu"]), 1) if c1.get("tput_per_gpu") is not None else None,
@@ -449,6 +463,9 @@ def _qwen4_live_telemetry(run_id: str, target_id: str = "") -> dict[str, Any]:
             "c16_acceptance_length": round(float(c16["acceptance_length"] if c16.get("acceptance_length") is not None else c16["accept_length"]), 3) if (c16.get("acceptance_length") is not None or c16.get("accept_length") is not None) else None,
         }
         out["confirmed_gates"].append(entry)
+        # Strictly prevent short dev fast/micro gates from overwriting official 3,600 s headline fleet telemetry.
+        if has_official_conf and not is_off:
+            continue
         t16 = entry["c16_tput_per_gpu"] or 0.0
         if t16 > best_conf_c16:
             best_conf_c16 = t16

@@ -397,7 +397,10 @@ export function buildsFor(t: Target, exps?: Exp[]): Build[] {
   const out: Build[] = []
   if (exps?.length) {
     const own = exps.filter((e) => e.run === t.runId)
-    const engines = own.filter((e) => e.status === 'engine' && Object.values(e.pts).some((m) => m.valid !== false))
+    const allEngines = own.filter((e) => e.status === 'engine' && Object.values(e.pts).some((m) => m.valid !== false))
+    // Strictly prefer official 3,600 s merged checkpoints over short dev micro/fast gates so dev gates NEVER overwrite headline official numbers.
+    const officialEngines = allEngines.filter((e) => Object.values(e.pts).some((m) => m.valid !== false && m.mode === 'official'))
+    const engines = officialEngines.length ? officialEngines : allEngines
     const eng = engines[engines.length - 1]
     const concs = [...new Set(own.flatMap((e) => Object.keys(e.pts).map(Number)))].sort((a, b) => a - b)
     const top = concs[concs.length - 1]

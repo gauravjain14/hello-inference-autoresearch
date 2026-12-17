@@ -181,7 +181,7 @@ export function ClimbSection() {
         </div>
         {hasMixedModes && benchMode === 'fast' && (
           <div className="note" style={{ marginBottom: 10 }}>
-            Fast-mode (300–900 s) development gates are not like-for-like with the official 3,600 s vLLM benchmark — the official vLLM reference line is hidden in this view. Switch to <b>Official 3,600 s</b> for apples-to-apples comparison.
+            Fast/micro development gates are internal checks and not like-for-like with the official 3,600 s benchmark — the official vLLM reference line is hidden in this view. Switch to <b>Official 3,600 s</b> for apples-to-apples comparison.
           </div>
         )}
 
