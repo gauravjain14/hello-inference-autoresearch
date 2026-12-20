@@ -311,6 +311,7 @@ fn scheduler_config_reports_the_settings_in_effect() {
             prefill_chunk_size: Some(nz(8)),
             max_accepted_per_step: 4,
             mixed_steps: true,
+            ..RunnerConfig::default()
         },
         4,
         256,
