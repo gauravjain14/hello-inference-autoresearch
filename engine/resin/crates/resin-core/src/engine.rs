@@ -125,6 +125,26 @@ fn core_request_id(id: u64) -> RequestId {
     RequestId::new(NonZeroU64::new(id).expect("positive request id"))
 }
 
+fn parse_max_prefill_rows_env(raw: Option<&str>) -> Result<Option<NonZeroU32>> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed == "0" {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<u32>()
+        .ok()
+        .and_then(NonZeroU32::new)
+        .map(Some)
+        .ok_or_else(|| {
+            Error::invalid(
+                "RESIN_SCHED_MAX_PREFILL_ROWS_WHILE_DECODING must be empty, 0, or a positive integer",
+            )
+        })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SchedulerConfig {
     pub max_batch_tokens: Option<NonZeroU32>,
@@ -629,8 +649,12 @@ pub struct EngineCore<P> {
     /// when the request arrives; a waiting request holds no pages for it (`begin_admission_loads`).
     restore_at_admit: bool,
     scheduler_config: SchedulerConfig,
-    /// Whether decoders are present, for `prefill_budget_while_decoding`;
-    /// `None`: this engine's own running decoders (`set_decoders_present`).
+    /// Opt-in cap on prefill rows per step while decoders are present
+    /// (`RESIN_SCHED_MAX_PREFILL_ROWS_WHILE_DECODING`; `None` = unbounded).
+    max_prefill_rows_while_decoding: Option<NonZeroU32>,
+    /// Whether decoders are present, for `prefill_budget_while_decoding` and
+    /// `max_prefill_rows_while_decoding`; `None`: this engine's own running
+    /// decoders (`set_decoders_present`).
     decoders_present: Option<bool>,
     /// Whether a decode step may be continued ahead while only prompts wait
     /// (`set_continue_beside_prefill`).
@@ -697,6 +721,18 @@ impl<P: Clone> EngineCore<P> {
                 "decode cache write footprint exceeds the Window read/write capacity",
             ));
         }
+        let max_prefill_rows_while_decoding = parse_max_prefill_rows_env(
+            match std::env::var("RESIN_SCHED_MAX_PREFILL_ROWS_WHILE_DECODING") {
+                Err(std::env::VarError::NotPresent) => None,
+                Err(std::env::VarError::NotUnicode(_)) => {
+                    return Err(Error::invalid(
+                        "RESIN_SCHED_MAX_PREFILL_ROWS_WHILE_DECODING must be valid UTF-8",
+                    ));
+                }
+                Ok(value) => Some(value),
+            }
+            .as_deref(),
+        )?;
         let new_token_ratio = scheduler_config.initial_new_token_ratio();
         let minimum_new_token_ratio = new_token_ratio * MIN_NEW_TOKEN_RATIO_FACTOR;
         let new_token_ratio_decay =
@@ -713,6 +749,7 @@ impl<P: Clone> EngineCore<P> {
             retract_restore: std::env::var("RESIN_RETRACT_RESTORE").is_ok_and(|value| value == "1"),
             restore_at_admit: std::env::var("RESIN_RESTORE_AT_ADMIT").is_ok_and(|value| value == "1"),
             scheduler_config,
+            max_prefill_rows_while_decoding,
             decoders_present: None,
             continue_beside_prefill: false,
             new_token_ratio,
@@ -1072,6 +1109,21 @@ impl<P: Clone> EngineCore<P> {
                     .any(|row| !row.terminal && row.scheduled.phase == Phase::Decode)
             })
     }
+    /// Number of admitted requests currently in their decode phase:
+    /// waiting for their next decode step, or in the step in flight.
+    pub fn running_decode_count(&self) -> usize {
+        self.scheduler
+            .iter()
+            .filter(|request| request.is_running() && request.phase() == Phase::Decode)
+            .count()
+            + self.in_flight.as_ref().map_or(0, |batch| {
+                batch
+                    .rows
+                    .iter()
+                    .filter(|row| !row.terminal && row.scheduled.phase == Phase::Decode)
+                    .count()
+            })
+    }
     /// Override whether decoders are present for
     /// `SchedulerConfig::prefill_budget_while_decoding`, for the steps that
     /// follow; `None` (the default) uses `has_running_decoders`. A coordinator
@@ -1090,6 +1142,13 @@ impl<P: Clone> EngineCore<P> {
     /// The cap on this step's prefill tokens, if decoders are present.
     fn prefill_token_cap(&self) -> Option<NonZeroU32> {
         let cap = self.scheduler_config.prefill_budget_while_decoding?;
+        self.decoders_present
+            .unwrap_or_else(|| self.has_running_decoders())
+            .then_some(cap)
+    }
+    /// The cap on this step's prefill row count, if decoders are present.
+    fn prefill_row_cap(&self) -> Option<NonZeroU32> {
+        let cap = self.max_prefill_rows_while_decoding?;
         self.decoders_present
             .unwrap_or_else(|| self.has_running_decoders())
             .then_some(cap)
@@ -1195,6 +1254,7 @@ impl<P: Clone> EngineCore<P> {
                 .as_ref()
                 .map_or(0, PagedKvResources::checkpoint_interval),
             prefill_token_cap: self.prefill_token_cap(),
+            prefill_row_cap: self.prefill_row_cap(),
         }
     }
 
@@ -3325,6 +3385,7 @@ mod tests {
             checkpoint_alignment: None,
             checkpoint_interval: 0,
             prefill_token_cap: None,
+            prefill_row_cap: None,
         }
     }
     #[test]
@@ -3560,5 +3621,59 @@ mod tests {
         assert_eq!(rows[1].token_count().get(), 1);
         assert!(!rows[0].sample);
         assert!(!rows[1].sample);
+    }
+
+    #[test]
+    fn parse_max_prefill_rows_env_validates_strictly() {
+        assert_eq!(parse_max_prefill_rows_env(None).unwrap(), None);
+        assert_eq!(parse_max_prefill_rows_env(Some("")).unwrap(), None);
+        assert_eq!(parse_max_prefill_rows_env(Some("0")).unwrap(), None);
+        assert_eq!(
+            parse_max_prefill_rows_env(Some("1")).unwrap(),
+            NonZeroU32::new(1)
+        );
+        assert_eq!(
+            parse_max_prefill_rows_env(Some(" 3 ")).unwrap(),
+            NonZeroU32::new(3)
+        );
+        for bad in ["abc", "-1", "1.5"] {
+            let err = parse_max_prefill_rows_env(Some(bad)).unwrap_err();
+            assert_eq!(err.kind, ErrorKind::InvalidInput);
+        }
+    }
+
+    #[test]
+    fn prefill_row_cap_applies_without_prefill_budget_while_decoding() {
+        let mut engine = EngineCore::<()>::new(
+            RunnerConfig::default(),
+            8,
+            1024,
+            SchedulerConfig::default(), // prefill_budget_while_decoding is None
+            false,
+        )
+        .unwrap();
+        engine.max_prefill_rows_while_decoding = NonZeroU32::new(1);
+        let first = request(1, &[1, 2, 3, 4], &[], None);
+        let second = request(2, &[5, 6, 7, 8], &[], None);
+        let scheduled = [&first, &second];
+        // No decoders present -> unbounded (both rows scheduled).
+        engine.set_decoders_present(Some(false));
+        assert_eq!(engine.planning_config().prefill_row_cap, None);
+        assert_eq!(
+            schedule_requests(&scheduled, engine.planning_config())
+                .unwrap()
+                .len(),
+            2
+        );
+        // Decoders present -> capped to 1 row even though prefill_budget_while_decoding is None.
+        engine.set_decoders_present(Some(true));
+        assert_eq!(engine.planning_config().prefill_row_cap, NonZeroU32::new(1));
+        assert_eq!(engine.planning_config().prefill_token_cap, None);
+        assert_eq!(
+            schedule_requests(&scheduled, engine.planning_config())
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

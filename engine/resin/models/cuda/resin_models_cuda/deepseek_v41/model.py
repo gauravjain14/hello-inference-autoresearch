@@ -452,6 +452,7 @@ class Indexer(nn.Module):
         runtime,
         *,
         query=None,
+        weights=None,
         prefill=False,
     ):
         from resin_models_cuda.deepseek_v41.indexer import paged_index
@@ -468,6 +469,7 @@ class Indexer(nn.Module):
             freqs,
             runtime,
             prefill=prefill,
+            weights=weights,
         )
 
 
@@ -778,6 +780,87 @@ class Attention(nn.Module):
             else output
         )
 
+    def forward_prefill_middle(
+        self,
+        hidden,
+        kv,
+        query,
+        index_query,
+        index_weights,
+        positions,
+        capacity,
+        cache,
+        runtime,
+    ):
+        """Eager attention middle between coalesced pre_attn and post_attn prefill graphs."""
+        metadata = runtime.get("metadata")
+        if metadata is None:
+            metadata = runtime["metadata"] = cache.prepare_metadata(positions)
+        positions = metadata.positions
+        if hasattr(self, "cos_sin"):
+            store_attention_kv(
+                self,
+                kv,
+                positions,
+                cache.window_cache(self.layer_id),
+                metadata.slot_mapping_store_swa,
+            )
+        else:
+            kv = self.kv_norm(kv)
+            apply_rotary_emb(kv[..., -self.rope_head_dim :], self.freqs_cis[positions])
+            store_kv(
+                cache.window_cache(self.layer_id),
+                metadata.slot_mapping_store_swa,
+                pack_kv(kv),
+            )
+        latent = (
+            self.compressor(
+                hidden, positions, cache, metadata=metadata, prefill=True
+            )
+            if hasattr(self, "compressor")
+            and self.layer_id not in runtime.get("full_index_kv_stored", ())
+            else None
+        )
+        if hasattr(self, "indexer"):
+            runtime["index_source"] = self.layer_id
+            runtime["indices"] = self.indexer(
+                hidden,
+                None,
+                latent,
+                positions,
+                runtime.get("index_capacity", capacity),
+                cache,
+                self.freqs_cis,
+                runtime,
+                query=index_query,
+                weights=index_weights,
+                prefill=True,
+            )
+        if latent is not None:
+            self._store_compressed_kv(latent, metadata, cache)
+        query = query.unflatten(-1, (self.n_local_heads, self.head_dim))
+        vllm_prefill = vllm_prefill_attention(query.device)
+        if vllm_prefill is not None:
+            return vllm_prefill(self, query, cache, metadata, capacity, runtime)
+        if native_attention_available(query.device):
+            window_rows, extra_rows = prefill_native_rows(
+                self, cache, metadata, capacity, runtime
+            )
+            extra_cache = cache.compressed_cache(self.layer_id) if self.ratio else None
+            return fused_attention(
+                self,
+                query,
+                positions,
+                cache.window_cache(self.layer_id),
+                window_rows,
+                extra_cache=extra_cache if extra_rows is not None else None,
+                extra_indices=extra_rows,
+            )
+        values, indices = prefill_inputs(self, cache, metadata, capacity, runtime)
+        return fused_attention(
+            self, query, positions, values[:, None], indices, prefill=True
+        )
+
 
 class Block(nn.Module):
     main_norm: RMSNorm
@@ -791,6 +874,8 @@ class Block(nn.Module):
     # default keeps the reference path for a block built without __init__.
     fused_hc = False
     prefill_hc = False  # the same for prompt rows (RESIN_STACK_PREFILL_HC)
+    prefill_pre_attn = None
+    prefill_post_attn = None
 
     def __init__(self, layer, args, tp, ep, etp, engram=None):
         super().__init__()
@@ -820,6 +905,8 @@ class Block(nn.Module):
             RMSNorm(args.dim, args.norm_eps),
         )
         self.prefill_ffn = None
+        self.prefill_pre_attn = None
+        self.prefill_post_attn = None
         # A runner may bind a coordinated region for the merged FFN of a mixed
         # step (MoE.forward_mixed's ``experts``); None runs it directly.
         self.mixed_ffn = None
@@ -873,7 +960,9 @@ class Block(nn.Module):
             + (comb[..., None] * residual.unsqueeze(-2)).sum(-3)
         ).to(output.dtype)
 
-    def _fused_transition(self, output, residual, post, comb, pre_shift, name):
+    def _fused_transition(
+        self, output, residual, post, comb, pre_shift, name, **out_kwargs
+    ):
         from resin_models_cuda.deepseek_v41.hopper import fp8_gemm_backend
         from resin_models_cuda.deepseek_v41.lane_m import flag, hc_transition
 
@@ -899,6 +988,7 @@ class Block(nn.Module):
             iters=args.hc_sinkhorn_iters,
             quant=quant,
             quant128=quant128,
+            **out_kwargs,
         )
 
     def attention_input(self, hidden, pre: HCLazyPost) -> torch.Tensor:
@@ -1388,6 +1478,7 @@ class Transformer(nn.Module):
         replay_indices=None,
         inputs_embeds=None,
         lockstep=False,
+        stop_at_boundary=False,
     ):
         """The target forward as a generator; returns ``_run``'s result.
 
@@ -1432,6 +1523,8 @@ class Transformer(nn.Module):
                 )
                 layer.attn.prepare_shared_kv(full_value, positions, cache, runtime)
                 del full_value
+                if stop_at_boundary and not lockstep:
+                    return hidden.new_zeros((1, 1, self.args.dim)), None
                 assert replay_indices is not None
                 hidden = hidden.index_select(1, replay_indices)
                 pre = (
@@ -1474,6 +1567,34 @@ class Transformer(nn.Module):
                 )
             if layer.layer_id in self.target_layer_ids:
                 collected.append(hidden.mean(-2))
+            if (
+                prefill
+                and not lockstep
+                and cp is None
+                and layer.prefill_pre_attn is not None
+                and layer.prefill_post_attn is not None
+            ):
+                res, attn_pre, post, comb, kv, query, index_query, index_weights, val_keep = (
+                    layer.prefill_pre_attn(hidden, pre)
+                )
+                out_buf = getattr(self, "_prefill_attn_out_buf", None)
+                if out_buf is not None:
+                    runtime["prefill_attn_out_buf"] = out_buf
+                attn_output = layer.attn.forward_prefill_middle(
+                    val_keep,
+                    kv,
+                    query,
+                    index_query,
+                    index_weights,
+                    positions,
+                    capacity,
+                    cache,
+                    runtime,
+                )
+                hidden, pre = layer.prefill_post_attn(
+                    attn_output[0], res, attn_pre, post, comb, ids
+                )
+                continue
             arguments = (
                 hidden,
                 pre,
@@ -1731,6 +1852,8 @@ class Transformer(nn.Module):
         compact_replay=True,
         inputs_embeds=None,
     ):
+        from resin_models_cuda.deepseek_v41.lane_m import flag as _lane_m_flag
+
         positions = (
             start_position
             + torch.arange(input_ids.shape[1], device=input_ids.device)[None]
@@ -1752,7 +1875,8 @@ class Transformer(nn.Module):
             # Every rank decides this from the plan; with one attention replica no
             # other rank waits in these layers' expert exchanges.
             stop = (
-                replay_start is not None
+                self.prefill_boundary is not None
+                and replay_start is not None
                 and compact_replay
                 and not return_hidden
                 and replay_start >= start_position + rows
@@ -1784,7 +1908,16 @@ class Transformer(nn.Module):
             compact_replay=compact_replay,
             inputs_embeds=inputs_embeds,
         )
-        hidden, main = self._run(*args, **kwargs)
+        stop = (
+            self.prefill_boundary is not None
+            and replay_start is not None
+            and compact_replay
+            and not return_hidden
+            and replay_start >= start_position + input_ids.shape[1]
+            and (groups is None or groups.attn_dp.size == 1)
+            and _lane_m_flag("skip_placeholder")
+        )
+        hidden, main = self._run(*args, **kwargs, stop_at_boundary=stop)
         return (hidden if return_hidden else self.head(hidden)), main
 
     @torch.inference_mode()

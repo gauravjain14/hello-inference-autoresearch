@@ -788,7 +788,8 @@ def _decode_metadata(cache, metadata, ratio, runtime):
     return shared[key]
 
 
-def vllm_paged_index(indexer, hidden, query, latent, positions, capacity, cache, freqs, runtime, *, prefill=False):
+def vllm_paged_index(indexer, hidden, query, latent, positions, capacity, cache, freqs, runtime, *, prefill=False,
+                     weights=None):
     """sm_90 indexer on the FP8 index cache: same inputs and the same [*, topk] int32 output as paged_index."""
     from resin_models_cuda.deepseek_v41.attention import _cos_sin
     from resin_models_cuda.deepseek_v41.indexer import _projection
@@ -801,9 +802,10 @@ def vllm_paged_index(indexer, hidden, query, latent, positions, capacity, cache,
     positions = metadata.positions
     if indexer.owns_k and indexer.layer not in runtime.get("full_index_kv_stored", ()):
         store_index_kv(indexer, latent, cache, freqs, metadata, prefill=prefill)
+    raw_weights = weights if weights is not None else _projection(indexer, "weights_proj", hidden, prefill)
     q_fp8, weights = quantize_index_q(
         query.reshape(-1, indexer.local_heads, indexer.head_dim), positions.flatten(), _cos_sin(freqs),
-        _projection(indexer, "weights_proj", hidden, prefill).reshape(-1, indexer.local_heads),
+        raw_weights.reshape(-1, indexer.local_heads),
         indexer.head_dim ** -0.5 * indexer.n_heads ** -0.5)
     source = indexer.layer == indexer.candidate_source
     consumer = indexer.candidate_source >= 0 and indexer.layer > indexer.candidate_source

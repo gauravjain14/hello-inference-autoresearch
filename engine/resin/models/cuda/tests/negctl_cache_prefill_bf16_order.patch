@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py
+@@ -718,7 +718,7 @@ class Fp8Block32Gemm:
+                     self.humming_max_rows = cap or 512
+                 else:
+                     self.humming_max_rows = cap if (cap and (k < HUMMING_CAP_K or adaptive)) else None
+-                keep_src = adaptive or (self.humming_max_rows is not None) or prefill_wgmma or cache_prefill_bf16
++                keep_src = False
+                 self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=keep_src)
+         # Neon v8: cache exact BF16 dequantized weights ONCE at load for small non-Humming projections
+         # (shared.w13, shared.w2, wo_a: ~1.48 GB total per H200 across all 43 layers), eliminating 123-164

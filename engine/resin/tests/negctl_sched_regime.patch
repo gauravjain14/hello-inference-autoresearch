@@ -1,0 +1,24 @@
+diff --git a/engine/resin/resin/backend/decode_turns.py b/engine/resin/resin/backend/decode_turns.py
+--- a/engine/resin/resin/backend/decode_turns.py
++++ b/engine/resin/resin/backend/decode_turns.py
+@@ -160,19 +160,8 @@ class TurnSchedule:
+             return None
+         return cls.parse(trimmed)
+ 
+     def steps_for(self, decoders: int, waiting_prefills: int = 0) -> int:
+-        k = self.high_steps
+-        for max_d, tier_k in self.tiers:
+-            if decoders <= max_d:
+-                k = tier_k
+-                break
+-        if (
+-            self.queue_threshold is not None
+-            and self.queue_cap_steps is not None
+-            and waiting_prefills >= self.queue_threshold
+-        ):
+-            k = min(k, self.queue_cap_steps)
+-        return k
++        return self.high_steps
+ 
+     def canonical(self) -> str:
+         parts = [f"{max_d}:{k}" for max_d, k in self.tiers]

@@ -1,0 +1,21 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/k3_fp8_gemm.py
+@@ -791,7 +791,7 @@ class Fp8Block32Gemm:
+                     out=out.view(m, n), num_sms=self.num_sms, pdl=_lm_flag("pdl"),
+                 )
+                 return out.view(out_shape)
+-        if (self.prefill_otf_bf16 and m > self.prefill_otf_min_rows and groups == 1 and config is None
++        if (False and self.prefill_otf_bf16 and m > self.prefill_otf_min_rows and groups == 1 and config is None
+                 and not self.invariant and x_scale is None and rows.dtype == torch.bfloat16):
+             from resin_models_cuda.deepseek_v41.lane_m import flag as _lm_flag
+             from resin_models_cuda.deepseek_v41.sm90 import block32_fp8_wgmma
+@@ -807,7 +807,7 @@ class Fp8Block32Gemm:
+         if (self.weight_bf16 is not None and config is None and not self.invariant
+                 and x_scale is None and rows.dtype == torch.bfloat16
+                 and m <= SWAP_AB_MAX_ROWS and (m > 16 or k < 1024)):
+-            import os
++            return out.view(out_shape)
+             from resin_models_cuda.deepseek_v41.lane_m import flag as _lm_flag
+ 
+             if _lm_flag("fp8_cached_bf16_all_rows"):

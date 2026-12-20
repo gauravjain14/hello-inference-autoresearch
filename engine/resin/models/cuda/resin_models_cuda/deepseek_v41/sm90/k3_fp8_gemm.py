@@ -688,21 +688,64 @@ class Fp8Block32Gemm:
         self.humming_min_rows = 0
         self.humming_max_rows = None
         self.weight_bf16 = None
-        from resin_models_cuda.deepseek_v41.lane_m import flag
+        import os
 
+        from resin_models_cuda.deepseek_v41.lane_m import flag
+        from resin_models_cuda.deepseek_v41.sm90 import block32_fp8_wgmma
+
+        prefill_wgmma = groups == 1 and not invariant and block32_fp8_wgmma.is_enabled()
+        cap = humming_max_rows()
+        prefill_otf_bf16 = (
+            groups == 1
+            and not invariant
+            and not prefill_wgmma
+            and n % 16 == 0
+            and block32_fp8_wgmma.otf_dequant_enabled()
+            and flag("fp8_skip_fake_quant")
+            and os.environ.get("RESIN_M_FP8_CUBLAS_MM", "0") == "1"
+            and 10_000_000 <= n * k <= 20_000_000
+        )
+        self.prefill_otf_bf16 = prefill_otf_bf16
+        self.prefill_otf_min_rows = (cap or 512) if prefill_otf_bf16 else 0
+        cache_prefill_bf16 = (
+            flag("fp8_cache_prefill_bf16")
+            and groups == 1
+            and not invariant
+            and not prefill_wgmma
+            and not prefill_otf_bf16
+            and 10_000_000 <= n * k <= 20_000_000
+        )
+        # Dequantize cached BF16 weights BEFORE _HummingDense runs so self.weight is guaranteed
+        # to hold the original checkpoint row-major FP8 bytes (never Humming-transformed storage).
+        if cache_prefill_bf16:
+            w_bf16 = torch.empty(groups, n, k, dtype=torch.bfloat16, device=self.weight.device)
+            bk = 128 if k % 128 == 0 else 32
+            _dequant_weight_kernel[(groups, triton.cdiv(n, 32), k // bk)](
+                self.weight, self.scale, w_bf16, n, k, BLOCK_K=bk, num_warps=4,
+            )
+            self.weight_bf16 = w_bf16
         if flag("fp8_humming") and groups == 1 and not invariant and k % 128 == 0:
             min_nk = humming_min_nk()
             adaptive = flag("fp8_humming_adaptive") and 4_000_000 <= n * k < min_nk
             if n * k >= min_nk or adaptive:
                 cap = humming_max_rows()
                 self.humming_min_rows = SWAP_AB_MAX_ROWS + 1 if adaptive else 0
-                self.humming_max_rows = cap if (cap and (k < HUMMING_CAP_K or adaptive)) else None
-                keep_src = adaptive or (self.humming_max_rows is not None)
+                if cache_prefill_bf16 or prefill_wgmma or prefill_otf_bf16:
+                    self.humming_max_rows = cap or 512
+                else:
+                    self.humming_max_rows = cap if (cap and (k < HUMMING_CAP_K or adaptive)) else None
+                keep_src = (
+                    adaptive
+                    or (self.humming_max_rows is not None)
+                    or prefill_wgmma
+                    or cache_prefill_bf16
+                    or prefill_otf_bf16
+                )
                 self.humming = _HummingDense(self.weight[0], self.scale[0], keep_source=keep_src)
         # Neon v8: cache exact BF16 dequantized weights ONCE at load for small non-Humming projections
         # (shared.w13, shared.w2, wo_a: ~1.48 GB total per H200 across all 43 layers), eliminating 123-164
         # _dequant_weight_kernel launches/step at M>64 (b=16 decode & prefill) while keeping FP8 _block32 at M<=64.
-        if flag("fp8_cache_small_bf16") and self.humming is None and not invariant and groups * n * k <= 10_000_000:
+        if flag("fp8_cache_small_bf16") and self.humming is None and self.weight_bf16 is None and not invariant and groups * n * k <= 10_000_000:
             w_bf16 = torch.empty(groups, n, k, dtype=torch.bfloat16, device=self.weight.device)
             bk = 128 if k % 128 == 0 else 32
             _dequant_weight_kernel[(groups, triton.cdiv(n, 32), k // bk)](
@@ -737,6 +780,55 @@ class Fp8Block32Gemm:
                 sx = (_pow2_from_biased_t(xs_.view(torch.uint8)) if xs_.dtype in _UE8M0_DTYPES else xs_.float())
                 rows = (rows.float().view(m, 1, k // 32, 32) * sx[..., None]).view(m, 1, k).to(torch.bfloat16)
             return self.humming(rows.view(m, k)).view(out_shape)
+        if (m > 512 and groups == 1 and config is None and not self.invariant
+                and x_scale is None and rows.dtype == torch.bfloat16):
+            from resin_models_cuda.deepseek_v41.lane_m import flag as _lm_flag
+            from resin_models_cuda.deepseek_v41.sm90 import block32_fp8_wgmma
+
+            if block32_fp8_wgmma.is_enabled():
+                block32_fp8_wgmma.gemm(
+                    rows.reshape(m, k), self.weight[0], self.scale[0],
+                    out=out.view(m, n), num_sms=self.num_sms, pdl=_lm_flag("pdl"),
+                )
+                return out.view(out_shape)
+        if (self.prefill_otf_bf16 and m > self.prefill_otf_min_rows and groups == 1 and config is None
+                and not self.invariant and x_scale is None and rows.dtype == torch.bfloat16):
+            from resin_models_cuda.deepseek_v41.lane_m import flag as _lm_flag
+            from resin_models_cuda.deepseek_v41.sm90 import block32_fp8_wgmma
+
+            w_bf16 = block32_fp8_wgmma.dequant_weight_bf16(
+                self.weight[0], self.scale[0], pdl=_lm_flag("pdl"),
+            )
+            v0 = rows.reshape(m, k)
+            if not v0.is_contiguous():
+                v0 = v0.contiguous()
+            torch.mm(v0, w_bf16.t(), out=out.view(m, n))
+            return out.view(out_shape)
+        if (self.weight_bf16 is not None and config is None and not self.invariant
+                and x_scale is None and rows.dtype == torch.bfloat16
+                and m <= SWAP_AB_MAX_ROWS and (m > 16 or k < 1024)):
+            import os
+            from resin_models_cuda.deepseek_v41.lane_m import flag as _lm_flag
+
+            if _lm_flag("fp8_cached_bf16_all_rows"):
+                use_mm = groups == 1 and n % 16 == 0 and os.environ.get("RESIN_M_FP8_CUBLAS_MM", "0") == "1"
+                use_bmm = (
+                    groups > 1
+                    and os.environ.get("RESIN_M_FP8_GROUPED_BMM", "0") == "1"
+                    and _lm_flag("bmm_strided_out")
+                )
+                if use_mm or use_bmm:
+                    # Retain exact checkpoint block-32 UE8M0 FP8 activation quantization before cuBLAS mm/bmm.
+                    values = torch.empty(groups, m, k, dtype=torch.bfloat16, device=rows.device)
+                    _fake_quant_kernel[(triton.cdiv(m, 64), k // 32, groups)](
+                        rows, rows, values, m, k, rows.stride(0), rows.stride(1),
+                        0, 0, BLOCK_R=64, PREQUANT=False, XS_UE8M0=False, num_warps=4,
+                    )
+                    if use_mm:
+                        torch.mm(values[0], self.weight_bf16[0].t(), out=out.view(m, n))
+                    else:
+                        torch.bmm(values, self.weight_bf16.transpose(1, 2), out=out.transpose(0, 1))
+                    return out.view(out_shape)
         prequant = x_scale is not None
         if prequant:
             if rows.dtype != torch.float8_e4m3fn:
@@ -792,7 +884,6 @@ class Fp8Block32Gemm:
         group (cuBLASLt, or DeepGEMM's sm90 kernel under its deterministic mode; FP32 accumulation either way): the
         same math, at BF16 tensor-core rate for many rows."""
         import os
-        import deep_gemm
         from resin_models_cuda.deepseek_v41.lane_m import flag
 
         m, groups, k = rows.shape
@@ -820,6 +911,8 @@ class Fp8Block32Gemm:
             if os.environ.get("RESIN_M_FP8_CUBLAS_MM", "0") == "1":
                 torch.mm(v0, weight[0].t(), out=out.view(m, n))
             else:
+                import deep_gemm
+
                 deep_gemm.bf16_gemm_nt(v0, weight[0], out.view(m, n))
             return out
         if os.environ.get("RESIN_M_FP8_GROUPED_BMM", "0") == "1" and self.weight_bf16 is not None:
@@ -833,6 +926,8 @@ class Fp8Block32Gemm:
             out.copy_(bmm_out.transpose(0, 1))
             return out
         # DeepGEMM writes rows with a 32-byte aligned stride: stage per group, then copy into [M, G, N].
+        import deep_gemm
+
         width = triton.cdiv(n, 16) * 16
         staged = torch.empty(groups, m, width, dtype=torch.bfloat16, device=rows.device)
         for g in range(groups):

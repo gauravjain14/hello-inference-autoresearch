@@ -1,0 +1,14 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/prefill_graphs.py b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/prefill_graphs.py
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/prefill_graphs.py
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/prefill_graphs.py
+@@ -114,10 +114,6 @@ class PrefillBufferPool:
+         """Copy ``value`` into ``target[:tokens]`` (skipping copy when already resident) and zero tail."""
+         ptr = target.data_ptr()
+         if value.data_ptr() == ptr and value.is_contiguous():
+-            if tokens < bucket and (not track_tail or self._valid_bucket.get(ptr, 0) < bucket):
+-                target[tokens:bucket].zero_()
+-                if track_tail:
+-                    self._valid_bucket[ptr] = bucket
+             return
+         if tokens == bucket:
+             target.copy_(value)

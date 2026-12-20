@@ -49,6 +49,7 @@ Where Resin differs from vLLM's H200 deployment:
 from __future__ import annotations
 
 from functools import cache
+import weakref
 
 import torch
 import triton
@@ -226,6 +227,7 @@ def _combine_topk_swa_indices_kernel(
     query_start_loc_ptr,
     seq_lens_ptr,
     gather_lens_ptr,
+    valid_rows_ptr,
     M,
     N,
     swa_lower,  # Resin: no window key below this position (swa_start); not in vLLM
@@ -233,6 +235,8 @@ def _combine_topk_swa_indices_kernel(
     COMPRESS_RATIO: tl.constexpr,
     WINDOW_SIZE: tl.constexpr,
     PADDED_TOP_K: tl.constexpr,
+    COMBINED_TOPK: tl.constexpr,
+    HAS_VALID: tl.constexpr,
 ):
     batch_idx = tl.program_id(0)
     worker_id = tl.program_id(1)
@@ -291,21 +295,36 @@ def _combine_topk_swa_indices_kernel(
         )
 
         combined_len = topk_len + swa_len
+        # Fill the unused tail [combined_len, COMBINED_TOPK) with -1 in-kernel (avoids a separate torch.full launch).
+        fill_offs = tl.arange(0, 128)
+        for base_c in range(0, COMBINED_TOPK, 128):
+            c = base_c + fill_offs
+            tl.store(
+                combined_indices_ptr + token_idx * combined_indices_stride + c,
+                -1,
+                mask=(c >= combined_len) & (c < COMBINED_TOPK),
+            )
+        if HAS_VALID:
+            is_valid = tl.load(valid_rows_ptr + token_idx) != 0
+            combined_len = tl.where(is_valid, combined_len, 0)
         tl.store(combined_lens_ptr + token_idx, combined_len)
 
 
 def combine_topk_swa_indices(topk_indices, query_start_loc, seq_lens, gather_lens, window_size, compress_ratio, topk,
-                             M, N, swa_lower=0):
+                             M, N, swa_lower=0, valid_rows=None):
     """vLLM's combine_topk_swa_indices: -> (indices [rows, round_up(topk + window, 128)] int32, lengths [rows]).
-    swa_lower (Resin's swa_start) drops window positions below it."""
+    swa_lower (Resin's swa_start) drops window positions below it; valid_rows (optional bool [rows]) zeroes length."""
     num_tokens = topk_indices.shape[0]
     combined_topk = (topk + window_size + TOPK_ALIGNMENT - 1) // TOPK_ALIGNMENT * TOPK_ALIGNMENT
-    combined_indices = torch.full((num_tokens, combined_topk), -1, dtype=torch.int32, device=topk_indices.device)
+    combined_indices = torch.empty((num_tokens, combined_topk), dtype=torch.int32, device=topk_indices.device)
     combined_lens = torch.empty(num_tokens, dtype=torch.int32, device=topk_indices.device)
+    has_valid = valid_rows is not None
+    valid_ptr = valid_rows.contiguous().view(torch.uint8) if has_valid else combined_lens
     _combine_topk_swa_indices_kernel[(seq_lens.shape[0], 256)](
         combined_indices, combined_indices.stride(0), combined_lens, topk_indices, topk_indices.stride(0),
-        query_start_loc, seq_lens, gather_lens, M, N, swa_lower, TOP_K=topk, COMPRESS_RATIO=compress_ratio,
-        WINDOW_SIZE=window_size, PADDED_TOP_K=triton.next_power_of_2(topk_indices.shape[-1]))
+        query_start_loc, seq_lens, gather_lens, valid_ptr, M, N, swa_lower, TOP_K=topk, COMPRESS_RATIO=compress_ratio,
+        WINDOW_SIZE=window_size, PADDED_TOP_K=triton.next_power_of_2(topk_indices.shape[-1]),
+        COMBINED_TOPK=combined_topk, HAS_VALID=has_valid)
     return combined_indices, combined_lens
 
 
@@ -399,21 +418,61 @@ def gather_workspace(window_cache, window_table, gather_len, compressed_cache, c
 
 
 _PADDED_Q_CACHE: dict[tuple[torch.device, torch.dtype, int, int, int], torch.Tensor] = {}
+_PADDED_SINK_CACHE: dict[tuple[int, int], tuple[weakref.ref[torch.Tensor], int, torch.Tensor]] = {}
+_CHUNK_DEV_CACHE: dict[torch.device, torch.Tensor] = {}
+_CHUNK_HOST_POOL: dict[torch.device, tuple[list[torch.Tensor], list[tuple[torch.Tensor, torch.cuda.Event]]]] = {}
+_NO_TOPK_CACHE: dict[torch.device, torch.Tensor] = {}
+_PAGE_STARTS_CACHE: dict[torch.device, torch.Tensor] = {}
+_PAGE_TABLE_CACHE: dict[tuple[torch.device, object], torch.Tensor] = {}
+
+
+def clear_prefill_caches() -> None:
+    """Release reusable prefill attention workspaces and cached metadata buffers."""
+    _PADDED_Q_CACHE.clear()
+    _PADDED_SINK_CACHE.clear()
+    _CHUNK_DEV_CACHE.clear()
+    _CHUNK_HOST_POOL.clear()
+    _NO_TOPK_CACHE.clear()
+    _PAGE_STARTS_CACHE.clear()
+    _PAGE_TABLE_CACHE.clear()
 
 
 def _padded_q_buffer(rows: int, padded: int, heads: int, dim: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-    """Reusable [cap, padded, dim] buffer whose tail [:, heads:] stays zeroed permanently (no 2.8 ms zero_ per prefill)."""
+    """Reusable [cap, padded, dim] buffer whose tail [:, heads:] stays zeroed permanently."""
     key = (device, dtype, padded, heads, dim)
     buf = _PADDED_Q_CACHE.get(key)
     if buf is None or buf.shape[0] < rows:
-        cap = max(rows, 4096 if rows <= 4096 else rows)
-        buf = torch.zeros(cap, padded, dim, dtype=dtype, device=device)
+        with torch.inference_mode(False):
+            buf = torch.zeros(rows, padded, dim, dtype=dtype, device=device)
         _PADDED_Q_CACHE[key] = buf
     return buf[:rows]
 
 
+def _padded_sink(attn_sink: torch.Tensor, padded: int) -> torch.Tensor:
+    """Cache the FP32 contiguous head-padded sink tensor per live parameter version."""
+    if attn_sink.is_inference():
+        sink = attn_sink.float()
+        if padded != attn_sink.shape[0]:
+            sink = torch.nn.functional.pad(sink, (0, padded - attn_sink.shape[0]))
+        return sink.contiguous()
+    key = (attn_sink.data_ptr(), padded)
+    entry = _PADDED_SINK_CACHE.get(key)
+    if entry is not None:
+        ref, version, cached = entry
+        if ref() is attn_sink and version == attn_sink._version:
+            return cached
+    sink = attn_sink.float()
+    if padded != attn_sink.shape[0]:
+        sink = torch.nn.functional.pad(sink, (0, padded - attn_sink.shape[0]))
+    sink = sink.contiguous()
+    for dead in [k for k, v in _PADDED_SINK_CACHE.items() if v[0]() is None]:
+        del _PADDED_SINK_CACHE[dead]
+    _PADDED_SINK_CACHE[key] = (weakref.ref(attn_sink), attn_sink._version, sink)
+    return sink
+
+
 def attend(query, positions, cos_sin, attn_sink, softmax_scale, kv, *, window_size, compressed_len, ratio,
-           topk_indices, valid_rows, step, swa_lower=0):
+           topk_indices, valid_rows, step, swa_lower=0, out_buf=None):
     """Steps 3-4 on a gathered workspace, with Q-RoPE before and the inverse RoPE after."""
     rows, heads, dim = query.shape
     m = kv.shape[1]
@@ -422,21 +481,24 @@ def attend(query, positions, cos_sin, attn_sink, softmax_scale, kv, *, window_si
         topk_indices = step["no_topk"]
     indices, lengths = combine_topk_swa_indices(topk_indices, step["query_start_loc"], step["seq_lens"],
                                                 step["gather_lens"], window_size, ratio, topk, m, compressed_len,
-                                                swa_lower)
-    if valid_rows is not None:
-        lengths = lengths.masked_fill_(~valid_rows, 0)
+                                                swa_lower, valid_rows=valid_rows)
     padded = prefill_num_heads(heads)
-    sink = attn_sink.float()
+    sink = _padded_sink(attn_sink, padded)
     if padded != heads:
         q = _padded_q_buffer(rows, padded, heads, dim, query.device, query.dtype)
         rope_rows(query, positions, cos_sin, out=q[:, :heads])
-        sink = torch.nn.functional.pad(sink, (0, padded - heads))
     else:
         q = query.new_empty(rows, padded, dim)
         rope_rows(query, positions, cos_sin, out=q)
     out, _, _ = _flash_mla_sm90().flash_mla_sparse_fwd(q, kv.view(-1, 1, dim), indices.unsqueeze(1), softmax_scale,
-                                                       512, sink.contiguous(), lengths)
+                                                       512, sink, lengths)
     out = out[:, :heads]
+    if out_buf is not None:
+        target = out_buf[:rows].view(rows, heads, dim)
+        return rope_rows(out, positions, cos_sin, out=target, inverse=True)
+    if not out.is_contiguous():
+        target = out.new_empty(rows, heads, dim)
+        return rope_rows(out, positions, cos_sin, out=target, inverse=True)
     return rope_rows(out, positions, cos_sin, inverse=True)
 
 
@@ -451,11 +513,100 @@ def chunk_tensors(device, rows, seq_len, gather_len, compressed_lens):
             "no_topk": torch.full((rows, 1), -1, dtype=torch.int32, device=device)}
 
 
-def _page_table(rows_of, first, end, tokens_per_page, device):
+def _cached_chunk_tensors(device, rows, seq_len, gather_len, compressed_lens):
+    """Pre-allocated per-device chunk metadata updated in a single H2D copy (zero per-chunk allocations).
+
+    Pinned host staging buffers are recycled only after their H2D copy event completes, preventing
+    CPU overwrite races across YOCO compaction or back-to-back prefill chunks.
+    """
+    ratios = tuple(sorted(compressed_lens.items()))
+    needed = 4 + len(ratios)
+    dev = _CHUNK_DEV_CACHE.get(device)
+    if dev is None or dev.numel() < needed:
+        with torch.inference_mode(False):
+            dev = torch.zeros(max(16, needed), dtype=torch.int32, device=device)
+        _CHUNK_DEV_CACHE[device] = dev
+
+    if device.type == "cuda":
+        available, pending = _CHUNK_HOST_POOL.setdefault(device, ([], []))
+        still_pending = []
+        for buf, ev in pending:
+            if ev.query():
+                available.append(buf)
+            else:
+                still_pending.append((buf, ev))
+        pending[:] = still_pending
+        host = next((b for b in available if b.numel() >= needed), None)
+        if host is not None:
+            available.remove(host)
+        else:
+            with torch.inference_mode(False):
+                host = torch.zeros(max(16, needed), dtype=torch.int32, device="cpu", pin_memory=True)
+    else:
+        with torch.inference_mode(False):
+            host = torch.zeros(max(16, needed), dtype=torch.int32, device="cpu")
+
+    host[0] = seq_len
+    host[1] = gather_len
+    host[2] = 0
+    host[3] = rows
+    for idx, (_, count) in enumerate(ratios):
+        host[4 + idx] = count
+    dev[:needed].copy_(host[:needed], non_blocking=(device.type == "cuda"))
+    if device.type == "cuda":
+        ev = torch.cuda.Event()
+        ev.record()
+        _CHUNK_HOST_POOL[device][1].append((host, ev))
+
+    no_topk = _NO_TOPK_CACHE.get(device)
+    if no_topk is None or no_topk.shape[0] < rows:
+        cap = max(rows, 8192)
+        with torch.inference_mode(False):
+            no_topk = torch.full((cap, 1), -1, dtype=torch.int32, device=device)
+        _NO_TOPK_CACHE[device] = no_topk
+
+    return {
+        "seq_lens": dev[0:1],
+        "gather_lens": dev[1:2],
+        "query_start_loc": dev[2:4],
+        "compressed_lens": {r: dev[4 + idx : 5 + idx] for idx, (r, _) in enumerate(ratios)},
+        "no_topk": no_topk[:rows],
+    }
+
+
+def _page_starts(device: torch.device, end: int) -> torch.Tensor:
+    buf = _PAGE_STARTS_CACHE.get(device)
+    if buf is None or buf.shape[0] < end:
+        cap = max(end, 1024)
+        with torch.inference_mode(False):
+            buf = torch.arange(cap, dtype=torch.int64, device=device) * PAGE_TOKENS
+        _PAGE_STARTS_CACHE[device] = buf
+    return buf
+
+
+def _page_table(rows_of, first, end, tokens_per_page, device, *, cache_key=None):
     """vLLM-style block table [1, end] int32 for logical pages [first, end): rows_of(token positions [1, n]) gives
     Resin's cache rows; a page's first row divided by its row count is the page id. Pages below `first` stay 0
     (never read)."""
-    table = torch.zeros(1, max(end, 1), dtype=torch.int32, device=device)
+    width = max(end, 1)
+    if cache_key is not None:
+        key = (device, cache_key)
+        buf = _PAGE_TABLE_CACHE.get(key)
+        if buf is None or buf.shape[1] < width:
+            cap = max(width, 1024)
+            with torch.inference_mode(False):
+                buf = torch.zeros(1, cap, dtype=torch.int32, device=device)
+            _PAGE_TABLE_CACHE[key] = buf
+        table = buf[:, :width]
+        if first > 0:
+            table[0, :first].zero_()
+        if end > first:
+            starts = _page_starts(device, end)[first:end][None]
+            table[0, first:end] = torch.div(rows_of(starts).flatten(), tokens_per_page, rounding_mode="floor").int()
+        elif width == 1:
+            table[0, 0] = 0
+        return table
+    table = torch.zeros(1, width, dtype=torch.int32, device=device)
     if end > first:
         starts = torch.arange(first, end, device=device)[None] * PAGE_TOKENS
         table[0, first:end] = torch.div(rows_of(starts).flatten(), tokens_per_page, rounding_mode="floor").int()
@@ -477,7 +628,7 @@ def _chunk_layout(attention, cache, metadata, capacity, runtime):
         visible_prefix = max(seq_len - rows - swa_lower, 0)
         gather_len = rows + min(visible_prefix, attention.window_size - 1)
         window_table = _page_table(cache.window_rows, (seq_len - gather_len) // PAGE_TOKENS,
-                                   -(-seq_len // PAGE_TOKENS), PAGE_TOKENS, device)
+                                   -(-seq_len // PAGE_TOKENS), PAGE_TOKENS, device, cache_key="window")
         # The row map depends only on the ratio; any layer that reads compressed KV at that ratio can supply it.
         owners = {}
         for layer, (offset, ratio) in enumerate(zip(cache.geometry.compressed_offsets, cache.geometry.ratios)):
@@ -488,13 +639,16 @@ def _chunk_layout(attention, cache, metadata, capacity, runtime):
             n = seq_len // ratio
             per_page = PAGE_TOKENS // ratio
             rows_of = lambda starts, layer=layer, ratio=ratio: cache.compressed_rows(layer, ratio, starts)  # noqa: E731
-            compressed[ratio] = (n, _page_table(rows_of, 0, -(-n // per_page), per_page, device))
+            compressed[ratio] = (
+                n,
+                _page_table(rows_of, 0, -(-n // per_page), per_page, device, cache_key=("compressed", ratio)),
+            )
         layout["vllm"] = {
             "seq_len": seq_len, "gather_len": gather_len, "swa_lower": swa_lower, "window_table": window_table,
             "compressed": compressed,
             "valid": metadata.valid_token_mask.reshape(-1),
-            "step": chunk_tensors(positions.device, rows, seq_len, gather_len,
-                                  {r: n for r, (n, _) in compressed.items()}),
+            "step": _cached_chunk_tensors(positions.device, rows, seq_len, gather_len,
+                                          {r: n for r, (n, _) in compressed.items()}),
         }
     return layout["vllm"]
 
@@ -514,6 +668,15 @@ def prefill_attention(attention, query, cache, metadata, capacity, runtime):
         compressed_len, compressed_table = lay["compressed"][ratio]
         compressed_cache = cache.compressed_cache(attention.layer_id)
         topk = runtime["indices"].reshape(rows, -1).int()
+    raw_out_buf = runtime.get("prefill_attn_out_buf")
+    out_buf = (
+        raw_out_buf
+        if raw_out_buf is not None
+        and raw_out_buf.shape[0] >= rows
+        and raw_out_buf.dtype == q.dtype
+        and raw_out_buf.device == q.device
+        else None
+    )
     # RESIN_M_PREFILL_KV_CACHE=1: layers sharing a YOCO compressed KV source (`owner`) reuse one
     # dequantized compressed prefix buffer and only overwrite the trailing window slice per layer.
     if ratio and os.environ.get("RESIN_M_PREFILL_KV_CACHE", "0") == "1":
@@ -530,13 +693,14 @@ def prefill_attention(attention, query, cache, metadata, capacity, runtime):
                                       step["gather_lens"], lay["window_table"], PAGE_TOKENS, compressed_len)
         out = attend(q, metadata.positions.reshape(-1), attention.cos_sin, attention.attn_sink,
                      attention.softmax_scale, kv, window_size=attention.window_size, compressed_len=compressed_len,
-                     ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"], step=step)
+                     ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"], step=step,
+                     out_buf=out_buf)
     else:
-        out = sparse_prefill_attention(
-            q, metadata.positions.reshape(-1), attention.cos_sin, attention.attn_sink, attention.softmax_scale,
-            window_cache=cache.window_cache(attention.layer_id), window_table=lay["window_table"],
-            seq_len=lay["seq_len"], gather_len=lay["gather_len"], window_size=attention.window_size,
-            compressed_cache=compressed_cache, compressed_table=compressed_table, compressed_len=compressed_len,
-            ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"], step=lay["step"])
+        kv = gather_workspace(cache.window_cache(attention.layer_id), lay["window_table"], lay["gather_len"],
+                              compressed_cache, compressed_table, compressed_len, ratio, lay["step"])
+        out = attend(q, metadata.positions.reshape(-1), attention.cos_sin, attention.attn_sink,
+                     attention.softmax_scale, kv, window_size=attention.window_size, compressed_len=compressed_len,
+                     ratio=ratio, topk_indices=topk, valid_rows=lay["valid"], swa_lower=lay["swa_lower"],
+                     step=lay["step"], out_buf=out_buf)
     groups = attention.n_local_groups
     return (out.reshape(rows, groups, heads // groups * dim),)

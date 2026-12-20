@@ -324,6 +324,7 @@ def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_loca
     max_padded = numel + num_experts * (block_size - 1)
     if numel < num_experts:
         max_padded = min(numel * block_size, max_padded)
+    allow_fast_large = fused is not False
     if fused is None:
         from resin_models_cuda.deepseek_v41.lane_m import flag
 
@@ -349,6 +350,15 @@ def moe_align_block_size(topk_ids, block_size, num_experts, expert_map, num_loca
         if return_scatter_idx:
             return sorted_ids, expert_ids, num_padded, scatter_idx
         return sorted_ids, expert_ids, num_padded
+    if allow_fast_large and numel > FUSED_ALIGN_ROUTES:
+        from resin_models_cuda.deepseek_v41.lane_m import flag as _lm_flag
+        from resin_models_cuda.deepseek_v41.sm90 import prefill_align_fast
+
+        if num_local <= prefill_align_fast.MAX_LOCAL_EXPERTS and prefill_align_fast.is_enabled():
+            return prefill_align_fast.align_large(
+                topk_ids, block_size, num_experts, expert_map, num_local,
+                return_scatter_idx=return_scatter_idx, valid_rows=valid_rows, pdl=_lm_flag("pdl"),
+            )
     if valid_rows is not None and topk_ids.shape[0]:
         active = torch.arange(topk_ids.shape[0], device=device) < valid_rows
         topk_ids = torch.where(active[:, None], topk_ids, num_experts)

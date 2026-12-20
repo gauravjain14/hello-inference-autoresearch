@@ -107,6 +107,23 @@ _FLAGS = {
     # the routed kernels find its experts through vLLM's expert_map, as they already do. Requires the replicated-row
     # vLLM MoE path (RESIN_STACK_CP_MOE_REDUCE=1, ARC_HOPPER_MOE=vllm); RoutedExperts refuses any other.
     "moe_placement": ("RESIN_M_MOE_PLACEMENT", "0"),
+    # Coalesce per-layer prefill CUDA graphs into two coarse regions per layer (HC_attn+project+query;
+    # finish+HC_ffn+ffn) with ping-pong residual buffers and padded FFN buckets.
+    "coalesced_prefill": ("RESIN_M_COALESCED_PREFILL", "1"),
+    # Exact Hopper sm_90a block-32 FP8 WGMMA (m64n192k32, scale_d=0 per 32-K block, outer FP32 promotion) for M>512.
+    "fp8_prefill_wgmma": ("RESIN_M_FP8_PREFILL_WGMMA", "0"),
+    # Cache pre-dequantized BF16 weights before Humming transform for medium-large dense projections (10M <= NK <= 20M:
+    # wq_b, wq_b_idx, wo_b) and cap Humming at M<=512 so M>512 prefill runs cached BF16 cuBLAS directly.
+    "fp8_cache_prefill_bf16": ("RESIN_M_FP8_CACHE_PREFILL_BF16", "0"),
+    # On-the-fly vectorized 128-bit CUDA FP8->BF16 weight dequant + cuBLAS BF16 for M>512 medium-large dense
+    # projections (10M <= NK <= 20M: wq_b, wq_b_idx, wo_b), capping Humming at M<=512 without storing ~1.8 GB/GPU of
+    # duplicate BF16 weights in HBM (bit-identical to fp8_cache_prefill_bf16, freeing HBM for the KV slab pool).
+    "fp8_prefill_otf_bf16": ("RESIN_M_FP8_PREFILL_OTF_BF16", "0"),
+    # Use already-resident small cached BF16 weights (RESIN_M_FP8_CACHE_SMALL_BF16=1: qkv, shared_w13, shared_w2, wo_a;
+    # zero extra HBM) with exact block-32 activation fake-quant + cuBLAS mm/bmm for M<=64 (M>16 or K<1024).
+    "fp8_cached_bf16_all_rows": ("RESIN_M_FP8_CACHED_BF16_ALL_ROWS", "0"),
+    # 2-launch deterministic multi-CTA counting-sort MoE route alignment for numel > FUSED_ALIGN_ROUTES.
+    "prefill_align_fast": ("RESIN_M_PREFILL_ALIGN_FAST", "0"),
 }
 
 
@@ -731,7 +748,8 @@ def _group128_buffers(rows: int, dim: int, device) -> tuple[torch.Tensor, torch.
 
 
 def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm_weight, *, norm_eps, hc_eps,
-                  iters, quant=False, quant128=False):
+                  iters, quant=False, quant128=False, out_val=None, out_res=None, out_pre=None, out_post=None,
+                  out_comb=None):
     """Fused transition. output [..., D] bf16, hc.FfnParts, or None (fresh: residual is already materialized); residual
     [..., 4, D] bf16; post [..., 4], comb [..., 4, 4], pre_shift [..., 4] FP32. Returns (value [..., D] bf16,
     new residual, pre, post, comb). quant (lane KF): kernel B also writes value's block-32 cast, attached to the
@@ -754,27 +772,32 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
     res = residual.reshape(rows, hc, dim)
     if not res.is_contiguous():
         res = res.contiguous()
-    new_res = torch.empty_like(res) if has_post else res
-    value = torch.empty((rows, dim), dtype=torch.bfloat16, device=device)
+    new_res = (out_res.reshape(rows, hc, dim) if out_res is not None else torch.empty_like(res)) if has_post else res
+    value = out_val.reshape(rows, dim) if out_val is not None else torch.empty((rows, dim), dtype=torch.bfloat16, device=device)
     # One environment resolution per call (or per process under RESIN_M_HC_HOST_FAST).
     fast = flag("hc_host_fast")
     knobs = hc_knobs(dim)
-    if fast:
+    if out_pre is not None and out_post is not None and out_comb is not None:
+        pre_new = out_pre.reshape(rows, 4)
+        post_new = out_post.reshape(rows, 4)
+        comb_new = out_comb.reshape(rows, 4, 4)
+    elif fast:
         pre_new, post_new, comb_new = _carve_f32(device, (rows, 4), (rows, 4), (rows, 4, 4))
     else:
         pre_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
         post_new = torch.empty((rows, 4), dtype=torch.float32, device=device)
         comb_new = torch.empty((rows, 4, 4), dtype=torch.float32, device=device)
 
+    allow_attach = not (out_val is not None and value.is_inference())
     fused_min, fused_max = knobs.fused_min, knobs.fused_max
     if flag("hc_fused") and fused_min <= rows <= fused_max and dim % HC_FUSED_BLOCK_D == 0:
         out_t = output.reshape(rows, dim).contiguous() if has_post else value
         shared_t = parts.shared.reshape(rows, dim).contiguous() if parts is not None else value
-        quant_f = bool(quant and rows > 0)
+        quant_f = bool(quant and rows > 0 and allow_attach)
         codes_f = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant_f else value
         scales_f = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant_f else value
         fused_bd, fused_warps = knobs.fused_block_d, knobs.fused_warps
-        q128 = _quant128_wanted(quant128, rows, dim, fused_bd, knobs)
+        q128 = allow_attach and _quant128_wanted(quant128, rows, dim, fused_bd, knobs)
         codes128, scales128 = _group128_buffers(rows, dim, device) if q128 else (value, value)
         _launch(
             _hc_transition_fused, (rows,),
@@ -791,8 +814,12 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
         value = value.view(*lead, dim)
         if quant_f:
             attach_block32(value, codes_f, scales_f)
+        elif out_val is not None:
+            _BLOCK32.pop(value.data_ptr(), None)
         if q128:
             attach_group128(value, codes128, scales128)
+        elif out_val is not None:
+            _GROUP128.pop(value.data_ptr(), None)
         return (
             value,
             new_res.view(*lead, hc, dim),
@@ -865,10 +892,10 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
             HAS_SHARED=parts is not None, PREC=precision, LAZY_FN=lazy_fn, num_warps=hc_a_warps, pdl=pdl,
         )
     # At rows > 64 without fp8_many_rows, downstream projections use BF16 (Humming / cuBLASLt), so skip unused FP8 writes.
-    quant = quant and rows > 0 and (rows <= 64 or flag("fp8_many_rows"))
+    quant = quant and rows > 0 and allow_attach and (rows <= 64 or flag("fp8_many_rows"))
     codes = torch.empty((rows, dim), dtype=torch.uint8, device=device) if quant else value
     scales = torch.empty((rows, dim // 32), dtype=torch.uint8, device=device) if quant else value
-    q128 = _quant128_wanted(quant128, rows, dim, hc_block_b, knobs)
+    q128 = allow_attach and _quant128_wanted(quant128, rows, dim, hc_block_b, knobs)
     codes128, scales128 = _group128_buffers(rows, dim, device) if q128 else (value, value)
     if rows:
         _launch_hc(
@@ -883,8 +910,12 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
     value = value.view(*lead, dim)
     if quant:
         attach_block32(value, codes, scales)
+    elif out_val is not None:
+        _BLOCK32.pop(value.data_ptr(), None)
     if q128:
         attach_group128(value, codes128, scales128)
+    elif out_val is not None:
+        _GROUP128.pop(value.data_ptr(), None)
     return (
         value,
         new_res.view(*lead, hc, dim),
@@ -905,13 +936,18 @@ def hc_transition(output, residual, post, comb, pre_shift, fn, scale, base, norm
 _BLOCK32: dict[int, tuple] = {}
 
 
+def _tensor_version(value: torch.Tensor) -> int | None:
+    """Version counter for normal tensors, or None under torch.inference_mode() where versions are not tracked."""
+    return None if value.is_inference() else value._version
+
+
 def attach_block32(value: torch.Tensor, codes: torch.Tensor, scales: torch.Tensor) -> None:
     """Record value's block-32 cast: codes [rows, K] uint8 E4M3 bytes, scales [rows, K / 32] uint8 UE8M0 bytes."""
     import weakref
 
     for key in [key for key, entry in _BLOCK32.items() if entry[0]() is None]:
         del _BLOCK32[key]
-    _BLOCK32[value.data_ptr()] = (weakref.ref(value), value.numel(), value._version, codes, scales)
+    _BLOCK32[value.data_ptr()] = (weakref.ref(value), value.numel(), _tensor_version(value), codes, scales)
 
 
 def attached_block32(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
@@ -920,7 +956,7 @@ def attached_block32(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] |
     if entry is None or not value.is_contiguous():
         return None
     source, numel, version, codes, scales = entry
-    if source() is None or numel != value.numel() or version != value._version:
+    if source() is None or numel != value.numel() or version != _tensor_version(value):
         return None
     return codes, scales
 
@@ -936,17 +972,23 @@ def attach_group128(value: torch.Tensor, codes: torch.Tensor, scales: torch.Tens
 
     for key in [key for key, entry in _GROUP128.items() if entry[0]() is None]:
         del _GROUP128[key]
-    _GROUP128[value.data_ptr()] = (weakref.ref(value), value.numel(), value._version, codes, scales)
+    _GROUP128[value.data_ptr()] = (weakref.ref(value), value.numel(), _tensor_version(value), codes, scales)
 
 
 def attached_group128(value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
-    """(codes, scales) attached to these exact rows of value ([rows, K], contiguous), or None."""
-    entry = _GROUP128.get(value.data_ptr())
+    """(codes, scales) attached to these exact rows of value ([rows, K], contiguous), or None.
+
+    Single-consumer lookup: pops the entry on a match so a subsequent call (including on an
+    inference-mode tensor mutated in-place after MoE consumption) can never observe stale codes.
+    """
+    ptr = value.data_ptr()
+    entry = _GROUP128.get(ptr)
     if entry is None or not value.is_contiguous():
         return None
     source, numel, version, codes, scales = entry
-    if source() is None or numel != value.numel() or version != value._version:
+    if source() is None or numel != value.numel() or version != _tensor_version(value):
         return None
+    _GROUP128.pop(ptr, None)
     return codes, scales
 
 

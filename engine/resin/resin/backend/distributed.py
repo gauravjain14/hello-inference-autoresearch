@@ -23,9 +23,12 @@ from resin.backend.command_transport import CommandTransport
 from resin.backend.control_plane import ControlPlane
 from resin.backend.decode_turns import (
     DecodeTurns,
+    TurnSchedule,
     available_phases,
     choose_phase,
     overlap_allowed,
+    pack_phase_load,
+    unpack_phase_load,
 )
 from resin.backend.metrics import RunnerMetrics
 from resin.backend.plan_transport import PlanTransport
@@ -787,6 +790,7 @@ class DistributedEngine:
         self.worker, self.closed = worker, False
         self._step_id, self._last_phase = 0, None
         self._decode_turns, self._decode_run = DecodeTurns(), 0
+        self._turn_schedule: TurnSchedule | None = None
         self._decode_turns_fallback_steps = 0
         self._local: Engine | None = None
         self._mixed_steps = False
@@ -822,19 +826,30 @@ class DistributedEngine:
         return self._decode_turns
 
     @property
+    def dynamic_turns(self) -> TurnSchedule | None:
+        """Optional batch/queue-aware decode_steps_per_prefill schedule."""
+        return self._turn_schedule
+
+    @property
     def decode_turns_fallback_steps(self) -> int:
         """Steps (since start) that ran the default turns because drivers' turns differed."""
         return self._decode_turns_fallback_steps
 
-    def set_decode_turns(self, turns: DecodeTurns) -> None:
+    def set_decode_turns(
+        self, turns: DecodeTurns, *, schedule: TurnSchedule | None = None
+    ) -> None:
         """Replace the decode turns for the steps that follow. Change them
         between workloads, when no request is in flight, on every driver."""
         if not isinstance(turns, DecodeTurns):
             raise TypeError("decode turns must be a DecodeTurns")
+        if schedule is not None and not isinstance(schedule, TurnSchedule):
+            raise TypeError("schedule must be a TurnSchedule or None")
         turns = _turns_from_environment(turns)
+        resolved_schedule = TurnSchedule.from_env() if schedule is None else schedule
         self.local.set_decode_on_prefill(turns.decode_on_prefilling_ranks)
         self.local.set_continue_beside_prefill(turns.overlap_while_prefilling)
         self._decode_turns = turns
+        self._turn_schedule = resolved_schedule
 
     @property
     def local(self) -> Engine:
@@ -902,18 +917,41 @@ class DistributedEngine:
         phases = (None, BatchPhase.PREFILL, BatchPhase.DECODE)
         if self._mixed_steps:
             phases += (BatchPhase.MIXED,)
-        code, decoding, waiting, error = 0, 0, 0, self.worker.failure
+        code, decoding, waiting, decoders, waiting_prefills, error = (
+            0,
+            0,
+            0,
+            0,
+            0,
+            self.worker.failure,
+        )
+        load_field, vote_pair = 0, (1, 0)
         try:
             # A phase without a code, or a decoder flag that is not a bool,
             # fails this replica through the vote, never while its peers wait
             # in it.
-            code = phases.index(self.local.next_phase())
+            next_phase = self.local.next_phase()
+            code = phases.index(next_phase)
             decoding = _vote_flag(
                 self.local.has_running_decoders, "has_running_decoders"
             )
             # A step in flight hides the prompts that wait behind it.
             if self._decode_turns.overlap_while_prefilling:
                 waiting = _vote_flag(self.local.prefill_waiting, "prefill_waiting")
+            if self._turn_schedule is not None:
+                decoders = int(self.local.running_decode_count)
+                if waiting or next_phase == BatchPhase.PREFILL:
+                    waiting_prefills = max(
+                        0, int(self.local.active_request_count) - decoders
+                    )
+            load_field = (
+                pack_phase_load(
+                    bool(decoding), bool(waiting), decoders, waiting_prefills
+                )
+                if self._turn_schedule is not None
+                else (int(decoding) | int(waiting) << 1)
+            )
+            vote_pair = self._decode_turns.vote(self._turn_schedule)
         except BaseException as exc:
             error = _message(exc)
         records, errors = self.worker.driver_vote(
@@ -922,9 +960,10 @@ class DistributedEngine:
                 code,
                 self.local.overlap_pending,
                 bool(allow_overlap and self.local.overlap and self.local.overlap_ready),
-                # All six record fields are in use: bit 1 says prompts wait.
-                int(decoding) | int(waiting) << 1,
-                *self._decode_turns.vote(),
+                # All six record fields are in use: bits 0-1 carry decoding/waiting,
+                # upper bits carry optional per-replica load counts for dynamic turns.
+                load_field,
+                *vote_pair,
             ),
             error=error,
         )
@@ -934,13 +973,21 @@ class DistributedEngine:
         ]
         # Every driver holds the same table, so every engine gets the same
         # answer for this step.
-        decoders_present = any(record[3] & 1 for record in records)
+        loads = [unpack_phase_load(record[3]) for record in records]
+        decoders_present = any(has_dec for has_dec, _, _, _ in loads)
+        domain_decoders = max((dec for _, _, dec, _ in loads), default=0)
+        domain_waiting = max((wait for _, _, _, wait in loads), default=0)
         votes = [tuple(record[4:6]) for record in records]
-        turns = DecodeTurns.agreed(votes)
+        turns = DecodeTurns.agreed(
+            votes,
+            schedule=self._turn_schedule,
+            decoders=domain_decoders,
+            waiting_prefills=domain_waiting,
+        )
         if any(vote != votes[0] for vote in votes):
             self._decode_turns_fallback_steps += 1
         available = available_phases(
-            proposals, [record[3] & 2 for record in records], prefill=BatchPhase.PREFILL
+            proposals, [int(has_wait) << 1 for _, has_wait, _, _ in loads], prefill=BatchPhase.PREFILL
         )
         if not available:
             return []

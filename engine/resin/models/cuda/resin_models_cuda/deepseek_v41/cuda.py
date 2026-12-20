@@ -110,11 +110,15 @@ class AgreedSettings(tuple):
     off and 0 when the format is FP4)."""
 
     def __new__(cls, index_format, vllm_prefill, fp8_gemm, vllm_moe=False, vllm_moe_deterministic=False,
-                logits_budget_mb=0, candidate_scoring=False, candidate_min_keys=0):
+                logits_budget_mb=0, candidate_scoring=False, candidate_min_keys=0,
+                prefill_wgmma=False, prefill_align=False, prefill_otf_bf16=False):
         agreed = super().__new__(cls, (index_format, vllm_prefill, fp8_gemm))
         agreed.vllm_moe, agreed.vllm_moe_deterministic = vllm_moe, vllm_moe_deterministic
         agreed.logits_budget_mb = logits_budget_mb
         agreed.candidate_scoring, agreed.candidate_min_keys = candidate_scoring, candidate_min_keys
+        agreed.prefill_wgmma = prefill_wgmma
+        agreed.prefill_align = prefill_align
+        agreed.prefill_otf_bf16 = prefill_otf_bf16
         return agreed
 
 
@@ -132,6 +136,12 @@ def rank_invariant_settings(
     moe_deterministic=False,
     candidate_scoring=0,
     candidate_min_keys=0,
+    prefill_wgmma_selected=False,
+    prefill_wgmma_available=False,
+    prefill_align_selected=False,
+    prefill_align_available=False,
+    prefill_otf_selected=False,
+    prefill_otf_available=False,
 ):
     """The settings every rank of one runner must share, agreed before any cache is allocated. A rank-local
     choice (an environment variable, an import) that differs between ranks must not split the ranks:
@@ -173,6 +183,12 @@ def rank_invariant_settings(
             int(moe_selected and moe_deterministic),
             int(candidate_scoring),
             int(candidate_min_keys),
+            int(prefill_wgmma_selected),
+            int(prefill_wgmma_selected and prefill_wgmma_available),
+            int(prefill_align_selected),
+            int(prefill_align_selected and prefill_align_available),
+            int(prefill_otf_selected),
+            int(prefill_otf_selected and prefill_otf_available),
         ),
         all_reduce_min,
     )
@@ -251,8 +267,53 @@ def rank_invariant_settings(
             "DeepSeek-V4.1 ranks disagree on candidate scoring "
             "(ARC_INDEXER_CANDIDATE_SCORING / ARC_INDEXER_CANDIDATE_MIN_KEYS)"
         )
+    if low[11] != high[11]:
+        raise RuntimeError(
+            "DeepSeek-V4.1 ranks disagree on prefill block-32 FP8 WGMMA "
+            "(RESIN_M_FP8_PREFILL_WGMMA)"
+        )
+    prefill_wgmma = bool(low[12])
+    if high[11] and not prefill_wgmma:
+        import warnings
+
+        warnings.warn(
+            "prefill block-32 FP8 WGMMA is unavailable on at least one rank; every rank "
+            "falls back to standard block-32 dispatch",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    if low[13] != high[13]:
+        raise RuntimeError(
+            "DeepSeek-V4.1 ranks disagree on fast prefill MoE alignment "
+            "(RESIN_M_PREFILL_ALIGN_FAST)"
+        )
+    prefill_align = bool(low[14])
+    if high[13] and not prefill_align:
+        import warnings
+
+        warnings.warn(
+            "prefill_align_fast is unavailable on at least one rank; every rank "
+            "falls back to standard MoE alignment",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    if low[15] != high[15]:
+        raise RuntimeError(
+            "DeepSeek-V4.1 ranks disagree on on-the-fly prefill BF16 dequant "
+            "(RESIN_M_FP8_PREFILL_OTF_BF16)"
+        )
+    prefill_otf_bf16 = bool(low[16])
+    if high[15] and not prefill_otf_bf16:
+        import warnings
+
+        warnings.warn(
+            "prefill_otf_bf16 is unavailable on at least one rank; every rank "
+            "falls back to standard block-32 dispatch",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return AgreedSettings(index_format, vllm_prefill, agreed_gemm, bool(low[6]), bool(low[8]), int(low[3]),
-                          bool(low[9]), int(low[10]))
+                          bool(low[9]), int(low[10]), prefill_wgmma, prefill_align, prefill_otf_bf16)
 
 
 def agree_hopper_moe(
@@ -642,6 +703,7 @@ class DeepSeekV41CudaRunner(CudaRunner):
 
         if self.hopper:
             from resin_models_cuda.deepseek_v41 import hopper, vllm_moe
+            from resin_models_cuda.deepseek_v41.sm90 import block32_fp8_wgmma, prefill_align_fast
 
             prefill_selected, prefill_available = hopper.vllm_prefill_local()
             fp8_gemm, fp8_gemm_status = hopper.fp8_gemm_local()
@@ -649,10 +711,20 @@ class DeepSeekV41CudaRunner(CudaRunner):
             # Humming is imported only when selected (its import starts builds).
             moe_available = moe_selected and vllm_moe.importable()
             moe_deterministic = vllm_moe.deterministic()
+            prefill_wgmma_selected = lane_m_flag("fp8_prefill_wgmma")
+            prefill_otf_selected = lane_m_flag("fp8_prefill_otf_bf16") and not prefill_wgmma_selected
+            wgmma_lib_avail = (prefill_wgmma_selected or prefill_otf_selected) and block32_fp8_wgmma.available()
+            prefill_wgmma_available = prefill_wgmma_selected and wgmma_lib_avail
+            prefill_otf_available = prefill_otf_selected and wgmma_lib_avail
+            prefill_align_selected = lane_m_flag("prefill_align_fast")
+            prefill_align_available = prefill_align_selected and prefill_align_fast.available()
         else:
             prefill_selected = prefill_available = False
             fp8_gemm, fp8_gemm_status = "tilelang", 1
             moe_selected = moe_available = moe_deterministic = False
+            prefill_wgmma_selected = prefill_wgmma_available = False
+            prefill_otf_selected = prefill_otf_available = False
+            prefill_align_selected = prefill_align_available = False
         # Every rank-invariant setting in one collective, before the single weight preparation: the FP8 GEMM backend
         # decides how the projections are prepared and the routed-expert backend rewrites the expert weights.
         agreed = rank_invariant_settings(
@@ -670,6 +742,12 @@ class DeepSeekV41CudaRunner(CudaRunner):
             moe_deterministic=moe_deterministic,
             candidate_scoring=candidate_index.local_setting() if self.index_format == "fp8" else 0,
             candidate_min_keys=candidate_index.local_min_keys() if self.index_format == "fp8" else 0,
+            prefill_wgmma_selected=prefill_wgmma_selected,
+            prefill_wgmma_available=prefill_wgmma_available,
+            prefill_align_selected=prefill_align_selected,
+            prefill_align_available=prefill_align_available,
+            prefill_otf_selected=prefill_otf_selected,
+            prefill_otf_available=prefill_otf_available,
         )
         _, vllm_prefill, fp8_gemm = agreed
         self.vllm_moe, self.vllm_moe_deterministic = agreed.vllm_moe, agreed.vllm_moe_deterministic
@@ -677,6 +755,9 @@ class DeepSeekV41CudaRunner(CudaRunner):
             # Prefill attention and the FP8 projections follow the agreement, not this rank's imports.
             hopper.set_vllm_prefill_agreed(vllm_prefill)
             hopper.set_fp8_gemm_agreed(fp8_gemm)
+            block32_fp8_wgmma.set_agreed(agreed.prefill_wgmma)
+            block32_fp8_wgmma.set_otf_agreed(agreed.prefill_otf_bf16)
+            prefill_align_fast.set_agreed(agreed.prefill_align)
             if hopper._k1_kernel() is not None:
                 from resin_models_cuda.deepseek_v41.sm90 import k1_sparse_mla
 
@@ -743,19 +824,41 @@ class DeepSeekV41CudaRunner(CudaRunner):
             cache_layout=self.cache_layout,
             mixed_steps=self._mixed_steps,
         )
-        prefill_ffns = self._configure_prefill_graphs(
-            tuple(layer.ffn for layer in self._model.layers),
-            hidden_size=self.config.hidden_size,
-            max_tokens=self.prefill_chunk_size,
-            token_ids=True,
-            pad_up_to=0,
-            capture_context=self._prefill_compute_context,
+        self._prefill_buffer_pool = None
+        self._coalesced_prefill_graphs = (
+            self.cuda_graph_prefill == "breakable"
+            and self.hopper
+            and lane_m_flag("coalesced_prefill")
+            and not self._mixed_steps
+            and self._rows_cp_size() == 1
+            and (parallel_groups is None or parallel_groups.cp.size == 1)
+            and all(layer.fused_hc and layer.prefill_hc for layer in self._model.layers)
         )
-        for layer, callback in zip(self._model.layers, prefill_ffns, strict=True):
-            layer.prefill_ffn = callback
-        if mixed_steps and parallel_groups is not None:
-            self._configure_mixed_ffn_graphs()
-        self._configure_prefill_attention_graphs()
+        if self._coalesced_prefill_graphs:
+            from resin_models_cuda.deepseek_v41.prefill_graphs import (
+                configure_coalesced_prefill_graphs,
+            )
+
+            self._prefill_buffer_pool, _, _ = configure_coalesced_prefill_graphs(
+                self,
+                self._model,
+                max_tokens=self.prefill_chunk_size,
+                capture_context=self._prefill_compute_context,
+            )
+        else:
+            prefill_ffns = self._configure_prefill_graphs(
+                tuple(layer.ffn for layer in self._model.layers),
+                hidden_size=self.config.hidden_size,
+                max_tokens=self.prefill_chunk_size,
+                token_ids=True,
+                pad_up_to=self.prefill_chunk_size,
+                capture_context=self._prefill_compute_context,
+            )
+            for layer, callback in zip(self._model.layers, prefill_ffns, strict=True):
+                layer.prefill_ffn = callback
+            if mixed_steps and parallel_groups is not None:
+                self._configure_mixed_ffn_graphs()
+            self._configure_prefill_attention_graphs()
         self._configure_prefill_engram_graphs()
         self._configure_prefill_auxiliary_graphs()
 
@@ -1146,12 +1249,13 @@ class DeepSeekV41CudaRunner(CudaRunner):
                 )
             if hasattr(attention, "indexer"):
                 indexer = attention.indexer
-                add(
-                    f"layer.{layer.layer_id}.index_weights_projection",
-                    indexer,
-                    "prefill_weights_proj",
-                    indexer.weights_proj,
-                )
+                if not getattr(self, "_coalesced_prefill_graphs", False):
+                    add(
+                        f"layer.{layer.layer_id}.index_weights_projection",
+                        indexer,
+                        "prefill_weights_proj",
+                        indexer.weights_proj,
+                    )
                 if indexer.owns_k:
                     add(
                         f"layer.{layer.layer_id}.index_key_projection",
@@ -1891,13 +1995,33 @@ class DeepSeekV41CudaRunner(CudaRunner):
             )
         return logits
 
+    def close_cuda_graphs(self) -> None:
+        for graph_holder in getattr(self, "_prefill_tensor_graphs", {}).values():
+            clear_fn = getattr(graph_holder, "clear", None)
+            if callable(clear_fn):
+                clear_fn()
+        super().close_cuda_graphs()
+        pool = getattr(self, "_prefill_buffer_pool", None)
+        if pool is not None:
+            pool.clear()
+        if getattr(self, "_model", None) is not None:
+            self._model._prefill_attn_out_buf = None
+        if getattr(self, "hopper", False):
+            from resin_models_cuda.deepseek_v41.sm90 import vllm_sparse_prefill
+
+            vllm_sparse_prefill.clear_prefill_caches()
+
     def _stops_at_boundary(self, input_ids, context, options) -> bool:
         """Whether forward_prefill ended at the prefill boundary (no replay row in the chunk): no DSpark features."""
+        groups = self.parallel_groups
         return (
-            lane_m_flag("skip_placeholder")
-            and self._rows_cp_size() > 1
+            self._model.prefill_boundary is not None
+            and lane_m_flag("skip_placeholder")
             and options["replay_start"] is not None
+            and options["compact_replay"]
+            and not options["return_hidden"]
             and options["replay_start"] >= context + input_ids.shape[1]
+            and (groups is None or groups.attn_dp.size == 1)
         )
 
     def _commit_prefill_dspark(self, input_ids, positions, cache, replay_start, main):

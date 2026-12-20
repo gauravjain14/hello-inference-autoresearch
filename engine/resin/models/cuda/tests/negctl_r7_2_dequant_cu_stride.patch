@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu
+@@ -447,7 +447,7 @@ __global__ void dequant_weight_fp8_to_bf16_kernel(
+     const int n = blockIdx.y * 8 + threadIdx.y;
+     if (n >= N || kv >= k_vec) return;
+ 
+-    const int nb = n >> 5;
++    const int nb = n >> 4;
+     const int kb = kv >> 1;
+     const int num_kb = K >> 5;
+     const float sc = pow2_ue8m0(sw_row[static_cast<int64_t>(nb) * num_kb + kb]);

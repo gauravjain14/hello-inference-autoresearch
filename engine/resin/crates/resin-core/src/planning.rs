@@ -13,6 +13,9 @@ pub struct PlanningConfig {
     /// prefill row's atomic span, the rows are planned without it, so the cap
     /// never refuses or indefinitely defers a span the batch budget admits.
     pub prefill_token_cap: Option<NonZeroU32>,
+    /// A cap on the step's prefill row count (`None`: unbounded). Applied
+    /// independently of `prefill_token_cap`; decode rows are outside it.
+    pub prefill_row_cap: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -114,14 +117,19 @@ pub fn schedule_mixed_prefix(
     Ok(steps)
 }
 
-/// Prefill rows within both the batch budget and `prefill_token_cap`.
+/// Prefill rows within the batch budget, `prefill_row_cap`, and `prefill_token_cap`.
 ///
-/// Only a first row whose atomic span exceeds the cap makes the capped plan
+/// `prefill_row_cap` applies independently of `prefill_token_cap`. Only a first
+/// row whose atomic span exceeds `prefill_token_cap` makes the token-capped plan
 /// fail; those rows are then planned under the batch budget alone.
 fn schedule_prefill_rows(
     requests: &[RequestProgress],
     config: PlanningConfig,
 ) -> Result<Vec<SequenceStep>, PlanningError> {
+    let requests = match config.prefill_row_cap {
+        Some(limit) => &requests[..requests.len().min(limit.get() as usize)],
+        None => requests,
+    };
     let Some(cap) = config.prefill_token_cap else {
         return schedule_rows(requests, config);
     };
@@ -276,6 +284,7 @@ mod tests {
                 checkpoint_alignment: None,
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -296,6 +305,7 @@ mod tests {
                 checkpoint_alignment: None,
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -314,6 +324,7 @@ mod tests {
                 checkpoint_alignment: None,
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -330,6 +341,7 @@ mod tests {
                 checkpoint_alignment: NonZeroU32::new(4),
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -344,6 +356,7 @@ mod tests {
                 checkpoint_alignment: NonZeroU32::new(4),
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -358,6 +371,7 @@ mod tests {
                 checkpoint_alignment: NonZeroU32::new(4),
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -377,6 +391,7 @@ mod tests {
                 checkpoint_alignment: NonZeroU32::new(64),
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -403,6 +418,7 @@ mod tests {
                 checkpoint_alignment: None,
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
+                prefill_row_cap: None,
             },
         )
         .unwrap();
@@ -429,6 +445,7 @@ mod tests {
                     checkpoint_alignment: None,
                     checkpoint_interval: 0,
                     prefill_token_cap: None,
+                    prefill_row_cap: None,
                 },
             ),
             Err(PlanningError::MixedPhases)
@@ -467,6 +484,7 @@ mod tests {
             checkpoint_alignment: None,
             checkpoint_interval: 0,
             prefill_token_cap: None,
+            prefill_row_cap: None,
         }
     }
 
@@ -568,6 +586,7 @@ mod tests {
                     checkpoint_alignment: alignment.and_then(NonZeroU32::new),
                     checkpoint_interval: interval,
                     prefill_token_cap: None,
+                    prefill_row_cap: None,
                 };
                 // The prefill rows see the budget left after one token per decoder.
                 let alone_config = PlanningConfig {
@@ -705,5 +724,46 @@ mod tests {
             rows(&schedule_ready_prefix(&[spanned], capped(Some(300), 300, 16)).unwrap()),
             [(Phase::Prefill, 0, 14, false)]
         );
+    }
+
+    #[test]
+    fn prefill_row_cap_bounds_rows_independently_of_token_cap() {
+        let requests = [prefill(500, 0), prefill(600, 0), prefill(700, 0)];
+        // Without a row cap, all rows pack normally.
+        let unbounded = schedule_ready_prefix(&requests, budgeted(Some(8192), 8192)).unwrap();
+        assert_eq!(unbounded.len(), 3);
+        // With prefill_row_cap=1 and prefill_token_cap=None (default SchedulerConfig),
+        // only one prefill row runs.
+        let row_capped_only = PlanningConfig {
+            prefill_row_cap: NonZeroU32::new(1),
+            ..budgeted(Some(8192), 8192)
+        };
+        assert_eq!(
+            rows(&schedule_ready_prefix(&requests, row_capped_only).unwrap()),
+            [(Phase::Prefill, 0, 500, true)]
+        );
+        // With both prefill_row_cap=1 and prefill_token_cap=8192, still one row.
+        let both_capped = PlanningConfig {
+            prefill_row_cap: NonZeroU32::new(1),
+            ..capped(Some(8192), 8192, 8192)
+        };
+        assert_eq!(
+            rows(&schedule_ready_prefix(&requests, both_capped).unwrap()),
+            [(Phase::Prefill, 0, 500, true)]
+        );
+        // Mixed steps keep all decode rows and cap only prefill rows.
+        let mixed_requests = [decode(5), decode(9), prefill(500, 0), prefill(600, 0)];
+        let mixed =
+            schedule_mixed_prefix(&mixed_requests, row_capped_only, NonZeroU32::MIN).unwrap();
+        assert_eq!(
+            rows(&mixed),
+            [
+                (Phase::Decode, 5, 1, true),
+                (Phase::Decode, 9, 1, true),
+                (Phase::Prefill, 0, 500, true),
+            ]
+        );
+        // Empty input stays empty.
+        assert!(schedule_ready_prefix(&[], row_capped_only).unwrap().is_empty());
     }
 }

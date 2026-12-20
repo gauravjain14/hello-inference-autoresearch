@@ -27,7 +27,165 @@ imports from ``resin`` so the rule is testable without the compiled extension.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from hashlib import blake2b
+
+DYNAMIC_TURNS_ENV = "RESIN_SCHED_DYNAMIC_TURNS"
+_LOAD_MASK = 0xFFFF
+_SIG_MASK = (1 << 31) - 1
+
+
+def pack_phase_load(
+    decoding: bool, waiting: bool, decoders: int = 0, waiting_prefills: int = 0
+) -> int:
+    """Pack per-driver phase flags and optional load counts into one int64 field."""
+    dec = min(max(int(decoders), 0), _LOAD_MASK)
+    wait = min(max(int(waiting_prefills), 0), _LOAD_MASK)
+    return (int(bool(decoding)) | (int(bool(waiting)) << 1) | (dec << 2) | (wait << 18))
+
+
+def unpack_phase_load(field: int) -> tuple[bool, bool, int, int]:
+    """Inverse of ``pack_phase_load`` -> (decoding, waiting, decoders, waiting_prefills)."""
+    value = int(field)
+    return (
+        bool(value & 1),
+        bool(value & 2),
+        (value >> 2) & _LOAD_MASK,
+        (value >> 18) & _LOAD_MASK,
+    )
+
+
+@dataclass(frozen=True)
+class TurnSchedule:
+    """Batch-size and prefill-queue-aware decode_steps_per_prefill schedule.
+
+    Each tier ``(max_decoders, k)`` selects ``k`` decode steps per prefill step
+    when active decoders ``<= max_decoders``; above the highest tier ``high_steps``
+    applies. An optional ``queue_threshold`` clamps ``k`` to ``queue_cap_steps``
+    when waiting prefill requests reach ``queue_threshold`` so prefill queues
+    drain without stalling into long multi-request TTFT tails.
+    """
+
+    tiers: tuple[tuple[int, int], ...]
+    high_steps: int
+    queue_threshold: int | None = None
+    queue_cap_steps: int | None = None
+
+    def __post_init__(self):
+        prev_d = 0
+        for max_d, k in self.tiers:
+            if isinstance(max_d, bool) or not isinstance(max_d, int) or max_d < 1:
+                raise ValueError("tier max_decoders must be an integer >= 1")
+            if max_d <= prev_d:
+                raise ValueError("tier max_decoders must be strictly increasing")
+            if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+                raise ValueError("tier decode steps must be an integer >= 1")
+            prev_d = max_d
+        if (
+            isinstance(self.high_steps, bool)
+            or not isinstance(self.high_steps, int)
+            or self.high_steps < 1
+        ):
+            raise ValueError("high_steps must be an integer >= 1")
+        if (self.queue_threshold is None) != (self.queue_cap_steps is None):
+            raise ValueError("queue_threshold and queue_cap_steps must be set together")
+        if self.queue_threshold is not None:
+            if (
+                isinstance(self.queue_threshold, bool)
+                or not isinstance(self.queue_threshold, int)
+                or self.queue_threshold < 1
+            ):
+                raise ValueError("queue_threshold must be an integer >= 1")
+            if (
+                isinstance(self.queue_cap_steps, bool)
+                or not isinstance(self.queue_cap_steps, int)
+                or self.queue_cap_steps < 1
+            ):
+                raise ValueError("queue_cap_steps must be an integer >= 1")
+
+    @classmethod
+    def parse(cls, spec: str) -> TurnSchedule:
+        """Parse ``D_max:k,...,*:k_high[,queue>=W:k_q]`` strictly (errors on invalid syntax)."""
+        if not isinstance(spec, str) or not spec.strip():
+            raise ValueError("dynamic turns spec must be a non-empty string")
+        tiers: list[tuple[int, int]] = []
+        high_steps: int | None = None
+        queue_threshold: int | None = None
+        queue_cap_steps: int | None = None
+        for raw_part in spec.split(","):
+            part = raw_part.strip()
+            if not part or ":" not in part:
+                raise ValueError(f"invalid dynamic turns clause {raw_part!r}")
+            lhs, rhs = (item.strip() for item in part.split(":", 1))
+            try:
+                k = int(rhs)
+            except ValueError as exc:
+                raise ValueError(f"invalid decode step count in {raw_part!r}") from exc
+            if lhs == "*":
+                if high_steps is not None:
+                    raise ValueError("duplicate '*' clause in dynamic turns spec")
+                high_steps = k
+            elif lhs.startswith("queue>="):
+                if queue_threshold is not None:
+                    raise ValueError("duplicate 'queue>=' clause in dynamic turns spec")
+                try:
+                    queue_threshold = int(lhs[len("queue>=") :].strip())
+                except ValueError as exc:
+                    raise ValueError(f"invalid queue threshold in {raw_part!r}") from exc
+                queue_cap_steps = k
+            else:
+                try:
+                    max_d = int(lhs)
+                except ValueError as exc:
+                    raise ValueError(f"unknown dynamic turns clause {raw_part!r}") from exc
+                tiers.append((max_d, k))
+        if high_steps is None:
+            raise ValueError("dynamic turns spec requires a '*:<k>' high-batch clause")
+        return cls(
+            tiers=tuple(tiers),
+            high_steps=high_steps,
+            queue_threshold=queue_threshold,
+            queue_cap_steps=queue_cap_steps,
+        )
+
+    @classmethod
+    def from_env(cls, env=None) -> TurnSchedule | None:
+        source = os.environ if env is None else env
+        raw = source.get(DYNAMIC_TURNS_ENV)
+        if raw is None:
+            return None
+        trimmed = raw.strip()
+        if not trimmed or trimmed.lower() in ("0", "false", "off"):
+            return None
+        return cls.parse(trimmed)
+
+    def steps_for(self, decoders: int, waiting_prefills: int = 0) -> int:
+        k = self.high_steps
+        for max_d, tier_k in self.tiers:
+            if decoders <= max_d:
+                k = tier_k
+                break
+        if (
+            self.queue_threshold is not None
+            and self.queue_cap_steps is not None
+            and waiting_prefills >= self.queue_threshold
+        ):
+            k = min(k, self.queue_cap_steps)
+        return k
+
+    def canonical(self) -> str:
+        parts = [f"{max_d}:{k}" for max_d, k in self.tiers]
+        parts.append(f"*:{self.high_steps}")
+        if self.queue_threshold is not None and self.queue_cap_steps is not None:
+            parts.append(f"queue>={self.queue_threshold}:{self.queue_cap_steps}")
+        return ",".join(parts)
+
+    def signature(self) -> int:
+        digest = int.from_bytes(
+            blake2b(self.canonical().encode(), digest_size=4).digest(), "big"
+        )
+        return (digest & _SIG_MASK) or 1
 
 
 @dataclass(frozen=True)
@@ -50,17 +208,26 @@ class DecodeTurns:
                 "overlap_while_prefilling needs decode_on_prefilling_ranks"
             )
 
-    def vote(self) -> tuple[int, int]:
+    def vote(self, schedule: TurnSchedule | None = None) -> tuple[int, int]:
         """The values every driver adds to its phase vote, so all agree: the
-        steps per prefill, and the two flags in one number (off, the number is
-        0 or 1 as before)."""
-        return self.decode_steps_per_prefill, (
-            int(self.decode_on_prefilling_ranks)
-            | int(self.overlap_while_prefilling) << 1
+        steps per prefill, and the flags (plus optional dynamic schedule
+        signature in upper bits; off, the number is 0..3 as before)."""
+        flags = int(self.decode_on_prefilling_ranks) | (
+            int(self.overlap_while_prefilling) << 1
         )
+        if schedule is not None:
+            flags |= schedule.signature() << 2
+        return self.decode_steps_per_prefill, flags
 
     @classmethod
-    def agreed(cls, votes) -> DecodeTurns:
+    def agreed(
+        cls,
+        votes,
+        *,
+        schedule: TurnSchedule | None = None,
+        decoders: int = 0,
+        waiting_prefills: int = 0,
+    ) -> DecodeTurns:
         """The turns every driver voted, or the defaults if they differ.
 
         Every driver holds the same vote table, so each derives the same turns
@@ -71,6 +238,11 @@ class DecodeTurns:
         if not votes or any(vote != votes[0] for vote in votes):
             return cls()
         k, flags = votes[0]
+        sig = int(flags) >> 2
+        if sig != 0:
+            if schedule is None or schedule.signature() != sig:
+                return cls()
+            k = schedule.steps_for(decoders, waiting_prefills)
         return cls(int(k), bool(int(flags) & 1), bool(int(flags) & 2))
 
 
@@ -144,10 +316,21 @@ class EngineTurns:
     in so this module keeps no import of the compiled extension.
     """
 
-    def __init__(self, engine, turns: DecodeTurns, *, prefill, decode):
+    def __init__(
+        self,
+        engine,
+        turns: DecodeTurns,
+        *,
+        prefill,
+        decode,
+        schedule: TurnSchedule | None = None,
+    ):
         if not isinstance(turns, DecodeTurns):
             raise TypeError("decode turns must be a DecodeTurns")
+        if schedule is not None and not isinstance(schedule, TurnSchedule):
+            raise TypeError("schedule must be a TurnSchedule or None")
         self.local, self._turns = engine, turns
+        self._schedule = TurnSchedule.from_env() if schedule is None else schedule
         self._prefill, self._decode = prefill, decode
         self._last_phase, self._decode_run = None, 0
         engine.set_decode_on_prefill(turns.decode_on_prefilling_ranks)
@@ -161,6 +344,10 @@ class EngineTurns:
     def decode_turns(self) -> DecodeTurns:
         return self._turns
 
+    @property
+    def dynamic_turns(self) -> TurnSchedule | None:
+        return self._schedule
+
     def step(self, *, allow_overlap=True):
         engine, turns = self.local, self._turns
         proposal = (engine.next_phase(), engine.overlap_pending,
@@ -169,9 +356,22 @@ class EngineTurns:
         available = available_phases([proposal], [waiting], prefill=self._prefill)
         if not available:  # nothing selectable: the engine's own step (it returns its finished events, if any)
             return engine.step(allow_overlap=allow_overlap)
-        phase = choose_phase(available, bool(engine.has_running_decoders), self._last_phase, self._decode_run, turns,
+        active_turns = turns
+        if self._schedule is not None:
+            decoders = int(engine.running_decode_count)
+            waiting_prefills = (
+                max(0, int(engine.active_request_count) - decoders)
+                if self._prefill in available
+                else 0
+            )
+            active_turns = DecodeTurns(
+                self._schedule.steps_for(decoders, waiting_prefills),
+                turns.decode_on_prefilling_ranks,
+                turns.overlap_while_prefilling,
+            )
+        phase = choose_phase(available, bool(engine.has_running_decoders), self._last_phase, self._decode_run, active_turns,
                              prefill=self._prefill, decode=self._decode)
-        overlap = overlap_allowed([proposal], phase, turns, prefill=self._prefill, decode=self._decode)
+        overlap = overlap_allowed([proposal], phase, active_turns, prefill=self._prefill, decode=self._decode)
         self._decode_run = self._decode_run + 1 if phase == self._decode else 0
         self._last_phase = phase
         return engine.step(phase=phase, allow_overlap=overlap)

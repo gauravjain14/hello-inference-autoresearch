@@ -1,0 +1,15 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/prefill_align_fast.py b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/prefill_align_fast.py
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/prefill_align_fast.py
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/prefill_align_fast.py
+@@ -78,11 +78,6 @@ def available() -> bool:
+     global _AVAILABLE
+     if _AVAILABLE is not None:
+         return _AVAILABLE
+-    if torch.cuda.is_available() and torch.cuda.is_current_stream_capturing():
+-        raise RuntimeError(
+-            "prefill_align_fast.available() called during CUDA graph capture before warming; "
+-            "warm prefill_align_fast.available() before graph capture"
+-        )
+     try:
+         if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 9:
+             _AVAILABLE = False

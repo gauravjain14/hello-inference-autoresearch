@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/block32_fp8_wgmma.cu
+@@ -353,7 +353,7 @@ void block32_fp8_wgmma_kernel(
+                 for (int k_sub = 0; k_sub < 4; ++k_sub) {
+                     const int kb = kb0 + k_sub;
+                     smem.sSx[stage][k_sub][tid_in_wg] =
+-                        (vm && kb < num_kb) ? pow2_ue8m0(sx_col[static_cast<int64_t>(kb) * M + gm]) : 0.0f;
++                        (vm && kb < num_kb) ? pow2_ue8m0(sx_col[static_cast<int64_t>(gm) * num_kb + kb]) : 0.0f;
+                 }
+                 if (tid_in_wg < 24) {
+                     const int k_sub = tid_in_wg / 6;

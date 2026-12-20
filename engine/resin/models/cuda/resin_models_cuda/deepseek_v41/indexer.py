@@ -91,6 +91,7 @@ def paged_index(
     runtime,
     *,
     prefill=False,
+    weights=None,
 ):
     from resin_models_cuda.deepseek_v41.hopper import hopper_paged_index, is_hopper
     from resin_models_cuda.deepseek_v41.vllm_indexer import (
@@ -112,8 +113,9 @@ def paged_index(
             freqs,
             runtime,
             prefill=prefill,
+            weights=weights,
         )
-    if is_hopper(hidden.device):
+    if is_hopper(query.device):
         return hopper_paged_index(
             indexer,
             hidden,
@@ -125,6 +127,7 @@ def paged_index(
             freqs,
             runtime,
             prefill=prefill,
+            weights=weights,
         )
     import deep_gemm
     from deep_select.interface import topk
@@ -166,9 +169,14 @@ def paged_index(
             cast_args=cast_args,
         ),
     )
+    raw_weights = (
+        weights
+        if weights is not None
+        else _projection(indexer, "weights_proj", hidden, prefill)
+    )
     weights = _weights_aligned(
         (
-            _projection(indexer, "weights_proj", hidden, prefill)
+            raw_weights
             * (indexer.head_dim**-0.5 * indexer.n_heads**-0.5)
         ).reshape(-1, indexer.local_heads)
     )

@@ -1774,6 +1774,12 @@ impl Engine {
         self.core.has_running_decoders()
     }
 
+    /// Number of admitted requests currently in their decode phase.
+    #[getter]
+    fn running_decode_count(&self) -> usize {
+        self.core.running_decode_count()
+    }
+
     /// Override whether decoders are present for
     /// `SchedulerConfig.prefill_budget_while_decoding`, for the steps that
     /// follow; `None` (the default) uses `has_running_decoders`. A

@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/lane_m.py
+@@ -936,7 +936,7 @@ _BLOCK32: dict[int, tuple] = {}
+ 
+ def _tensor_version(value: torch.Tensor) -> int | None:
+     """Version counter for normal tensors, or None under torch.inference_mode() where versions are not tracked."""
+-    return None if value.is_inference() else value._version
++    return value._version
+ 
+ 
+ def attach_block32(value: torch.Tensor, codes: torch.Tensor, scales: torch.Tensor) -> None:

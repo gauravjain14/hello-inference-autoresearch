@@ -1,0 +1,12 @@
+diff --git a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/vllm_sparse_prefill.py b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/vllm_sparse_prefill.py
+--- a/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/vllm_sparse_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/deepseek_v41/sm90/vllm_sparse_prefill.py
+@@ -598,8 +598,6 @@ def _page_table(rows_of, first, end, tokens_per_page, device, *, cache_key=None)
+                 buf = torch.zeros(1, cap, dtype=torch.int32, device=device)
+             _PAGE_TABLE_CACHE[key] = buf
+         table = buf[:, :width]
+-        if first > 0:
+-            table[0, :first].zero_()
+         if end > first:
+             starts = _page_starts(device, end)[first:end][None]
+             table[0, first:end] = torch.div(rows_of(starts).flatten(), tokens_per_page, rounding_mode="floor").int()

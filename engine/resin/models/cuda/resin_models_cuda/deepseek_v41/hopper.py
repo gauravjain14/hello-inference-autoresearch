@@ -777,7 +777,8 @@ def candidate_mask(scores: torch.Tensor, candidates: torch.Tensor, block_size: i
     return scores.masked_fill_(~keep, float("-inf"))
 
 
-def hopper_paged_index(indexer, hidden, query, latent, positions, capacity, cache, freqs, runtime, *, prefill=False):
+def hopper_paged_index(indexer, hidden, query, latent, positions, capacity, cache, freqs, runtime, *, prefill=False,
+                       weights=None):
     """sm90 replacement for indexer.paged_index (same inputs, same [*, topk] int32 output)."""
     from resin_models_cuda.deepseek_v41.attention import _cos_sin
     from resin_models_cuda.deepseek_v41.indexer import _projection, store_index_kv
@@ -794,7 +795,8 @@ def hopper_paged_index(indexer, hidden, query, latent, positions, capacity, cach
     q = query.reshape(-1, indexer.local_heads, indexer.head_dim).clone()
     rope_tail(q, positions.flatten(), _cos_sin(freqs), checkpoint_rounding=True)  # bit-exact with the checkpoint
     fp4_act_quant(q.view(-1, indexer.head_dim), 32, inplace=True)  # reference: fake-quant FP4, UE8M0 block 32
-    weights = (_projection(indexer, "weights_proj", hidden, prefill)
+    raw_weights = weights if weights is not None else _projection(indexer, "weights_proj", hidden, prefill)
+    weights = (raw_weights
                * (indexer.head_dim ** -0.5 * indexer.n_heads ** -0.5)).reshape(-1, indexer.local_heads)
     lengths = metadata.klen[indexer.ratio].flatten().int()
     # Size the dense logits by this call's causal capacity (static per decode graph shape, the chunk end in
