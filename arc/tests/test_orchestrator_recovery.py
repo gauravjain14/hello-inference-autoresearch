@@ -132,7 +132,8 @@ def test_requeue_resolves_confirmed_merge_conflicts(monkeypatch):
     assert len(updates) == 1
     assert updates[0][0] == "conflicted-win"
     assert updates[0][1] == "proposed"
-    assert updates[0][2]["base_commit"] == "6d17c2ca"
+    assert updates[0][2]["base_commit"] is None
+    assert "6d17c2ca" in updates[0][2]["brief_note"]
     assert updates[0][2]["review_fix"] is True
     assert "merge conflict" in updates[0][2]["brief_note"].lower()
 
