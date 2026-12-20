@@ -72,7 +72,8 @@ class _RecordingRecipe:
         self.feed_calls: list[list[int]] = []
 
     def render(self, messages, *, tools=(), options=None):
-        text = str(messages[0].content)
+        content = messages[0].content
+        text = "".join(getattr(part, "text", str(part)) for part in content) if not isinstance(content, str) else content
         is_slow = "SLOW" in text
         return resin.recipe.RenderedPrompt([100 if is_slow else 1])
 

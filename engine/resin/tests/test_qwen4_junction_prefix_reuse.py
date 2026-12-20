@@ -103,7 +103,7 @@ def _qwen4_like_layout(parent_capacity: int = 32) -> CacheLayout:
 
 def _drain(engine: Engine) -> None:
     for _ in range(10_000):
-        if not engine.has_work:
+        if not engine.has_work():
             return
         engine.step()
     raise AssertionError("engine did not drain")
