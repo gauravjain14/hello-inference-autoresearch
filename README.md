@@ -180,3 +180,9 @@ curl -s -X POST http://127.0.0.1:8465/runs/<run_id>/resume
 ├── scripts/setup.sh         # Interactive 4-step installer (deps, Neon/Claude auth, GPU compute)
 └── scripts/launch.sh        # One-command build & launch script
 ```
+
+---
+
+## License
+
+Licensed under the **Apache License, Version 2.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party runtime attributions for the forked Resin substrate are preserved in [`engine/resin/LICENSE`](engine/resin/LICENSE) and [`engine/resin/NOTICE`](engine/resin/NOTICE).
