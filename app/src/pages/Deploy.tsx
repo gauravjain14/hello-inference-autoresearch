@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Info, Seg, Skeleton } from '../components/ui'
 import { RegimeDiffCard } from '../components/RegimeDiffCard'
 import { apiPost, reload, URLS, useApi } from '../lib/api'
+import { PUBLIC } from '../lib/public'
 import { when, num } from '../lib/format'
 import { buildExps, buildsFor, ctxLabel, val, type Target } from '../lib/model'
 import { plainSpec } from '../lib/vocab'
@@ -85,8 +86,8 @@ export function Deploy() {
             No single binary compromises between short prompts and 131K–1M coding sessions.
           </p>
         </div>
-        <a href="#/optimize" className="btn primary" style={{ height: 40, padding: '0 18px' }}>
-          Optimize a new model →
+        <a href={PUBLIC ? '#/request' : '#/optimize'} className="btn primary" style={{ height: 40, padding: '0 18px' }}>
+          {PUBLIC ? 'Request a model →' : 'Optimize a new model →'}
         </a>
       </div>
 
@@ -108,7 +109,8 @@ export function Deploy() {
         </div>
       </div>
 
-      {/* 2. Interactive Traffic-Drift Switching Policy */}
+      {/* 2. Interactive Traffic-Drift Switching Policy (operator-only: hidden on the public site) */}
+      {!PUBLIC && (
       <div className="card" style={{ marginTop: 48 }}>
         <div className="row between wrap" style={{ gap: 16 }}>
           <div>
@@ -150,6 +152,8 @@ export function Deploy() {
         </div>
         {policyNote && <div className={`callout ${policyNote.tone}`} style={{ marginTop: 14, padding: '10px 14px' }}>{policyNote.text}</div>}
       </div>
+
+      )}
 
       {/* 3. Verified Build Branches, Packaged Releases & Gateway Endpoints */}
       <h2 style={{ marginTop: 48 }}>Release artifacts &amp; serving endpoints</h2>
@@ -435,23 +439,23 @@ function Releases({ t }: { t: Target }) {
   return (
     <>
       {recs.filter((x: any) => x.version).map((x: any) => (
-        <div key={x.version} className="card row gap-24" style={{ alignItems: 'center', padding: 22 }}>
+        <div key={x.version} className="card row wrap gap-16" style={{ alignItems: 'center', padding: 22 }}>
           <span style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--sunk)', display: 'grid', placeItems: 'center', flex: 'none' }}>
             <svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 6l7-4 7 4v8l-7 4-7-4zM3 6l7 4 7-4M10 10v8" fill="none" stroke="var(--ink-2)" strokeWidth="1.5" strokeLinejoin="round" /></svg>
           </span>
-          <div style={{ flex: 1 }}>
-            <div className="row gap-8">
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div className="row gap-8 wrap">
               <b className="mono">{x.version}</b>
               <span className={`pill ${x.deployable ? 'arc' : 'rose'}`}>{x.deployable ? 'Ready to ship' : 'Not deployable'}</span>
               <span className="pill">{deployed(x.version) ? 'Deployed' : 'Archived snapshot'}</span>
             </div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{t.name} · {ctxLabel(t.context)} build · from {String(x.source ?? '').replace('integration gate ', '').replace('integration-r', 'merged round ')} · built {when(Date.parse(x.t))}</div>
           </div>
-          <div style={{ textAlign: 'right' }}>
+          <div className="hero-meta" style={{ textAlign: 'right' }}>
             <div className="label">Engine commit</div>
             <div className="mono" style={{ fontSize: 12.5 }}>{String(x.engine_commit).slice(0, 10)}</div>
           </div>
-          <div style={{ textAlign: 'right' }}>
+          <div className="hero-meta" style={{ textAlign: 'right' }}>
             <div className="label">Settings</div>
             <div style={{ fontSize: 12.5 }}>{num(x.measured_config?.max_batch)} running · {x.engine_settings?.draft_tokens ?? 0} draft tokens</div>
           </div>

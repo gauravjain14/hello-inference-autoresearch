@@ -176,12 +176,12 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
               }}
             >
               <div className="row between wrap" style={{ gap: 12, marginBottom: 10 }}>
-                <div className="row gap-12" style={{ alignItems: 'baseline' }}>
+                <div className="row gap-12 wrap" style={{ alignItems: 'baseline' }}>
                   <span style={{ fontWeight: 640, fontSize: 15, color: 'var(--ink)' }}>{ps.title}</span>
                   <span className="muted" style={{ fontSize: 12.5 }}>{ps.subtitle}</span>
                   {ps.total_calls > 0 && <span className="muted tnum" style={{ fontSize: 12.5, fontWeight: 500 }}>{num(ps.total_calls)} launches</span>}
                 </div>
-                <div className="row gap-12" style={{ alignItems: 'baseline' }}>
+                <div className="row gap-12 wrap" style={{ alignItems: 'baseline' }}>
                   <span className="tnum" style={{ fontSize: 19.5, fontWeight: 640, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
                     {ms(ps.wall_ms ?? undefined)}
                   </span>
@@ -217,7 +217,7 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
               {/* Optional baseline start bar directly beneath for visual shrinkage comparison */}
               {base && base.blocks.length > 0 && (
                 <div style={{ marginTop: 8 }}>
-                  <div className="row between" style={{ fontSize: 11.5, color: 'var(--ink-3)', marginBottom: 4 }}>
+                  <div className="row between wrap" style={{ fontSize: 11.5, color: 'var(--ink-3)', marginBottom: 4, gap: 4 }}>
                     <span>
                       Starting engine ({base.source_tag}
                       {diffTokens && base.tokens ? ` · ${num(base.tokens)} tok` : diffTps && base.tokens_per_step ? ` · ${base.tokens_per_step} tok/step` : ''})
@@ -251,12 +251,12 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
           {/* Selected Op Block & Top Kernels */}
           <div className="card inset" style={{ padding: 18 }}>
               <div className="row between wrap" style={{ gap: 10 }}>
-              <div className="row gap-8">
+              <div className="row gap-8 wrap">
                 <span style={{ width: 11, height: 11, borderRadius: 3, background: activeBlock.color }} />
                 <span style={{ fontWeight: 640, fontSize: 15, color: 'var(--ink)' }}>{activeBlock.name}</span>
                 <span className="muted" style={{ fontSize: 12.5 }}>in {activePass.title}</span>
               </div>
-              <div className="row gap-12 tnum" style={{ fontSize: 13.5 }}>
+              <div className="row gap-12 wrap tnum" style={{ fontSize: 13.5 }}>
                 <b style={{ color: 'var(--ink)' }}>{ms(activeBlock.ms)}</b>
                 <span className="muted" style={{ fontWeight: 520 }}>{Math.round(activeBlock.share * 100)}% of pass</span>
                 {activeBlock.calls > 0 && <span className="muted" style={{ fontWeight: 520 }}>{num(activeBlock.calls)} calls</span>}
@@ -294,7 +294,7 @@ export function ForwardPassTimeline({ data, loading, forcedVarId }: { data?: For
               const ncuKernels = activeBlock.top_kernels.filter((k) => !!k.ncu)
               return (
                 <div style={{ marginTop: 14 }}>
-                  <div className="row between" style={{ marginBottom: 6 }}>
+                  <div className="row between wrap" style={{ marginBottom: 6, gap: 6 }}>
                     <div className="label row gap-4">
                       Top measured GPU kernels in this block
                       <Info text="Total / step is the summed GPU time across all launches of that kernel in one forward pass. Avg / launch = Total ÷ Launches." />

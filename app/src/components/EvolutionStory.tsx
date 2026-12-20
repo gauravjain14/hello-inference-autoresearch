@@ -71,7 +71,7 @@ export function EvolutionStory({
       )}
 
       {/* Chronological Lab-Notebook Discovery Trace */}
-      <div className="card" style={{ padding: 24 }}>
+      <div className="card">
         <div className="row between wrap" style={{ gap: 12, marginBottom: 18 }}>
           <div>
             <div className="eyebrow" style={{ color: 'var(--arc-ink)' }}>DISCOVERY TRACE · START → SHIPPED</div>
@@ -105,6 +105,7 @@ export function EvolutionStory({
               <div
                 key={ch.id}
                 id={`evo-${ch.id}`}
+                className="evo-row"
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '28px minmax(0, 1fr)',
@@ -132,7 +133,7 @@ export function EvolutionStory({
 
                 {/* Chapter Card */}
                 <div
-                  className="card inset"
+                  className="card inset evo-card"
                   style={{
                     padding: '16px 18px',
                     borderColor: isFocus ? 'var(--arc)' : ch.status === 'rejected' ? 'color-mix(in oklab, var(--rose) 35%, var(--line))' : ch.status === 'pending' ? 'color-mix(in oklab, var(--amber) 45%, var(--line))' : 'var(--line)',
@@ -191,7 +192,7 @@ export function EvolutionStory({
                         </span>
                       )}
                     </div>
-                    <div className="row gap-8">
+                    <div className="row gap-8 wrap">
                       {ch.profiler_variant && onInspectProfiler && (
                         <button
                           type="button"
@@ -226,7 +227,7 @@ export function EvolutionStory({
 
 function CausalRow({ tag, color, text, strong }: { tag: string; color: string; text: string; strong?: boolean }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '116px minmax(0, 1fr)', gap: 12, alignItems: 'baseline' }}>
+    <div className="causal-row" style={{ display: 'grid', gridTemplateColumns: '116px minmax(0, 1fr)', gap: 12, alignItems: 'baseline' }}>
       <span className="row gap-6" style={{ fontSize: 11, fontWeight: 620, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>
         <span style={{ width: 6, height: 6, borderRadius: 99, background: color, flex: 'none' }} />
         {tag}

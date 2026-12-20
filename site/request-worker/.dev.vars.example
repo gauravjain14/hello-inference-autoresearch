@@ -1,0 +1,8 @@
+# Local secrets for `wrangler dev --local`. Copy to .dev.vars (git-ignored) and fill in:
+#   cp .dev.vars.example .dev.vars
+#   sed -i "s/^IP_SALT=.*/IP_SALT=$(openssl rand -hex 32)/; s/^ADMIN_TOKEN=.*/ADMIN_TOKEN=$(openssl rand -hex 32)/" .dev.vars
+# Turnstile test secrets published by Cloudflare: 1x0000000000000000000000000000000AA always passes,
+# 2x0000000000000000000000000000000AA always fails. Production uses the real secret (wrangler secret put).
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+IP_SALT=replace-with-openssl-rand-hex-32
+ADMIN_TOKEN=replace-with-openssl-rand-hex-32

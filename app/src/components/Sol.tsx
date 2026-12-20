@@ -35,7 +35,7 @@ export function SolCard({ s, history, onClick, selected }: { s: Sol; history: Ac
   const trend = solTrend(history, s.regime)
   const first = trend[0]
   return (
-    <button onClick={onClick} className="card clickable" style={{ textAlign: 'left', cursor: onClick ? 'pointer' : 'default', padding: '22px 22px 18px', display: 'flex', gap: 18, alignItems: 'center', boxShadow: selected ? '0 0 0 1px var(--arc), var(--shadow)' : undefined, borderColor: selected ? 'var(--arc)' : undefined }}>
+    <button onClick={onClick} className="card clickable sol-card" style={{ textAlign: 'left', cursor: onClick ? 'pointer' : 'default', padding: '22px 22px 18px', display: 'flex', gap: 18, alignItems: 'center', boxShadow: selected ? '0 0 0 1px var(--arc), var(--shadow)' : undefined, borderColor: selected ? 'var(--arc)' : undefined }}>
       <SolGauge frac={s.frac} size={124} />
       <div style={{ minWidth: 0 }}>
         <div style={{ fontWeight: 600, fontSize: 14.5 }}>{regimeName(s.regime).replace(/ · \w+ context$/, '')}</div>

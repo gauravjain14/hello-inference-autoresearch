@@ -1,0 +1,17 @@
+{
+  "name": "inference-autoresearch-requests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --port 18787",
+    "db:local": "wrangler d1 execute inference-autoresearch-requests --local --file schema.sql",
+    "smoke": "bash test/smoke.sh",
+    "check": "tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261123.1",
+    "typescript": "^5.9.0",
+    "wrangler": "4.167.0"
+  }
+}

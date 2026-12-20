@@ -56,11 +56,11 @@ export function TimeSection() {
       {latest ? (
         <div className="grid opt-grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
           <div className="card">
-            <div className="row between" style={{ alignItems: 'flex-end' }}>
+            <div className="row between wrap" style={{ alignItems: 'flex-end', gap: 12 }}>
               <div>
                 <div className="eyebrow">Hardware floor comparison</div>
                 <div className="label" style={{ marginTop: 4 }}>{regimeName(regime)}</div>
-                <div className="row gap-12" style={{ alignItems: 'baseline', marginTop: 4 }}>
+                <div className="row gap-12 wrap" style={{ alignItems: 'baseline', marginTop: 4 }}>
                   <span style={{ fontSize: 38, fontWeight: 560, letterSpacing: '-0.03em' }}>{ms(total?.measured_ms ?? parts[0]?.measured_ms)}</span>
                   <span className="muted">measured</span>
                   <span style={{ fontSize: 22, fontWeight: 540, marginLeft: 12 }}>{ms(total?.floor_ms ?? parts[0]?.floor_ms)}</span>
@@ -91,7 +91,7 @@ export function TimeSection() {
                 )
               })}
             </div>
-            <div className="row gap-24" style={{ marginTop: 16, fontSize: 12.5, color: 'var(--ink-2)' }}>
+            <div className="row gap-24 wrap" style={{ marginTop: 16, fontSize: 12.5, color: 'var(--ink-2)' }}>
               <span className="row gap-8"><span style={{ width: 12, height: 10, borderRadius: 3, background: 'var(--arc)' }} />Hardware floor</span>
               <span className="row gap-8"><span style={{ width: 12, height: 10, borderRadius: 3, background: 'repeating-linear-gradient(135deg, var(--amber) 0 3px, var(--amber-soft) 3px 7px)' }} />Runway left to win</span>
               <span className="row gap-8"><span style={{ width: 2, height: 12, background: 'var(--ink)' }} />Floor mark</span>
@@ -127,7 +127,7 @@ function RooflineFormulaCard({ rf, gauges }: { rf: NonNullable<import('../lib/mo
             Exact equations the orchestrator and Chief Architect evaluate automatically from the GPU bring-up probe and checkpoint <span className="mono">config.json</span>.
           </p>
         </div>
-        <div className="stack gap-4" style={{ textAlign: 'right' }}>
+        <div className="stack gap-4 hero-meta" style={{ textAlign: 'right' }}>
           <span className="chip" style={{ fontSize: 11.5 }}>
             {String(rf.source ?? '')
               .replace(/^arc\/accounting\.py\s*\((.+)\)$/i, 'Automated hardware probe · $1')
@@ -154,7 +154,7 @@ function RooflineFormulaCard({ rf, gauges }: { rf: NonNullable<import('../lib/mo
             const maxSub = Math.max(...entries.map(([, v]) => v.sol_ms), 0.01)
             return (
               <div key={g.regime} className="card inset" style={{ padding: 16 }}>
-                <div className="row between" style={{ marginBottom: 10 }}>
+                <div className="row between wrap" style={{ marginBottom: 10, gap: 6 }}>
                   <span style={{ fontWeight: 620, fontSize: 13.5 }}>{regimeName(g.regime)}</span>
                   <span className="tnum" style={{ fontSize: 13 }}>
                     <b>{ms(g.floor)}</b> <span className="muted">floor vs {ms(g.measured)} ({Math.round(g.frac * 100)}%)</span>
@@ -232,11 +232,11 @@ function PhaseDetail({ phase, regime, row }: { phase: string; regime: string; ro
   const counts: Record<string, number> = {}
   for (const l of levers) counts[l.status] = (counts[l.status] ?? 0) + 1
   return (
-    <div className="card" style={{ position: 'sticky', top: 140 }}>
+    <div className="card sticky-side" style={{ position: 'sticky', top: 140 }}>
       <div className="eyebrow">Phase breakdown</div>
       <h3 style={{ fontSize: 20, marginTop: 4 }}>{phaseName(phase)}</h3>
       <p className="muted" style={{ margin: '6px 0 0', fontSize: 13 }}>{PHASES[phase]?.about}</p>
-      <div className="row gap-24" style={{ marginTop: 16 }}>
+      <div className="row gap-24 wrap" style={{ marginTop: 16 }}>
         <div><div className="label">Measured</div><div style={{ fontSize: 20, fontWeight: 560 }}>{ms(row.measured_ms)}</div></div>
         <div><div className="label">Floor</div><div style={{ fontSize: 20, fontWeight: 560 }}>{ms(row.floor_ms)}</div></div>
         <div><div className="label">Gap</div><div style={{ fontSize: 20, fontWeight: 560, color: row.gap_ms > 0 ? 'var(--amber-ink)' : 'var(--good)' }}>{row.gap_ms > 0 ? ms(row.gap_ms) : 'at floor'}</div></div>

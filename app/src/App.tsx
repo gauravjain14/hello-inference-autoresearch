@@ -7,6 +7,9 @@ import { TargetPage } from './pages/Target'
 import { Deploy } from './pages/Deploy'
 import { Optimize } from './pages/Optimize'
 import { RunDetailPage } from './pages/RunDetail'
+import { RequestModel } from './pages/RequestModel'
+import { Benchmarks } from './pages/Benchmarks'
+import { PUBLIC, loadManifest } from './lib/public'
 
 function useHash() {
   const [h, setH] = useState(location.hash)
@@ -33,8 +36,12 @@ export function App() {
   const hash = useHash()
   const [theme, setTheme] = useTheme()
   const { at, errors } = useLastUpdate()
-  const hwQ = useApi<any>(URLS.hardware, 20000)
+  const hwQ = useApi<any>(PUBLIC ? null : URLS.hardware, 20000)
   const now = useNow(5000)
+  const [snapAt, setSnapAt] = useState<number | undefined>()
+  useEffect(() => {
+    if (PUBLIC) loadManifest().then((m) => m && setSnapAt(Date.parse(m.generated_at)))
+  }, [])
   const path = hash.replace(/^#/, '') || '/'
   const mModel = path.match(/^\/m\/([^?]+)/)
   const mRun = path.match(/^\/r\/([^?]+)/)
@@ -43,27 +50,35 @@ export function App() {
     ? 'model'
     : mRun
       ? 'run'
-      : path.startsWith('/optimize') || isLegacyNew
-        ? 'optimize'
-        : path.startsWith('/deploy')
-          ? 'deploy'
-          : 'fleet'
+      : path.startsWith('/benchmarks')
+        ? 'benchmarks'
+        : PUBLIC && (path.startsWith('/request') || path.startsWith('/optimize') || isLegacyNew)
+          ? 'request'
+          : path.startsWith('/optimize') || isLegacyNew
+            ? 'optimize'
+            : path.startsWith('/deploy')
+              ? 'deploy'
+              : 'fleet'
 
   useEffect(() => {
     if (!path.includes('?s=')) window.scrollTo({ top: 0 })
     const title = page === 'deploy'
       ? 'Arc · Deploy & Traffic Governor'
-      : page === 'optimize'
-        ? 'Arc · Optimize a Model'
-        : page === 'run'
-          ? `Arc · Mission Control (${decodeURIComponent(mRun![1]).slice(0, 28)})`
-          : page === 'model'
-            ? `Arc · ${decodeURIComponent(mModel![1]).split('~')[0]}`
-            : 'Arc · Autonomous Inference Compiler'
+      : page === 'benchmarks'
+        ? 'Arc · Inference & Kernels Bench (H200)'
+        : page === 'optimize'
+          ? 'Arc · Optimize a Model'
+          : page === 'request'
+            ? 'Arc · Request a model'
+            : page === 'run'
+              ? `Arc · Mission Control (${decodeURIComponent(mRun![1]).slice(0, 28)})`
+              : page === 'model'
+                ? `Arc · ${decodeURIComponent(mModel![1]).split('~')[0]}`
+                : 'Arc · Autonomous Inference Compiler'
     document.title = title
   }, [page, mModel?.[1], mRun?.[1]])
 
-  const navSection = page === 'deploy' ? 'deploy' : page === 'optimize' ? 'optimize' : 'models'
+  const navSection = page === 'deploy' ? 'deploy' : page === 'benchmarks' ? 'benchmarks' : page === 'optimize' || page === 'request' ? 'optimize' : 'models'
 
   return (
     <>
@@ -74,7 +89,10 @@ export function App() {
         </a>
         <nav className="nav">
           <a href="#/" className={navSection === 'models' ? 'on' : ''}>Models</a>
-          <a href="#/optimize" className={navSection === 'optimize' ? 'on' : ''}>Optimize</a>
+          <a href="#/benchmarks" className={navSection === 'benchmarks' ? 'on' : ''}>Benchmarks</a>
+          {PUBLIC
+            ? <a href="#/request" className={navSection === 'optimize' ? 'on' : ''}>Request a model</a>
+            : <a href="#/optimize" className={navSection === 'optimize' ? 'on' : ''}>Optimize</a>}
           <a href="#/deploy" className={navSection === 'deploy' ? 'on' : ''}>Deploy</a>
         </nav>
         <div className="spacer" />
@@ -86,14 +104,23 @@ export function App() {
             </a>
           </Tip>
         )}
-        <Tip text={errors ? 'Some live telemetry endpoints could not be reached; showing the last valid snapshot.' : 'Connected live to Arc telemetry and autonomous run orchestrator.'}>
-          <div className="live">
-            <span className={`dot ${errors ? 'warn' : 'pulse'}`} />
-            {at ? `Live · ${ago(at, now)}` : 'Connecting…'}
-          </div>
-        </Tip>
-        <a href="#/optimize" className="btn primary" style={{ height: 32, fontSize: 12.5 }}>
-          + Optimize model
+        {PUBLIC ? (
+          <Tip text="A read-only copy of Arc's run ledgers, refreshed from the build machine every few minutes.">
+            <div className="live">
+              <span className="dot idle" />
+              {snapAt ? `Updated ${ago(snapAt, now)}` : 'Loading…'}
+            </div>
+          </Tip>
+        ) : (
+          <Tip text={errors ? 'Some live telemetry endpoints could not be reached; showing the last valid snapshot.' : 'Connected live to Arc telemetry and autonomous run orchestrator.'}>
+            <div className="live">
+              <span className={`dot ${errors ? 'warn' : 'pulse'}`} />
+              {at ? `Live · ${ago(at, now)}` : 'Connecting…'}
+            </div>
+          </Tip>
+        )}
+        <a href={PUBLIC ? '#/request' : '#/optimize'} className="btn primary" style={{ height: 32, fontSize: 12.5 }}>
+          {PUBLIC ? 'Request a model' : '+ Optimize model'}
         </a>
         <button className="iconbtn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle theme" title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
           {theme === 'dark' ? (
@@ -104,9 +131,11 @@ export function App() {
         </button>
       </header>
       {page === 'fleet' && <Fleet />}
+      {page === 'benchmarks' && <Benchmarks />}
       {page === 'model' && <TargetPage tkey={decodeURIComponent(mModel![1])} />}
       {page === 'run' && <RunDetailPage rid={decodeURIComponent(mRun![1])} />}
       {page === 'optimize' && <Optimize />}
+      {page === 'request' && <RequestModel />}
       {page === 'deploy' && <Deploy />}
     </>
   )

@@ -54,7 +54,7 @@ export function TrafficSection() {
             <div className="label">Workload</div>
             <div style={{ fontSize: 20, fontWeight: 560, marginTop: 4 }}>Official 1-hour AgentX coding traces</div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>16 concurrent users · 3,600 s steady-state · up to 1,048,576 tokens of context</div>
-            <div className="row gap-24" style={{ marginTop: 18 }}>
+            <div className="row gap-24 wrap" style={{ marginTop: 18 }}>
               <Mini k="Requests" v={num(liveMs.requests)} />
               <Mini k="Errors" v={num(liveMs.errors ?? 0)} />
               <Mini k="Retractions" v={num(liveMs.retractions ?? 0)} />
@@ -208,7 +208,7 @@ export function TrafficSection() {
 
       <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr', gap: 16, marginTop: 16 }}>
         <div className="card">
-          <div className="row between">
+          <div className="row between wrap" style={{ gap: 6 }}>
             <h3>Where the GPU’s time went</h3>
             <span className="faint" style={{ fontSize: 12.5 }}>share of engine step time</span>
           </div>
@@ -220,7 +220,7 @@ export function TrafficSection() {
               const tot = pre + dec || 1
               return (
                 <div key={c}>
-                  <div className="row between" style={{ fontSize: 13, marginBottom: 6 }}>
+                  <div className="row between wrap" style={{ fontSize: 13, marginBottom: 6, gap: 4 }}>
                     <span style={{ fontWeight: c === conc ? 600 : 500 }}>{c} {c === 1 ? 'user' : 'users'}</span>
                     <span className="faint">decode step {ms(m.decode_step_ms_p50)} · {m.decode_batch_p50} running · prefill step {ms(m.prefill_step_ms_p50)}</span>
                   </div>
@@ -233,7 +233,7 @@ export function TrafficSection() {
               )
             })}
           </div>
-          <div className="row gap-24" style={{ marginTop: 18, fontSize: 12.5 }}>
+          <div className="row gap-24 wrap" style={{ marginTop: 18, fontSize: 12.5 }}>
             <span className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--arc)' }} />Decode: generating tokens</span>
             <span className="row gap-8"><span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--violet)' }} />Prefill: reading prompts</span>
           </div>
@@ -241,7 +241,7 @@ export function TrafficSection() {
 
         <div className="card">
           <h3>First-token wait</h3>
-          <div className="row gap-24" style={{ marginTop: 14 }}>
+          <div className="row gap-24 wrap" style={{ marginTop: 14 }}>
             <Mini k="p50" v={ms(isNum(tt.p50) ? tt.p50 * 1000 : undefined)} />
             <Mini k="p90" v={ms(isNum(tt.p90) ? tt.p90 * 1000 : undefined)} />
             <Mini k="p99" v={ms(isNum(tt.p99) ? tt.p99 * 1000 : undefined)} />

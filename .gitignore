@@ -6,3 +6,8 @@ data/*
 __pycache__/
 state/
 runs/*/artifacts/
+
+# Public site build output (published separately)
+site/dist/
+site/dist-*/
+site/dist_stage/

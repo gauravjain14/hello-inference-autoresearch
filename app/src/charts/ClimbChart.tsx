@@ -22,12 +22,13 @@ interface Props {
 }
 
 const H = 400
-const M = { t: 24, r: 150, b: 40, l: 64 }
 
 export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelect, runs, height = H }: Props) {
   const [ref, w] = useWidth<HTMLDivElement>(1000)
   const [hover, setHover] = useState<string | null>(null)
   const def = metric(k)
+  const narrow = w < 540
+  const M = narrow ? { t: 24, r: 94, b: 36, l: 44 } : { t: 24, r: 150, b: 40, l: 64 }
 
   const metricOf = (e: Exp) => (e.tag === 'engine' ? (val(e.pts[conc], k) ?? rawVal(e.pts[conc], k)) : val(e.pts[conc], k))
 
@@ -40,7 +41,7 @@ export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelec
   const vals = [...(visible.length ? visible : pts).map((p) => p.v), ...refs.map((r) => r.value)]
   const zero = def.better === 'up' && def.kind !== 'x'
   const [y0, y1] = vals.length ? niceDomain(Math.min(...vals), Math.max(...vals), 0.08, zero) : [0, 1]
-  const iw = Math.max(200, w - M.l - M.r)
+  const iw = Math.max(120, w - M.l - M.r)
   const ih = height - M.t - M.b
   const t0 = pts.length ? pts[0].e.at : 0
   const t1 = pts.length ? pts[pts.length - 1].e.at : 1
@@ -64,14 +65,19 @@ export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelec
     }
     const span = t1 - t0
     const H6 = 3600e3 * (span > 3 * 86400e3 ? 12 : span > 36 * 3600e3 ? 6 : span > 8 * 3600e3 ? 3 : 1)
-    const out: { x: number; label: string }[] = []
+    const raw: { x: number; label: string }[] = []
     const start = Math.ceil(t0 / H6) * H6
     for (let t = start; t <= t1; t += H6) {
       const d = new Date(t)
-      out.push({ x: xs(t), label: d.getHours() === 0 ? day(t) : clock(t) })
+      raw.push({ x: xs(t), label: d.getHours() === 0 ? day(t) : clock(t) })
+    }
+    const minGap = narrow ? 64 : 46
+    const out: { x: number; label: string }[] = []
+    for (const tk of raw) {
+      if (!out.length || tk.x - out[out.length - 1].x >= minGap) out.push(tk)
     }
     return out
-  }, [xMode, pts, t0, t1, xs])
+  }, [xMode, pts, t0, t1, xs, narrow])
 
   // run boundaries
   const bounds = runs.slice(1).map((r) => {
@@ -160,8 +166,8 @@ export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelec
         })}
         {labels.map((l) => (
           <g key={l.title} pointerEvents="none">
-            <text x={M.l + iw + 12} y={l.y + 1} style={{ fill: l.color, fontSize: 12, fontWeight: l.weight }}>{l.title}</text>
-            <text x={M.l + iw + 12} y={l.y + 16} style={{ fill: 'var(--ink-3)', fontSize: 11.5 }}>{l.value}</text>
+            <text x={M.l + iw + (narrow ? 6 : 12)} y={l.y + 1} style={{ fill: l.color, fontSize: narrow ? 10.5 : 12, fontWeight: l.weight }}>{l.title}</text>
+            <text x={M.l + iw + (narrow ? 6 : 12)} y={l.y + (narrow ? 14 : 16)} style={{ fill: 'var(--ink-3)', fontSize: narrow ? 10 : 11.5 }}>{l.value}</text>
           </g>
         ))}
         {best && (
@@ -174,7 +180,7 @@ export function ClimbChart({ exps, k, conc, xMode, refs, show, selected, onSelec
         )}
       </svg>
       {hp && (
-        <div className="hovercard" style={{ left: Math.min(X(hp) + 16, w - 290), top: Math.max(0, Y(hp.v) - 40) }}>
+        <div className="hovercard" style={{ left: Math.max(8, Math.min(X(hp) + 16, w - 260)), top: Math.max(0, Y(hp.v) - 40) }}>
           <div className="t">{hp.e.lever ? shortLever(hp.e.lever) : hp.e.status === 'engine' ? 'Merged engine' : hp.e.tag}</div>
           <div className="r"><span>{STATUS[hp.e.status as Status].name}</span><span>{laneName(hp.e.lane)}</span></div>
           <div className="r"><span>{def.label} · {conc} {conc === 1 ? 'user' : 'users'}</span><b>{fmtM(k, hp.v)}</b></div>

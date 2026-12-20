@@ -33,7 +33,7 @@ export function NowSection() {
         lede="Deploy Stable (last merged mainline) for guaranteed production performance, or inspect Nightly (pending merge) for the latest verified autonomous gains."
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, d.builds.length + (showLiveCompanion ? 1 : 0))}, 1fr)`, gap: 12 }}>
+      <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, d.builds.length + (showLiveCompanion ? 1 : 0))}, minmax(0, 1fr))`, gap: 12 }}>
         {d.builds.map((b) => {
           const tp = val(b.pts[conc], 'tput')
           const stableTp = b.kind === 'best' && stableBuild ? val(stableBuild.pts[conc], 'tput') : undefined
@@ -255,7 +255,7 @@ export function ConfigSection() {
     <section className="section" id="config">
       <SectionHead n="02" title="Deployment configuration" lede="Active serving parameters compiled into this inference engine. Expand to inspect full memory budget and engine flags." />
       <div className="card" style={{ padding: 0 }}>
-        <div className="row between" style={{ padding: '20px 24px', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
+        <div className="row between wrap" style={{ padding: '20px 24px', gap: 16, cursor: 'pointer' }} onClick={() => setOpen(!open)}>
           <div className="grid config-grid-6" style={{ gridTemplateColumns: `repeat(${chips.length}, auto)`, gap: 32, flex: 1 }}>
             {chips.map(([k, v]) => (
               <div key={k}><div className="label">{k}</div><div style={{ fontWeight: 560, fontSize: 15, marginTop: 2 }}>{v}</div></div>

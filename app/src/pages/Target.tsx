@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Drawer, RunPill, Seg, Skeleton } from '../components/ui'
 import { apiPost, reload, URLS, useNow } from '../lib/api'
+import { PUBLIC } from '../lib/public'
 import { ago, cleanRunSummary, displayIter, num, when } from '../lib/format'
 import { ctxLabel, latestSnap, modeLabel, solOf, workloadLabel, type Build, type Target } from '../lib/model'
 import { SolCard } from '../components/Sol'
+import { AgentTreeBlock } from '../components/AgentTree'
 import { findAaSpeed } from '../components/SingleUserSpeedCard'
 import { useTarget, useTargets, type TargetData } from '../lib/useTarget'
 import { NowSection, ConfigSection } from '../sections/Overview'
@@ -33,6 +35,7 @@ export const useCtx = () => useContext(C)!
 
 const SECTIONS = [
   { id: 'now', label: 'Now' },
+  { id: 'agents', label: 'Agent Tree' },
   { id: 'config', label: 'Config' },
   { id: 'climb', label: 'Timeline' },
   { id: 'time', label: 'Profiler & SoL' },
@@ -128,7 +131,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
     <C.Provider value={ctx}>
       <main className="page fadein">
         <div className="crumbs"><a href="#/">Models</a><span>/</span><span style={{ color: 'var(--ink-2)' }}>{t.name}</span></div>
-        <div className="row between wrap" style={{ alignItems: 'flex-start', gap: 28 }}>
+        <div className="row between wrap hero-split" style={{ alignItems: 'flex-start', gap: 28 }}>
           <div style={{ flex: 1, minWidth: 320 }}>
             <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
               {t.releaseStatus === 'ready' ? (
@@ -154,10 +157,10 @@ export function TargetPage({ tkey }: { tkey: string }) {
               </a>
               {t.runId && (
                 <a href={`#/r/${encodeURIComponent(t.runId)}`} className={`btn ${isRunning ? 'primary' : ''}`}>
-                  {isRunning ? 'Steer live climb →' : 'Mission control & steering →'}
+                  {PUBLIC ? 'Run details →' : isRunning ? 'Steer live climb →' : 'Mission control & steering →'}
                 </a>
               )}
-              {t.runId && (
+              {t.runId && !PUBLIC && (
                 <button
                   className="btn"
                   disabled={!!busyAction}
@@ -184,7 +187,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
             )}
             {actionMsg && <div className={`callout ${actionMsg.tone}`} style={{ marginTop: 12, padding: '10px 14px' }}>{actionMsg.text}</div>}
           </div>
-          <div className="stack gap-8" style={{ textAlign: 'right', minWidth: 230, paddingTop: 6 }}>
+          <div className="stack gap-8 hero-meta" style={{ textAlign: 'right', minWidth: 230, paddingTop: 6 }}>
             <div className="label">Workload</div>
             <div style={{ fontWeight: 540 }}>{workloadLabel(d.run?.spec, t)}</div>
             <div className="faint" style={{ fontSize: 12.5 }}>{modeLabel(d.run?.spec, t)}</div>
@@ -223,6 +226,7 @@ export function TargetPage({ tkey }: { tkey: string }) {
         <SubNav active={active} ctx={ctx} sections={sections} />
 
         <NowSection />
+        {t.runId && <AgentTreeBlock runId={t.runId} />}
         <ConfigSection />
         <ClimbSection />
         <TimeSection />
@@ -256,7 +260,7 @@ function SubNav({ active, ctx, sections }: { active: string; ctx: Ctx; sections:
             }}>{s.label}</a>
         ))}
       </div>
-      <div className="row gap-12">
+      <div className="row gap-12 wrap subnav-controls">
         {d.builds.length > 1 && (
           <select className="select" value={build?.id} onChange={(e) => setBuild(e.target.value)} title="Which build the numbers describe">
             {d.builds.map((b) => <option key={b.id} value={b.id}>{b.title} · {b.label}</option>)}
