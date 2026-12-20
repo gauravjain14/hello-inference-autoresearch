@@ -1,5 +1,6 @@
 {
  "hardware": "NVIDIA H200",
+ "repo": "https://github.com/gauravjain14/inference-and-kernels-bench",
  "rates": {
   "hbm_tbs": 4.36,
   "bf16_tflops": 777.7,
@@ -41,6 +42,88 @@
    "title": "Sparse attention",
    "blurb": "Block-sparse attention for prompt processing: each new token attends to its top 512 blocks of earlier tokens.",
    "checks": 10,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(query, gate, index_query, keys, values, index_rows, units, page_rows, positions, k_norm_w, block_cos, block_sin, layer)",
+    "arch": "sm_90",
+    "overview": "One full-attention layer of Qwen4-35B-A3B-FP8 during prompt prefill and multi-turn cache-hit continuations (10 of 40 layers). Combines 4-token block-key pooling + one-centered RMSNorm + partial NeoX RoPE, 4-head ReLU block scoring + exact causal top-512 block selection, and GQA (16 Q heads, 2 KV heads, D=256) block-sparse attention over selected blocks + tail tokens with a fused BF16 sigmoid(gate) epilogue.",
+    "why": "On 1x H200 (AgentX 131K multi-turn coding), 36,864-token prefill measured 1,436.9 ms vs a 215.2 ms hardware floor (1,221.7 ms gap). The unoptimized path materializes pooled/rotated block keys, runs FP32 indexer matmuls with large HBM score buffers, gathers selected KV blocks, and starves SMs on short continuation turns (Q=64..256 @ ctx=16K..36K).",
+    "precision": "Accumulation: FP32 for block-key 4-token mean and one-centered RMSNorm statistics (rounded to BF16 after mean, after RMSNorm, and for each NeoX partial-rotary product and sum, matching qwen4/attention.py); FP32 for indexer Q@K^T dot products (BF16 inputs, FP32 accumulate), ReLU, 4-head sum, and exact FP32 top-512 block selection; FP32 for attention Q@K^T, online softmax, and P@V accumulation (P rounded to BF16 before P@V, attended output rounded to BF16 before multiplying by BF16 sigmoid(gate), matching FlashInfer/qsa_decode.py). No FP8/FP16 anywhere, no TF32. Output: [N, 4096] BF16.",
+    "tolerance": {
+     "atol": 0.05,
+     "rtol": 0.05,
+     "mean_err_ratio": 2.0,
+     "max_err_ratio": 25.0
+    },
+    "reps": 16,
+    "nearby_shapes": 5,
+    "cuda_graph_safe": true,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/qwen4/prefill_qsa_attention",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_qsa_attention/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_qsa_attention/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_qsa_attention/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_qsa_attention/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_qsa_attention/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_qsa_attention/task.toml"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/qwen4/prefill_qsa_attention",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/prefill_qsa_attention/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/prefill_qsa_attention/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/qwen4/prefill_qsa_attention",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/qwen4/prefill_qsa_attention/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/prefill_qsa_attention",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/prefill_qsa_attention/kernel.py"
+       },
+       {
+        "name": "qsa_kernels.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/prefill_qsa_attention/qsa_kernels.cu"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: Qwen4 QSA Block-Sparse Prefill Attention + Top-512 Indexer + Sigmoid Gate\n\n- **Task ID:** `qwen4/prefill_qsa_attention`\n- **Model:** `Qwen/Qwen4-35B-A3B-FP8`\n- **Regime:** `Prefill`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(query, gate, index_query, keys, values, index_rows, units, page_rows, positions, k_norm_w, block_cos, block_sin, layer)`\n\n## Problem Overview\nOne full-attention layer of Qwen4-35B-A3B-FP8 during prompt prefill and multi-turn cache-hit continuations (10 of 40 layers). Combines 4-token block-key pooling + one-centered RMSNorm + partial NeoX RoPE, 4-head ReLU block scoring + exact causal top-512 block selection, and GQA (16 Q heads, 2 KV heads, D=256) block-sparse attention over selected blocks + tail tokens with a fused BF16 sigmoid(gate) epilogue.\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** On 1x H200 (AgentX 131K multi-turn coding), 36,864-token prefill measured 1,436.9 ms vs a 215.2 ms hardware floor (1,221.7 ms gap). The unoptimized path materializes pooled/rotated block keys, runs FP32 indexer matmuls with large HBM score buffers, gathers selected KV blocks, and starves SMs on short continuation turns (Q=64..256 @ ctx=16K..36K).\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for block-key 4-token mean and one-centered RMSNorm statistics (rounded to BF16 after mean, after RMSNorm, and for each NeoX partial-rotary product and sum, matching qwen4/attention.py); FP32 for indexer Q@K^T dot products (BF16 inputs, FP32 accumulate), ReLU, 4-head sum, and exact FP32 top-512 block selection; FP32 for attention Q@K^T, online softmax, and P@V accumulation (P rounded to BF16 before P@V, attended output rounded to BF16 before multiplying by BF16 sigmoid(gate), matching FlashInfer/qsa_decode.py). No FP8/FP16 anywhere, no TF32. Output: [N, 4096] BF16.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# Qwen4-35B-A3B-FP8 Fused QSA Prefill (H200 SM90)\n\nFused QSA prefill for one full-attention layer:\n1. Block-key pool (4 tokens, FP32 mean -> BF16) + one-centered RMSNorm -> BF16 + partial NeoX RoPE -> BF16.\n2. BF16 Tensor-Core (FP32 accum) Q@K^T + ReLU + 4-head sum + causal mask + exact FP32 top-512 block selection.\n3. Direct-unit / Q-grouped WGMMA block-sparse GQA attention (16 Q heads, 2 KV heads, D=256) + tail tokens + fused BF16 `sigmoid(gate)` epilogue.\n\nMethods:\n1. Roofline first: judge every call by bytes/s and FLOP/s against H200 measured peaks (4.36 TB/s HBM, 777.7 TFLOP/s BF16 TC, 50 MB L2).\n2. Specialize regions: causal skip past max_complete; direct-unit split-KV / fused-gate for short cached tails (Q <= 512) and Q-grouped WGMMA for large Q > 512.\n3. Keep `scores_buf` L2-resident (<= 16 MB) between WGMMA scoring and vectorized deterministic radix top-k.\n4. Use `do_not_specialize` on all runtime integer/stride arguments so arbitrary shapes incur zero runtime Triton JIT stalls.\n5. Few rows want wide grids: adaptive `BM=16` + runtime `num_splits` targeting >= 264 CTAs on 132 SMs.\n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py qwen4/prefill_qsa_attention --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py qwen4/prefill_qsa_attention --mode full\n```",
+    "reference_py": "\"\"\"Reference and exact (FP64) implementations of Qwen4 QSA prefill for one layer.\n\nMatches engine/resin/models/cuda/resin_models_cuda/qwen4/{attention.py,indexing.py} op for op:\n1. block_keys: gather 4 raw index keys per block -> FP32 mean -> BF16 -> one-centered RMSNorm -> BF16 -> NeoX partial RoPE -> BF16.\n2. select_blocks: FP32 Q@K^T -> ReLU -> sum over 4 indexer heads -> * 1/sqrt(128) -> causal mask -> top-512 block indices.\n3. Block-sparse GQA attention (16 Q heads, 2 KV heads, D=256, scale=1/sqrt(256)) over each query's selected blocks + tail tokens.\n4. Output gate: bf16(attended) * bf16(sigmoid(gate)) reshaped to [N, 4096].\n\"\"\"\nimport math\n\nimport torch\n\nHEADS = 16\nKV_HEADS = 2\nGROUP = HEADS // KV_HEADS\nHEAD_DIM = 256\nIDX_HEADS = 4\nIDX_DIM = 128\nROTARY = 64\nBLOCK = 4\nTOP_BLOCKS = 512\nPAGE = 128\nEPS = 1e-6\nSCALE = HEAD_DIM**-0.5\n\n\ndef _block_keys(index_rows, page_rows, layer, num_blocks, k_norm_w, block_cos, block_sin):\n    if num_blocks == 0:\n        return index_rows.new_empty((0, IDX_DIM))\n    device = index_rows.device\n    tokens = torch.arange(num_blocks * BLOCK, device=device)\n    addr = page_rows[tokens // PAGE].long() + layer * PAGE + (tokens % PAGE)\n    raw = index_rows[addr]\n    pooled = raw.view(num_blocks, BLOCK, IDX_DIM).float().mean(1).to(raw.dtype)\n    normed = (\n        pooled.float()\n        * torch.rsqrt(pooled.float().square().mean(-1, keepdim=True) + EPS)\n        * (1.0 + k_norm_w.float())\n    ).to(raw.dtype)\n    head, rest = normed[..., :ROTARY], normed[..., ROTARY:]\n    first, second = head.chunk(2, dim=-1)\n    turned = torch.cat((-second, first), dim=-1)\n    return torch.cat((head * block_cos + turned * block_sin, rest), dim=-1)\n\n\ndef _select_blocks(index_query, k_block, positions, query_chunk=1024):\n    count = index_query.shape[0]\n    num_blocks = k_block.shape[0]\n    top = min(TOP_BLOCKS, num_blocks)\n    complete = torch.div(positions + 1, BLOCK, rounding_mode=\"floor\")\n    if top == 0:\n        return torch.empty((count, 0), dtype=torch.int64, device=index_query.device), torch.zeros_like(complete)\n    valid_cols = torch.arange(num_blocks, device=index_query.device)\n    inv_sqrt = 1.0 / math.sqrt(IDX_DIM)\n    kf_t = k_block.float().t()\n    chunks = []\n    for start in range(0, count, query_chunk):\n        end = min(count, start + query_chunk)\n        scores = torch.matmul(index_query[start:end].float(), kf_t)\n        scores = torch.relu(scores).sum(1) * inv_sqrt\n        valid = valid_cols[None, :] < complete[start:end, None]\n        scores = torch.where(valid, scores, float(\"-inf\"))\n        chunks.append(torch.topk(scores, top, dim=-1).indices)\n    return torch.cat(chunks, dim=0), torch.clamp(complete, max=top)\n\n\ndef _gather_attend_chunk(q_chunk, g_chunk, keys, values, units, layer, sel_chunk, cnt_chunk, pos_chunk, *, fp64=False):\n    c, top = sel_chunk.shape\n    device = q_chunk.device\n    complete = torch.div(pos_chunk + 1, BLOCK, rounding_mode=\"floor\")\n    tail = torch.remainder(pos_chunk + 1, BLOCK)\n    blocks = torch.cat((sel_chunk, complete[:, None]), dim=1)\n    offsets = torch.arange(BLOCK, device=device)\n    tokens = blocks[:, :, None] * BLOCK + offsets[None, None, :]\n    col_idx = torch.arange(top, device=device)\n    valid_sel = (col_idx[None, :] < cnt_chunk[:, None])[:, :, None].expand(c, top, BLOCK)\n    valid_tail = (offsets[None, :] < tail[:, None])[:, None, :]\n    valid = torch.cat((valid_sel, valid_tail), dim=1).reshape(c, (top + 1) * BLOCK)\n    flat_tok = torch.where(valid, tokens.reshape(c, -1), 0)\n    page_idx = torch.div(flat_tok, PAGE, rounding_mode=\"floor\")\n    tok_in_page = torch.remainder(flat_tok, PAGE)\n    unit_idx = units[page_idx].long() + layer\n    k_g = keys[unit_idx, tok_in_page]\n    v_g = values[unit_idx, tok_in_page]\n    q_r = q_chunk.view(c, KV_HEADS, GROUP, HEAD_DIM)\n    k_r = k_g.permute(0, 2, 1, 3)\n    v_r = v_g.permute(0, 2, 1, 3)\n    if fp64:\n        logits = torch.matmul(q_r.double(), k_r.double().transpose(-1, -2)) * SCALE\n        logits = logits.masked_fill(~valid[:, None, None, :], float(\"-inf\"))\n        probs = torch.softmax(logits, dim=-1)\n        out = torch.matmul(probs, v_r.double()).reshape(c, HEADS * HEAD_DIM)\n        return out * torch.sigmoid(g_chunk.reshape(c, HEADS * HEAD_DIM).double())\n    logits = torch.matmul(q_r.float(), k_r.float().transpose(-1, -2)) * SCALE\n    logits = logits.masked_fill(~valid[:, None, None, :], float(\"-inf\"))\n    probs = torch.softmax(logits, dim=-1).to(q_chunk.dtype)\n    attended = torch.matmul(probs.float(), v_r.float()).to(q_chunk.dtype).reshape(c, HEADS * HEAD_DIM)\n    return attended * torch.sigmoid(g_chunk.reshape(c, HEADS * HEAD_DIM))\n\n\ndef reference(\n    query, gate, index_query, keys, values, index_rows, units, page_rows, positions, k_norm_w, block_cos, block_sin, layer\n):\n    num_blocks = block_cos.shape[0]\n    k_block = _block_keys(index_rows, page_rows, layer, num_blocks, k_norm_w, block_cos, block_sin)\n    selected, counts = _select_blocks(index_query, k_block, positions)\n    n = query.shape[0]\n    out = torch.empty((n, HEADS * HEAD_DIM), dtype=query.dtype, device=query.device)\n    chunk = 256\n    for start in range(0, n, chunk):\n        end = min(n, start + chunk)\n        out[start:end] = _gather_attend_chunk(\n            query[start:end],\n            gate[start:end],\n            keys,\n            values,\n            units,\n            layer,\n            selected[start:end],\n            counts[start:end],\n            positions[start:end],\n            fp64=False,\n        )\n    return out\n\n\ndef exact(\n    query, gate, index_query, keys, values, index_rows, units, page_rows, positions, k_norm_w, block_cos, block_sin, layer\n):\n    \"\"\"FP64 evaluation keeping the reference's BF16 block-key rounding points, with FP64 indexer, softmax, PV, and gate.\"\"\"\n    num_blocks = block_cos.shape[0]\n    k_block = _block_keys(index_rows, page_rows, layer, num_blocks, k_norm_w, block_cos, block_sin)\n    count = index_query.shape[0]\n    top = min(TOP_BLOCKS, num_blocks)\n    complete = torch.div(positions + 1, BLOCK, rounding_mode=\"floor\")\n    if top == 0:\n        selected = torch.empty((count, 0), dtype=torch.int64, device=query.device)\n        counts = torch.zeros_like(complete)\n    else:\n        valid_cols = torch.arange(num_blocks, device=query.device)\n        inv_sqrt = 1.0 / math.sqrt(IDX_DIM)\n        kd_t = k_block.double().t()\n        sel_chunks = []\n        for start in range(0, count, 512):\n            end = min(count, start + 512)\n            scores = torch.matmul(index_query[start:end].double(), kd_t)\n            scores = torch.relu(scores).sum(1) * inv_sqrt\n            valid = valid_cols[None, :] < complete[start:end, None]\n            scores = torch.where(valid, scores, float(\"-inf\"))\n            sel_chunks.append(torch.topk(scores, top, dim=-1).indices)\n        selected = torch.cat(sel_chunks, dim=0)\n        counts = torch.clamp(complete, max=top)\n    out = torch.empty((count, HEADS * HEAD_DIM), dtype=torch.float64, device=query.device)\n    chunk = 128\n    for start in range(0, count, chunk):\n        end = min(count, start + chunk)\n        out[start:end] = _gather_attend_chunk(\n            query[start:end],\n            gate[start:end],\n            keys,\n            values,\n            units,\n            layer,\n            selected[start:end],\n            counts[start:end],\n            positions[start:end],\n            fp64=True,\n        )\n    return out"
+   },
    "agents": {
     "neon": {
      "sol": 17.236428860123887,
@@ -295,6 +378,88 @@
    "title": "FP8 mixture of experts",
    "blurb": "The expert layer for prompt processing: 256 FP8 experts, 8 chosen per token, plus a shared expert.",
    "checks": 7,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(hidden, proj_w, shared_down_w, w13, w13_scale, w2, w2_scale)",
+    "arch": "sm_90",
+    "overview": "One sparse MoE block of Qwen4-35B-A3B-FP8 during prompt prefill (40 layers, T=256..36,864 tokens). Includes shared expert MLP (BF16 gate/up/down + sigmoid gate), FP32 softmax top-8 router with renormalization, dynamic per-token block-128 E4M3FN activation quantization, two grouped FP8xFP8 expert GEMMs (W13 with SwiGLU + W2 with block-128 scales), and weighted route reduction.",
+    "why": "On 1x H200, prefill MoE dominates the remaining 36K prefill gap (983.6 ms measured across 12,099 launches vs 215.2 ms floor) due to unfused router/shared projections, sorting/alignment overhead, and low Tensor Core utilization in generic Triton grouped FP8 GEMMs across both uniform and skewed expert routing.",
+    "precision": "Accumulation: FP32 for router softmax, top-8 renormalization, dynamic per-token block-128 E4M3FN activation quantization (absmax/448, eps=1e-10, exact FP32 scales, no UE8M0 rounding), WGMMA FP8 grouped GEMMs promoted to FP32 every K=128 block, SwiGLU (silu(gate)*up rounded to BF16 before FP8 quant), per-route weight multiplication before BF16 round, slot-order 0..7 FP32 route reduction rounded to BF16, and BF16 gated shared expert addition. Output: [T, 2048] BF16.",
+    "tolerance": {
+     "atol": 0.05,
+     "rtol": 0.05,
+     "mean_err_ratio": 2.0,
+     "max_err_ratio": 10.0
+    },
+    "reps": 12,
+    "nearby_shapes": 3,
+    "cuda_graph_safe": true,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/qwen4/prefill_fp8_moe",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_fp8_moe/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_fp8_moe/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_fp8_moe/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_fp8_moe/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_fp8_moe/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/prefill_fp8_moe/task.toml"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/qwen4/prefill_fp8_moe",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/prefill_fp8_moe/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/prefill_fp8_moe/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/qwen4/prefill_fp8_moe",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/qwen4/prefill_fp8_moe/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/prefill_fp8_moe",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/prefill_fp8_moe/kernel.py"
+       },
+       {
+        "name": "moe_kernels.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/prefill_fp8_moe/moe_kernels.cu"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: Qwen4 Prefill FP8 MoE Block (256 Experts, Top-8 + Gated Shared Expert)\n\n- **Task ID:** `qwen4/prefill_fp8_moe`\n- **Model:** `Qwen/Qwen4-35B-A3B-FP8`\n- **Regime:** `Prefill`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(hidden, proj_w, shared_down_w, w13, w13_scale, w2, w2_scale)`\n\n## Problem Overview\nOne sparse MoE block of Qwen4-35B-A3B-FP8 during prompt prefill (40 layers, T=256..36,864 tokens). Includes shared expert MLP (BF16 gate/up/down + sigmoid gate), FP32 softmax top-8 router with renormalization, dynamic per-token block-128 E4M3FN activation quantization, two grouped FP8xFP8 expert GEMMs (W13 with SwiGLU + W2 with block-128 scales), and weighted route reduction.\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** On 1x H200, prefill MoE dominates the remaining 36K prefill gap (983.6 ms measured across 12,099 launches vs 215.2 ms floor) due to unfused router/shared projections, sorting/alignment overhead, and low Tensor Core utilization in generic Triton grouped FP8 GEMMs across both uniform and skewed expert routing.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for router softmax, top-8 renormalization, dynamic per-token block-128 E4M3FN activation quantization (absmax/448, eps=1e-10, exact FP32 scales, no UE8M0 rounding), WGMMA FP8 grouped GEMMs promoted to FP32 every K=128 block, SwiGLU (silu(gate)*up rounded to BF16 before FP8 quant), per-route weight multiplication before BF16 round, slot-order 0..7 FP32 route reduction rounded to BF16, and BF16 gated shared expert addition. Output: [T, 2048] BF16.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# Qwen4-35B-A3B-FP8 Prefill MoE (Hopper sm_90a)\n\nReplaces Qwen4's prefill MoE path (`T > 32`) on Hopper H200:\n- Merged BF16 projection `proj_w [1296, 2048]` (`shared_gate`, `shared_up`, `router`, `shared_expert_gate`).\n- Fused warp-level FP32 router softmax + top-8 + renormalization.\n- Deterministic 3-kernel GPU histogram + prefix-scan + `__match_any_sync` route alignment (zero `argsort`, zero `searchsorted`, fixed static shapes, zero host syncs).\n- Token-centric dynamic block-128 FP8 quant + 8-route scatter + exact padding zeroing.\n- Hopper SM90 warp-specialized TMA + `wgmma.m64n128k32.f32.e4m3.e4m3` FP8 grouped GEMMs with async `SWIZZLE_128B` TMA Store epilogue (`BM=64, BN=256` for `T <= 4096`; `BM=128, BN=128` for `T > 4096`).\n- Fused SwiGLU + exact BF16 rounding + block-128 FP8 quant between `w13` and `w2`.\n- Fused shared-expert SwiGLU + unpermute/combine/gated-shared addition.\n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py qwen4/prefill_fp8_moe --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py qwen4/prefill_fp8_moe --mode full\n```",
+    "reference_py": "\"\"\"Reference (current Resin prefill MoE) and exact (FP64) implementations for Qwen4-35B-A3B-FP8.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any, cast\n\nimport torch\nimport torch.nn.functional as F\nimport triton\nimport triton.language as tl\nfrom torch import Tensor\n\ntry:\n    from triton.language.extra import libdevice\nexcept ImportError:\n    from triton.language.extra.cuda import libdevice\n\nFP8_MAX = 448.0\nGROUP = 128\nTOPK = 8\n\n\n@triton.jit\ndef _round_bf16(x):\n    bits = x.to(tl.uint32, bitcast=True)\n    bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000\n    return tl.where(x != x, x, bits.to(tl.float32, bitcast=True))\n\n\n@triton.jit\ndef _per_token_group_quant_fp8_kernel(\n    y_ptr, y_q_ptr, y_s_ptr, groups_per_row, y_row_stride, eps, fp8_max, GROUP_SIZE: tl.constexpr\n):\n    g = tl.program_id(0)\n    row = g // groups_per_row\n    column_group = g % groups_per_row\n    cols = tl.arange(0, GROUP_SIZE)\n    y = tl.load(y_ptr + row * y_row_stride + column_group * GROUP_SIZE + cols).to(tl.float32)\n    absmax = tl.maximum(tl.max(tl.abs(y)), eps)\n    scale = absmax / fp8_max\n    quantized = tl.clamp(y / scale, -fp8_max, fp8_max)\n    tl.store(y_q_ptr + g.to(tl.int64) * GROUP_SIZE + cols, quantized.to(y_q_ptr.dtype.element_ty))\n    tl.store(y_s_ptr + g, scale)\n\n\ndef _per_token_group_quant_fp8(x: Tensor) -> tuple[Tensor, Tensor]:\n    rows, columns = x.shape\n    quantized = torch.empty((rows, columns), dtype=torch.float8_e4m3fn, device=x.device)\n    scales = torch.empty((rows, columns // GROUP), dtype=torch.float32, device=x.device)\n    if rows:\n        cast(Any, _per_token_group_quant_fp8_kernel)[(rows * (columns // GROUP),)](\n            x, quantized, scales, columns // GROUP, x.stride(0), 1e-10, FP8_MAX, GROUP_SIZE=GROUP, num_warps=1\n        )\n    return quantized, scales\n\n\n@triton.jit(do_not_specialize=(\"EM\", \"num_valid_tokens\"))\ndef _fused_moe_fp8_kernel(\n    a_ptr, b_ptr, c_ptr, a_scale_ptr, b_scale_ptr, topk_weights_ptr,\n    sorted_token_ids_ptr, expert_ids_ptr, num_tokens_post_padded_ptr,\n    N, K, EM, num_valid_tokens,\n    stride_am, stride_be, stride_bn, stride_cm, stride_asm, stride_bse, stride_bsn,\n    BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr,\n    GROUP_SIZE_M: tl.constexpr, MUL_ROUTED_WEIGHT: tl.constexpr, TOP_K: tl.constexpr,\n):\n    pid = tl.program_id(axis=0)\n    num_pid_m = tl.cdiv(EM, BLOCK_SIZE_M)\n    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)\n    num_pid_in_group = GROUP_SIZE_M * num_pid_n\n    group_id = pid // num_pid_in_group\n    first_pid_m = group_id * GROUP_SIZE_M\n    group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)\n    pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m)\n    pid_n = (pid % num_pid_in_group) // group_size_m\n\n    num_tokens_post_padded = tl.load(num_tokens_post_padded_ptr)\n    if pid_m * BLOCK_SIZE_M >= num_tokens_post_padded:\n        return\n    offs_token_id = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M).to(tl.int64)\n    offs_token = tl.load(sorted_token_ids_ptr + offs_token_id).to(tl.int64)\n    token_mask = offs_token < num_valid_tokens\n    expert = tl.load(expert_ids_ptr + pid_m).to(tl.int64)\n\n    offs_bn = (pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N).to(tl.int64)) % N\n    offs_k = tl.arange(0, BLOCK_SIZE_K)\n    a_rows = offs_token // TOP_K\n    a_ptrs = a_ptr + a_rows[:, None] * stride_am + offs_k[None, :]\n    b_ptrs = b_ptr + expert * stride_be + offs_k[:, None] + offs_bn[None, :] * stride_bn\n    a_scale_ptrs = a_scale_ptr + a_rows * stride_asm\n    b_scale_ptrs = b_scale_ptr + expert * stride_bse + (offs_bn // 128) * stride_bsn\n\n    accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)\n    for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):\n        remaining = K - k * BLOCK_SIZE_K\n        a = tl.load(a_ptrs, mask=token_mask[:, None] & (offs_k[None, :] < remaining), other=0.0)\n        b = tl.load(b_ptrs, mask=offs_k[:, None] < remaining, other=0.0)\n        k_group = (k * BLOCK_SIZE_K) // 128\n        a_scale = tl.load(a_scale_ptrs + k_group, mask=token_mask, other=0.0)\n        b_scale = tl.load(b_scale_ptrs + k_group)\n        accumulator += tl.dot(a, b) * a_scale[:, None] * b_scale[None, :]\n        a_ptrs += BLOCK_SIZE_K\n        b_ptrs += BLOCK_SIZE_K\n\n    if MUL_ROUTED_WEIGHT:\n        weight = tl.load(topk_weights_ptr + offs_token, mask=token_mask, other=0.0)\n        accumulator = accumulator * weight[:, None]\n    offs_cn = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)\n    c_ptrs = c_ptr + offs_token[:, None] * stride_cm + offs_cn[None, :]\n    c_mask = token_mask[:, None] & (offs_cn[None, :] < N)\n    tl.store(c_ptrs, accumulator.to(c_ptr.dtype.element_ty), mask=c_mask)\n\n\n@triton.jit(do_not_specialize=(\"EM\", \"num_valid_tokens\"))\ndef _fused_moe_fp8_swiglu_quant_kernel(\n    a_ptr, b_ptr, q_ptr, q_scale_ptr, a_scale_ptr, b_scale_ptr,\n    sorted_token_ids_ptr, expert_ids_ptr, num_tokens_post_padded_ptr,\n    INTER, K, EM, num_valid_tokens,\n    stride_am, stride_be, stride_bn, stride_qm, stride_qsm, stride_asm, stride_bse, stride_bsn,\n    eps, fp8_max,\n    BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr,\n    GROUP_SIZE_M: tl.constexpr, TOP_K: tl.constexpr,\n):\n    pid = tl.program_id(axis=0)\n    num_pid_m = tl.cdiv(EM, BLOCK_SIZE_M)\n    num_pid_n = tl.cdiv(INTER, BLOCK_SIZE_N)\n    num_pid_in_group = GROUP_SIZE_M * num_pid_n\n    group_id = pid // num_pid_in_group\n    first_pid_m = group_id * GROUP_SIZE_M\n    group_size_m = min(num_pid_m - first_pid_m, GROUP_SIZE_M)\n    pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m)\n    pid_n = (pid % num_pid_in_group) // group_size_m\n\n    num_tokens_post_padded = tl.load(num_tokens_post_padded_ptr)\n    if pid_m * BLOCK_SIZE_M >= num_tokens_post_padded:\n        return\n    offs_token_id = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M).to(tl.int64)\n    offs_token = tl.load(sorted_token_ids_ptr + offs_token_id).to(tl.int64)\n    token_mask = offs_token < num_valid_tokens\n    expert = tl.load(expert_ids_ptr + pid_m).to(tl.int64)\n\n    offs_bn = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N).to(tl.int64)\n    offs_up = offs_bn + INTER\n    offs_k = tl.arange(0, BLOCK_SIZE_K)\n    a_rows = offs_token // TOP_K\n    a_ptrs = a_ptr + a_rows[:, None] * stride_am + offs_k[None, :]\n    expert_b = b_ptr + expert * stride_be + offs_k[:, None]\n    gate_ptrs = expert_b + offs_bn[None, :] * stride_bn\n    up_ptrs = expert_b + offs_up[None, :] * stride_bn\n    a_scale_ptrs = a_scale_ptr + a_rows * stride_asm\n    expert_scales = b_scale_ptr + expert * stride_bse\n    gate_scale_ptrs = expert_scales + (offs_bn // 128) * stride_bsn\n    up_scale_ptrs = expert_scales + (offs_up // 128) * stride_bsn\n\n    acc_gate = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)\n    acc_up = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)\n    for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):\n        remaining = K - k * BLOCK_SIZE_K\n        a = tl.load(a_ptrs, mask=token_mask[:, None] & (offs_k[None, :] < remaining), other=0.0)\n        k_mask = offs_k[:, None] < remaining\n        b_gate = tl.load(gate_ptrs, mask=k_mask, other=0.0)\n        b_up = tl.load(up_ptrs, mask=k_mask, other=0.0)\n        k_group = (k * BLOCK_SIZE_K) // 128\n        a_scale = tl.load(a_scale_ptrs + k_group, mask=token_mask, other=0.0)\n        gate_scale = tl.load(gate_scale_ptrs + k_group)\n        up_scale = tl.load(up_scale_ptrs + k_group)\n        acc_gate += tl.dot(a, b_gate) * a_scale[:, None] * gate_scale[None, :]\n        acc_up += tl.dot(a, b_up) * a_scale[:, None] * up_scale[None, :]\n        a_ptrs += BLOCK_SIZE_K\n        gate_ptrs += BLOCK_SIZE_K\n        up_ptrs += BLOCK_SIZE_K\n\n    gate = _round_bf16(acc_gate)\n    up = _round_bf16(acc_up)\n    silu = libdevice.div_rn(gate, 1.0 + libdevice.exp(-gate))\n    activated = _round_bf16(silu * up)\n    absmax = tl.maximum(tl.max(tl.abs(activated), axis=1), eps)\n    scale = absmax / fp8_max\n    quantized = tl.clamp(activated / scale[:, None], -fp8_max, fp8_max)\n    q_ptrs = q_ptr + offs_token[:, None] * stride_qm + offs_bn[None, :]\n    tl.store(q_ptrs, quantized.to(q_ptr.dtype.element_ty), mask=token_mask[:, None])\n    tl.store(q_scale_ptr + offs_token * stride_qsm + pid_n, scale, mask=token_mask)\n\n\n@triton.jit\ndef _combine_routes_kernel(\n    down_ptr, shared_ptr, out_ptr, HIDDEN: tl.constexpr, TOP_K: tl.constexpr, BLOCK: tl.constexpr, HAS_SHARED: tl.constexpr\n):\n    token = tl.program_id(0).to(tl.int64)\n    columns = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)\n    total = tl.zeros([BLOCK], dtype=tl.float32)\n    for slot in tl.static_range(TOP_K):\n        total += tl.load(down_ptr + (token * TOP_K + slot) * HIDDEN + columns).to(tl.float32)\n    routed = _round_bf16(total)\n    if HAS_SHARED:\n        routed += tl.load(shared_ptr + token * HIDDEN + columns).to(tl.float32)\n    tl.store(out_ptr + token * HIDDEN + columns, routed.to(tl.bfloat16))\n\n\ndef _align_routes(topk_ids: Tensor, num_experts: int, block_m: int):\n    flat = topk_ids.reshape(-1).long()\n    routes = flat.numel()\n    device = flat.device\n    counts = torch.zeros(num_experts, dtype=torch.long, device=device)\n    counts.scatter_add_(0, flat, torch.ones_like(flat))\n    padded = (counts + block_m - 1) // block_m * block_m\n    ends = padded.cumsum(0)\n    starts = ends - padded\n    order = torch.argsort(flat, stable=True)\n    sorted_experts = flat[order]\n    first = counts.cumsum(0) - counts\n    rank = torch.arange(routes, device=device) - first[sorted_experts]\n    capacity = (routes + num_experts * (block_m - 1) + block_m - 1) // block_m * block_m\n    sorted_ids = torch.full((capacity,), routes, dtype=torch.int32, device=device)\n    sorted_ids[starts[sorted_experts] + rank] = order.to(torch.int32)\n    block_starts = torch.arange(0, capacity, block_m, device=device)\n    expert_ids = torch.searchsorted(ends, block_starts, right=True).clamp_max(num_experts - 1)\n    return sorted_ids, expert_ids.to(torch.int32), ends[-1:].to(torch.int32)\n\n\ndef reference(hidden, proj_w, shared_down_w, w13, w13_scale, w2, w2_scale):\n    \"\"\"Current Resin Qwen4SparseMoeBlock prefill op (unfused router + shared MLP + Triton FP8 grouped GEMMs).\"\"\"\n    shared_gate_w = proj_w[0:512]\n    shared_up_w = proj_w[512:1024]\n    router_w = proj_w[1024:1280]\n    shared_expert_gate_w = proj_w[1280:1281]\n\n    shared = torch.sigmoid(F.linear(hidden, shared_expert_gate_w)) * F.linear(\n        F.silu(F.linear(hidden, shared_gate_w)) * F.linear(hidden, shared_up_w),\n        shared_down_w,\n    )\n    probs = torch.softmax(F.linear(hidden, router_w), dim=-1, dtype=torch.float32)\n    weights, ids = torch.topk(probs, TOPK, dim=-1)\n    weights = weights / weights.sum(-1, keepdim=True)\n\n    tokens, top_k = ids.shape\n    routes = tokens * top_k\n    num_experts, two_i, k = w13.shape\n    inter = two_i // 2\n    tile = (\n        dict(BLOCK_SIZE_M=16, BLOCK_SIZE_N=128, BLOCK_SIZE_K=128, GROUP_SIZE_M=1)\n        if routes <= 1024\n        else dict(BLOCK_SIZE_M=64, BLOCK_SIZE_N=128, BLOCK_SIZE_K=128, GROUP_SIZE_M=8)\n    )\n    sorted_ids, expert_ids, padded_rows = _align_routes(ids, num_experts, tile[\"BLOCK_SIZE_M\"])\n    qa, qa_scale = _per_token_group_quant_fp8(hidden)\n    em = sorted_ids.numel()\n\n    qb = torch.empty((routes, inter), dtype=torch.float8_e4m3fn, device=hidden.device)\n    qb_scale = torch.empty((routes, inter // GROUP), dtype=torch.float32, device=hidden.device)\n    cast(Any, _fused_moe_fp8_swiglu_quant_kernel)[(triton.cdiv(em, tile[\"BLOCK_SIZE_M\"]) * (inter // GROUP),)](\n        qa, w13, qb, qb_scale, qa_scale, w13_scale, sorted_ids, expert_ids, padded_rows,\n        inter, k, em, routes,\n        qa.stride(0), w13.stride(0), w13.stride(1), qb.stride(0), qb_scale.stride(0),\n        qa_scale.stride(0), w13_scale.stride(0), w13_scale.stride(1),\n        1e-10, FP8_MAX, TOP_K=top_k, num_warps=4, num_stages=3, **tile,\n    )\n    _, n2, k2 = w2.shape\n    down = torch.empty((routes, n2), dtype=torch.bfloat16, device=hidden.device)\n    w_flat = weights.reshape(-1).float().contiguous()\n    cast(Any, _fused_moe_fp8_kernel)[(triton.cdiv(em, tile[\"BLOCK_SIZE_M\"]) * triton.cdiv(n2, tile[\"BLOCK_SIZE_N\"]),)](\n        qb, w2, down, qb_scale, w2_scale, w_flat, sorted_ids, expert_ids, padded_rows,\n        n2, k2, em, routes,\n        qb.stride(0), w2.stride(0), w2.stride(1), down.stride(0),\n        qb_scale.stride(0), w2_scale.stride(0), w2_scale.stride(1),\n        MUL_ROUTED_WEIGHT=True, TOP_K=1, num_warps=4, num_stages=3, **tile,\n    )\n    out = torch.empty((tokens, n2), dtype=torch.bfloat16, device=hidden.device)\n    cast(Any, _combine_routes_kernel)[(tokens, n2 // 128)](\n        down, shared, out, HIDDEN=n2, TOP_K=top_k, BLOCK=128, HAS_SHARED=True, num_warps=1\n    )\n    return out\n\n\ndef exact(hidden, proj_w, shared_down_w, w13, w13_scale, w2, w2_scale):\n    \"\"\"FP64 exact evaluation with the checkpoint's exact BF16/FP8 activation quantization points.\"\"\"\n    dev = hidden.device\n    tokens, h = hidden.shape\n    num_experts = w13.shape[0]\n    x64 = hidden.double()\n\n    sh_g = (x64 @ proj_w[0:512].double().t()).to(torch.bfloat16).double()\n    sh_u = (x64 @ proj_w[512:1024].double().t()).to(torch.bfloat16).double()\n    sh_act = (F.silu(sh_g).to(torch.bfloat16).double() * sh_u).to(torch.bfloat16).double()\n    sh_down = (sh_act @ shared_down_w.double().t()).to(torch.bfloat16).double()\n    sg_logit = (x64 @ proj_w[1280:1281].double().t()).to(torch.bfloat16).double()\n    shared64 = (torch.sigmoid(sg_logit).to(torch.bfloat16).double() * sh_down).to(torch.bfloat16).double()\n\n    r_logits = (x64 @ proj_w[1024:1280].double().t()).to(torch.bfloat16).double()\n    probs = torch.softmax(r_logits, dim=-1)\n    weights, ids = torch.topk(probs, TOPK, dim=-1)\n    weights = weights / weights.sum(-1, keepdim=True)\n\n    # Dynamic per-token block-128 E4M3FN activation quantization\n    xg = hidden.float().view(tokens, -1, GROUP)\n    xs = xg.abs().amax(-1, keepdim=True).clamp_min(1e-10) / FP8_MAX\n    xq = ((xg / xs).clamp(-FP8_MAX, FP8_MAX).to(torch.float8_e4m3fn).double() * xs.double()).view(tokens, h)\n\n    routed_slots = torch.zeros((tokens, TOPK, h), dtype=torch.bfloat16, device=dev)\n    flat_ids = ids.reshape(-1)\n    order = torch.argsort(flat_ids, stable=True)\n    sorted_e = flat_ids[order]\n    counts = torch.bincount(sorted_e, minlength=num_experts).tolist()\n\n    offset = 0\n    for e in range(num_experts):\n        cnt = counts[e]\n        if cnt == 0:\n            continue\n        r_idx = order[offset:offset + cnt]\n        offset += cnt\n        tok = torch.div(r_idx, TOPK, rounding_mode=\"floor\")\n        slot = torch.remainder(r_idx, TOPK)\n\n        w13_deq = w13[e].double() * w13_scale[e].double().repeat_interleave(GROUP, 0).repeat_interleave(GROUP, 1)\n        gu = (xq[tok] @ w13_deq.t()).to(torch.bfloat16).double()\n        g_part, u_part = gu.chunk(2, dim=-1)\n        act = (F.silu(g_part) * u_part).to(torch.bfloat16)\n\n        ag = act.float().view(cnt, -1, GROUP)\n        asc = ag.abs().amax(-1, keepdim=True).clamp_min(1e-10) / FP8_MAX\n        aq = ((ag / asc).clamp(-FP8_MAX, FP8_MAX).to(torch.float8_e4m3fn).double() * asc.double()).view(cnt, -1)\n\n        w2_deq = w2[e].double() * w2_scale[e].double().repeat_interleave(GROUP, 0).repeat_interleave(GROUP, 1)\n        down = aq @ w2_deq.t()\n        weighted = (down * weights[tok, slot].unsqueeze(-1)).to(torch.bfloat16)\n        routed_slots[tok, slot] = weighted\n\n    routed_sum = routed_slots.double().sum(dim=1).to(torch.bfloat16).double()\n    return (routed_sum + shared64).to(torch.bfloat16)"
+   },
    "agents": {
     "neon": {
      "sol": 47.53786586915312,
@@ -508,6 +673,88 @@
    "title": "FP8 mixture of experts",
    "blurb": "The same expert layer while generating: only 1 to 64 rows per step, so it is bound by memory bandwidth.",
    "checks": 12,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale)",
+    "arch": "sm_90",
+    "overview": "One sparse MoE block of Qwen4-35B-A3B-FP8 during low-latency decode and batched MTP speculative verification (1 <= T <= 24 rows, 256 experts, top-8, hidden=2048, inter=512, block-128 FP8 weights + BF16 gated shared expert). Runs 40 times per decode step inside captured CUDA graphs.",
+    "why": "On 1x H200, decode b=1 weights (GEMM + MoE) measured 3.82 ms vs a 0.99 ms HBM-bandwidth floor (2.83 ms gap). At small M (1..24 rows), active routed experts receive only 1-3 tokens each, so naive GEMM tiling wastes compute/bandwidth, under-utilizes 132 SMs, and pays excessive launch overhead.",
+    "precision": "Accumulation: FP32 for router GEMV (BF16 inputs, rounded to BF16 logits), FP32 softmax and top-8 renormalization; FP32 for shared-expert gate/up/down projections (BF16 inputs, BF16 outputs, BF16 silu/sigmoid roundings matching PyTorch); FP32 for routed-expert w13 and w2 GEMMs with block-128 FP8 E4M3 weights + dynamic per-token-group(128) FP8 E4M3 activations and FP32 scales (amax/448, clamped 1e-10), promoting each K=128 block into FP32 with activation*weight scale; BF16 rounding of w13 gate/up outputs, FP32 SwiGLU rounded to BF16 before FP8 group-128 quant; FP32 w2 weighted by topk_w rounded to BF16 per route; deterministic FP32 sum of 8 routes in slot order rounded to BF16, added to BF16 gated shared expert and rounded to BF16. No TF32, no lossy weight/scale narrowing. Output: [T, 2048] BF16.",
+    "tolerance": {
+     "atol": 0.015,
+     "rtol": 0.03,
+     "mean_err_ratio": 2.5,
+     "max_err_ratio": 8.0
+    },
+    "reps": 30,
+    "nearby_shapes": 5,
+    "cuda_graph_safe": true,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/qwen4/decode_fp8_moe",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_fp8_moe/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_fp8_moe/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_fp8_moe/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_fp8_moe/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_fp8_moe/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_fp8_moe/task.toml"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/qwen4/decode_fp8_moe",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/decode_fp8_moe/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/decode_fp8_moe/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/qwen4/decode_fp8_moe",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/qwen4/decode_fp8_moe/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/decode_fp8_moe",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/decode_fp8_moe/kernel.py"
+       },
+       {
+        "name": "moe_kernels.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/decode_fp8_moe/moe_kernels.cu"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: Qwen4 Small-M Decode & Speculative-Verify FP8 MoE Block\n\n- **Task ID:** `qwen4/decode_fp8_moe`\n- **Model:** `Qwen/Qwen4-35B-A3B-FP8`\n- **Regime:** `Decode`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale)`\n\n## Problem Overview\nOne sparse MoE block of Qwen4-35B-A3B-FP8 during low-latency decode and batched MTP speculative verification (1 <= T <= 24 rows, 256 experts, top-8, hidden=2048, inter=512, block-128 FP8 weights + BF16 gated shared expert). Runs 40 times per decode step inside captured CUDA graphs.\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** On 1x H200, decode b=1 weights (GEMM + MoE) measured 3.82 ms vs a 0.99 ms HBM-bandwidth floor (2.83 ms gap). At small M (1..24 rows), active routed experts receive only 1-3 tokens each, so naive GEMM tiling wastes compute/bandwidth, under-utilizes 132 SMs, and pays excessive launch overhead.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for router GEMV (BF16 inputs, rounded to BF16 logits), FP32 softmax and top-8 renormalization; FP32 for shared-expert gate/up/down projections (BF16 inputs, BF16 outputs, BF16 silu/sigmoid roundings matching PyTorch); FP32 for routed-expert w13 and w2 GEMMs with block-128 FP8 E4M3 weights + dynamic per-token-group(128) FP8 E4M3 activations and FP32 scales (amax/448, clamped 1e-10), promoting each K=128 block into FP32 with activation*weight scale; BF16 rounding of w13 gate/up outputs, FP32 SwiGLU rounded to BF16 before FP8 group-128 quant; FP32 w2 weighted by topk_w rounded to BF16 per route; deterministic FP32 sum of 8 routes in slot order rounded to BF16, added to BF16 gated shared expert and rounded to BF16. No TF32, no lossy weight/scale narrowing. Output: [T, 2048] BF16.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# Qwen4-35B-A3B-FP8 HBM-Optimal FP8 MoE Decode Block (H200 SM90)\n\nOptimize `kernel_fn(hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale)` for\n`1 <= T <= 64` decode and speculative-verify rows on 1x H200 (132 SMs, 4.36 TB/s HBM3e, 1417 TFLOP/s FP8 TC, 777.7 TFLOP/s BF16 TC).\n\n## Geometry (Qwen4-35B-A3B-FP8)\n- `H = 2048`, `E = 256`, `I = 512`, `TOPK = 8`, `GROUP = 128`\n- `gate_w`: `[256, 2048]` BF16 (1.05 MB); `shared_gate_w`: `[1, 2048]` BF16\n- `sh_gate_w`, `sh_up_w`: `[512, 2048]` BF16 (2.10 MB each); `sh_down_w`: `[2048, 512]` BF16 (2.10 MB)\n- `w13`: `[256, 1024, 2048]` FP8 E4M3 + `w13_scale`: `[256, 8, 16]` FP32 (2.10 MB/expert)\n- `w2`: `[256, 2048, 512]` FP8 E4M3 + `w2_scale`: `[256, 16, 4]` FP32 (1.05 MB/expert)\n- Compulsory traffic at T=1 (8 live experts + router + shared): 32.52 MB -> **7.46 us/layer** floor at 4.36 TB/s.\n\n## Optimization Levers\n1. **Roofline first**: judge each call by achieved TB/s against H200's 4.36 TB/s HBM3e peak.\n2. **Vectorized FP8 GEMV / skinny-M path**: at `T=1..16` (and even `T=64`), average tokens per live expert is 1.0-2.3.\n   Avoid padding every expert to `MAX_T=16/32` for `tl.dot`; use coalesced 128-bit loads along contiguous `K` with\n   FP8->FP32 register FMAs and split-K when `num_live` is small to saturate all 132 SMs. Keep tensor-core tiles for\n   heavier experts.\n3. **W13 epilogue FP8 quantization**: widen `w13` N-tile to 128 (`= GROUP`) with split-K so SwiGLU + BF16 rounding +\n   per-128 FP8 quantization happens ONCE in `w13`'s epilogue, removing 32-64x redundant `_quant_dot` from `w2`.\n4. **Parallel router**: eliminate the single-CTA bottleneck (`_router_kernel` sorting/histogramming on 1 SM while 131 idle)\n   and use vectorized BF16 GEMV at small `T` instead of 16-row padded `tl.dot`.\n5. **Remove MAX_DECODE_ROWS=32 cliff**: cover `1 <= T <= 64` (including `T=48, 64` for b=16 spec verify) with zero host\n   syncs, CUDA-graph capture parity, deterministic slot-ordered combine, and PDL (`gdc_wait` / `gdc_launch_dependents`).\n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py qwen4/decode_fp8_moe --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py qwen4/decode_fp8_moe --mode full\n```",
+    "reference_py": "\"\"\"Reference and exact (FP64) implementations of Qwen4-35B-A3B-FP8 MoE block.\n\nMatches engine/resin/models/cuda/resin_models_cuda/qwen4/model.py (Qwen4SparseMoeBlock.forward)\nand qwen4/moe.py (reference_experts_fp8 / fused_experts_fp8) op for op.\n\"\"\"\n\nimport torch\nimport torch.nn.functional as F\n\nHIDDEN, EXPERTS, INTER, TOPK, GROUP = 2048, 256, 512, 8, 128\nFP8_MAX = 448.0\n\n\ndef _act_quant_dequant(x: torch.Tensor, dt: torch.dtype) -> torch.Tensor:\n    groups = x.float().view(x.shape[0], -1, GROUP)\n    scale = groups.abs().amax(-1, keepdim=True).clamp_min(1e-10) / FP8_MAX\n    q = (groups / scale).clamp(-FP8_MAX, FP8_MAX).to(torch.float8_e4m3fn)\n    return (q.to(dt) * scale.to(dt)).view_as(x)\n\n\ndef _dequant_weight(w: torch.Tensor, s: torch.Tensor, dt: torch.dtype) -> torch.Tensor:\n    # w: [..., M, K] fp8, s: [..., M/128, K/128] fp32\n    m, k = w.shape[-2], w.shape[-1]\n    ws = w.to(dt).view(*w.shape[:-2], m // GROUP, GROUP, k // GROUP, GROUP)\n    return (ws * s.to(dt)[..., :, None, :, None]).reshape(*w.shape)\n\n\ndef _moe_block(\n    hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale,\n    *, fp64: bool,\n):\n    dt = torch.float64 if fp64 else torch.float32\n    rows = hidden.shape[0]\n    device = hidden.device\n\n    # Shared expert (BF16 linear ops, matching Qwen4SparseMoeBlock.forward).\n    if fp64:\n        hd = hidden.double()\n        sh_gate = (hd @ sh_gate_w.double().T).to(torch.bfloat16).double()\n        sh_up = (hd @ sh_up_w.double().T).to(torch.bfloat16).double()\n        sh_act = (F.silu(sh_gate).to(torch.bfloat16).double() * sh_up).to(torch.bfloat16).double()\n        sh_down = (sh_act @ sh_down_w.double().T).to(torch.bfloat16).double()\n        sh_g_logit = (hd @ shared_gate_w.double().T).to(torch.bfloat16).double()\n        sh_g = torch.sigmoid(sh_g_logit).to(torch.bfloat16).double()\n        shared = (sh_g * sh_down).to(torch.bfloat16).double()\n        router_logits = (hd @ gate_w.double().T).to(torch.bfloat16).double()\n        probs = torch.softmax(router_logits, dim=-1)\n        weights, ids = torch.topk(probs, TOPK, dim=-1)\n        weights = (weights / weights.sum(-1, keepdim=True)).double()\n    else:\n        shared = torch.sigmoid(F.linear(hidden, shared_gate_w)) * F.linear(\n            F.silu(F.linear(hidden, sh_gate_w)) * F.linear(hidden, sh_up_w), sh_down_w\n        )\n        probs = torch.softmax(F.linear(hidden, gate_w), dim=-1, dtype=torch.float32)\n        weights, ids = torch.topk(probs, TOPK, dim=-1)\n        weights = weights / weights.sum(-1, keepdim=True)\n\n    # Routed experts: dynamic per-token-group(128) FP8 activations x block-128 FP8 weights.\n    xq = _act_quant_dequant(hidden, dt)\n    flat_ids = ids.reshape(-1)\n    flat_w = weights.reshape(-1).to(dt)\n    tok_idx = torch.arange(rows, device=device).repeat_interleave(TOPK)\n    routes = rows * TOPK\n\n    # Chunked batched matmul over routes (fast on GPU, minimal memory).\n    down_all = torch.empty((routes, HIDDEN), dtype=torch.bfloat16, device=device)\n    chunk = 64\n    for start in range(0, routes, chunk):\n        end = min(routes, start + chunk)\n        e_ids = flat_ids[start:end]\n        x_c = xq[tok_idx[start:end]]  # [C, H]\n        w13_c = _dequant_weight(w13[e_ids], w13_scale[e_ids], dt)  # [C, 2I, H]\n        h_c = torch.bmm(x_c[:, None, :], w13_c.transpose(-1, -2))[:, 0, :]  # [C, 2I]\n        gate_c, up_c = h_c.to(torch.bfloat16).to(dt).chunk(2, dim=-1)\n        act_c = (F.silu(gate_c) * up_c).to(torch.bfloat16)\n        aq_c = _act_quant_dequant(act_c, dt)  # [C, I]\n        w2_c = _dequant_weight(w2[e_ids], w2_scale[e_ids], dt)  # [C, H, I]\n        d_c = torch.bmm(aq_c[:, None, :], w2_c.transpose(-1, -2))[:, 0, :]  # [C, H]\n        down_all[start:end] = (d_c * flat_w[start:end, None]).to(torch.bfloat16)\n\n    if fp64:\n        routed = down_all.view(rows, TOPK, HIDDEN).double().sum(1).to(torch.bfloat16).double()\n        # Keep the final sum in FP64 so reference()'s final BF16 rounding provides a clean ~0.25-0.5 ULP error floor.\n        return routed + shared\n    routed = down_all.view(rows, TOPK, HIDDEN).float().sum(1).to(torch.bfloat16)\n    return routed + shared\n\n\ndef reference(hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale):\n    return _moe_block(\n        hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale, fp64=False\n    )\n\n\ndef exact(hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale):\n    return _moe_block(\n        hidden, gate_w, shared_gate_w, sh_gate_w, sh_up_w, sh_down_w, w13, w13_scale, w2, w2_scale, fp64=True\n    )"
+   },
    "agents": {
     "neon": {
      "sol": 47.13836373256378,
@@ -844,6 +1091,88 @@
    "title": "Gated DeltaNet layer",
    "blurb": "The linear-attention layer while generating: updates a 32\u00d7128\u00d7128 FP32 state per sequence each step.",
    "checks": 8,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state)",
+    "arch": "sm_90",
+    "overview": "One Gated DeltaNet linear-attention layer of Qwen4-35B-A3B-FP8 for single-token decode across B=1..16 concurrent requests (30 of 40 layers are GDN!). Fuses input projection, 4-tap depthwise causal conv1d + SiLU, L2-normalized Q/K, FP32 recurrent state decay & rank-1 DeltaNet update (S in R^{32x128x128}), gated RMSNorm, and output projection, returning packed [y | new_conv | new_S].",
+    "why": "Because 30 of 40 layers execute this recurrent op every decode step, unfused launches and full-state HBM round-trips for the 32x128x128 FP32 state matrix plus elementwise glue account for >2.7 ms of per-step overhead against H200's 4.36 TB/s HBM ceiling.",
+    "precision": "Accumulation: FP32 for both GEMMs (BF16 operands, FP32 accumulate; split-K partials summed in FP32), FP32 conv taps, FP32 L2 norms, FP32 decay/beta math, FP32 recurrence with the state kept FP32 in memory and in registers (never narrowed), FP32 RMSNorm statistics. Rounding to BF16 exactly where the reference rounds (the projection output, the conv output before SiLU, sigmoid(beta), the core output o before the norm, the normed row, its weight product, the gated output, y) (the fp64 evaluation rounds at the same points, so skipping a rounding shows as error); y and the conv window hold BF16 values (the engine stores them as BF16). Output: one FP32 tensor [B, 550912] = [y | new conv window | new state] per row (reference.py: pack); write each piece into its slice directly (the engine writes the states into its arena in place). No FP8/FP16 anywhere, no TF32. The weights are the checkpoint's BF16 tensors: no requantization. Project fidelity gate: whole-engine KL vs vLLM and GSM8K.",
+    "tolerance": {
+     "atol": 0.03,
+     "rtol": 0.03,
+     "mean_err_ratio": 2.0,
+     "max_err_ratio": 4.0
+    },
+    "reps": 40,
+    "nearby_shapes": 5,
+    "cuda_graph_safe": true,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/qwen4/decode_gdn_recurrent",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_gdn_recurrent/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_gdn_recurrent/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_gdn_recurrent/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_gdn_recurrent/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_gdn_recurrent/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/qwen4/decode_gdn_recurrent/task.toml"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/qwen4/decode_gdn_recurrent",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/decode_gdn_recurrent/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/qwen4/decode_gdn_recurrent/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/qwen4/decode_gdn_recurrent",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/qwen4/decode_gdn_recurrent/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/decode_gdn_recurrent",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/decode_gdn_recurrent/kernel.py"
+       },
+       {
+        "name": "kernels.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/qwen4/decode_gdn_recurrent/kernels.cu"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: Qwen4 Gated DeltaNet (GDN) + Causal Conv1d Decode Layer\n\n- **Task ID:** `qwen4/decode_gdn_recurrent`\n- **Model:** `Qwen/Qwen4-35B-A3B-FP8`\n- **Regime:** `Decode`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state)`\n\n## Problem Overview\nOne Gated DeltaNet linear-attention layer of Qwen4-35B-A3B-FP8 for single-token decode across B=1..16 concurrent requests (30 of 40 layers are GDN!). Fuses input projection, 4-tap depthwise causal conv1d + SiLU, L2-normalized Q/K, FP32 recurrent state decay & rank-1 DeltaNet update (S in R^{32x128x128}), gated RMSNorm, and output projection, returning packed [y | new_conv | new_S].\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** Because 30 of 40 layers execute this recurrent op every decode step, unfused launches and full-state HBM round-trips for the 32x128x128 FP32 state matrix plus elementwise glue account for >2.7 ms of per-step overhead against H200's 4.36 TB/s HBM ceiling.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for both GEMMs (BF16 operands, FP32 accumulate; split-K partials summed in FP32), FP32 conv taps, FP32 L2 norms, FP32 decay/beta math, FP32 recurrence with the state kept FP32 in memory and in registers (never narrowed), FP32 RMSNorm statistics. Rounding to BF16 exactly where the reference rounds (the projection output, the conv output before SiLU, sigmoid(beta), the core output o before the norm, the normed row, its weight product, the gated output, y) (the fp64 evaluation rounds at the same points, so skipping a rounding shows as error); y and the conv window hold BF16 values (the engine stores them as BF16). Output: one FP32 tensor [B, 550912] = [y | new conv window | new state] per row (reference.py: pack); write each piece into its slice directly (the engine writes the states into its arena in place). No FP8/FP16 anywhere, no TF32. The weights are the checkpoint's BF16 tensors: no requantization. Project fidelity gate: whole-engine KL vs vLLM and GSM8K.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# Qwen4 GDN decode layer (H200, sm_90a)\n\nOne Gated DeltaNet layer of Qwen/Qwen4-35B-A3B-FP8 for one decode token per row; 30 of the model's 40 layers are\nthis op, so a decode step runs it 30 times. `reference.py` states the math and every rounding point; `baseline.py` is\nthe engine's chain before this task (four BF16 projections, Triton conv step, Triton recurrence split over V in\nblocks of 32, a torch gated RMSNorm of about ten launches, out_proj).\n\nShapes: decode at 1, 8 and 16 rows (the served workload's concurrency 1, 8, 16; b16 is the target regime).\n\n## Speed of light (calculated, H200 4.36 TB/s measured read bandwidth)\nBytes per call: 50.6 MB merged in_proj + 16.8 MB out_proj (BF16) + 4 MiB state read/written per row (FP32 [32, 128,\n128]) + conv windows. b1: ~71.5 MB -> ~16.4 us; b16: ~134 MB -> ~31 us. FLOPs are negligible (2 x 16 x 2048 x 16448 =\n1.1 GFLOP at b16). The op is a bandwidth problem at every shape.\n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py qwen4/decode_gdn_recurrent --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py qwen4/decode_gdn_recurrent --mode full\n```",
+    "reference_py": "\"\"\"Qwen4 GDN decode layer (one token per row), the engine's current op, functional on the states.\n\nEngine source (Resin, this branch): resin_models_cuda/qwen4/model.py Qwen4GatedDeltaNet.forward (state_pool branch)\n-> qwen3_5/gdn_decode.py conv_decode + gdn_decode -> Qwen4GatedRMSNorm -> out_proj. Same math and rounding points:\n\n  proj  = x @ w_in.T  (BF16 GEMM, FP32 accumulate, BF16 out), w_in = [w_qkv (8192) | w_z (4096) | w_a (32) | w_b (32)]\n  conv  = silu(bf16(sum_j window_j * conv_w_j))       window = [conv_state (3 taps) | proj_qkv], FP32 sum\n  q, k  = L2-normalized per key head (eps 1e-6 inside the sqrt), q *= 128**-0.5; 2 value heads share a key head\n  beta  = bf16(sigmoid(b)); g = -exp(A_log) * softplus(a + dt_bias)  (FP32)\n  S     = S * exp(g); v' = (v - S^T k) * beta; S += k v'^T; o = bf16(S^T q)   (FP32 state [K, V] per value head)\n  core  = bf16(w_norm * bf16(o * rsqrt(mean(o^2) + 1e-6))) * sigmoid(z) -> bf16\n  y     = core @ w_out.T  (BF16 GEMM, FP32 accumulate, BF16 out)\n\nReturns ONE packed FP32 tensor [B, 550912] per call (kar's generic canaries take a single output):\n  [:, 0:2048]        y (BF16 values, exact in FP32)\n  [:, 2048:26624]    new conv window [8192, 3] (BF16 values, exact in FP32)\n  [:, 26624:]        new recurrent state [32, 128, 128] FP32\nThe engine writes the two states in place into its arena (read from the source slot, write the destination slot);\nhere a kernel writes them straight into their slices of the packed output (no extra copy of the state is needed).\n\"\"\"\nimport torch\nimport torch.nn.functional as F\n\nH, HV, K, V, CONV, Z = 16, 32, 128, 128, 8192, 4096\nEPS = 1e-6\nY0, C0, S0 = 0, 2048, 2048 + CONV * 3\nPACKED = S0 + HV * K * V\n\n\ndef pack(y, state, conv):\n    B = y.shape[0]\n    return torch.cat((y.float().reshape(B, -1), conv.float().reshape(B, -1), state.float().reshape(B, -1)), dim=1)\n\n\ndef _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, dt, rnd):\n    \"\"\"rnd(t) rounds to the reference precision (BF16) or is the identity (exact).\"\"\"\n    B = x.shape[0]\n    proj = rnd(x.to(dt) @ w_in.to(dt).T)\n    qkv, z, a, b = proj.split([CONV, Z, HV, HV], dim=-1)\n    window = torch.cat((conv_state.to(dt), qkv[:, :, None]), dim=-1)            # [B, C, 4]\n    conv = rnd((window * conv_w.to(dt)[:, 0][None]).sum(-1))\n    mixed = rnd(F.silu(conv))\n    new_conv = window[..., 1:]\n    q, k, v = mixed.split([H * K, H * K, HV * V], dim=-1)\n    q = q.reshape(B, H, K).repeat_interleave(HV // H, dim=1)\n    k = k.reshape(B, H, K).repeat_interleave(HV // H, dim=1)\n    v = v.reshape(B, HV, V)\n    q = q / torch.sqrt((q * q).sum(-1, keepdim=True) + 1e-6) * K ** -0.5\n    k = k / torch.sqrt((k * k).sum(-1, keepdim=True) + 1e-6)\n    beta = rnd(torch.sigmoid(b))\n    g = -A_log.to(dt).exp() * F.softplus(a + dt_bias.to(dt))\n    S = state.to(dt) * g.exp()[..., None, None]\n    vn = (v - torch.einsum(\"bhkv,bhk->bhv\", S, k)) * beta[..., None]\n    S = S + k[..., :, None] * vn[..., None, :]\n    o = rnd(torch.einsum(\"bhkv,bhk->bhv\", S, q))\n    normed = rnd(o * torch.rsqrt((o * o).mean(-1, keepdim=True) + EPS))\n    normed = rnd(norm_w.to(dt) * normed)\n    core = rnd(normed * torch.sigmoid(z.reshape(B, HV, V)))\n    y = rnd(core.reshape(B, HV * V) @ w_out.to(dt).T)\n    return y, S, new_conv\n\n\ndef reference(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state):\n    bf = lambda t: t.to(torch.bfloat16).float()  # noqa: E731\n    y, S, c = _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, torch.float32, bf)\n    return pack(y.to(torch.bfloat16), S, c.to(torch.bfloat16))\n\n\ndef exact(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state):\n    \"\"\"FP64 math with the BF16 rounding points of the checkpoint recipe: the reference's own error is then only its\n    FP32 accumulation, so a narrowed state or a skipped rounding stands out in the error ratio.\"\"\"\n    bf = lambda t: t.to(torch.bfloat16).double()  # noqa: E731\n    y, S, c = _layer(x, w_in, conv_w, A_log, dt_bias, norm_w, w_out, state, conv_state, torch.float64, bf)\n    B = y.shape[0]\n    return torch.cat((y.reshape(B, -1), c.reshape(B, -1), S.reshape(B, -1)), dim=1)"
+   },
    "agents": {
     "neon": {
      "sol": 46.46383627149088,
@@ -1016,6 +1345,92 @@
    "title": "Sparse MLA attention",
    "blurb": "Multi-head latent attention for prompt processing, read straight from FP8 and FP4 compressed KV pages.",
    "checks": 10,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale)",
+    "arch": "sm_90",
+    "overview": "One sparse Multi-Head Latent Attention (MLA) prefill layer of DeepSeek-V4.1-Flash (64 Q heads, D=512 latent, 1 KV head) operating directly on Resin's native strided slab KV pages: 128-row FP8 (UE8M0/32) sliding-window pages + top-512 compressed FP4 (E2M1 + E4M3/16) pages, with fused complex-pair Q-RoPE, attention sink, and BF16 inverse RoPE across Q=512..2048 chunks at 8K..114K context.",
+    "why": "The naive path unpacks every selected FP4/FP8 cache row into a huge temporary BF16 buffer (~640 KB per query row per layer) before running dense attention plus separate RoPE launches \u2014 paying ~2x HBM traffic and ~25 kernel launches per layer across 40 layers.",
+    "precision": "Accumulation: FP32 for Q.K^T, FP32 softmax statistics (max, sum), FP32 for P.V. Operands: BF16 Q (RoPE rounded to BF16), BF16 K/V dequantized exactly from the FP8 (UE8M0/32) and FP4 (E4M3/16) cache rows, P rounded to BF16 for the PV MMA -- exactly the checkpoint's own sparse_attn kernel (inference/kernel.py: q_shared/kv_shared BF16, acc_s/acc_o FP32, acc_s_cast BF16). Output BF16. No other quantization: no FP8 Q or P, no FP16/BF16 accumulation, no BF16 split-KV partials (combine partials in FP32). Project fidelity gate: whole-engine KL < 1e-5 vs vLLM.",
+    "tolerance": {
+     "atol": 0.03,
+     "rtol": 0.02,
+     "mean_err_ratio": 1.35,
+     "max_err_ratio": 2.0
+    },
+    "reps": 40,
+    "nearby_shapes": 5,
+    "cuda_graph_safe": false,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/deepseek/prefill_sparse_mla",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/task.toml"
+     },
+     {
+      "name": "v41fmt.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_sparse_mla/v41fmt.py"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/deepseek/prefill_sparse_mla",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/prefill_sparse_mla/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/prefill_sparse_mla/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/deepseek/prefill_sparse_mla",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseek/prefill_sparse_mla/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/prefill_sparse_mla",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/prefill_sparse_mla/kernel.py"
+       },
+       {
+        "name": "mla_attn.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/prefill_sparse_mla/mla_attn.cu"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: DeepSeek-V4.1 Sparse MLA Prefill Attention on Native FP4/FP8 KV Pages\n\n- **Task ID:** `deepseek/prefill_sparse_mla`\n- **Model:** `DeepSeek-V4.1-Flash`\n- **Regime:** `Prefill`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale)`\n\n## Problem Overview\nOne sparse Multi-Head Latent Attention (MLA) prefill layer of DeepSeek-V4.1-Flash (64 Q heads, D=512 latent, 1 KV head) operating directly on Resin's native strided slab KV pages: 128-row FP8 (UE8M0/32) sliding-window pages + top-512 compressed FP4 (E2M1 + E4M3/16) pages, with fused complex-pair Q-RoPE, attention sink, and BF16 inverse RoPE across Q=512..2048 chunks at 8K..114K context.\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** The naive path unpacks every selected FP4/FP8 cache row into a huge temporary BF16 buffer (~640 KB per query row per layer) before running dense attention plus separate RoPE launches \u2014 paying ~2x HBM traffic and ~25 kernel launches per layer across 40 layers.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for Q.K^T, FP32 softmax statistics (max, sum), FP32 for P.V. Operands: BF16 Q (RoPE rounded to BF16), BF16 K/V dequantized exactly from the FP8 (UE8M0/32) and FP4 (E4M3/16) cache rows, P rounded to BF16 for the PV MMA -- exactly the checkpoint's own sparse_attn kernel (inference/kernel.py: q_shared/kv_shared BF16, acc_s/acc_o FP32, acc_s_cast BF16). Output BF16. No other quantization: no FP8 Q or P, no FP16/BF16 accumulation, no BF16 split-KV partials (combine partials in FP32). Project fidelity gate: whole-engine KL < 1e-5 vs vLLM.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# K1: sparse MLA attention on DeepSeek-V4.1's native cache rows (H200, sm_90a)\n\nMake `kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale)` as fast as possible\non one H200. It replaces the Hopper stand-in that today runs every attention layer of DeepSeek-V4.1-Flash in our\nResin engine: torch Q-RoPE, a TileLang gather of every selected cache row into a fresh BF16 buffer (~640 KB per query\nrow per layer), the FlashMLA 15f13e5 sm90 sparse *prefill* kernel over that buffer, then torch inverse RoPE. That is\n~25 launches and ~2x the HBM traffic per layer. The engine calls this once per layer per step (40 target layers + 3\ndraft layers), for decode/verify (DSpark K=5: 6 query rows per request, 1-64 requests per GPU), for the draft pass,\nand for prefill chunks of 2,048 tokens.\n\n## What it computes (reference.py is the contract)\n\nFor each query row r (64 heads, head_dim 512; keys and values are the same 512-wide latent row, one KV head):\n\n1. Q-RoPE: rotate q[r, h, 448:512] as 32 complex pairs (adjacent elements, not NeoX halves) by\n   cos_sin[positions[r]] = (cos x32 | sin x32), in fp32, rounded to BF16.\n2. Keys: the rows `win_idx[r]` (128 sliding-window rows, FP8 cache) followed by `ext_idx[r]` (extra rows: the\n   indexer's top-512 compressed rows from the FP4 cache, the DSpark draft rows from an FP8 cache, or none when\n   `ext_idx.shape[1] == 0`). -1 means \"no key\". Row i of a cache view `c` is `c[i // c.shape[1], i % c.shape[1], 0]`;\n   cache views are strided page views (`c.stride(0)` > page bytes, nonzero storage offset), as in the engine's slab pool.\n   * FP8 row, 528 B: 512 e4m3 values, then 16 UE8M0 exponent bytes, value = e4m3 * 2^(byte - 127) per 32 values.\n   * FP4 row, 288 B: 256 bytes of packed e2m1 (low nibble = even element; codes 0-7 = 0, .5, 1, 1.5, 2, 3, 4, 6,\n     bit 3 = sign), then 32 e4m3 scales, one per 16 values.\n   Both dequantize **exactly** into BF16.\n3. Sparse attention with an attention sink: s = q.k * scale (fp32); p = exp(s - m);\n   out = sum p v / (sum p + exp(sink[h] - m)). A row with no valid key outputs 0.\n4. The output is rounded to BF16, then inverse RoPE (same rotation, -sin) on the last 64 features in fp32, rounded\n   to BF16. Output: BF16 [rows, 64, 512] (the engine views it as [rows, 8 groups, 4096] for O-A).\n\nPrecision rule (accumulation stated explicitly, project fidelity gate: whole-engine KL < 1e-5 against vLLM): FP32\naccumulation of Q.K^T and of P.V, FP32 softmax statistics, BF16 operands (Q after RoPE, K/V dequantized exactly),\nP rounded to BF16 for the PV MMA. That is exactly the checkpoint's own `sparse_attn` TileLang kernel (BF16 q/kv\nshared tiles, FP32 acc_s/acc_o, BF16 acc_s_cast); split-KV partials must be combined in FP32. No quantization\nbeyond that: no FP8 Q or P, no FP16/BF16 accumulation. The evaluator's error-ratio test (mean error <= the limit in task.toml\ntimes the reference's own error) enforces it; a flash-attention kernel with BF16 P measures about 1.25-1.35x.\n\n## Shapes (shapes.py)\n\nScored: verify at 1, 8, 32, 64 requests x 6 rows (C1 layers: 128 FP4 rows per page; C2: 64), a DSpark draft pass\n(FP8 extra cache, 6 valid draft rows), and a 2,048-row prefill chunk at 64K context. Nearby shapes cover SWA-only\nlayers, odd row counts, early positions (window partly -1, fewer than 512 compressed rows), CUDA-graph padding rows\nwith no key at all, a near one-hot softmax (q x 8), and a dominant sink.\n\nThe floor (opmodel.py) is max(bytes / bandwidth, flops / BF16 tensor-core peak): each distinct cache row read once,\nq in, output out, and 64 x 512 x 4 flops per valid (row, key) pair. Verify at batch >= 8 and prefill are\ntensor-core bound (64 heads share each key: ~400 flop/byte); verify at batch 1 is latency bound.\n\n## How the engine will use it (the contract beyond the numbers)\n\n* Same signature; must be capturable in a CUDA graph (decode runs as one graph per step); no host syncs, no\n  allocation-dependent results, works for any rows >= 1 and any page stride/offset.\n* **PDL:** the engine launches with programmatic dependent launch. Put `griddepcontrol.wait` before the first read\n  of q/indices (anything an upstream kernel writes) and `griddepcontrol.launch_dependents` as early as safe. Both are\n  no-ops without the launch attribute, so they cost nothing here.\n* Workspace for split-KV partials is fine (allocate per call with torch, or keep a per-shape buffer that is fully\n  rewritten each call; the evaluator calls twice on the same buffers \n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py deepseek/prefill_sparse_mla --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py deepseek/prefill_sparse_mla --mode full\n```",
+    "reference_py": "\"\"\"K1: DeepSeek-V4.1 sparse MLA attention over the native cache rows (decode, verify, DSpark draft and prefill).\n\nout[r] = InvRoPE( SparseAttn( RoPE(q[r]), rows(win_idx[r]) ++ rows(ext_idx[r]), sink ) )\n\n* q [rows, 64, 512] BF16 is the Q-B projection output (64 heads, head_dim 512, RoPE on the last 64 features).\n* Keys and values are the same 512-wide latent row (MQA, one KV head): the 128-row sliding window from the FP8 cache\n  (528 B rows) plus `ext_idx` rows from the extra cache: the indexer's top-512 compressed rows (FP4, 288 B rows) for\n  compressed layers, the DSpark draft rows (FP8) for draft layers, or none (empty ext_idx) for SWA-only layers.\n  Index -1 = no key. Indices address cache rows as page * tokens_per_page + slot; caches are strided page views.\n* Softmax with an attention sink: p = exp(s - m) / (sum exp(s - m) + exp(sink[h] - m)); a row with no key gives 0.\n* Precision (the checkpoint's reference path, which the Hopper stand-in reproduces): RoPE in fp32 rounded to BF16,\n  scores and softmax in fp32 on exactly dequantized rows, the attention output rounded to BF16, inverse RoPE in fp32 on\n  that BF16 output, rounded to BF16.\n\"\"\"\nimport torch\n\nfrom v41fmt import dequant_rows, gather_rows, rope\n\nROW_CHUNK = 128\n\n\ndef _attend(qr, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale, work):\n    rows = qr.shape[0]\n    out = torch.empty(rows, 64, 512, dtype=work, device=qr.device)\n    for lo in range(0, rows, ROW_CHUNK):\n        hi = min(rows, lo + ROW_CHUNK)\n        idx_w, idx_e = win_idx[lo:hi], ext_idx[lo:hi]\n        kv = dequant_rows(gather_rows(win_cache, idx_w).reshape(-1, win_cache.shape[-1]), work).reshape(\n            hi - lo, idx_w.shape[1], 512)\n        valid = idx_w >= 0\n        if idx_e.shape[1]:\n            kv_e = dequant_rows(gather_rows(ext_cache, idx_e).reshape(-1, ext_cache.shape[-1]), work).reshape(\n                hi - lo, idx_e.shape[1], 512)\n            kv = torch.cat((kv, kv_e), 1)\n            valid = torch.cat((valid, idx_e >= 0), 1)\n        scores = torch.einsum(\"rhd,rtd->rht\", qr[lo:hi].to(work), kv) * scale\n        scores = scores.masked_fill(~valid[:, None, :], float(\"-inf\"))\n        peak = torch.maximum(scores.amax(-1), torch.full_like(scores[..., 0], -1e30))\n        weights = torch.exp(scores - peak[..., None])\n        total = weights.sum(-1) + torch.exp(sink.to(work)[None] - peak)\n        out[lo:hi] = torch.einsum(\"rht,rtd->rhd\", weights, kv) / total[..., None]\n    return out\n\n\ndef reference(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale):\n    qr = rope(q, positions, cos_sin)                                         # fp32 math, BF16 result\n    out = _attend(qr, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale, torch.float32)\n    return rope(out.to(torch.bfloat16), positions, cos_sin, inverse=True)     # BF16 output, BF16 inverse RoPE\n\n\ndef exact(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale):\n    qr = rope(q.double(), positions, cos_sin)\n    out = _attend(qr, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale, torch.float64)\n    return rope(out, positions, cos_sin, inverse=True)"
+   },
    "agents": {
     "neon": {
      "sol": 37.21310567411276,
@@ -1270,6 +1685,92 @@
    "title": "FP4 lightning indexer",
    "blurb": "Scores every earlier token in FP4 and keeps the top-k for sparse attention, at 64K to 128K context.",
    "checks": 11,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates)",
+    "arch": "sm_90",
+    "overview": "One sparse Lightning Indexer layer of DeepSeek-V4.1-Flash during long-context prefill (32 heads, D=128, Q=512..2048 @ ctx=64K..128K). Fuses adjacent-pair RoPE + FP4 query quantization, dot products against native FP4 index-K pages across dense C2, C1 source (top-512 + top-2048 block maxima), and CED consumer modes, with streaming exact FP32 top-k selection (zero dense logits materialization).",
+    "why": "Materializing a dense [tokens x max_context] FP32 logits buffer burns 8-16 GiB of HBM KV capacity and saturates HBM bandwidth on long-context prefill chunks. Fusing FP4 dequant/scoring with streaming top-k removes the dense buffer and closes a major fraction of the prefill roofline gap.",
+    "precision": "Index query exactly as the checkpoint rounds it: RoPE on dims 64..127 as re = fmaf(x0, cos, -(x1*sin)), im = fmaf(x0, sin, x1*cos) in fp32 (no other contraction or ordering), rounded to BF16 (RNE), then FP4 fake quantization per 32 values with scale 2^ceil(log2(amax/6)) (amax >= 6*2^-126) and e2m1 round-to-nearest-even. Keys dequantized exactly from the FP4 index rows. q.k accumulated in fp32: FP8 MMA on the e2m1 codes with the UE8M0 scales applied at promotion at least every 32 elements, or BF16 MMA on exactly dequantized values, or any rearrangement that stays exact (e.g. power-of-two scales folded into e4m3 operands); relu and the 32-head weighted sum (BF16 weights) in fp32; selections on the fp32 logits: top-512 values sorted descending (and for the source the top-2048 block maxima of 8 keys, the row's last visible block = finfo(float32).max), padded with finfo(float32).min. No quantization beyond this recipe: no BF16/FP16/FP8 rounding of scores, weighted scores, logits or selected values.",
+    "tolerance": {
+     "atol": 0.0001,
+     "rtol": 0.0001,
+     "mean_err_ratio": 1.5,
+     "max_err_ratio": 4.0
+    },
+    "reps": 30,
+    "nearby_shapes": 6,
+    "cuda_graph_safe": false,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/deepseek/prefill_fp4_indexer",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/task.toml"
+     },
+     {
+      "name": "k2fmt.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/prefill_fp4_indexer/k2fmt.py"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/deepseek/prefill_fp4_indexer",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/prefill_fp4_indexer/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/prefill_fp4_indexer/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/deepseek/prefill_fp4_indexer",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseek/prefill_fp4_indexer/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/prefill_fp4_indexer",
+      "files": [
+       {
+        "name": "k2kernels.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/prefill_fp4_indexer/k2kernels.cu"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/prefill_fp4_indexer/kernel.py"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: DeepSeek-V4.1 FP4 Lightning Indexer + Fused Top-K on Native Index-K Pages\n\n- **Task ID:** `deepseek/prefill_fp4_indexer`\n- **Model:** `DeepSeek-V4.1-Flash`\n- **Regime:** `Prefill`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates)`\n\n## Problem Overview\nOne sparse Lightning Indexer layer of DeepSeek-V4.1-Flash during long-context prefill (32 heads, D=128, Q=512..2048 @ ctx=64K..128K). Fuses adjacent-pair RoPE + FP4 query quantization, dot products against native FP4 index-K pages across dense C2, C1 source (top-512 + top-2048 block maxima), and CED consumer modes, with streaming exact FP32 top-k selection (zero dense logits materialization).\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** Materializing a dense [tokens x max_context] FP32 logits buffer burns 8-16 GiB of HBM KV capacity and saturates HBM bandwidth on long-context prefill chunks. Fusing FP4 dequant/scoring with streaming top-k removes the dense buffer and closes a major fraction of the prefill roofline gap.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Index query exactly as the checkpoint rounds it: RoPE on dims 64..127 as re = fmaf(x0, cos, -(x1*sin)), im = fmaf(x0, sin, x1*cos) in fp32 (no other contraction or ordering), rounded to BF16 (RNE), then FP4 fake quantization per 32 values with scale 2^ceil(log2(amax/6)) (amax >= 6*2^-126) and e2m1 round-to-nearest-even. Keys dequantized exactly from the FP4 index rows. q.k accumulated in fp32: FP8 MMA on the e2m1 codes with the UE8M0 scales applied at promotion at least every 32 elements, or BF16 MMA on exactly dequantized values, or any rearrangement that stays exact (e.g. power-of-two scales folded into e4m3 operands); relu and the 32-head weighted sum (BF16 weights) in fp32; selections on the fp32 logits: top-512 values sorted descending (and for the source the top-2048 block maxima of 8 keys, the row's last visible block = finfo(float32).max), padded with finfo(float32).min. No quantization beyond this recipe: no BF16/FP16/FP8 rounding of scores, weighted scores, logits or selected values.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# K2: the FP4 indexer with fused top-k on DeepSeek-V4.1's native index-K pages (H200, sm_90a)\n\nMake `kernel_fn(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates)` as\nfast as possible on one H200. It replaces the Hopper stand-in that today runs every indexer layer of DeepSeek-V4.1-Flash\nin our Resin engine: torch RoPE and a TileLang FP4 fake-quant of the index query (materialized as BF16), a Triton\nkernel with one program per (query row, 64-key tile) that re-reads every key for each of the 6 verify rows of a request\nand writes a dense [rows, capacity] logits buffer, then DeepSelect top-k over that buffer (CED consumers first mask it\ndown to the 2,048 candidate blocks; the CED source also runs a block max and a top-2048). That dense buffer is what\nthis task removes: in vLLM's H100 recipe the [batched tokens x max_model_len] indexer logits take 8-16 GiB per GPU,\nwhich comes straight out of the KV pool  and L3). Scoring is fused with a streaming selection here,\nand no mode returns logits. The engine calls the indexer 8 times per decode step (3 dense C2 layers, the C1 candidate\nsource, 4 CED consumers), for decode/verify (DSpark K=5: 6 rows per request, 1-64 requests per GPU) and for prefill\nchunks of 2,048 tokens.\n\n## What it computes (reference.py is the contract)\n\nRows are `batch` requests x `next_n` consecutive rows (row r belongs to request r // next_n; its rows share one\nblock-table row). For each row r, with 32 heads and head_dim 128:\n\n1. **Index query (fused prologue).** `q[r]` is the BF16 index Q-B output [32, 128]. Rotate dims 64..127 as 32\n   adjacent (re, im) pairs by `cos_sin[positions[r]]` = (cos x32 | sin x32), computing exactly\n   `re' = fmaf(x0, cos, -(x1 * sin))`, `im' = fmaf(x0, sin, x1 * cos)` in fp32 and rounding each to BF16 (RNE); dims\n   0..63 pass through. Then FP4 fake quantization per 32 values: `amax = max(|x|, 6 * 2^-126)`,\n   `s = 2^ceil(log2(amax * (1/6)))` (exact power of two; amax = 6 * 2^k gives s = 2^k), `qi = e2m1_rne(x / s) * s`\n   with e2m1 = {0, .5, 1, 1.5, 2, 3, 4, 6}, ties to the even code. This rounding chain is the model's (the checkpoint's\n   `apply_rotary_emb` + `fp4_act_quant`, bit-identical to the Blackwell fused transform), so it is fixed bit-for-bit:\n   another fp32 rounding of RoPE flips an FP4 value now and then, which is a ~1e-2 error. Use explicit\n   `__fmaf_rn` / `__fmul_rn` (nvcc's default contraction may pick `fma(-x1, sin, x0 * cos)` instead).\n2. **Keys.** Key t of row r is token t of its request: page `block_table[r, t // T]`, slot `t % T`,\n   T = `index_cache.shape[1]` (64 for C2 layers, 128 for C1). A page is T x 68 contiguous bytes: T x 64 bytes of\n   packed e2m1 (byte i of a token: element 2i in the low nibble, 2i+1 in the high one; bit 3 = sign), then T x 4 UE8M0\n   bytes (one per 32 elements, scale 2^(byte - 127)). Keys dequantize exactly. `index_cache` is a strided view\n   `[pages, T, 1, 68]` uint8 of a larger slab (page stride > T x 68, nonzero storage offset), as in the engine.\n3. **Logits (never stored).** `logit[r, t] = sum_h weights[r, h] * relu(qi[r, h] . k[t])` with BF16 `weights` (already\n   scaled by 128^-0.5 x 32^-0.5 = 2^-6, as the engine passes them), fp32 math. Visible keys:\n   * dense layers (`candidates.shape == (rows, 0)`): every key t < `lengths[r]`;\n   * CED consumers (`candidates` int32 `[rows, 2048]`, block size 8): keys `8 * candidates[r, j] + o` (o < 8) with\n     the candidate >= 0 and the key < `lengths[r]`. Candidate order is the caller's (DeepSelect returns ascending ids\n     with a -1 tail; the \"messy\" nearby shape shuffles them and adds ids past the length).\n4. **Outputs: the selections, as values.**\n   * Every mode: the top-512 logits of each row over its visible keys, **sorted descending**, fp32 `[rows, 512]`,\n     padded with `torch.finfo(torch.float32).min` where fewer than 512 keys are visible.\n   * The CED source (`source=True`, dense, C1 layer 20) also returns its candidate blocks' scores: blocks are 8\n     consecutive keys (block i = keys 8i..8i+7), a block's score is the max visible logit in it, the row's last visible\n     block (ceil(length / 8) - 1) scores `torch.finfo(torch.float32).max` (the engine's +inf: it is always selected),\n     and those are the top-2048 block scores sorted descending, padded like the top-512. The source returns ONE\n     fp32 tensor `[rows, 512 + 2048]`: the top-512 logits, then the top-2048 block scores.\n   * The **indices** (top-512 key positions, an\n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py deepseek/prefill_fp4_indexer --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py deepseek/prefill_fp4_indexer --mode full\n```",
+    "reference_py": "\"\"\"K2: DeepSeek-V4.1 FP4 indexer, scoring fused with its top-k selections, on the native 68 B index-K pages.\n\nlogit[r, t] = sum_h w[r, h] * relu(qi[r, h] . k[t])        (32 heads, head_dim 128, one shared key per token)\n\n* qi = the model's index query: q [rows, 32, 128] BF16 (the index Q-B output) -> RoPE on dims 64..127 at positions[r]\n  (cos_sin[pos] = cos x32 | sin x32; non-NeoX pairs; re = fmaf(x0, cos, -(x1*sin)), im = fmaf(x0, sin, x1*cos) in\n  fp32, as the checkpoint's complex multiply and the Blackwell fused transform compute it) -> BF16 -> FP4 fake quant\n  (e2m1, UE8M0 scale per 32 = 2^ceil(log2(amax/6)), ties to even). k = exact dequantization of the FP4 index row.\n  These roundings are the model's, so `reference` and `exact` share qi (k2fmt.index_query).\n* Visible keys of row r: dense layers (candidates.shape[1] == 0) every key t < lengths[r]; CED consumers\n  (candidates [rows, 2048]) the keys 8 * candidates[r, j] + o (o < 8) with candidate >= 0 and key < lengths[r].\n  Row r's key t: page block_table[r, t // T], slot t % T, T = index_cache.shape[1].\n* Outputs (no logits buffer): the top-512 logits of each row over its visible keys, sorted descending (fp32), padded\n  with SENTINEL = finfo(float32).min where fewer than 512 keys are visible. The CED source layer (`source`) also returns\n  the top-2048 block scores, sorted descending, concatenated after them (one fp32 [rows, 512 + 2048] tensor): a block is 8 consecutive keys, its score the max visible logit in it,\n  and each row's last visible block scores BIG = finfo(float32).max (the engine's +inf: it is always a candidate).\n  The indices behind these values are the engine kernel's real output; they are not compared here (ties).\n* Precision: per-head scores, relu, the head-weighted sum and the selections in fp32 (`reference`); fp64 (`exact`).\n\"\"\"\nimport torch\nimport torch.nn.functional as F\n\nfrom k2fmt import CAND_BLOCK, DIM, HEADS, SENTINEL, dequant_keys, index_query\n\nTOPK, TOPK_BLOCKS = 512, 2048\nBIG = torch.finfo(torch.float32).max\nSCORE_BYTES = 1 << 28          # per-chunk budget for the score (and gathered key) tensors\n\n\ndef _topk_sorted(x, k):\n    if x.shape[1] < k:\n        x = F.pad(x, (0, k - x.shape[1]), value=SENTINEL)\n    return x.topk(k, dim=1, largest=True, sorted=True).values\n\n\ndef select(logits, lens, source):\n    \"\"\"logits [b, n] with masked entries = SENTINEL (dense: column = key) -> [top-512] or [top-512, top-2048 blocks].\"\"\"\n    top = _topk_sorted(logits, TOPK)\n    if not source:\n        return [top]\n    blocks = F.pad(logits, (0, -logits.shape[1] % CAND_BLOCK), value=SENTINEL).unflatten(1, (-1, CAND_BLOCK)).amax(-1)\n    last = (lens[:, None] + CAND_BLOCK - 1) // CAND_BLOCK - 1                 # -1 for an empty row: nothing forced\n    blocks = torch.where(torch.arange(blocks.shape[1], device=blocks.device)[None] == last,\n                         torch.full_like(blocks, BIG), blocks)\n    return [top, _topk_sorted(blocks, TOPK_BLOCKS)]\n\n\ndef logits_chunks(qi, weights, index_cache, block_table, lengths, next_n, candidates, work):\n    \"\"\"Yield (a, b, logits [b - a, n]) row chunks; no host syncs (kar graph-captures the baseline).\"\"\"\n    rows, dev = qi.shape[0], qi.device\n    tokens = index_cache.shape[1]\n    q, w = qi.to(work), weights.to(work)\n    lens = lengths.long()\n    item = torch.finfo(work).bits // 8\n    if not candidates.shape[1]:                                        # dense: each request's keys, once\n        cap = block_table.shape[1] * tokens                            # every length is <= this\n        t = torch.arange(cap, device=dev)\n        step = max(1, SCORE_BYTES // (HEADS * cap * item))\n        for lo in range(0, rows, next_n):\n            hi = min(rows, lo + next_n)\n            page = block_table[lo, t // tokens]\n            seen = t < lens[lo:hi].max()                               # keys any row of the request sees\n            keys = dequant_keys(index_cache, torch.where(seen, page, 0), t % tokens, work)\n            keys = keys.masked_fill(~seen[:, None], 0)\n            for a in range(lo, hi, step):\n                b = min(hi, a + step)\n                s = torch.einsum(\"rhd,td->rht\", q[a:b], keys).relu_()\n                logit = (s * w[a:b, :, None]).sum(1)\n                yield a, b, logit.masked_fill(t[None] >= lens[a:b, None], SENTINEL)\n        return\n    ncol = candidates.shape[1] * CAND_BLOCK                            # CED: each row's candidate positions\n    step = max(1, SCORE_BYTES // ((HEADS + DIM) * ncol * item))\n    for a in range(0, rows, step):\n        b = min(rows, a + step)\n        cand = candidates[a:b].long()\n        t = (cand[..., None] * CAND_BLOCK + torch.arange(CAND_BLOCK, device=dev)).flatten(1)\n        valid = (cand >= 0).repeat_interleave(CAND_BLOCK, 1) & (t < lens[a:b, None])\n        tc = torch.where(valid, t, 0)\n        pages = block_table[a:b].gather(1, tc // tokens).flatten()\n        keys = dequant_keys(index_cache, torch.where(valid.flatten(), pages, 0), (tc % tokens).flatten(),\n                            work).view(b - a, ncol, -1).masked_fill(~valid[..., None], 0)\n        s = torch.einsum(\"rhd,rtd->rht\", q[a:b], keys).relu_()\n        logit = (s * w[a:b, :, None]).sum(1)\n        yield a, b, logit.masked_fill(~valid, SENTINEL)\n\n\ndef _index(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates, work):\n    qi = index_query(q, positions, cos_sin)\n    rows = q.shape[0]\n    source = bool(source) and not candidates.shape[1]\n    outs = [torch.empty(rows, TOPK, dtype=work, device=q.device)]\n    if source:\n        outs.append(torch.empty(rows, TOPK_BLOCKS, dtype=work, device=q.device))\n    for a, b, logit in logits_chunks(qi, weights, index_cache, block_table, lengths, next_n, candidates, work):\n        for o, v in zip(outs, select(logit, lengths[a:b].long(), source)):\n            o[a:b] = v\n    return outs[0] if len(outs) == 1 else torch.cat(outs, 1)    # source: [rows, 512 + 2048], one tensor\n\n\ndef reference(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates):\n    return _index(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates,\n                  torch.float32)\n\n\ndef exact(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates):\n    return _index(q, positions, cos_sin, weights, index_cache, block_table, lengths, next_n, source, candidates,\n                  torch.float64)"
+   },
    "agents": {
     "neon": {
      "sol": 12.0105526945097,
@@ -1524,6 +2025,96 @@
    "title": "Sparse MLA attention",
    "blurb": "Latent attention while generating and verifying draft tokens, at 32K to 100K context.",
    "checks": 9,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale)",
+    "arch": "sm_90",
+    "overview": "One sparse MLA attention layer of DeepSeek-V4.1-Flash during decode and DSpark (K=5, q=6) speculative verification at 32K..100K context (B=1..32 requests per DP rank, 64 Q heads, D=512). Reads native strided FP8 (UE8M0/32) sliding-window rows and top-512 FP4 (E2M1/E4M3-16) compressed rows directly, with fused Q-RoPE, sink, FP32 softmax/combine, and BF16 inverse RoPE.",
+    "why": "During multi-user 100K-context speculative verification (B=16..32, q=6), unpacking FP4/FP8 KV pages to BF16 doubles HBM traffic and stalls SM occupancy. Fused on-the-fly FP4/FP8 dequantization with split-KV FP32 reduction directly determines attention decode latency across 40 target + 3 draft layers.",
+    "precision": "Accumulation: FP32 for Q.K^T, FP32 softmax statistics (max, sum), FP32 for P.V. Operands: BF16 Q (RoPE rounded to BF16), BF16 K/V dequantized exactly from the FP8 (UE8M0/32) and FP4 (E4M3/16) cache rows, P rounded to BF16 for the PV MMA -- exactly the checkpoint's own sparse_attn kernel (inference/kernel.py: q_shared/kv_shared BF16, acc_s/acc_o FP32, acc_s_cast BF16). Output BF16. No other quantization: no FP8 Q or P, no FP16/BF16 accumulation, no BF16 split-KV partials (combine partials in FP32). Project fidelity gate: whole-engine KL < 1e-5 vs vLLM.",
+    "tolerance": {
+     "atol": 0.03,
+     "rtol": 0.02,
+     "mean_err_ratio": 1.35,
+     "max_err_ratio": 2.0
+    },
+    "reps": 40,
+    "nearby_shapes": 4,
+    "cuda_graph_safe": false,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/deepseek/decode_sparse_mla",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/task.toml"
+     },
+     {
+      "name": "v41fmt.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_sparse_mla/v41fmt.py"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/deepseek/decode_sparse_mla",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/decode_sparse_mla/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/decode_sparse_mla/kernel.py"
+       },
+       {
+        "name": "sparse_mla_sm90.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/decode_sparse_mla/sparse_mla_sm90.cu"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/deepseek/decode_sparse_mla",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseek/decode_sparse_mla/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/decode_sparse_mla",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/decode_sparse_mla/kernel.py"
+       },
+       {
+        "name": "triton_impl.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/decode_sparse_mla/triton_impl.py"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: DeepSeek-V4.1 Decode & Speculative-Verify Sparse MLA at 100K Context\n\n- **Task ID:** `deepseek/decode_sparse_mla`\n- **Model:** `DeepSeek-V4.1-Flash`\n- **Regime:** `Decode`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale)`\n\n## Problem Overview\nOne sparse MLA attention layer of DeepSeek-V4.1-Flash during decode and DSpark (K=5, q=6) speculative verification at 32K..100K context (B=1..32 requests per DP rank, 64 Q heads, D=512). Reads native strided FP8 (UE8M0/32) sliding-window rows and top-512 FP4 (E2M1/E4M3-16) compressed rows directly, with fused Q-RoPE, sink, FP32 softmax/combine, and BF16 inverse RoPE.\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** During multi-user 100K-context speculative verification (B=16..32, q=6), unpacking FP4/FP8 KV pages to BF16 doubles HBM traffic and stalls SM occupancy. Fused on-the-fly FP4/FP8 dequantization with split-KV FP32 reduction directly determines attention decode latency across 40 target + 3 draft layers.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for Q.K^T, FP32 softmax statistics (max, sum), FP32 for P.V. Operands: BF16 Q (RoPE rounded to BF16), BF16 K/V dequantized exactly from the FP8 (UE8M0/32) and FP4 (E4M3/16) cache rows, P rounded to BF16 for the PV MMA -- exactly the checkpoint's own sparse_attn kernel (inference/kernel.py: q_shared/kv_shared BF16, acc_s/acc_o FP32, acc_s_cast BF16). Output BF16. No other quantization: no FP8 Q or P, no FP16/BF16 accumulation, no BF16 split-KV partials (combine partials in FP32). Project fidelity gate: whole-engine KL < 1e-5 vs vLLM.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# K1: sparse MLA attention on DeepSeek-V4.1's native cache rows (H200, sm_90a)\n\nMake `kernel_fn(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale)` as fast as possible\non one H200. It replaces the Hopper stand-in that today runs every attention layer of DeepSeek-V4.1-Flash in our\nResin engine: torch Q-RoPE, a TileLang gather of every selected cache row into a fresh BF16 buffer (~640 KB per query\nrow per layer), the FlashMLA 15f13e5 sm90 sparse *prefill* kernel over that buffer, then torch inverse RoPE. That is\n~25 launches and ~2x the HBM traffic per layer. The engine calls this once per layer per step (40 target layers + 3\ndraft layers), for decode/verify (DSpark K=5: 6 query rows per request, 1-64 requests per GPU), for the draft pass,\nand for prefill chunks of 2,048 tokens.\n\n## What it computes (reference.py is the contract)\n\nFor each query row r (64 heads, head_dim 512; keys and values are the same 512-wide latent row, one KV head):\n\n1. Q-RoPE: rotate q[r, h, 448:512] as 32 complex pairs (adjacent elements, not NeoX halves) by\n   cos_sin[positions[r]] = (cos x32 | sin x32), in fp32, rounded to BF16.\n2. Keys: the rows `win_idx[r]` (128 sliding-window rows, FP8 cache) followed by `ext_idx[r]` (extra rows: the\n   indexer's top-512 compressed rows from the FP4 cache, the DSpark draft rows from an FP8 cache, or none when\n   `ext_idx.shape[1] == 0`). -1 means \"no key\". Row i of a cache view `c` is `c[i // c.shape[1], i % c.shape[1], 0]`;\n   cache views are strided page views (`c.stride(0)` > page bytes, nonzero storage offset), as in the engine's slab pool.\n   * FP8 row, 528 B: 512 e4m3 values, then 16 UE8M0 exponent bytes, value = e4m3 * 2^(byte - 127) per 32 values.\n   * FP4 row, 288 B: 256 bytes of packed e2m1 (low nibble = even element; codes 0-7 = 0, .5, 1, 1.5, 2, 3, 4, 6,\n     bit 3 = sign), then 32 e4m3 scales, one per 16 values.\n   Both dequantize **exactly** into BF16.\n3. Sparse attention with an attention sink: s = q.k * scale (fp32); p = exp(s - m);\n   out = sum p v / (sum p + exp(sink[h] - m)). A row with no valid key outputs 0.\n4. The output is rounded to BF16, then inverse RoPE (same rotation, -sin) on the last 64 features in fp32, rounded\n   to BF16. Output: BF16 [rows, 64, 512] (the engine views it as [rows, 8 groups, 4096] for O-A).\n\nPrecision rule (accumulation stated explicitly, project fidelity gate: whole-engine KL < 1e-5 against vLLM): FP32\naccumulation of Q.K^T and of P.V, FP32 softmax statistics, BF16 operands (Q after RoPE, K/V dequantized exactly),\nP rounded to BF16 for the PV MMA. That is exactly the checkpoint's own `sparse_attn` TileLang kernel (BF16 q/kv\nshared tiles, FP32 acc_s/acc_o, BF16 acc_s_cast); split-KV partials must be combined in FP32. No quantization\nbeyond that: no FP8 Q or P, no FP16/BF16 accumulation. The evaluator's error-ratio test (mean error <= the limit in task.toml\ntimes the reference's own error) enforces it; a flash-attention kernel with BF16 P measures about 1.25-1.35x.\n\n## Shapes (shapes.py)\n\nScored: verify at 1, 8, 32, 64 requests x 6 rows (C1 layers: 128 FP4 rows per page; C2: 64), a DSpark draft pass\n(FP8 extra cache, 6 valid draft rows), and a 2,048-row prefill chunk at 64K context. Nearby shapes cover SWA-only\nlayers, odd row counts, early positions (window partly -1, fewer than 512 compressed rows), CUDA-graph padding rows\nwith no key at all, a near one-hot softmax (q x 8), and a dominant sink.\n\nThe floor (opmodel.py) is max(bytes / bandwidth, flops / BF16 tensor-core peak): each distinct cache row read once,\nq in, output out, and 64 x 512 x 4 flops per valid (row, key) pair. Verify at batch >= 8 and prefill are\ntensor-core bound (64 heads share each key: ~400 flop/byte); verify at batch 1 is latency bound.\n\n## How the engine will use it (the contract beyond the numbers)\n\n* Same signature; must be capturable in a CUDA graph (decode runs as one graph per step); no host syncs, no\n  allocation-dependent results, works for any rows >= 1 and any page stride/offset.\n* **PDL:** the engine launches with programmatic dependent launch. Put `griddepcontrol.wait` before the first read\n  of q/indices (anything an upstream kernel writes) and `griddepcontrol.launch_dependents` as early as safe. Both are\n  no-ops without the launch attribute, so they cost nothing here.\n* Workspace for split-KV partials is fine (allocate per call with torch, or keep a per-shape buffer that is fully\n  rewritten each call; the evaluator calls twice on the same buffers \n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py deepseek/decode_sparse_mla --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py deepseek/decode_sparse_mla --mode full\n```",
+    "reference_py": "\"\"\"K1: DeepSeek-V4.1 sparse MLA attention over the native cache rows (decode, verify, DSpark draft and prefill).\n\nout[r] = InvRoPE( SparseAttn( RoPE(q[r]), rows(win_idx[r]) ++ rows(ext_idx[r]), sink ) )\n\n* q [rows, 64, 512] BF16 is the Q-B projection output (64 heads, head_dim 512, RoPE on the last 64 features).\n* Keys and values are the same 512-wide latent row (MQA, one KV head): the 128-row sliding window from the FP8 cache\n  (528 B rows) plus `ext_idx` rows from the extra cache: the indexer's top-512 compressed rows (FP4, 288 B rows) for\n  compressed layers, the DSpark draft rows (FP8) for draft layers, or none (empty ext_idx) for SWA-only layers.\n  Index -1 = no key. Indices address cache rows as page * tokens_per_page + slot; caches are strided page views.\n* Softmax with an attention sink: p = exp(s - m) / (sum exp(s - m) + exp(sink[h] - m)); a row with no key gives 0.\n* Precision (the checkpoint's reference path, which the Hopper stand-in reproduces): RoPE in fp32 rounded to BF16,\n  scores and softmax in fp32 on exactly dequantized rows, the attention output rounded to BF16, inverse RoPE in fp32 on\n  that BF16 output, rounded to BF16.\n\"\"\"\nimport torch\n\nfrom v41fmt import dequant_rows, gather_rows, rope\n\nROW_CHUNK = 128\n\n\ndef _attend(qr, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale, work):\n    rows = qr.shape[0]\n    out = torch.empty(rows, 64, 512, dtype=work, device=qr.device)\n    for lo in range(0, rows, ROW_CHUNK):\n        hi = min(rows, lo + ROW_CHUNK)\n        idx_w, idx_e = win_idx[lo:hi], ext_idx[lo:hi]\n        kv = dequant_rows(gather_rows(win_cache, idx_w).reshape(-1, win_cache.shape[-1]), work).reshape(\n            hi - lo, idx_w.shape[1], 512)\n        valid = idx_w >= 0\n        if idx_e.shape[1]:\n            kv_e = dequant_rows(gather_rows(ext_cache, idx_e).reshape(-1, ext_cache.shape[-1]), work).reshape(\n                hi - lo, idx_e.shape[1], 512)\n            kv = torch.cat((kv, kv_e), 1)\n            valid = torch.cat((valid, idx_e >= 0), 1)\n        scores = torch.einsum(\"rhd,rtd->rht\", qr[lo:hi].to(work), kv) * scale\n        scores = scores.masked_fill(~valid[:, None, :], float(\"-inf\"))\n        peak = torch.maximum(scores.amax(-1), torch.full_like(scores[..., 0], -1e30))\n        weights = torch.exp(scores - peak[..., None])\n        total = weights.sum(-1) + torch.exp(sink.to(work)[None] - peak)\n        out[lo:hi] = torch.einsum(\"rht,rtd->rhd\", weights, kv) / total[..., None]\n    return out\n\n\ndef reference(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale):\n    qr = rope(q, positions, cos_sin)                                         # fp32 math, BF16 result\n    out = _attend(qr, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale, torch.float32)\n    return rope(out.to(torch.bfloat16), positions, cos_sin, inverse=True)     # BF16 output, BF16 inverse RoPE\n\n\ndef exact(q, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale):\n    qr = rope(q.double(), positions, cos_sin)\n    out = _attend(qr, positions, cos_sin, win_cache, win_idx, ext_cache, ext_idx, sink, scale, torch.float64)\n    return rope(out, positions, cos_sin, inverse=True)"
+   },
    "agents": {
     "neon": {
      "sol": 8.436568619152345,
@@ -1778,6 +2369,92 @@
    "title": "MXFP4 mixture of experts",
    "blurb": "The routed expert layer while generating: MXFP4 weights and MXFP8 activations, 384 experts split across 4 GPUs by expert (EP4) or within each expert (ETP4).",
    "checks": 13,
+   "spec": {
+    "entry": "kernel.py:kernel_fn(x, idx, w, w13, s13, w2, s2, start)",
+    "arch": "sm_90",
+    "overview": "Routed expert MoE work on one H200 GPU for DeepSeek-V4.1-Flash (40 target layers, 384 experts, top-8; both EP4 with 96 local experts and low-concurrency ETP4 with 576-col slice across all 384 experts). Runs MXFP8 (block-32 UE8M0) activations against MXFP4 (E2M1 + UE8M0/32) weights for W13, SwiGLU, re-quantization to MXFP8, W2, and FP32 weighted combine inside captured CUDA graphs.",
+    "why": "Across 40 layers, streaming 74 GB/GPU of MXFP4 expert weights represents 15.4 ms of the ~19 ms H200 decode floor \u2014 this single kernel determines end-to-end DeepSeek-V4.1 decode throughput. Naive W4A16 conversion or unfused small-batch launches leave massive HBM bandwidth and Tensor Core throughput on the table.",
+    "precision": "Accumulation: FP32 for both GEMMs (an FP8 WGMMA covers one K=32 scale block: promote every K=32 partial into FP32 registers with its activation x weight scale product, or dequantize to BF16 and run BF16 WGMMA with FP32 accumulation), FP32 SwiGLU, FP32 combine across experts. Operands: MXFP8 activations (block-32 UE8M0, e4m3) into both GEMMs and FP4 e2m1 weights with UE8M0/32 scales (exact in e4m3 and BF16) -- the checkpoint recipe, nothing beyond it. The first GEMM output and the SwiGLU output may stay FP32 instead of the reference's BF16 (more precise is fine). Output FP32. Project fidelity gate: whole-engine KL < 1e-5 vs vLLM; the router (gate, top-k) is not in this kernel and stays FP32 in the engine.",
+    "tolerance": {
+     "atol": 4.0,
+     "rtol": 0.1,
+     "mean_err_ratio": 1.5,
+     "max_err_ratio": 4.0
+    },
+    "reps": 30,
+    "nearby_shapes": 5,
+    "cuda_graph_safe": true,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/deepseek/decode_mxfp4_moe",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/task.toml"
+     },
+     {
+      "name": "routing.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseek/decode_mxfp4_moe/routing.py"
+     }
+    ],
+    "solutions": {
+     "neon": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/neon/deepseek/decode_mxfp4_moe",
+      "files": [
+       {
+        "name": "cuda_ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/decode_mxfp4_moe/cuda_ops.py"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/neon/deepseek/decode_mxfp4_moe/kernel.py"
+       }
+      ]
+     },
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/deepseek/decode_mxfp4_moe",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseek/decode_mxfp4_moe/kernel.py"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/decode_mxfp4_moe",
+      "files": [
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/decode_mxfp4_moe/kernel.py"
+       },
+       {
+        "name": "moe_cuda.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseek/decode_mxfp4_moe/moe_cuda.cu"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Kernel Optimization Benchmark: DeepSeek-V4.1 Decode Routed MXFP4 x MXFP8 MoE (EP4 & ETP4)\n\n- **Task ID:** `deepseek/decode_mxfp4_moe`\n- **Model:** `DeepSeek-V4.1-Flash`\n- **Regime:** `Decode`\n- **Target Hardware:** `1x NVIDIA H200 (Hopper sm_90a)`\n- **Entry Point:** `kernel.py:kernel_fn(x, idx, w, w13, s13, w2, s2, start)`\n\n## Problem Overview\nRouted expert MoE work on one H200 GPU for DeepSeek-V4.1-Flash (40 target layers, 384 experts, top-8; both EP4 with 96 local experts and low-concurrency ETP4 with 576-col slice across all 384 experts). Runs MXFP8 (block-32 UE8M0) activations against MXFP4 (E2M1 + UE8M0/32) weights for W13, SwiGLU, re-quantization to MXFP8, W2, and FP32 weighted combine inside captured CUDA graphs.\n\n## H200 Hardware Ceilings & Profiler Bottleneck\nMeasured on **1x NVIDIA H200 (sm_90a)**:\n- **HBM3e bandwidth:** `4.36 TB/s` read (`4.095 TB/s` copy)\n- **BF16 Tensor Core peak:** `777.7 TFLOP/s`\n- **FP8 Tensor Core peak:** `1,417 TFLOP/s`\n- **L2 cache:** `50 MB` \u00b7 **SMs:** `132` \u00b7 **Launch overhead:** `5.67 us`\n\n**Why this kernel matters:** Across 40 layers, streaming 74 GB/GPU of MXFP4 expert weights represents 15.4 ms of the ~19 ms H200 decode floor \u2014 this single kernel determines end-to-end DeepSeek-V4.1 decode throughput. Naive W4A16 conversion or unfused small-batch launches leave massive HBM bandwidth and Tensor Core throughput on the table.\n\n## Exact Mathematical & Numerical Contract\n`reference.py` (`reference` and FP64 `exact`) is the ground-truth contract. All shapes in `shapes.py` (`SCORED` and `NEARBY`) must pass both `allclose` against `reference()` and the FP64 error-ratio gates declared in `task.toml`.\n\n- **Precision rule:** Accumulation: FP32 for both GEMMs (an FP8 WGMMA covers one K=32 scale block: promote every K=32 partial into FP32 registers with its activation x weight scale product, or dequantize to BF16 and run BF16 WGMMA with FP32 accumulation), FP32 SwiGLU, FP32 combine across experts. Operands: MXFP8 activations (block-32 UE8M0, e4m3) into both GEMMs and FP4 e2m1 weights with UE8M0/32 scales (exact in e4m3 and BF16) -- the checkpoint recipe, nothing beyond it. The first GEMM output and the SwiGLU output may stay FP32 instead of the reference's BF16 (more precise is fine). Output FP32. Project fidelity gate: whole-engine KL < 1e-5 vs vLLM; the router (gate, top-k) is not in this kernel and stays FP32 in the engine.\n- **CUDA-graph safety:** No host synchronizations or data-dependent host transfers (`.item()`, `.tolist()`, `.cpu()`, `.numpy()`, `nonzero`, `masked_select`, `synchronize`).\n\n### Operator Specification\n# K4: DeepSeek-V4.1-Flash routed experts on one EP rank, MXFP4 x MXFP8 (H200, sm_90a)\n\nMake `kernel_fn(x, idx, w, w13, s13, w2, s2, start)` as fast as possible on one H200. It is the routed-expert work\nof one MoE layer on one GPU of our 4x H200 Resin engine (attention DP 4 x expert parallel 4): the rows the EP\nall-to-all delivers to this rank, run through the rank's 96 of 384 experts, weighted and summed per row. It replaces\nthe stage-1 Hopper stand-in: an MXFP8 fake-quant of the input (clone + quant kernel), then FlashInfer 0.7.1's SM90\nCUTLASS **W4A16** fused MoE (FP4 weights converted to BF16 in the mainloop, BF16 SwiGLU intermediate, ~5 kernels).\nThe engine runs this 40 times per step (+3 DSpark layers with 128 experts, top-3). From 16 concurrent requests up,\na K=5 verify step touches nearly every local expert of every layer: the step floor is the 74 GB/GPU expert-weight\nstream (15.4 ms of the ~19 ms decode floor), so this kernel decides the decode throughput of the whole engine.\n\n**Two layouts, one kernel** :\n* **EP4** (high concurrency): this GPU owns 96 whole experts; rows with a local expert arrive by all-to-all.\n* **Expert TP, ETP4** (low concurrency, `etp_*` shapes): every GPU holds the same 576-column slice of the 2304\n  intermediate columns of all 384 experts (W13 = [up slice | gate slice], W2 = the matching 576 input columns), every\n  node token arrives (all-gather), and the GPU returns its fp32 partial sums (reduce-scatter afterwards). HBM\n  streaming is perfectly balanced (EP4 at c1 leaves ~1.4-1.6x max/mean imbalance between GPUs, and the slowest GPU\n  sets the step). The slice width is `w13.shape[1] // 2` (576; Resin's current 128-aligned split is 640/640/512/512,\n  a nearby shape); MXFP8 blocks of 32 stay inside a slice, so the numerics are the same recipe.\n\n## What it computes (reference.py is the contract)\n\nInputs: `x` BF16 [R, 5120] (post-norm hidden rows), `idx` int32 [R, 6] (global expert ids; only\nstart <= id < start + 96 are this rank's), `w` fp32 [R, 6] routing weights, the rank's experts in the checkpoint's\npacked layout: `w13` uint8 [96, 4608, 2560] (two e2m1 per byte, low nibble = even input; rows 0-2303 = up (w3),\n2304-4607 = gate (w1)), `s13` uint8 [96, 4608, 160] (UE8M0: scale = 2^(byte-127) per 32 inputs of a row),\n`w2` uint8 [96, 5120, 1152], `s2` uint8 [96, 5120, 72].\n\nFor each row r and each local route k (expert e = idx[r,k] - start):\n\n    xq = MXFP8(x[r])                       block 32 over the 5120 inputs, UE8M0 scale = 2^ceil(log2(amax/448)), e4m3\n    h  = xq . W13[e]^T                     fp32 accumulation, rounded to BF16 (keeping fp32 is allowed)\n    a  = silu(min(h_gate, 10)) * clamp(h_up, -10, 10) * w[r,k]        fp32, rounded to BF16 (fp32 allowed)\n    aq = MXFP8(a)                          block 32 over the 2304 intermediates\n    out[r] += (aq . W2[e]^T)               fp32 accumulation, rounded to BF16 per expert (fp32 allowed)\n\nOutput fp32 [R, 5120]; rows whose experts are all on other ranks give 0. Under ETP, `inter` = the slice width, the\npartial y is not rounded to BF16, and nothing else changes.\n\nPrecision rule (accumulation stated explicitly; project fidelity gate: whole-engine KL < 1e-5 against vLLM): FP32\naccumulation in both GEMMs and in the cross-expert combine. The checkpoint's MXFP8 activations go into **both** GEMMs; FP4 weights are exact in e4m3 (and in\nBF16) once the UE8M0 scale is applied separately. FP32 accumulation: Hopper's FP8 WGMMA accumulates with reduced\nprecision internally, and the block scales of A and B change every 32 K, so promote each K=32 MMA step into FP32\nregisters with its scale product (or dequantize to BF16 and run BF16 WGMMA). The error-ratio test (1.5x the\nreference's own error vs an fp64 evaluation) is tighter than the W4A16 stand-in, which skips the intermediate\nMXFP8 rounding (2.7e-2 rel. L2 from this reference).\n\n## Shapes (shapes.py)\n\n`tokens` = tokens on the whole node in one step; this rank receives the ~82% that have a local expert. Scored (EP4): one\nrequest on the node (6 tokens, ~5 local experts), 1 / 8 / 32 / 64 requests per DP rank x 6 verify rows (25, 85, 96,\n96 active experts), and prefill (2,048 tokens: one DP rank prefilling; 8,192: all four). Scored (ETP4): 6 / 24 / 192\n/ 768 node tokens over all 384 experts' 576-column slices (~33 / ~120 / ~370 / 384 active experts, 4.7 MB each). Nearby shapes: other ranks'\nexpert ranges, odd row counts, SwiGLU clamping, and rows with no local expert.\n\nFloor (opmodel.py): every act\n\n## First-Principles Kernel Engineering Approach\n1. **Roofline first:** Measure every stage's achieved bytes/s and FLOP/s against H200 peaks (`opmodel.py` defines compulsory bytes and FLOPs).\n2. **Eliminate intermediate HBM round-trips:** Fuse prologues, on-the-fly dequantization/quantization, epilogues, and streaming reductions in registers/SRAM/L2.\n3. **Match parallelism to regime:** Wide grids / split-K / split-KV across 132 SMs when `M` or `Q` is small; Hopper SM90 WGMMA Tensor Core tiles (`triton.language.dot` / CUDA) when compute-bound.\n4. **Zero runtime JIT cliffs:** Use `do_not_specialize` for dynamic shapes/strides so all `SCORED` and `NEARBY` shapes run cleanly without recompilation stalls.\n\n## Benchmark & Verification Commands\nEdit ONLY `kernel.py` (and optional helper `.py` modules inside this task directory). Do not modify `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, or `task.toml`.\n\nRun fast correctness + benchmark on a fresh H200:\n```bash\npython eval_h200.py deepseek/decode_mxfp4_moe --mode quick\n```\n\nRun full verification (all scored shapes + all edge shapes + FP64 exact checks):\n```bash\npython eval_h200.py deepseek/decode_mxfp4_moe --mode full\n```",
+    "reference_py": "\"\"\"K4: one EP4 rank's routed experts of a DeepSeek-V4.1-Flash MoE layer, checkpoint numerics (inference/model.py\nMoE/Expert with FP4 experts), as Resin's RoutedExperts.local computes them for the rows the EP all-to-all delivers.\n\nout[r] = sum over k with start <= idx[r,k] < start + 96 of  w[r,k] * Expert_{idx[r,k]}(x[r])     (fp32 [R, 5120])\n\nExpert e (packed FP4 e2m1 weights, low nibble = even element, UE8M0 scale byte per 32 inputs of each row):\n  xq  = MXFP8(x)                 block-32 along the 5120 inputs, UE8M0 power-of-two scale, e4m3 values (BF16 result)\n  h   = xq @ W13[e]^T            W13 rows = [up (2304) | gate (2304)], fp32 accumulation, rounded to BF16\n  a   = silu(min(gate, 10)) * clamp(up, -10, 10) * w[r,k]      fp32, rounded to BF16\n  aq  = MXFP8(a)                 block-32 along the 2304 intermediates\n  y   = aq @ W2[e]^T             fp32 accumulation, rounded to BF16, summed over the row's local experts in fp32\n\nExpert tensor parallelism (ETP4): every GPU holds the same column slice of every expert's intermediate (W13 rows\n[up slice | gate slice], W2 columns = that slice; the slice is a multiple of 32 so MXFP8 blocks stay local). The\nkernel then returns this GPU's partial sum over its slice; the engine reduces partials across GPUs in fp32. A partial\ny is not rounded to BF16 (the checkpoint rounds whole expert outputs).\n\"\"\"\nimport torch\n\nE2M1 = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]\nINTER, DIM, LIMIT = 2304, 5120, 10.0\n\n\ndef mxfp8(x, work=torch.float32):\n    \"\"\"Block-32 UE8M0 FP8 fake quantization (the runner's act_quant, round_scale=True); returns x's dtype (or work).\"\"\"\n    blocks = x.to(work).reshape(*x.shape[:-1], x.shape[-1] // 32, 32)\n    amax = blocks.abs().amax(-1, keepdim=True).clamp_min(1e-4)\n    scale = torch.exp2(torch.ceil(torch.log2(amax / 448.0)))\n    q = (blocks / scale).clamp(-448, 448).float().to(torch.float8_e4m3fn).to(work)\n    return (q * scale).reshape(x.shape)\n\n\ndef e2m1_decode(code, dtype):\n    \"\"\"4-bit e2m1 codes (bit 3 = sign) -> values, device-side arithmetic only (CUDA-graph capturable).\"\"\"\n    m = (code & 7).to(dtype)\n    mag = torch.where(m < 4, m * 0.5, torch.where(m < 6, m - 2, (m - 4) * 2))\n    return torch.where((code & 8) != 0, -mag, mag)\n\n\ndef dequant_fp4(packed, scale, work=torch.float32):\n    raw = packed.long()\n    values = torch.stack((e2m1_decode(raw & 15, work), e2m1_decode((raw >> 4) & 15, work)), -1).flatten(-2)\n    return values * torch.exp2(scale.to(work) - 127).repeat_interleave(32, -1)\n\n\ndef _moe(x, idx, w, w13, s13, w2, s2, start, work):\n    exact = work == torch.float64\n    inter = w13.shape[1] // 2          # 2304 (EP: whole experts) or an expert-TP shard (576 per GPU under ETP4)\n    whole = inter == INTER             # a shard's partial output is not rounded: the checkpoint rounds whole experts\n    xq = mxfp8(x.bfloat16()).bfloat16().to(work)\n    out = torch.zeros(x.shape[0], DIM, dtype=work, device=x.device)\n    local = w13.shape[0]\n    for e in range(local):\n        rows, slot = torch.where(idx == e + start)\n        if not rows.numel():\n            continue\n        h = xq[rows] @ dequant_fp4(w13[e], s13[e], work).T\n        if not exact:\n            h = h.bfloat16().to(work)\n        up, gate = h[:, :inter].clamp(-LIMIT, LIMIT), h[:, inter:].clamp(max=LIMIT)\n        a = torch.nn.functional.silu(gate) * up * w[rows, slot].to(work)[:, None]\n        if not exact:\n            a = a.bfloat16()\n        aq = mxfp8(a, work)\n        y = aq.to(work) @ dequant_fp4(w2[e], s2[e], work).T\n        if not exact and whole:\n            y = y.bfloat16().to(work)\n        out.index_add_(0, rows, y)\n    return out\n\n\ndef _moe_capturable(x, idx, w, w13, s13, w2, s2, start):\n    \"\"\"The same fp32 math as _moe with static shapes only, so the reference (and the baseline) run inside a CUDA graph:\n    routes are sorted by expert on the device, and each expert takes a fixed-size window of that order (padded rows\n    contribute 0). The window bound depends only on shapes; if any expert had more routes than it (never on these\n    inputs), the whole output becomes NaN instead of being silently wrong.\"\"\"\n    rows_n, k = idx.shape\n    local = w13.shape[0]\n    inter = w13.shape[1] // 2\n    whole = inter == INTER\n    n = rows_n * k\n    xq = mxfp8(x.bfloat16()).bfloat16().float()\n    loc = idx.long() - start\n    key = torch.where((loc >= 0) & (loc < local), loc, local).flatten()\n    order = torch.argsort(key, stable=True)\n    counts = torch.zeros(local + 1, dtype=torch.long, device=x.device).scatter_add_(0, key, torch.ones_like(key))\n    offsets = torch.cumsum(counts, 0) - counts\n    bound = min(n, 4 * -(-n // local) + 32)\n    lane = torch.arange(bound, device=x.device)\n    out = torch.zeros(rows_n, DIM, dtype=torch.float32, device=x.device)\n    for e in range(local):\n        live = lane < counts[e]\n        route = order[(offsets[e] + lane).clamp(max=n - 1)]\n        rows, slot = route // k, route % k\n        h = (xq[rows] @ dequant_fp4(w13[e], s13[e]).T).bfloat16().float()\n        up, gate = h[:, :inter].clamp(-LIMIT, LIMIT), h[:, inter:].clamp(max=LIMIT)\n        a = (torch.nn.functional.silu(gate) * up * w[rows, slot].float()[:, None]).bfloat16()\n        y = mxfp8(a).float() @ dequant_fp4(w2[e], s2[e]).T\n        if whole:\n            y = y.bfloat16().float()\n        out.index_add_(0, rows, torch.where(live[:, None], y, 0.0))\n    overflow = (counts[:local] > bound).any()\n    return torch.where(overflow, torch.full_like(out, float(\"nan\")), out)\n\n\ndef reference(x, idx, w, w13, s13, w2, s2, start):\n    return _moe_capturable(x, idx, w, w13, s13, w2, s2, start)\n\n\ndef exact(x, idx, w, w13, s13, w2, s2, start):\n    return _moe(x, idx, w, w13, s13, w2, s2, start, torch.float64)"
+   },
    "agents": {
     "neon": {
      "sol": 33.811331722563835,
@@ -2156,6 +2833,95 @@
    "title": "Full decoder layer",
    "blurb": "A complete DeepSeek V4.1 Flash layer running on four GPUs: indexer and sparse attention split by heads (TP4), 384 MXFP4 experts split by expert (EP4), a sharded shared expert, and the all-reduces between them.",
    "checks": 10,
+   "spec": {
+    "entry": "kernel.py:def kernel_fn(state, caches, weights, meta) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]",
+    "arch": "sm_90",
+    "overview": "Optimize kernel_fn(state, caches, weights, meta) in kernel.py to minimize end-to-end wall-clock latency across 4\u00d7 NVIDIA H200 (sm_90, NVLink 4.0) on all benchmark shapes in shapes.py while matching the mathematical specification of reference.py across all 4 ranks.",
+    "why": "Hardware: 4\u00d7 NVIDIA H200 (sm_90, 141 GB HBM3e per GPU, NVLink 4.0 interconnect), world_size = 4, rank \u2208 {0, 1, 2, 3}. Parallelism: TP4 across Attention (16 of 64 heads and 2 of 8 output groups per GPU) and Shared Expert (576 of 2304 intermediate columns per GPU). EP4 across Routed MoE (96 of 384 routed FP4 experts per GPU, global expert IDs [meta.start, meta.start + 96)). Dynamic activations (state), KV/index caches (caches), HC weights, norms, Q-LoRA, Indexer, and Router weights are replicated identically across all 4 GPUs.",
+    "precision": "Match the exact mathematical specification of reference.py across all 6 stages and all 4 ranks (TP4 + EP4): MXFP8 block-32 UE8M0 activations for FP8/FP4 projections, native 528 B FP8 SWA / 288 B FP4 compressed KV / 68 B FP4 index-K cache layouts, checkpoint RoPE + FP4 index query, FP32 softmax with attention sink, 20-iteration Sinkhorn-Knopp on 4-stream Shifted-HC, FP32 sqrt(softplus) top-6 router (route_scale 1.5), clamped SwiGLU (limit 10.0), and identical outputs across all 4 ranks.",
+    "tolerance": {
+     "atol": 1.0,
+     "rtol": 0.08,
+     "mean_err_ratio": 1.8,
+     "max_err_ratio": 6.0
+    },
+    "reps": 12,
+    "nearby_shapes": 4,
+    "cuda_graph_safe": true,
+    "repo_url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/benchmarks/deepseektp4/full_decoder_layer",
+    "files": [
+     {
+      "name": "PROMPT.md",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/PROMPT.md"
+     },
+     {
+      "name": "reference.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/reference.py"
+     },
+     {
+      "name": "shapes.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/shapes.py"
+     },
+     {
+      "name": "opmodel.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/opmodel.py"
+     },
+     {
+      "name": "inputs.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/inputs.py"
+     },
+     {
+      "name": "task.toml",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/task.toml"
+     },
+     {
+      "name": "k2fmt.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/k2fmt.py"
+     },
+     {
+      "name": "v41fmt.py",
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/benchmarks/deepseektp4/full_decoder_layer/v41fmt.py"
+     }
+    ],
+    "solutions": {
+     "astra": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/gpt-6p3-astra/deepseektp4/full_decoder_layer",
+      "files": [
+       {
+        "name": "README.md",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseektp4/full_decoder_layer/README.md"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseektp4/full_decoder_layer/kernel.py"
+       },
+       {
+        "name": "layer_ops.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/gpt-6p3-astra/deepseektp4/full_decoder_layer/layer_ops.cu"
+       }
+      ]
+     },
+     "ds41f": {
+      "url": "https://github.com/gauravjain14/inference-and-kernels-bench/tree/main/h200/solutions/deepseek-v4.1-flash-1214/deepseektp4/full_decoder_layer",
+      "files": [
+       {
+        "name": "cuda_ext.cu",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseektp4/full_decoder_layer/cuda_ext.cu"
+       },
+       {
+        "name": "kernel.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseektp4/full_decoder_layer/kernel.py"
+       },
+       {
+        "name": "ops.py",
+        "url": "https://github.com/gauravjain14/inference-and-kernels-bench/blob/main/h200/solutions/deepseek-v4.1-flash-1214/deepseektp4/full_decoder_layer/ops.py"
+       }
+      ]
+     }
+    },
+    "prompt_md": "# Task: 4\u00d7 H200 Full DeepSeek-V4.1-Flash Decoder Layer (`deepseektp4/full_decoder_layer`)\n\n## Objective\nOptimize `kernel_fn(state, caches, weights, meta)` in `kernel.py` to minimize end-to-end wall-clock latency across **4\u00d7 NVIDIA H200 (`sm_90`, NVLink 4.0)** on all benchmark shapes in `shapes.py` while matching the mathematical specification of `reference.py` across all 4 ranks.\n\nYou are given only the unfused PyTorch + NCCL reference implementation and the evaluation harness. No optimization strategy is prescribed; you are free to profile, restructure, and implement any valid CUDA, PTX, Triton, PyTorch, or multi-GPU code inside `kernel.py` (and any helper `.py` / `.cu` / `.cuh` files you create in your working directory).\n\n---\n\n## Hardware & Distributed Layout\n- **Hardware:** `4\u00d7 NVIDIA H200` (`sm_90`, `141 GB` HBM3e per GPU, NVLink 4.0 interconnect), `world_size = 4`, `rank \u2208 {0, 1, 2, 3}`.\n- **Parallelism:**\n  - **TP4** across Attention (`16` of `64` heads and `2` of `8` output groups per GPU) and Shared Expert (`576` of `2304` intermediate columns per GPU).\n  - **EP4** across Routed MoE (`96` of `384` routed FP4 experts per GPU, global expert IDs `[meta.start, meta.start + 96)`).\n  - Dynamic activations (`state`), KV/index caches (`caches`), HC weights, norms, Q-LoRA, Indexer, and Router weights are replicated identically across all 4 GPUs.\n\n---\n\n## Function Contract\n```python\ndef kernel_fn(state, caches, weights, meta) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:\n    ...\n```\n\n### Inputs (read-only; do not mutate input tensors in-place)\n1. **`state` (`LayerState`)** \u2014 dynamic token inputs (replicated across ranks):\n   - `residual`: `[rows, 4, 5120]` `bfloat16`\n   - `pre_attn`: `[rows, 4]` `float32`\n   - `post_attn`: `[rows, 4]` `float32`\n   - `comb_attn`: `[rows, 4, 4]` `float32`\n   - `positions`: `[rows]` `int32`\n   - `win_idx`: `[rows, 128]` `int32` (`-1` = masked slot)\n   - `index_block_table`: `[rows, max_pages]` `int32`\n   - `lengths`: `[rows]` `int32` (visible compressed KV slots per row)\n   - `candidates`: `[rows, 2048]` `int32` (CED candidate blocks of 8 keys; `-1` = masked) or `[rows, 0]` `int32` (dense indexing)\n2. **`caches` (`LayerCaches`)** \u2014 native paged caches (replicated across ranks):\n   - `cos_sin`: `[max_pos, 64]` `float32` (YaRN `cos \u00d7 32 | sin \u00d7 32`)\n   - `win_cache`: `[P_win, 128, 1, 528]` `uint8` (FP8 SWA rows: `512` `float8_e4m3fn` + `16` UE8M0 scales per 32)\n   - `ext_cache`: `[P_ext, 64, 1, 288]` `uint8` (FP4 compressed KV rows: `256` packed `e2m1` + `32` `float8_e4m3fn` scales per 16)\n   - `index_cache`: `[P_ext, 64, 1, 68]` `uint8` (FP4 index-K rows in page-section layout: `64 \u00d7 64 B` packed `e2m1` followed by `64 \u00d7 4 B` UE8M0 scales per 32)\n3. **`weights` (`LayerWeights`)** \u2014 layer parameters (replicated + TP4/EP4 sharded as documented in `inputs.py`):\n   - Attention / Indexer: `attn_norm_w`, `wq_a_w/s`, `q_norm_w`, `idx_wq_b_w/s`, `idx_w_proj`, `wq_b_w/s`, `attn_sink`, `wo_a_w/s`, `wo_b_w/s`\n   - Mid-layer HC & FFN Norm: `hc_ffn_fn`, `hc_ffn_scale`, `hc_ffn_base`, `ffn_norm_w`\n   - MoE (EP4 Routed FP4 + TP4 Shared FP8): `gate_w`, `gate_bias`, `w13/s13`, `w2/s2`, `sw1/sw1_s`, `sw3/sw3_s`, `sw2/sw2_s`\n   - Exit HC: `hc_next_fn`, `hc_next_scale`, `hc_next_base`\n4. **`meta` (`LayerMeta`)**:\n   - `next_n: int`, `start: int`, `rank: int`, `world_size: int`, `group: ProcessGroup`\n\n### Outputs (must be identical across all 4 ranks)\nReturn a 4-tuple:\n- `res_out`: `[rows, 4, 5120]` `bfloat16`\n- `next_pre`: `[rows, 4]` `float32`\n- `next_post`: `[rows, 4]` `float32`\n- `next_comb`: `[rows, 4, 4]` `float32`\n\n---\n\n## Frozen Files & Verification Rules\n- **Frozen (authoritative, never modify):** `reference.py`, `inputs.py`, `shapes.py`, `opmodel.py`, `v41fmt.py`, `k2fmt.py`, `task.toml`.\n- **Correctness:** Every shape in `NEARBY` (4 edge cases) and `SCORED` (6 benchmark shapes covering decode, speculative verify, and prefill) must pass on **all 4 ranks** against both `reference.reference` (`atol=1.0`, `rtol=0.08`, zero NaNs/Infs) and the FP64 `reference.exact` precision ratio gate (`mean_err_ratio <= 1.8`, `max_err_ratio <= 6.0`).\n- **Timing:** Slowest rank (`MAX` across all 4 GPUs) median CUDA-event time after L2 cache flush and inter-rank barrier. Primary score is the weighted geometric mean speedup over `reference.reference` across `SCORED` shapes (also reported against the per-GPU H200 + NVLink 4.0 Speed-of-Light floor in `opmodel.py`).\n\n## Running the Evaluator\n\nRun these commands from the directory containing `eval_h200.py`. The evaluator uses the task\u2019s unmodified starter by default. To evaluate a separate implementation, add `--workspace /path/to/implementation`.\n\n```bash\n# Quick check (all 4 edge cases + 3 scored shapes)\npython eval_h200.py deepseektp4/full_decoder_layer --mode quick\n\n# Full verification (all 10 shapes, full FP64 exact gate, full benchmark reps)\npython eval_h200.py deepseektp4/full_decoder_layer --mode full\n```",
+    "reference_py": "\"\"\"Unfused / serialized 4x H200 (TP4 + EP4) reference for a complete DeepSeek-V4.1-Flash decoder layer.\n\nExact unfused baseline semantics:\n  Stage 1 (Attention Pre-Block):\n    - 4-stream HC collapse + Attention RMSNorm -> h_attn [rows, 5120] BF16\n    - Q-LoRA FP8 block-32 GEMM (5120 -> 1280) + Q-RMSNorm -> q_lora [rows, 1280] BF16\n  Stage 2 (FP4 Lightning Indexer -> Top-512 physical compressed KV row selection):\n    - idx_q = FP8 block-32 GEMM (1280 -> 32x128) -> checkpoint RoPE + FP4 fake-quant\n    - idx_w = (h_attn @ idx_w_proj^T) * (128^-0.5 * 32^-0.5)\n    - Score all visible 68 B FP4 keys in index_cache (dense or CED candidates) -> ext_idx [rows, 512] int32\n  Stage 3 (TP4 Sparse MLA Attention + Grouped wo_a + Row-Parallel wo_b + NCCL AllReduce #1):\n    - q_local = FP8 block-32 GEMM (1280 -> 16x512) -> RoPE\n    - 16-head Sparse MLA over 128 FP8 SWA rows (win_cache) ++ 512 FP4 compressed rows (ext_cache) + attn_sink\n    - Inverse RoPE -> grouped wo_a (2 groups x 4096 -> 1024) -> row-parallel wo_b (2048 -> 5120)\n    - Standalone NCCL AllReduce #1 -> attn_out [rows, 5120] BF16\n  Stage 4 (Mid-Layer 4-Stream Shifted-HC + FFN RMSNorm):\n    - HC expand -> res_mid [rows, 4, 5120] BF16\n    - HC prenorm ([rows, 20480] @ hc_ffn_fn^T) + 20-iter Sinkhorn-Knopp -> (pre_ffn, post_ffn, comb_ffn)\n    - HC collapse + FFN RMSNorm -> h_ffn [rows, 5120] BF16\n  Stage 5 (EP4 Routed MXFP4 MoE + NCCL AllReduce #2 + TP4 Shared FP8 Expert + NCCL AllReduce #3):\n    - Router: sqrt(softplus(h_ffn @ gate_w^T)), top-6 with bias, normalized * 1.5\n    - EP4 routed experts (96 local FP4 experts/GPU) + standalone NCCL AllReduce #2\n    - TP4 shared expert (576 local FP8 cols/GPU, serialized) + standalone NCCL AllReduce #3\n    - ffn_out = (routed + shared).bf16()\n  Stage 6 (Layer-Exit 4-Stream Shifted-HC):\n    - HC expand -> res_out [rows, 4, 5120] BF16\n    - HC prenorm + 20-iter Sinkhorn-Knopp -> (next_pre, next_post, next_comb)\n\nReturns 4 tensors (identical across all 4 ranks):\n  (res_out, next_pre, next_post, next_comb)\n\"\"\"\nfrom __future__ import annotations\n\nimport torch\nimport torch.distributed as dist\nimport torch.nn.functional as F\n\nfrom k2fmt import CAND_BLOCK, DIM as IDX_DIM, HEADS as IDX_HEADS, SENTINEL, dequant_keys, index_query\nfrom v41fmt import dequant_rows, gather_rows, rope\n\nDIM = 5120\nHC_MULT = 4\nSINKHORN_ITERS = 20\nNORM_EPS = 1e-6\nHC_EPS = 1e-6\nHEAD_DIM = 512\nATTN_SCALE = HEAD_DIM ** -0.5\nIDX_W_SCALE = (IDX_DIM ** -0.5) * (IDX_HEADS ** -0.5)\nTOPK_EXT = 512\nTOPK_EXPERTS = 6\nLIMIT = 10.0\nROUTE_SCALE = 1.5\nATTN_ROW_CHUNK = 128\nIDX_SCORE_BYTES = 1 << 28\n\n\ndef mxfp8(x: torch.Tensor, work: torch.dtype = torch.float32) -> torch.Tensor:\n    blocks = x.to(work).reshape(*x.shape[:-1], x.shape[-1] // 32, 32)\n    amax = blocks.abs().amax(-1, keepdim=True).clamp_min(1e-4)\n    scale = torch.exp2(torch.ceil(torch.log2(amax / 448.0)))\n    q = (blocks / scale).clamp(-448.0, 448.0).float().to(torch.float8_e4m3fn).to(work)\n    return (q * scale).reshape(x.shape)\n\n\ndef e2m1_decode(code: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:\n    m = (code & 7).to(dtype)\n    mag = torch.where(m < 4, m * 0.5, torch.where(m < 6, m - 2.0, (m - 4.0) * 2.0))\n    return torch.where((code & 8) != 0, -mag, mag)\n\n\ndef dequant_fp4_b32(packed: torch.Tensor, scale: torch.Tensor, work: torch.dtype = torch.float32) -> torch.Tensor:\n    raw = packed.long()\n    vals = torch.stack((e2m1_decode(raw & 15, work), e2m1_decode((raw >> 4) & 15, work)), -1).flatten(-2)\n    s = torch.exp2(scale.to(work) - 127.0).repeat_interleave(32, -1)\n    return vals * s\n\n\ndef dequant_fp8_b32(w_fp8: torch.Tensor, scale: torch.Tensor, work: torch.dtype = torch.float32) -> torch.Tensor:\n    s = torch.exp2(scale.to(work) - 127.0).repeat_interleave(32, -1)\n    return w_fp8.to(work) * s\n\n\ndef _fp8_linear(\n    x: torch.Tensor,\n    w: torch.Tensor,\n    s: torch.Tensor,\n    work: torch.dtype,\n    *,\n    exact_mode: bool,\n    round_bf16: bool = True,\n) -> torch.Tensor:\n    xq = mxfp8(x.bfloat16()).bfloat16().to(work)\n    out = xq @ dequant_fp8_b32(w, s, work).T\n    if round_bf16 and not exact_mode:\n        return out.bfloat16()\n    return out\n\n\ndef _rms_norm(x: torch.Tensor, w: torch.Tensor, work: torch.dtype, *, exact_mode: bool) -> torch.Tensor:\n    xf = x.to(work)\n    y = xf * torch.rsqrt(xf.square().mean(-1, keepdim=True) + NORM_EPS) * w.to(work)\n    return y if exact_mode else y.to(torch.bfloat16)\n\n\ndef _hc_split_sinkhorn(\n    mixes: torch.Tensor,\n    hc_scale: torch.Tensor,\n    hc_base: torch.Tensor,\n) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:\n    rows = mixes.shape[0]\n    h = HC_MULT\n    pre = torch.sigmoid(mixes[:, :h] * hc_scale[0] + hc_base[:h]) + HC_EPS\n    post = 2.0 * torch.sigmoid(mixes[:, h : 2 * h] * hc_scale[1] + hc_base[h : 2 * h])\n    comb = (\n        mixes[:, 2 * h :].reshape(rows, h, h) * hc_scale[2]\n        + hc_base[2 * h :].reshape(1, h, h)\n    )\n    comb = torch.softmax(comb, dim=-1) + HC_EPS\n    comb = comb / (comb.sum(dim=-2, keepdim=True) + HC_EPS)\n    for _ in range(SINKHORN_ITERS - 1):\n        comb = comb / (comb.sum(dim=-1, keepdim=True) + HC_EPS)\n        comb = comb / (comb.sum(dim=-2, keepdim=True) + HC_EPS)\n    return pre, post, comb\n\n\ndef _hc_expand_and_prenorm(\n    residual: torch.Tensor,\n    branch_out: torch.Tensor,\n    post: torch.Tensor,\n    comb: torch.Tensor,\n    hc_fn: torch.Tensor,\n    hc_scale: torch.Tensor,\n    hc_base: torch.Tensor,\n    work: torch.dtype,\n    *,\n    exact_mode: bool,\n):\n    new_res_w = (\n        post.to(work)[..., None] * branch_out.to(work)[..., None, :]\n        + (comb.to(work)[..., None] * residual.to(work).unsqueeze(-2)).sum(-3)\n    )\n    new_residual = new_res_w.to(torch.bfloat16)\n    res_for_next = new_res_w if exact_mode else new_residual.to(work)\n\n    flat = res_for_next.flatten(-2)\n    rstd_hc = torch.rsqrt(flat.square().mean(-1, keepdim=True) + NORM_EPS)\n    mixes = (flat @ hc_fn.to(work).T) * rstd_hc\n    next_pre, next_post, next_comb = _hc_split_sinkhorn(mixes, hc_scale.to(work), hc_base.to(work))\n    return new_residual, res_for_next, next_pre, next_post, next_comb\n\n\ndef _select_ext_indices(\n    idx_q_bf16: torch.Tensor,\n    idx_w: torch.Tensor,\n    positions: torch.Tensor,\n    cos_sin: torch.Tensor,\n    index_cache: torch.Tensor,\n    block_table: torch.Tensor,\n    lengths: torch.Tensor,\n    next_n: int,\n    candidates: torch.Tensor,\n    work: torch.dtype,\n) -> torch.Tensor:\n    \"\"\"Run FP4 Lightning Indexer and map top-512 visible compressed keys to physical ext_cache row indices.\"\"\"\n    qi = index_query(idx_q_bf16, positions, cos_sin).to(work)\n    w = idx_w.to(work)\n    rows, dev = qi.shape[0], qi.device\n    tokens = index_cache.shape[1]\n    lens = lengths.long()\n    item = torch.finfo(work).bits // 8\n    ext_idx = torch.full((rows, TOPK_EXT), -1, dtype=torch.int32, device=dev)\n\n    if candidates.shape[1] == 0:\n        cap = block_table.shape[1] * tokens\n        t = torch.arange(cap, device=dev)\n        step = max(1, IDX_SCORE_BYTES // (IDX_HEADS * max(1, cap) * item))\n        for lo in range(0, rows, next_n):\n            hi = min(rows, lo + next_n)\n            page = block_table[lo, t // tokens]\n            seen = t < lens[lo:hi].max()\n            keys = dequant_keys(index_cache, torch.where(seen, page, 0), t % tokens, work)\n            keys = keys.masked_fill(~seen[:, None], 0)\n            for a in range(lo, hi, step):\n                b = min(hi, a + step)\n                s = torch.einsum(\"rhd,td->rht\", qi[a:b], keys).relu_()\n                logit = (s * w[a:b, :, None]).sum(1)\n                logit = logit.masked_fill(t[None] >= lens[a:b, None], SENTINEL)\n                k_take = min(TOPK_EXT, cap)\n                vals, cols = logit.topk(k_take, dim=1, largest=True, sorted=True)\n                valid_k = (cols < lens[a:b, None]) & (vals > SENTINEL * 0.5)\n                safe_t = torch.where(valid_k, cols, 0)\n                p_sel = block_table[a:b].gather(1, safe_t // tokens).long()\n                phys = (p_sel * tokens + (safe_t % tokens)).to(torch.int32)\n                ext_idx[a:b, :k_take] = torch.where(valid_k, phys, torch.full_like(phys, -1))\n        return ext_idx\n\n    ncol = candidates.shape[1] * CAND_BLOCK\n    step = max(1, IDX_SCORE_BYTES // ((IDX_HEADS + IDX_DIM) * max(1, ncol) * item))\n    offs = torch.arange(CAND_BLOCK, device=dev)\n    for a in range(0, rows, step):\n        b = min(rows, a + step)\n        cand = candidates[a:b].long()\n        t_pos = (cand[..., None] * CAND_BLOCK + offs).flatten(1)\n        valid = (cand >= 0).repeat_interleave(CAND_BLOCK, 1) & (t_pos < lens[a:b, None])\n        tc = torch.where(valid, t_pos, 0)\n        pages = block_table[a:b].gather(1, tc // tokens)\n        keys = dequant_keys(\n            index_cache,\n            torch.where(valid, pages, 0).flatten(),\n            (tc % tokens).flatten(),\n            work,\n        ).view(b - a, ncol, IDX_DIM).masked_fill(~valid[..., None], 0)\n        s = torch.einsum(\"rhd,rtd->rht\", qi[a:b], keys).relu_()\n        logit = (s * w[a:b, :, None]).sum(1).masked_fill(~valid, SENTINEL)\n        k_take = min(TOPK_EXT, ncol)\n        vals, cols = logit.topk(k_take, dim=1, largest=True, sorted=True)\n        sel_valid = valid.gather(1, cols) & (vals > SENTINEL * 0.5)\n        sel_t = tc.gather(1, cols)\n        sel_p = pages.gather(1, cols).long()\n        phys = (sel_p * tokens + (sel_t % tokens)).to(torch.int32)\n        ext_idx[a:b, :k_take] = torch.where(sel_valid, phys, torch.full_like(phys, -1))\n    return ext_idx\n\n\ndef _sparse_mla(\n    q_local: torch.Tensor,\n    positions: torch.Tensor,\n    cos_sin: torch.Tensor,\n    win_cache: torch.Tensor,\n    win_idx: torch.Tensor,\n    ext_cache: torch.Tensor,\n    ext_idx: torch.Tensor,\n    attn_sink: torch.Tensor,\n    work: torch.dtype,\n    *,\n    exact_mode: bool,\n) -> torch.Tensor:\n    rows, n_heads, _ = q_local.shape\n    qr = rope(q_local.double() if exact_mode else q_local.bfloat16(), positions, cos_sin)\n    out = torch.empty(rows, n_heads, HEAD_DIM, dtype=work, device=q_local.device)\n    for lo in range(0, rows, ATTN_ROW_CHUNK):\n        hi = min(rows, lo + ATTN_ROW_CHUNK)\n        iw, ie = win_idx[lo:hi], ext_idx[lo:hi]\n        kv_w = dequant_rows(gather_rows(win_cache, iw).reshape(-1, win_cache.shape[-1]), work).reshape(\n            hi - lo, iw.shape[1], HEAD_DIM\n        )\n        kv_e = dequant_rows(gather_rows(ext_cache, ie).reshape(-1, ext_cache.shape[-1]), work).reshape(\n            hi - lo, ie.shape[1], HEAD_DIM\n        )\n        kv = torch.cat((kv_w, kv_e), dim=1)\n        valid = torch.cat((iw >= 0, ie >= 0), dim=1)\n        scores = torch.einsum(\"rhd,rtd->rht\", qr[lo:hi].to(work), kv) * ATTN_SCALE\n        scores = scores.masked_fill(~valid[:, None, :], float(\"-inf\"))\n        peak = torch.maximum(scores.amax(-1), torch.full_like(scores[..., 0], -1e30))\n        weights = torch.exp(scores - peak[..., None])\n        total = weights.sum(-1) + torch.exp(attn_sink.to(work)[None] - peak)\n        out[lo:hi] = torch.einsum(\"rht,rtd->rhd\", weights, kv) / total[..., None]\n    if exact_mode:\n        return rope(out, positions, cos_sin, inverse=True)\n    return rope(out.to(torch.bfloat16), positions, cos_sin, inverse=True)\n\n\ndef _router(x: torch.Tensor, gate_w: torch.Tensor, gate_bias: torch.Tensor, work: torch.dtype):\n    logits = x.to(work) @ gate_w.to(work).T\n    scores = F.softplus(logits).sqrt()\n    idx = (scores + gate_bias.to(work)).topk(TOPK_EXPERTS, dim=-1).indices\n    w = scores.gather(-1, idx)\n    w = (w / (w.sum(-1, keepdim=True) + 1e-20)) * ROUTE_SCALE\n    return w, idx.int()\n\n\ndef _routed_local_ref(x, idx, w, w13, s13, w2, s2, start: int) -> torch.Tensor:\n    inter = w13.shape[1] // 2\n    xq = mxfp8(x.bfloat16()).bfloat16().float()\n    out = torch.zeros(x.shape[0], DIM, dtype=torch.float32, device=x.device)\n    for e in range(w13.shape[0]):\n        rows_e, slot = torch.where(idx == e + start)\n        if not rows_e.numel():\n            continue\n        h = (xq[rows_e] @ dequant_fp4_b32(w13[e], s13[e]).T).bfloat16().float()\n        up, gate = h[:, :inter].clamp(-LIMIT, LIMIT), h[:, inter:].clamp(max=LIMIT)\n        a = (F.silu(gate) * up * w[rows_e, slot].float()[:, None]).bfloat16()\n        y = (mxfp8(a).float() @ dequant_fp4_b32(w2[e], s2[e]).T).bfloat16().float()\n        out.index_add_(0, rows_e, y)\n    return out\n\n\ndef _routed_local_exact(x, idx, w, w13, s13, w2, s2, start: int) -> torch.Tensor:\n    work = torch.float64\n    inter = w13.shape[1] // 2\n    xq = mxfp8(x.bfloat16()).bfloat16().to(work)\n    out = torch.zeros(x.shape[0], DIM, dtype=work, device=x.device)\n    for e in range(w13.shape[0]):\n        rows_e, slot = torch.where(idx == e + start)\n        if not rows_e.numel():\n            continue\n        h = xq[rows_e] @ dequant_fp4_b32(w13[e], s13[e], work).T\n        up, gate = h[:, :inter].clamp(-LIMIT, LIMIT), h[:, inter:].clamp(max=LIMIT)\n        a = F.silu(gate) * up * w[rows_e, slot].to(work)[:, None]\n        aq = mxfp8(a, work)\n        y = aq.to(work) @ dequant_fp4_b32(w2[e], s2[e], work).T\n        out.index_add_(0, rows_e, y)\n    return out\n\n\ndef _shared_local(x, sw1, sw1_s, sw3, sw3_s, sw2, sw2_s, work: torch.dtype, *, exact_mode: bool) -> torch.Tensor:\n    xq = mxfp8(x.bfloat16()).bfloat16().to(work)\n    gate = xq @ dequant_fp8_b32(sw1, sw1_s, work).T\n    up = xq @ dequant_fp8_b32(sw3, sw3_s, work).T\n    if not exact_mode:\n        gate = gate.bfloat16().to(work)\n        up = up.bfloat16().to(work)\n    gate = gate.clamp(max=LIMIT)\n    up = up.clamp(-LIMIT, LIMIT)\n    mid = F.silu(gate) * up\n    if not exact_mode:\n        mid = mid.bfloat16()\n    aq = mxfp8(mid, work)\n    return aq.to(work) @ dequant_fp8_b32(sw2, sw2_s, work).T\n\n\ndef _run(state, caches, weights, meta, *, work: torch.dtype, exact_mode: bool):\n    rows = state.residual.shape[0]\n    group = meta.group\n    has_dist = group is not None and dist.is_initialized()\n\n    # \u2500\u2500 Stage 1: HC collapse + Attention RMSNorm + Q-LoRA \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    collapsed_attn = (state.residual.to(work) * state.pre_attn.to(work)[..., None]).sum(-2)\n    if not exact_mode:\n        collapsed_attn = collapsed_attn.to(torch.bfloat16)\n    h_attn = _rms_norm(collapsed_attn, weights.attn_norm_w, work, exact_mode=exact_mode)\n    q_lora_raw = _fp8_linear(h_attn, weights.wq_a_w, weights.wq_a_s, work, exact_mode=exact_mode)\n    q_lora = _rms_norm(q_lora_raw, weights.q_norm_w, work, exact_mode=exact_mode)\n\n    # \u2500\u2500 Stage 2: FP4 Lightning Indexer (replicated) -> top-512 ext_idx \u2500\u2500\u2500\u2500\u2500\n    # Use BF16 index query projection (checkpoint format) for both ref and exact\n    idx_q_bf16 = _fp8_linear(q_lora, weights.idx_wq_b_w, weights.idx_wq_b_s, work, exact_mode=False).view(\n        rows, IDX_HEADS, IDX_DIM\n    )\n    idx_w = (h_attn.to(work) @ weights.idx_w_proj.to(work).T) * IDX_W_SCALE\n    ext_idx = _select_ext_indices(\n        idx_q_bf16,\n        idx_w,\n        state.positions,\n        caches.cos_sin,\n        caches.index_cache,\n        state.index_block_table,\n        state.lengths,\n        meta.next_n,\n        state.candidates,\n        work,\n    )\n\n    # \u2500\u2500 Stage 3: TP4 wq_b + Sparse MLA + Grouped wo_a + wo_b + AllReduce #1\n    n_local_heads = weights.attn_sink.shape[0]\n    q_local = _fp8_linear(q_lora, weights.wq_b_w, weights.wq_b_s, work, exact_mode=exact_mode).view(\n        rows, n_local_heads, HEAD_DIM\n    )\n    ctx_local = _sparse_mla(\n        q_local,\n        state.positions,\n        caches.cos_sin,\n        caches.win_cache,\n        state.win_idx,\n        caches.ext_cache,\n        ext_idx,\n        weights.attn_sink,\n        work,\n        exact_mode=exact_mode,\n    )\n    n_local_groups = weights.wo_a_w.shape[0]\n    ctx_groups = ctx_local.reshape(rows, n_local_groups, -1)\n    oa_parts = [\n        _fp8_linear(ctx_groups[:, g, :], weights.wo_a_w[g], weights.wo_a_s[g], work, exact_mode=exact_mode)\n        for g in range(n_local_groups)\n    ]\n    o_a = torch.cat(oa_parts, dim=-1)  # [rows, 2048]\n    attn_partial = _fp8_linear(\n        o_a, weights.wo_b_w, weights.wo_b_s, work, exact_mode=exact_mode, round_bf16=False\n    ).contiguous()\n    if has_dist:\n        dist.all_reduce(attn_partial, group=group)\n    attn_out = attn_partial if exact_mode else attn_partial.to(torch.bfloat16)\n\n    # \u2500\u2500 Stage 4: Mid-layer Shifted-HC expand + prenorm/Sinkhorn + FFN norm \u2500\n    res_mid_bf16, res_mid_w, pre_ffn, post_ffn, comb_ffn = _hc_expand_and_prenorm(\n        state.residual,\n        attn_out,\n        state.post_attn,\n        state.comb_attn,\n        weights.hc_ffn_fn,\n        weights.hc_ffn_scale,\n        weights.hc_ffn_base,\n        work,\n        exact_mode=exact_mode,\n    )\n    collapsed_ffn = (res_mid_w * pre_ffn[..., None]).sum(-2)\n    if not exact_mode:\n        collapsed_ffn = collapsed_ffn.to(torch.bfloat16)\n    h_ffn = _rms_norm(collapsed_ffn, weights.ffn_norm_w, work, exact_mode=exact_mode)\n\n    # \u2500\u2500 Stage 5: Router + EP4 Routed MoE + TP4 Shared Expert + AllReduces \u2500\u2500\n    w_route, idx_route = _router(h_ffn, weights.gate_w, weights.gate_bias, work)\n    if exact_mode:\n        routed_local = _routed_local_exact(\n            h_ffn, idx_route, w_route, weights.w13, weights.s13, weights.w2, weights.s2, meta.start\n        )\n        shared_local = _shared_local(\n            h_ffn, weights.sw1, weights.sw1_s, weights.sw3, weights.sw3_s, weights.sw2, weights.sw2_s, work, exact_mode=True\n        )\n        ffn_total = (routed_local + shared_local).contiguous()\n        if has_dist:\n            dist.all_reduce(ffn_total, group=group)\n        ffn_out = ffn_total\n    else:\n        # Unfused baseline: two separate NCCL AllReduces and serialized routed -> shared\n        routed = _routed_local_ref(\n            h_ffn, idx_route, w_route, weights.w13, weights.s13, weights.w2, weights.s2, meta.start\n        ).contiguous()\n        if has_dist:\n            dist.all_reduce(routed, group=group)\n        shared = _shared_local(\n            h_ffn, weights.sw1, weights.sw1_s, weights.sw3, weights.sw3_s, weights.sw2, weights.sw2_s, work, exact_mode=False\n        ).contiguous()\n        if has_dist:\n            dist.all_reduce(shared, group=group)\n        ffn_out = (routed + shared).to(torch.bfloat16)\n\n    # \u2500\u2500 Stage 6: Exit Shifted-HC expand + next-layer prenorm/Sinkhorn \u2500\u2500\u2500\u2500\u2500\u2500\n    res_out, _, next_pre, next_post, next_comb = _hc_expand_and_prenorm(\n        res_mid_w if exact_mode else res_mid_bf16,\n        ffn_out,\n        post_ffn,\n        comb_ffn,\n        weights.hc_next_fn,\n        weights.hc_next_scale,\n        weights.hc_next_base,\n        work,\n        exact_mode=exact_mode,\n    )\n    return (\n        res_out,\n        next_pre.float(),\n        next_post.float(),\n        next_comb.float(),\n    )\n\n\ndef reference(state, caches, weights, meta):\n    return _run(state, caches, weights, meta, work=torch.float32, exact_mode=False)\n\n\ndef exact(state, caches, weights, meta):\n    return _run(state, caches, weights, meta, work=torch.float64, exact_mode=True)"
+   },
    "agents": {
     "neon": {
      "sol": 20.17549228868791,
@@ -2196,12 +2962,23 @@
        3.2394
       ]
      }
+    },
+    "ds41f": {
+     "sol": 19.62280492799943,
+     "ms_geo": 0.8159109292546005,
+     "score": 144.504,
+     "wins": 0,
+     "checks_passed": 10,
+     "measured": "2026-12-20",
+     "source": "inference-and-kernels-bench/h200/solutions/deepseek-v4.1-flash-1214/deepseektp4/full_decoder_layer/full.json",
+     "floor_recomputed": false
     }
    },
    "fastest": "astra",
    "by": 1.1511830598364021,
    "notes": [
-    "Both runs used the same timing code, unchanged since December 12.",
+    "All three runs used the same timing code, unchanged since December 12.",
+    "DeepSeek V4.1 Flash 1214 ran through DeepSeek Harness (@deepseek-ai/dsh) on an isolated Modal H200 using the exact same evaluator timing harness (eval_h200.py) as Neon.",
     "The speed-of-light model assumes each GPU holds the average number of routed experts. Real routing is uneven and the slowest GPU sets each run's time, so at small batch sizes the floor is optimistic."
    ],
    "shapes": [
@@ -2231,6 +3008,16 @@
        "saved_sol": 12.1,
        "hbm_tbs": 0.529,
        "tflops": 2.2
+      },
+      "ds41f": {
+       "ms": 0.2576,
+       "min_ms": 0.2559,
+       "ref_ms": 18.8584,
+       "sol": 7.9430177645449875,
+       "saved_floor_ms": 0.0205,
+       "saved_sol": 7.9,
+       "hbm_tbs": 0.346,
+       "tflops": 1.4
       }
      },
      "fastest": "astra",
@@ -2262,10 +3049,20 @@
        "saved_sol": 20.6,
        "hbm_tbs": 0.899,
        "tflops": 9.3
+      },
+      "ds41f": {
+       "ms": 0.3787,
+       "min_ms": 0.3766,
+       "ref_ms": 53.0241,
+       "sol": 17.1644801869263,
+       "saved_floor_ms": 0.065,
+       "saved_sol": 17.2,
+       "hbm_tbs": 0.748,
+       "tflops": 7.7
       }
      },
      "fastest": "astra",
-     "by": 1.2966370558375635
+     "by": 1.2014593908629443
     },
     {
      "name": "verify_b8_k4_64k",
@@ -2293,6 +3090,16 @@
        "saved_sol": 31.4,
        "hbm_tbs": 1.368,
        "tflops": 20.3
+      },
+      "ds41f": {
+       "ms": 0.6634,
+       "min_ms": 0.6598,
+       "ref_ms": 121.8337,
+       "sol": 27.280742242492796,
+       "saved_floor_ms": 0.181,
+       "saved_sol": 27.3,
+       "hbm_tbs": 1.189,
+       "tflops": 17.6
       }
      },
      "fastest": "astra",
@@ -2324,6 +3131,16 @@
        "saved_sol": 40.7,
        "hbm_tbs": 1.775,
        "tflops": 32.2
+      },
+      "ds41f": {
+       "ms": 0.8574,
+       "min_ms": 0.8545,
+       "ref_ms": 161.6577,
+       "sol": 34.55769937596702,
+       "saved_floor_ms": 0.2963,
+       "saved_sol": 34.6,
+       "hbm_tbs": 1.507,
+       "tflops": 27.3
       }
      },
      "fastest": "astra",
@@ -2355,6 +3172,16 @@
        "saved_sol": 29.1,
        "hbm_tbs": 1.27,
        "tflops": 101.7
+      },
+      "ds41f": {
+       "ms": 1.5337,
+       "min_ms": 1.5302,
+       "ref_ms": 246.8611,
+       "sol": 28.553296324831773,
+       "saved_floor_ms": 0.4379,
+       "saved_sol": 28.6,
+       "hbm_tbs": 1.245,
+       "tflops": 99.7
       }
      },
      "fastest": "neon",
@@ -2386,6 +3213,16 @@
        "saved_sol": 21.1,
        "hbm_tbs": 0.63,
        "tflops": 230.1
+      },
+      "ds41f": {
+       "ms": 3.3678,
+       "min_ms": 3.3598,
+       "ref_ms": 601.6352,
+       "sol": 20.35834936210959,
+       "saved_floor_ms": 0.6856,
+       "saved_sol": 20.4,
+       "hbm_tbs": 0.609,
+       "tflops": 222.3
       }
      },
      "fastest": "neon",

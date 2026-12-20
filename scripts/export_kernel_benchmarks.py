@@ -17,15 +17,23 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 HOME = Path.home()
 APP_DATA = Path(__file__).resolve().parent.parent / "app" / "src" / "data" / "kernelBenchmarks.json"
 SUITE = "inference-and-kernels-bench/h200"
+REPO_URL = "https://github.com/gauravjain14/inference-and-kernels-bench"
+AGENT_SOLUTION_DIR = {
+    "neon": "neon",
+    "astra": "gpt-6p3-astra",
+    "ds41f": "deepseek-v4.1-flash-1214",
+}
 
 # Evaluator constants (h200/benchmarks/eval_h200.py).
 H200 = {
@@ -173,13 +181,15 @@ BENCHMARKS = [
         results={
             "neon": "benchmarks/_runs/20261213-1140/deepseektp4/01_deepseektp4__full_decoder_layer/results/final_full.json",
             "astra": f"{ASTRA}/deepseektp4/full_decoder_layer/full.json",
+            "ds41f": f"{DS41F}/deepseektp4/full_decoder_layer/full.json",
         },
         # GPT-6.3 Astra's reported run is the middle of three; the others are in repeats.json.
         repeats={"astra": f"{ASTRA}/deepseektp4/full_decoder_layer/repeats.json"},
         # A later re-run of GPT-6.3 Astra's exact code (same kernel.py / layer_ops.cu hashes) with the same evaluator.
         rerun={"astra": ".gemini/antigravity-cli/brain/5cfb48ea-4b5d-4d69-b1e6-53562befc84b/scratch/verify_astra_full_decoder/latest.json"},
         notes=[
-            "Both runs used the same timing code, unchanged since December 12.",
+            "All three runs used the same timing code, unchanged since December 12.",
+            DS41F_NOTE,
             "The speed-of-light model assumes each GPU holds the average number of routed experts. Real routing is uneven "
             "and the slowest GPU sets each run's time, so at small batch sizes the floor is optimistic.",
         ],
@@ -244,6 +254,135 @@ def date_of(ts: str | None) -> str | None:
     return ts[:10] if ts else None
 
 
+def parse_toml(text: str) -> dict:
+    """Parse task.toml with stdlib tomllib (3.11+) or a minimal single-line fallback (3.10)."""
+    try:
+        import tomllib
+        return tomllib.loads(text)
+    except ImportError:
+        pass
+    data: dict = {}
+    cur = data
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip()
+            cur = data.setdefault(sec, {})
+            continue
+        if "=" in line:
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.strip()
+            try:
+                cur[k] = json.loads(v)
+            except Exception:
+                try:
+                    cur[k] = ast.literal_eval(v)
+                except Exception:
+                    cur[k] = v.strip('"')
+    return data
+
+
+def _clean_md_inline(text: str) -> str:
+    """Strip basic markdown bold/code markers for plain summary prose."""
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def extract_spec(root: Path, task_id: str, present_agents: list[str], nearby_count: int) -> dict:
+    """Extract problem specification, tolerances, reference code, and verified GitHub links."""
+    task_dir = root / SUITE / "benchmarks" / task_id
+    prompt_md = (task_dir / "PROMPT.md").read_text().strip()
+    reference_py = (task_dir / "reference.py").read_text().strip()
+    toml = parse_toml((task_dir / "task.toml").read_text())
+
+    # Entry point signature
+    m_entry = re.search(r"^\s*-\s*\*\*Entry Point:\*\*\s*`([^`]+)`", prompt_md, re.M)
+    if m_entry:
+        entry = m_entry.group(1)
+    else:
+        m_sig = re.search(r"def\s+kernel_fn\([^)]*\)(?:\s*->\s*[^:\n]+)?", prompt_md)
+        if not m_sig:
+            m_sig = re.search(r"def\s+reference\([^)]*\)(?:\s*->\s*[^:\n]+)?", reference_py)
+        entry = f"kernel.py:{m_sig.group(0)}" if m_sig else f"kernel.py:{toml.get('entry', 'kernel_fn')}"
+
+    # Overview paragraph
+    m_ov = re.search(r"##\s+(?:Problem Overview|Objective)\s*\n+(.+?)(?:\n\n|\n##|\Z)", prompt_md, re.S)
+    overview = _clean_md_inline(m_ov.group(1)) if m_ov else ""
+
+    # Bottleneck / "Why this kernel matters"
+    m_why = re.search(r"\*\*Why this kernel matters:\*\*\s*(.+?)(?:\n\n|\n##|\Z)", prompt_md, re.S)
+    if m_why:
+        why = _clean_md_inline(m_why.group(1))
+    else:
+        m_hw = re.search(r"##\s+Hardware & Distributed Layout\s*\n+(.+?)(?:\n---|\n##|\Z)", prompt_md, re.S)
+        why = _clean_md_inline(re.sub(r"^\s*-\s*", "", m_hw.group(1), flags=re.M)) if m_hw else ""
+
+    tol_raw = toml.get("tolerance", {})
+    tolerance = {
+        k: tol_raw[k]
+        for k in ("atol", "rtol", "mean_err_ratio", "max_err_ratio")
+        if k in tol_raw
+    }
+    rules = toml.get("rules", {})
+    precision = str(rules.get("precision", "")).strip()
+    forbidden = rules.get("forbidden_patterns") or []
+    cuda_graph_safe = any("synchronize" in str(p) or "item" in str(p) for p in forbidden)
+    reps = toml.get("bench", {}).get("reps")
+
+    # Verified problem files in inference-and-kernels-bench
+    preferred_order = ["PROMPT.md", "reference.py", "shapes.py", "opmodel.py", "inputs.py", "task.toml"]
+    extra_files = sorted(
+        p.name for p in task_dir.iterdir()
+        if p.is_file() and p.name not in preferred_order and p.name != "kernel.py" and not p.name.startswith(".")
+    )
+    files = []
+    for fname in [f for f in preferred_order if (task_dir / f).is_file()] + extra_files:
+        files.append({
+            "name": fname,
+            "url": f"{REPO_URL}/blob/main/h200/benchmarks/{task_id}/{fname}",
+        })
+
+    # Verified solution links per present agent
+    solutions = {}
+    for g in present_agents:
+        sfolder = AGENT_SOLUTION_DIR.get(g)
+        if not sfolder:
+            continue
+        sol_dir = root / SUITE / "solutions" / sfolder / task_id
+        if sol_dir.is_dir():
+            code_files = sorted(
+                p.name for p in sol_dir.iterdir()
+                if p.is_file() and p.suffix in (".py", ".cu", ".cuh", ".md") and not p.name.startswith(".")
+            )
+            solutions[g] = {
+                "url": f"{REPO_URL}/tree/main/h200/solutions/{sfolder}/{task_id}",
+                "files": [
+                    {"name": fn, "url": f"{REPO_URL}/blob/main/h200/solutions/{sfolder}/{task_id}/{fn}"}
+                    for fn in code_files
+                ],
+            }
+
+    return {
+        "entry": entry,
+        "arch": str(toml.get("arch", "sm_90")),
+        "overview": overview,
+        "why": why,
+        "precision": precision,
+        "tolerance": tolerance,
+        "reps": reps,
+        "nearby_shapes": nearby_count,
+        "cuda_graph_safe": cuda_graph_safe,
+        "repo_url": f"{REPO_URL}/tree/main/h200/benchmarks/{task_id}",
+        "files": files,
+        "solutions": solutions,
+        "prompt_md": prompt_md,
+        "reference_py": reference_py,
+    }
+
+
 # Main ---------------------------------------------------------------------------------
 
 def main():
@@ -258,7 +397,9 @@ def main():
     for t in BENCHMARKS:
         fam, slug = t["id"].split("/")
         task_dir = a.root / SUITE / "benchmarks" / t["id"]
-        shapes = load_module(task_dir / "shapes.py", f"shapes_{fam}_{slug}").SCORED
+        shapes_mod = load_module(task_dir / "shapes.py", f"shapes_{fam}_{slug}")
+        shapes = shapes_mod.SCORED
+        nearby_count = len(getattr(shapes_mod, "NEARBY", []))
         opmodel = load_module(task_dir / "opmodel.py", f"opmodel_{fam}_{slug}")
         present = [g for g in ids if g in t["results"]]
         res = {g: json.loads((a.root / t["results"][g]).read_text()) for g in present}
@@ -332,12 +473,14 @@ def main():
         out_benchmarks.append({
             "id": t["id"], "model": t["model"], "phase": t["phase"], "gpus": t["gpus"],
             "title": t["title"], "blurb": t["blurb"], "checks": len(res[present[0]]["checks"]),
+            "spec": extract_spec(a.root, t["id"], present, nearby_count),
             "agents": agents, "fastest": who, "by": by, "notes": t.get("notes", []),
             "shapes": rows,
         })
 
     out = {
         "hardware": "NVIDIA H200",
+        "repo": REPO_URL,
         "rates": H200,
         "agents": AGENTS,
         "models": MODELS,

@@ -44,6 +44,38 @@ interface AgentResult {
   rerun?: { date: string; score: number; max_latency_diff_pct: number; ms_geo: number; ms: number[] }
 }
 
+interface SpecLink {
+  name: string
+  url: string
+}
+
+interface SolutionLinks {
+  url: string
+  files: SpecLink[]
+}
+
+interface BenchSpec {
+  entry: string
+  arch: string
+  overview: string
+  why: string
+  precision: string
+  tolerance: {
+    atol?: number
+    rtol?: number
+    mean_err_ratio?: number
+    max_err_ratio?: number
+  }
+  reps?: number
+  nearby_shapes?: number
+  cuda_graph_safe?: boolean
+  repo_url: string
+  files: SpecLink[]
+  solutions: Record<AgentId, SolutionLinks>
+  prompt_md: string
+  reference_py: string
+}
+
 interface Bench {
   id: string
   model: string
@@ -52,6 +84,7 @@ interface Bench {
   title: string
   blurb: string
   checks: number
+  spec?: BenchSpec
   agents: Record<AgentId, AgentResult>
   fastest: AgentId | null
   by: number
@@ -61,6 +94,7 @@ interface Bench {
 
 interface Dataset {
   hardware: string
+  repo?: string
   rates: { hbm_tbs: number; bf16_tflops: number; fp8_tflops: number; fp32_tflops: number; nvlink_tbs: number; nvlink_lat_us: number }
   agents: { id: AgentId; name: string }[]
   models: Record<string, { name: string; detail: string }>
@@ -431,6 +465,257 @@ function FastCell({ id }: { id: AgentId | null }) {
   )
 }
 
+function sourceUrl(source: string): string | null {
+  if (!D.repo) return null
+  const prefix = 'inference-and-kernels-bench/'
+  if (!source.startsWith(prefix)) return null
+  return `${D.repo}/blob/main/${source.slice(prefix.length)}`
+}
+
+/* ── Minimal safe Markdown renderer for task PROMPT.md ─────────────── */
+
+function renderInline(text: string): ReactNode[] {
+  const out: ReactNode[] = []
+  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g
+  let last = 0
+  let m: RegExpExecArray | null
+  let k = 0
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    const tok = m[0]
+    if (tok.startsWith('`')) out.push(<code key={k++}>{tok.slice(1, -1)}</code>)
+    else out.push(<strong key={k++}>{tok.slice(2, -2)}</strong>)
+    last = m.index + tok.length
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+
+function PromptMarkdown({ text }: { text: string }) {
+  const lines = text.split('\n')
+  const nodes: ReactNode[] = []
+  let i = 0
+  let k = 0
+
+  while (i < lines.length) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+
+    if (!trimmed || trimmed === '---') {
+      i++
+      continue
+    }
+
+    if (trimmed.startsWith('```')) {
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i])
+        i++
+      }
+      if (i < lines.length) i++
+      nodes.push(
+        <pre key={k++} className="kb-code">
+          <code>{codeLines.join('\n')}</code>
+        </pre>,
+      )
+      continue
+    }
+
+    const hm = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    if (hm) {
+      const level = hm[1].length
+      const content = renderInline(hm[2])
+      if (level <= 2) nodes.push(<h3 key={k++}>{content}</h3>)
+      else nodes.push(<h4 key={k++}>{content}</h4>)
+      i++
+      continue
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items: ReactNode[] = []
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(<li key={items.length}>{renderInline(lines[i].replace(/^\s*[-*]\s+/, ''))}</li>)
+        i++
+      }
+      nodes.push(<ul key={k++}>{items}</ul>)
+      continue
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: ReactNode[] = []
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(<li key={items.length}>{renderInline(lines[i].replace(/^\s*\d+\.\s+/, ''))}</li>)
+        i++
+      }
+      nodes.push(<ol key={k++}>{items}</ol>)
+      continue
+    }
+
+    const para: string[] = []
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      lines[i].trim() !== '---' &&
+      !lines[i].trim().startsWith('```') &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^\s*[-*]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      para.push(lines[i].trim())
+      i++
+    }
+    if (para.length) nodes.push(<p key={k++}>{renderInline(para.join(' '))}</p>)
+  }
+
+  return <div className="kb-md">{nodes}</div>
+}
+
+function ProblemSpec({ b, bIds }: { b: Bench; bIds: AgentId[] }) {
+  const [copied, setCopied] = useState(false)
+  const sp = b.spec
+  if (!sp) return null
+
+  const tol = sp.tolerance
+  const refFile = sp.files.find((f) => f.name === 'reference.py')
+  const promptFile = sp.files.find((f) => f.name === 'PROMPT.md')
+  const solAgents = bIds.filter((g) => g in sp.solutions)
+
+  const copyRef = () => {
+    navigator.clipboard?.writeText(sp.reference_py).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    })
+  }
+
+  return (
+    <section className="card kb-card kb-spec" id="kb-spec">
+      <div className="kb-card-head">
+        <div>
+          <h2>Problem &amp; specification</h2>
+          <p>
+            Exact task contract, numerical precision rules, and PyTorch reference given to every agent before optimization.
+          </p>
+        </div>
+        <div className="kb-tools">
+          <a href={sp.repo_url} target="_blank" rel="noreferrer" className="kb-dl">
+            Task on GitHub ↗
+          </a>
+        </div>
+      </div>
+
+      <div className="kb-spec-body">
+        <div className="kb-spec-cols">
+          {sp.overview && (
+            <div>
+              <div className="kb-spec-k">What it computes</div>
+              <p className="kb-spec-p">{sp.overview}</p>
+            </div>
+          )}
+          {sp.why && (
+            <div>
+              <div className="kb-spec-k">{b.id.startsWith('deepseektp4/') ? 'Distributed layout' : 'Why this kernel matters'}</div>
+              <p className="kb-spec-p">{sp.why}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="kb-spec-contract">
+          <div className="kb-spec-row">
+            <span className="kb-spec-k">Entry point</span>
+            <code className="kb-entry mono">{sp.entry}</code>
+          </div>
+
+          <div className="kb-spec-chips">
+            <span className="kb-chip">Target <b>{sp.arch}</b></span>
+            <span className="kb-chip">
+              Shapes <b>{b.shapes.length} scored{sp.nearby_shapes ? ` + ${sp.nearby_shapes} edge` : ''}</b>
+            </span>
+            {sp.reps != null && <span className="kb-chip">Timed <b>{sp.reps} reps</b></span>}
+            {tol.atol != null && <span className="kb-chip">atol <b>{tol.atol}</b></span>}
+            {tol.rtol != null && <span className="kb-chip">rtol <b>{tol.rtol}</b></span>}
+            {tol.mean_err_ratio != null && <span className="kb-chip">FP64 mean err <b>≤ {tol.mean_err_ratio}×</b></span>}
+            {tol.max_err_ratio != null && <span className="kb-chip">FP64 max err <b>≤ {tol.max_err_ratio}×</b></span>}
+            {sp.cuda_graph_safe && <span className="kb-chip"><b>CUDA-graph safe</b> (no host syncs)</span>}
+          </div>
+
+          {sp.precision && (
+            <div className="kb-spec-prec">
+              <span className="kb-spec-k">Precision &amp; rounding rule</span>
+              <p className="kb-spec-p">{sp.precision}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="kb-spec-links">
+          <div className="kb-spec-linkrow">
+            <span className="kb-spec-k">Task files</span>
+            <div className="kb-pill-row">
+              {sp.files.map((f) => (
+                <a key={f.name} href={f.url} target="_blank" rel="noreferrer" className="kb-filepill mono">
+                  {f.name} ↗
+                </a>
+              ))}
+            </div>
+          </div>
+
+          {solAgents.length > 0 && (
+            <div className="kb-spec-linkrow">
+              <span className="kb-spec-k">Published solutions</span>
+              <div className="kb-pill-row">
+                {solAgents.map((g) => {
+                  const sol = sp.solutions[g]
+                  return (
+                    <a key={g} href={sol.url} target="_blank" rel="noreferrer" className="kb-solpill">
+                      <Swatch id={g} />
+                      <span>{NAME[g]}</span>
+                      <span className="kb-solfiles mono">{sol.files.map((f) => f.name).join(', ')}</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="kb-spec-disclosures">
+          <Disclosure summary={<span>Full task specification (<span className="mono">PROMPT.md</span>)</span>}>
+            <div className="kb-disc-bar">
+              <span className="kb-sub">Verbatim brief given to every agent</span>
+              {promptFile && (
+                <a href={promptFile.url} target="_blank" rel="noreferrer" className="kb-linkbtn">
+                  Open PROMPT.md on GitHub ↗
+                </a>
+              )}
+            </div>
+            <PromptMarkdown text={sp.prompt_md} />
+          </Disclosure>
+
+          <Disclosure summary={<span>PyTorch reference implementation (<span className="mono">reference.py</span>)</span>}>
+            <div className="kb-disc-bar">
+              <span className="kb-sub">Ground-truth contract (<span className="mono">reference()</span> &amp; FP64 <span className="mono">exact()</span>)</span>
+              <div className="kb-tools-row">
+                <button type="button" className="kb-dl" onClick={copyRef}>
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+                {refFile && (
+                  <a href={refFile.url} target="_blank" rel="noreferrer" className="kb-dl">
+                    GitHub ↗
+                  </a>
+                )}
+              </div>
+            </div>
+            <pre className="kb-code kb-code-ref">
+              <code>{sp.reference_py}</code>
+            </pre>
+          </Disclosure>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 /* ── Overview ──────────────────────────────────────────────────────── */
 
 function standingsFor(benches: Bench[]): Standing[] {
@@ -515,6 +800,11 @@ function Overview({ initialModel }: { initialModel: string | null }) {
           <button className="kb-linkbtn" onClick={() => document.getElementById('kb-method')?.scrollIntoView({ behavior: 'smooth' })}>
             Methodology
           </button>
+          {D.repo && (
+            <a href={D.repo} target="_blank" rel="noreferrer" className="kb-linkbtn">
+              Suite on GitHub ↗
+            </a>
+          )}
         </div>
       </header>
 
@@ -787,8 +1077,20 @@ function BenchmarkPage({ b }: { b: Bench }) {
           <span>{plural(b.shapes.length, 'input shape')}</span>
           <span>{plural(b.checks, 'correctness check')}</span>
           <span className="mono">{b.id}</span>
+          {b.spec && (
+            <>
+              <button className="kb-linkbtn" onClick={() => document.getElementById('kb-spec')?.scrollIntoView({ behavior: 'smooth' })}>
+                Problem &amp; spec
+              </button>
+              <a href={b.spec.repo_url} target="_blank" rel="noreferrer" className="kb-linkbtn">
+                View on GitHub ↗
+              </a>
+            </>
+          )}
         </div>
       </header>
+
+      <ProblemSpec b={b} bIds={bIds} />
 
       <section className="card kb-card">
         <CardHead title="Leaderboard">Ranked by latency, a weighted geometric mean over the input shapes.</CardHead>
@@ -942,16 +1244,25 @@ function BenchmarkPage({ b }: { b: Bench }) {
       <section className="kb-sources">
         <Disclosure summary={<span>Result files ({bIds.length})</span>}>
           <ul className="kb-files">
-            {bIds.map((g) => (
-              <li key={g}>
-                <span className="kb-agent">
-                  <Swatch id={g} />
-                  {NAME[g]}
-                </span>
-                <span className="mono">{b.agents[g].source}</span>
-                {b.agents[g].measured && <span className="kb-sub">measured {fmtDate(b.agents[g].measured!)} (UTC)</span>}
-              </li>
-            ))}
+            {bIds.map((g) => {
+              const url = sourceUrl(b.agents[g].source)
+              return (
+                <li key={g}>
+                  <span className="kb-agent">
+                    <Swatch id={g} />
+                    {NAME[g]}
+                  </span>
+                  {url ? (
+                    <a href={url} target="_blank" rel="noreferrer" className="mono kb-linkbtn">
+                      {b.agents[g].source} ↗
+                    </a>
+                  ) : (
+                    <span className="mono">{b.agents[g].source}</span>
+                  )}
+                  {b.agents[g].measured && <span className="kb-sub">measured {fmtDate(b.agents[g].measured!)} (UTC)</span>}
+                </li>
+              )
+            })}
           </ul>
         </Disclosure>
       </section>

@@ -151,6 +151,66 @@ th.kb-lb-main { width: 36%; }
 .kb-tlink { font-weight: 560; color: var(--ink); }
 .kb-tlink:hover { text-decoration: underline; text-underline-offset: 3px; }
 
+/* Problem & specification card */
+.kb-spec { scroll-margin-top: 80px; }
+.kb-spec-body { display: grid; gap: 18px; padding: 0 var(--kb-px) 10px; }
+.kb-spec-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 36px; }
+.kb-spec-k {
+  font-size: 11.5px; font-weight: 640; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3);
+}
+.kb-spec-p { margin: 6px 0 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.kb-spec-contract {
+  display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--sunk);
+}
+.kb-spec-row { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.kb-entry {
+  display: block; overflow-x: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); font-size: 12.5px; line-height: 1.45; color: var(--ink); white-space: nowrap;
+}
+.kb-spec-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.kb-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--panel); font-size: 12px; color: var(--ink-2);
+}
+.kb-chip b { font-weight: 620; color: var(--ink); font-variant-numeric: tabular-nums; }
+.kb-spec-prec { padding-top: 10px; border-top: 1px solid var(--line); }
+.kb-spec-prec .kb-spec-p { font-size: 13px; line-height: 1.55; }
+.kb-spec-links { display: grid; gap: 12px; }
+.kb-spec-linkrow { display: flex; flex-direction: column; gap: 7px; }
+.kb-pill-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.kb-filepill, .kb-solpill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--panel); font-size: 12.5px; color: var(--ink-2); text-decoration: none;
+  transition: border-color 0.15s, color 0.15s;
+}
+.kb-filepill:hover, .kb-solpill:hover { border-color: var(--line-2); color: var(--ink); }
+.kb-solpill > span:nth-child(2) { font-weight: 560; color: var(--ink); }
+.kb-solfiles { font-size: 11.5px; color: var(--ink-3); }
+.kb-spec-disclosures { display: grid; gap: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.kb-disc-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.kb-disc-bar .kb-sub { margin: 0; }
+.kb-md { font-size: 13.5px; line-height: 1.62; color: var(--ink-2); }
+.kb-md h3 { margin: 16px 0 6px; font-size: 15px; font-weight: 640; color: var(--ink); }
+.kb-md h3:first-child { margin-top: 0; }
+.kb-md h4 { margin: 12px 0 4px; font-size: 13.5px; font-weight: 620; color: var(--ink); }
+.kb-md p { margin: 6px 0; }
+.kb-md ul, .kb-md ol { margin: 6px 0 10px; padding-left: 20px; }
+.kb-md li + li { margin-top: 4px; }
+.kb-md strong { font-weight: 620; color: var(--ink); }
+.kb-md code {
+  padding: 1px 5px; border-radius: 5px; background: var(--sunk); font-family: var(--mono); font-size: 12px;
+  color: var(--ink);
+}
+.kb-code {
+  margin: 8px 0 0; padding: 14px 16px; overflow: auto; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--sunk); font-family: var(--mono); font-size: 12px; line-height: 1.5; color: var(--ink);
+}
+.kb-code-ref { max-height: 520px; }
+
 /* Notes, methodology, sources, pager */
 .kb-page .kb-notes { padding: 24px var(--kb-px); }
 .kb-notes ul { margin: 12px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
@@ -193,6 +253,7 @@ th.kb-lb-main { width: 36%; }
   .kb-lb td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 3px; font-size: 11.5px; color: var(--ink-3); }
   .kb-meter { width: calc(100% - 70px); max-width: none; }
   .kb-method dl { grid-template-columns: 1fr; }
+  .kb-spec-cols { grid-template-columns: 1fr; }
   .kb-pager { grid-template-columns: 1fr; }
   .kb-pager a.next { grid-column: 1; }
 }
