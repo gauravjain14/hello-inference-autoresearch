@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/ple.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/ple.py
+@@ -501,7 +501,7 @@
+     tl.store(w_base + 5, s6)
+     tl.store(w_base + 6, s7)
+     tl.store(w_base + 7, s8)
+-    tl.store(w_base + 8, gn_out)
++    tl.store(w_base + 8, s8)
+ 
+     # Update n-gram token history [prev, cur] after _ple_decode_ngram_kernel has finished.
+     if UPDATE_CONTEXT and stream == 0:

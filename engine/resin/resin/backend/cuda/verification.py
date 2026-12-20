@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from resin.backend.cuda.sampling import SamplingTensors
 
 RULE_ENV = "RESIN_SPEC_VERIFY"
+TRITON_ENV = "RESIN_SPEC_VERIFY_TRITON"
 REJECTION = "rejection"
 ACCEPT_STREAM = 1  # offsets within a position's SAMPLING_OFFSET_STRIDE that the sampler never draws
 RESIDUAL_STREAM = 2
@@ -49,7 +50,15 @@ def rule() -> str:
     return REJECTION
 
 
-def decide(
+def triton_enabled() -> bool:
+    """Whether CUDA ``decide`` uses the streaming Triton kernels (RESIN_SPEC_VERIFY_TRITON=1, default off)."""
+    raw = os.environ.get(TRITON_ENV, "0").strip()
+    if raw not in ("0", "1"):
+        raise ValueError(f"{TRITON_ENV} must be '0' or '1', not {raw!r}")
+    return raw == "1"
+
+
+def decide_reference(
     drafts: torch.Tensor,
     draft_logits: torch.Tensor,
     targets: torch.Tensor,
@@ -59,12 +68,7 @@ def decide(
     u_accept: torch.Tensor,
     u_residual: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """(accepted drafts per row, the token after them) for one verify block.
-
-    drafts [R, G] and targets [R, G + 1] are token ids (the targets the target's own samples); draft_logits [R, G, V]
-    the logits each draft was sampled from, target_logits [R, G + 1, V] (or wider in V: the first V columns are used,
-    both unpadded); temperatures [R]; rejection_rows [R] bool, the rows verified by rejection sampling (the others by
-    exact match); u_accept [R, G] and u_residual [R, G] uniforms in (0, 1). No host synchronization."""
+    """PyTorch reference for ``decide`` (exact FP32 softmax + FP64 residual CDF)."""
     rows, width = drafts.shape
     if targets.shape != (rows, width + 1) or draft_logits.shape[:2] != (rows, width):
         raise ValueError("verification needs [rows, G] drafts, [rows, G, V] draft logits and [rows, G + 1] targets")
@@ -91,6 +95,50 @@ def decide(
     after = targets.gather(1, accepted[:, None]).squeeze(1)  # exact match's token, and every row's full-block bonus
     bonus = torch.where(rejection_rows & (accepted < width), replacement, after)
     return accepted, bonus
+
+
+def decide(
+    drafts: torch.Tensor,
+    draft_logits: torch.Tensor,
+    targets: torch.Tensor,
+    target_logits: torch.Tensor,
+    temperatures: torch.Tensor,
+    rejection_rows: torch.Tensor,
+    u_accept: torch.Tensor,
+    u_residual: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """(accepted drafts per row, the token after them) for one verify block.
+
+    drafts [R, G] and targets [R, G + 1] are token ids (the targets the target's own samples); draft_logits [R, G, V]
+    the logits each draft was sampled from, target_logits [R, G + 1, V] (or wider in V: the first V columns are used,
+    both unpadded); temperatures [R]; rejection_rows [R] bool, the rows verified by rejection sampling (the others by
+    exact match); u_accept [R, G] and u_residual [R, G] uniforms in (0, 1). No host synchronization."""
+    rows, width = drafts.shape
+    if targets.shape != (rows, width + 1) or draft_logits.shape[:2] != (rows, width):
+        raise ValueError("verification needs [rows, G] drafts, [rows, G, V] draft logits and [rows, G + 1] targets")
+    if draft_logits.is_cuda and target_logits.is_cuda and triton_enabled():
+        from resin.backend.cuda.verification_triton import decide_triton
+
+        return decide_triton(
+            drafts,
+            draft_logits,
+            targets,
+            target_logits,
+            temperatures,
+            rejection_rows,
+            u_accept,
+            u_residual,
+        )
+    return decide_reference(
+        drafts,
+        draft_logits,
+        targets,
+        target_logits,
+        temperatures,
+        rejection_rows,
+        u_accept,
+        u_residual,
+    )
 
 
 def philox_uniforms(seeds: torch.Tensor, offsets: torch.Tensor) -> torch.Tensor:
@@ -142,4 +190,15 @@ def verify(
     return DeviceAcceptance.from_decision(drafts, targets, accepted, bonus, positions)
 
 
-__all__ = ["RULE_ENV", "REJECTION", "decide", "philox_uniforms", "rejection_rows", "rule", "verify"]
+__all__ = [
+    "RULE_ENV",
+    "TRITON_ENV",
+    "REJECTION",
+    "decide",
+    "decide_reference",
+    "philox_uniforms",
+    "rejection_rows",
+    "rule",
+    "triton_enabled",
+    "verify",
+]

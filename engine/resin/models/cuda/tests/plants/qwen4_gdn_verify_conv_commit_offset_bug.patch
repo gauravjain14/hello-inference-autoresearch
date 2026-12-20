@@ -1,0 +1,10 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
+@@ -598,7 +598,6 @@ def _conv_commit_all_layers_kernel(
+         + i_n.to(tl.int64) * win_stride_b
+         + layer.to(tl.int64) * win_stride_l
+         + o_c.to(tl.int64) * win_stride_c
+         + acc
+-        + 1
+     )
+     s0 = tl.load(src + 0, valid, other=0)

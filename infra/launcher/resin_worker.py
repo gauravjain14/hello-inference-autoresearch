@@ -230,9 +230,12 @@ def read_back(engine, runner, flags: dict | None = None) -> dict:
     turns = getattr(engine, "decode_turns", None)
     pick = lambda o, names: {k: getattr(o, k, None) for k in names}  # noqa: E731
     return {"scheduler": pick(sc, ("max_batch_tokens", "prefill_chunk_size", "mixed_steps", "prefill_budget_while_decoding")),
-            "runner_config": pick(rc, ("max_batch_tokens", "prefill_chunk_size", "mixed_steps")),
+            "runner_config": pick(rc, ("max_batch_tokens", "prefill_chunk_size", "mixed_steps", "interior_prefill_checkpoints")),
             "max_running_requests": eng.max_running_requests, "context_length": eng.context_length,
             "prefix_cache": eng.prefix_cache_stats is not None,
+            "prefix_alignment": getattr(eng, "prefix_alignment", None),
+            "decode_checkpoint_alignment": getattr(eng, "decode_checkpoint_alignment", None),
+            "prefix_cache_checkpoint_interval": getattr(eng, "prefix_cache_checkpoint_interval", None),
             "decode_turns": None if turns is None else [turns.decode_steps_per_prefill, turns.decode_on_prefilling_ranks],
             # the engine's own answer: None when this engine has no such switch
             "overlap_while_prefilling": getattr(turns, "overlap_while_prefilling", None),
@@ -426,7 +429,7 @@ def deployment(ran, devices: list[str], engine_cfg: dict) -> dict:
             "source": asked.get("source", "preset"), "chosen": asked.get("chosen"), "label": asked.get("label"),
             "settings": {k: engine_cfg.get(k) for k in ("context", "max_batch", "chunk", "gmu", "draft_tokens",
                                                          "prefix_cache", "enable_overlap", "runner_options", "scheduler", "decode_turns",
-                                                         "checkpoint_interval", "prefix_cache_storage_gb",
+                                                         "state_tracking_interval", "checkpoint_interval", "prefix_cache_storage_gb",
                                                          "prefix_cache_storage_policy") if k in engine_cfg},
             "settings_source": engine_cfg.get("settings_source")}
 
@@ -957,6 +960,19 @@ def run_rank(rank: int, port: int | None, cfg: dict) -> None:
                                                            **(e.get("scheduler") or {})}))
         if e.get("checkpoint_interval"):
             options["prefix_cache_checkpoint_interval"] = int(e["checkpoint_interval"])
+        sti_raw = e.get("state_tracking_interval")
+        if sti_raw is None:
+            sti_env = os.environ.get("RESIN_STATE_TRACKING_INTERVAL")
+            if sti_env is not None and sti_env.strip() != "":
+                sti_raw = sti_env.strip()
+        if sti_raw is not None:
+            try:
+                sti_val = int(sti_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid state_tracking_interval={sti_raw!r}: expected positive integer") from exc
+            if sti_val <= 0:
+                raise ValueError(f"invalid state_tracking_interval={sti_val}: must be positive")
+            options["state_tracking_interval"] = sti_val
         options.update(host_tier(e))
         tier_report = _Stopped()
         if options.get("prefix_cache_storage") is not None:  # its bytes, for the load's live snapshots

@@ -1,0 +1,11 @@
+--- a/engine/resin/crates/resin-core/src/resources/paged_kv.rs
++++ b/engine/resin/crates/resin-core/src/resources/paged_kv.rs
+@@ -1933,7 +1933,7 @@
+     decouple_state_alignment: bool,
+ ) -> Result<u32, CachePoolError> {
+     let has_history = layout.groups().iter().any(|group| !group.is_recurrent());
+-    if decouple_state_alignment && has_history {
++    if false && decouple_state_alignment && has_history {
+         layout
+             .groups()
+             .iter()

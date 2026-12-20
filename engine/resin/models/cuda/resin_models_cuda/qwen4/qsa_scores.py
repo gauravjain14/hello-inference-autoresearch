@@ -21,9 +21,10 @@ On CPU tensors the same math runs as PyTorch ops (``block_scores_reference``); t
 CUDA runner always takes the Triton kernel.
 """
 
-from __future__ import annotations
-
+# No `from __future__ import annotations`: Triton 3.2's interpreter finds constexpr parameters only by evaluated annotation.
+import importlib.util
 import math
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -31,11 +32,52 @@ import triton
 import triton.language as tl
 from torch import Tensor
 
+try:
+    from triton.language.extra.cuda import gdc_launch_dependents, gdc_wait
+
+    HAS_GDC = True
+except ImportError:
+    HAS_GDC = False
+
+    @triton.jit
+    def gdc_wait():
+        pass
+
+    @triton.jit
+    def gdc_launch_dependents():
+        pass
+
 PAGE_TOKENS = 128
 _TILE = 16  # blocks per program
+PDL_KERNELS = {"_block_scores_kernel": ("norm_weight",)}
+_TOPK_FN = None
+
+
+def _get_topk_radix_sorted():
+    global _TOPK_FN
+    if _TOPK_FN is not None:
+        return _TOPK_FN
+    try:
+        from resin_models_cuda.qwen4.qsa_prefill import qsa_topk_radix_sorted
+    except ImportError:
+        path = Path(__file__).resolve().with_name("qsa_prefill.py")
+        spec = importlib.util.spec_from_file_location("resin_models_cuda_qsa_prefill_sibling", path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        qsa_topk_radix_sorted = mod.qsa_topk_radix_sorted
+    _TOPK_FN = qsa_topk_radix_sorted
+    return _TOPK_FN
 
 
 @triton.jit
+def _round_bf16(x):
+    bits = x.to(tl.uint32, bitcast=True)
+    bits = (bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000
+    return tl.where(x != x, x, bits.to(tl.float32, bitcast=True))
+
+
+@triton.jit(do_not_specialize=("page_rows_stride", "layer_rows", "scores_stride", "num_blocks"))
 def _block_scores_kernel(
     index_rows,
     page_rows,
@@ -47,6 +89,7 @@ def _block_scores_kernel(
     cos,
     sin,
     scores,
+    scores_stride,
     num_blocks,
     eps,
     scale,
@@ -56,64 +99,99 @@ def _block_scores_kernel(
     ROTARY: tl.constexpr,
     HEADS: tl.constexpr,
     TILE: tl.constexpr,
+    SHIFT: tl.constexpr,
+    FILL_INVALID: tl.constexpr,
+    USE_PDL: tl.constexpr,
 ):
-    tile = tl.program_id(0)
+    tile0 = tl.program_id(0)
+    num_tiles_grid = tl.num_programs(0)
     row = tl.program_id(1)
-    blocks = tile * TILE + tl.arange(0, TILE)
+    HALF: tl.constexpr = ROTARY // 2
+    REST: tl.constexpr = DIM - ROTARY
+    d0 = tl.arange(0, HALF)
+    d1 = HALF + tl.arange(0, HALF)
+    dr = ROTARY + tl.arange(0, REST)
+    # Weights only: loaded before the grid-dependency wait (qwen4/pdl.py).
+    w0 = 1.0 + tl.load(norm_weight + d0).to(tl.float32)
+    w1 = 1.0 + tl.load(norm_weight + d1).to(tl.float32)
+    wr = 1.0 + tl.load(norm_weight + dr).to(tl.float32)
+    if USE_PDL:
+        gdc_wait()
     complete = (tl.load(positions + row) + 1) // BLOCK
-    live = blocks < complete
-    result = tl.full([TILE], float("-inf"), dtype=tl.float32)
-    if tile * TILE < complete:
-        dims = tl.arange(0, DIM)
-        half = ROTARY // 2
-        partner = tl.where(dims < half, dims + half, tl.where(dims < ROTARY, dims - half, dims))
-        sign = tl.where(dims < half, -1.0, 1.0)
-        pooled = tl.zeros([TILE, DIM], dtype=tl.float32)
-        pooled_partner = tl.zeros([TILE, DIM], dtype=tl.float32)
-        for offset in tl.static_range(BLOCK):
-            token = blocks * BLOCK + offset
-            base = tl.load(page_rows + row * page_rows_stride + token // PAGE, mask=live, other=0)
-            address = index_rows + (base + layer_rows + token % PAGE)[:, None] * DIM
-            pooled += tl.load(address + dims[None, :], mask=live[:, None], other=0.0).to(
-                tl.float32
-            )
-            pooled_partner += tl.load(
-                address + partner[None, :], mask=live[:, None], other=0.0
-            ).to(tl.float32)
-        pooled = (pooled / BLOCK).to(tl.bfloat16).to(tl.float32)
-        pooled_partner = (pooled_partner / BLOCK).to(tl.bfloat16).to(tl.float32)
-        inverse = tl.rsqrt(tl.sum(pooled * pooled, axis=1) / DIM + eps)
-        weight = 1.0 + tl.load(norm_weight + dims).to(tl.float32)
-        weight_partner = 1.0 + tl.load(norm_weight + partner).to(tl.float32)
-        normed = (pooled * inverse[:, None] * weight[None, :]).to(tl.bfloat16).to(tl.float32)
-        normed_partner = (
-            (pooled_partner * inverse[:, None] * weight_partner[None, :])
-            .to(tl.bfloat16)
-            .to(tl.float32)
-        )
-        rotated_dims = dims < ROTARY
-        angle_mask = live[:, None] & rotated_dims[None, :]
-        angle = blocks[:, None] * ROTARY + dims[None, :]
-        c = tl.load(cos + angle, mask=angle_mask, other=0.0).to(tl.float32)
-        s = tl.load(sin + angle, mask=angle_mask, other=0.0).to(tl.float32)
-        first = (normed * c).to(tl.bfloat16).to(tl.float32)
-        second = (sign[None, :] * normed_partner * s).to(tl.bfloat16).to(tl.float32)
-        rotated = (first + second).to(tl.bfloat16).to(tl.float32)
-        key = tl.where(rotated_dims[None, :], rotated, normed)
-        total = tl.zeros([TILE], dtype=tl.float32)
-        for head in tl.static_range(HEADS):
-            query = tl.load(queries + (row * HEADS + head) * DIM + dims).to(tl.float32)
-            total += tl.maximum(tl.sum(key * query[None, :], axis=1), 0.0)
-        result = tl.where(live, total * scale, float("-inf"))
-    tl.store(scores + row * num_blocks + blocks, result, mask=blocks < num_blocks)
+    if USE_PDL:
+        gdc_launch_dependents()
+    live_blocks = tl.minimum(complete, num_blocks)
+    total_tiles = tl.cdiv(num_blocks, TILE) if FILL_INVALID else tl.cdiv(live_blocks, TILE)
+    if tile0 >= total_tiles:
+        return
+    tile_offs = tl.arange(0, TILE)
+    row_score_base = scores + row.to(tl.int64) * scores_stride
+    row_page_base = page_rows + row.to(tl.int64) * page_rows_stride
+
+    tile = tile0
+    while tile < total_tiles:
+        blocks = tile * TILE + tile_offs
+        live = blocks < live_blocks
+        if tile * TILE < live_blocks:
+            p0 = tl.zeros([TILE, HALF], dtype=tl.float32)
+            p1 = tl.zeros([TILE, HALF], dtype=tl.float32)
+            pr = tl.zeros([TILE, REST], dtype=tl.float32)
+            for offset in tl.static_range(BLOCK):
+                token = blocks * BLOCK + offset + SHIFT
+                base = tl.load(row_page_base + token // PAGE, mask=live, other=0)
+                addr = (base + layer_rows + token % PAGE).to(tl.int64)[:, None] * DIM
+                p0 += tl.load(index_rows + addr + d0[None, :], mask=live[:, None], other=0.0).to(tl.float32)
+                p1 += tl.load(index_rows + addr + d1[None, :], mask=live[:, None], other=0.0).to(tl.float32)
+                pr += tl.load(index_rows + addr + dr[None, :], mask=live[:, None], other=0.0).to(tl.float32)
+            p0 = _round_bf16(p0 * (1.0 / BLOCK))
+            p1 = _round_bf16(p1 * (1.0 / BLOCK))
+            pr = _round_bf16(pr * (1.0 / BLOCK))
+            sq = tl.sum(p0 * p0, axis=1) + tl.sum(p1 * p1, axis=1) + tl.sum(pr * pr, axis=1)
+            inv = tl.rsqrt(sq * (1.0 / DIM) + eps)
+            n0 = _round_bf16(p0 * inv[:, None] * w0[None, :])
+            n1 = _round_bf16(p1 * inv[:, None] * w1[None, :])
+            nr = _round_bf16(pr * inv[:, None] * wr[None, :])
+            a0 = blocks.to(tl.int64)[:, None] * ROTARY + d0[None, :]
+            a1 = blocks.to(tl.int64)[:, None] * ROTARY + d1[None, :]
+            c0 = tl.load(cos + a0, mask=live[:, None], other=0.0).to(tl.float32)
+            s0 = tl.load(sin + a0, mask=live[:, None], other=0.0).to(tl.float32)
+            c1 = tl.load(cos + a1, mask=live[:, None], other=0.0).to(tl.float32)
+            s1 = tl.load(sin + a1, mask=live[:, None], other=0.0).to(tl.float32)
+            k0 = _round_bf16(_round_bf16(n0 * c0) + _round_bf16(-n1 * s0))
+            k1 = _round_bf16(_round_bf16(n1 * c1) + _round_bf16(n0 * s1))
+            total = tl.zeros([TILE], dtype=tl.float32)
+            for head in tl.static_range(HEADS):
+                qbase = queries + (row * HEADS + head).to(tl.int64) * DIM
+                q0 = tl.load(qbase + d0).to(tl.float32)
+                q1 = tl.load(qbase + d1).to(tl.float32)
+                qr = tl.load(qbase + dr).to(tl.float32)
+                dot = (
+                    tl.sum(k0 * q0[None, :], axis=1)
+                    + tl.sum(k1 * q1[None, :], axis=1)
+                    + tl.sum(nr * qr[None, :], axis=1)
+                )
+                total += tl.maximum(dot, 0.0)
+            result = tl.where(live, total * scale, float("-inf"))
+            store_mask = blocks < num_blocks if FILL_INVALID else live
+            tl.store(row_score_base + blocks, result, mask=store_mask)
+        elif FILL_INVALID:
+            result = tl.full([TILE], float("-inf"), dtype=tl.float32)
+            tl.store(row_score_base + blocks, result, mask=blocks < num_blocks)
+        tile += num_tiles_grid
 
 
-def index_page_rows(cache: Any, rows: int, num_blocks: int, block: int) -> Tensor:
+def index_page_rows(
+    cache: Any, rows: int, num_blocks: int, block: int, *, group: int = 0, shift: int = 0
+) -> Tensor:
     """[rows, pages] first ``index_rows`` row of layer 0's keys in each 128-token page."""
-    pages = -(-num_blocks * block // PAGE_TOKENS)
+    if shift < 0:
+        raise ValueError(f"index_page_rows shift must be non-negative, got {shift}")
+    pages = -(-(num_blocks * block + shift) // PAGE_TOKENS)
     device = cache.index_rows.device
     starts = torch.arange(pages, device=device) * PAGE_TOKENS
-    return cache.index_key_rows(0, starts.expand(rows, -1)).contiguous()
+    if group == 0:
+        return cache.index_key_rows(0, starts.expand(rows, -1)).contiguous()
+    return cache.index_key_rows(0, starts.expand(rows, -1), group=group).contiguous()
 
 
 def block_scores_reference(
@@ -127,11 +205,13 @@ def block_scores_reference(
     cos: Tensor,
     sin: Tensor,
     block: int,
+    *,
+    shift: int = 0,
 ) -> Tensor:
     """PyTorch form of ``block_scores`` (``block_keys`` + ``select_blocks`` math)."""
     rows = queries.shape[0]
     num_blocks, rotary = cos.shape
-    tokens = torch.arange(num_blocks * block, device=queries.device)
+    tokens = torch.arange(num_blocks * block, device=queries.device) + shift
     address = page_rows[:, tokens // PAGE_TOKENS] + layer * PAGE_TOKENS + tokens % PAGE_TOKENS
     raw = index_rows[address]
     pooled = raw.view(rows, num_blocks, block, -1).float().mean(2).to(raw.dtype)
@@ -159,33 +239,72 @@ def block_scores(
     cos: Tensor,
     sin: Tensor,
     block: int,
+    *,
+    shift: int = 0,
+    fill_invalid: bool = True,
+    pdl: bool = False,
+    align_stride: int = 1,
+    interpreted: bool = False,
 ) -> Tensor:
-    """[rows, num_blocks] FP32 block scores, -inf past each row's complete blocks.
+    """[rows, num_blocks] FP32 block scores, -inf past each row's complete blocks (when ``fill_invalid``).
 
     ``queries`` [rows, heads, dim] normalized, rotated index queries (one per cache
-    row); ``positions`` [rows]; ``cos``/``sin`` [num_blocks, rotary] at block starts.
+    row); ``positions`` [rows]; ``cos``/``sin`` [num_blocks, rotary] at block starts;
+    ``shift`` is the physical token-offset shift in the cache (1 for MTP_GROUP).
+    With ``fill_invalid=False``, only complete blocks ``[0, complete)`` are written
+    (for complete-bounded radix top-k), and ``align_stride`` pads row stride for float4 loads.
     """
-    if not queries.is_cuda:
+    if shift < 0:
+        raise ValueError(f"block_scores shift must be non-negative, got {shift}")
+    if not queries.is_cuda and not interpreted:
         return block_scores_reference(
-            index_rows, page_rows, layer, queries, positions, norm_weight, eps, cos, sin, block
+            index_rows, page_rows, layer, queries, positions, norm_weight, eps, cos, sin, block,
+            shift=shift,
         )
     rows, heads, dim = queries.shape
     num_blocks, rotary = cos.shape
-    if PAGE_TOKENS % block or dim & (dim - 1) or rotary % 2 or rotary > dim:
+    half = rotary // 2
+    rest = dim - rotary
+    if (
+        PAGE_TOKENS % block
+        or dim & (dim - 1)
+        or rotary % 2
+        or rotary >= dim
+        or half & (half - 1)
+        or rest & (rest - 1)
+    ):
         raise ValueError(f"unsupported QSA geometry block={block} dim={dim} rotary={rotary}")
     if index_rows.shape[-1] != dim or norm_weight.numel() != dim:
         raise ValueError("index rows, queries and norm weight disagree on the index dim")
+    fp32_interp = interpreted and queries.dtype == cos.dtype == sin.dtype == torch.float32
     for name, tensor in (("queries", queries), ("cos", cos), ("sin", sin)):
-        if tensor.dtype != torch.bfloat16 or not tensor.is_contiguous():
+        if (not fp32_interp and tensor.dtype != torch.bfloat16) or not tensor.is_contiguous():
             raise ValueError(f"{name} must be contiguous BF16")
     if page_rows.shape[0] != rows or page_rows.stride(-1) != 1:
         raise ValueError("page_rows must be [rows, pages] with unit column stride")
-    if page_rows.shape[1] * PAGE_TOKENS < num_blocks * block:
+    if page_rows.shape[1] * PAGE_TOKENS < num_blocks * block + shift:
         raise ValueError("page_rows does not cover the block range")
     if positions.shape != (rows,):
         raise ValueError("one position per query row")
-    scores = torch.empty((rows, num_blocks), dtype=torch.float32, device=queries.device)
-    grid = (triton.cdiv(num_blocks, _TILE), rows)
+    if align_stride > 1 and num_blocks % align_stride != 0:
+        pad_nb = triton.cdiv(num_blocks, align_stride) * align_stride
+        scores_buf = torch.empty((rows, pad_nb), dtype=torch.float32, device=queries.device)
+        scores = scores_buf[:, :num_blocks]
+    else:
+        scores = torch.empty((rows, num_blocks), dtype=torch.float32, device=queries.device)
+    if rows == 0 or num_blocks == 0:
+        return scores
+    total_tiles = triton.cdiv(num_blocks, _TILE)
+    if fill_invalid:
+        grid_tiles = total_tiles
+    else:
+        max_tiles = max(32, 256 // max(rows, 1))
+        grid_tiles = min(total_tiles, max_tiles)
+    use_pdl = bool(pdl and not interpreted)
+    if use_pdl and not HAS_GDC:
+        raise RuntimeError("block_scores pdl=True requires Triton gdc_wait")
+    launch = {"launch_pdl": True} if use_pdl else {}
+    grid = (grid_tiles, rows)
     _block_scores_kernel[grid](
         index_rows,
         page_rows,
@@ -197,6 +316,7 @@ def block_scores(
         cos,
         sin,
         scores,
+        scores.stride(0),
         num_blocks,
         eps,
         1.0 / math.sqrt(dim),
@@ -206,22 +326,52 @@ def block_scores(
         ROTARY=rotary,
         HEADS=heads,
         TILE=_TILE,
+        SHIFT=shift,
+        FILL_INVALID=fill_invalid,
+        USE_PDL=use_pdl,
         num_warps=4,
+        **launch,
     )
     return scores
 
 
 def select_from_scores(
-    scores: Tensor, positions: Tensor, block: int, top_blocks: int, *, sorted: bool = True
-) -> tuple[Tensor, Tensor]:
-    """``select_blocks``'s top-k on precomputed scores: (block ids [N, k], counts [N])."""
+    scores: Tensor,
+    positions: Tensor,
+    block: int,
+    top_blocks: int,
+    *,
+    pdl: bool = False,
+    return_counts: bool = True,
+) -> tuple[Tensor, Tensor | None]:
+    """``select_blocks``'s top-k on precomputed scores: (block ids [N, k], counts [N] or None).
+
+    On CUDA, dispatches to complete-bounded NVRTC ``qsa_topk512_radix_sorted`` (scanning only
+    ``complete = (pos + 1) // block`` blocks per row, CUDA-graph safe, PDL-enabled).
+    """
     top = min(top_blocks, scores.shape[1])
+    if (
+        scores.is_cuda
+        and scores.dtype == torch.float32
+        and scores.stride(-1) == 1
+        and (scores.shape[0] <= 1 or scores.stride(0) % 4 == 0)
+        and positions.is_cuda
+        and positions.dtype == torch.int64
+        and positions.is_contiguous()
+        and top >= 1
+    ):
+        selected = _get_topk_radix_sorted()(scores, positions, block, top, pdl=pdl)
+        if not return_counts:
+            return selected, None
+        complete = torch.div(positions + 1, block, rounding_mode="floor")
+        return selected, torch.clamp(complete, max=top)
     complete = torch.div(positions + 1, block, rounding_mode="floor")
-    return torch.topk(scores, top, dim=-1, sorted=sorted).indices, torch.clamp(complete, max=top)
+    return torch.topk(scores, top, dim=-1).indices, (torch.clamp(complete, max=top) if return_counts else None)
 
 
 __all__ = [
     "PAGE_TOKENS",
+    "PDL_KERNELS",
     "block_scores",
     "block_scores_reference",
     "index_page_rows",

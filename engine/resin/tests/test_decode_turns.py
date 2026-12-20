@@ -286,3 +286,31 @@ def test_one_engine_with_turns_off_or_no_decoders_runs_prompt_first():
     t2 = EngineTurns(e2, DecodeTurns(1, False), prefill="P", decode="D")  # decoders don't run beside prompts
     t2.step(); t2.step(); t2.step()
     assert [p for p, _ in e2.steps] == ["P", "P", "D"]
+
+
+def test_one_engine_turns_honors_env_turn_overlap_flag(monkeypatch):
+    EngineTurns = turns_module.EngineTurns
+
+    monkeypatch.delenv("RESIN_STACK_TURN_OVERLAP", raising=False)
+    e_off = _OneEngine(prompts=2, decoders=1)
+    e_off.continue_beside = False
+    t_off = EngineTurns(e_off, DecodeTurns(2, True), prefill="P", decode="D")
+    assert t_off.decode_turns.overlap_while_prefilling is False
+    assert e_off.continue_beside is False
+    t_off.step(); t_off.step()
+    assert e_off.steps == [("P", False), ("D", False)]
+
+    monkeypatch.setenv("RESIN_STACK_TURN_OVERLAP", "1")
+    e_on = _OneEngine(prompts=2, decoders=1)
+    e_on.continue_beside = False
+    t_on = EngineTurns(e_on, DecodeTurns(2, True), prefill="P", decode="D")
+    assert t_on.decode_turns.overlap_while_prefilling is True
+    assert e_on.continue_beside is True
+    t_on.step(); t_on.step(); t_on.step(); t_on.step()
+    assert e_on.steps == [("P", False), ("D", True), ("D", True), ("P", False)]
+
+    e_no_dop = _OneEngine(prompts=1, decoders=1)
+    e_no_dop.continue_beside = False
+    t_no_dop = EngineTurns(e_no_dop, DecodeTurns(2, False), prefill="P", decode="D")
+    assert t_no_dop.decode_turns.overlap_while_prefilling is False
+    assert e_no_dop.continue_beside is False

@@ -204,6 +204,9 @@ pub struct RunnerConfig {
     /// The runner executes mixed plans (decode rows, then prefill rows). Mixed
     /// steps (`SchedulerConfig::mixed_steps`) are enabled only for runners declaring it.
     pub mixed_steps: bool,
+    /// The runner can materialize an interior state checkpoint during a single
+    /// prefill step, avoiding a separate tail-split prefill step.
+    pub interior_prefill_checkpoints: bool,
 }
 
 impl Default for RunnerConfig {
@@ -215,6 +218,7 @@ impl Default for RunnerConfig {
             max_accepted_per_step: 1,
             cache_layout: None,
             mixed_steps: false,
+            interior_prefill_checkpoints: false,
         }
     }
 }
@@ -674,6 +678,23 @@ pub struct EngineCore<P> {
     closed: bool,
 }
 
+/// Whether recurrent STATE groups are excluded from prefix-cache alignment while
+/// keeping their `block_tokens` as the decode-phase checkpoint cadence
+/// (`RESIN_DECOUPLE_STATE_ALIGNMENT=1`; default off).
+fn decouple_state_alignment_from_env() -> Result<bool> {
+    match std::env::var("RESIN_DECOUPLE_STATE_ALIGNMENT") {
+        Ok(value) if value == "1" => Ok(true),
+        Ok(value) if value == "0" || value.is_empty() => Ok(false),
+        Ok(value) => Err(Error::invalid(format!(
+            "RESIN_DECOUPLE_STATE_ALIGNMENT must be '0' or '1', got {value:?}"
+        ))),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => Err(Error::invalid(
+            "RESIN_DECOUPLE_STATE_ALIGNMENT must be valid UTF-8 ('0' or '1')",
+        )),
+    }
+}
+
 impl<P: Clone> EngineCore<P> {
     pub fn new(
         runner_config: RunnerConfig,
@@ -682,6 +703,7 @@ impl<P: Clone> EngineCore<P> {
         scheduler_config: SchedulerConfig,
         prefix_cache: bool,
     ) -> Result<Self> {
+        let decouple_state_alignment = decouple_state_alignment_from_env()?;
         let max_running_requests = NonZeroUsize::new(max_running_requests)
             .ok_or_else(|| Error::invalid("max_running_requests must be positive"))?;
         let context_length = NonZeroU32::new(context_length)
@@ -705,6 +727,10 @@ impl<P: Clone> EngineCore<P> {
             .map(|layout| {
                 if prefix_cache {
                     let mut resources = PagedKvResources::with_prefix_cache(layout.clone())?;
+                    resources.set_decouple_state_alignment(decouple_state_alignment);
+                    resources.set_interior_prefill_checkpoints(
+                        runner_config.interior_prefill_checkpoints,
+                    );
                     resources.set_prefix_cache_policy(256, 0)?;
                     Ok(resources)
                 } else {
@@ -1208,6 +1234,20 @@ impl<P: Clone> EngineCore<P> {
         Ok(())
     }
 
+    /// Configure whether recurrent STATE groups are decoupled from prefix match
+    /// alignment (call before `set_prefix_cache_policy` and before submitting requests).
+    pub fn set_decouple_state_alignment(&mut self, enabled: bool) -> Result<()> {
+        if self.next_request_id != 1 {
+            return Err(Error::invalid(
+                "decouple_state_alignment must be set before submitting requests",
+            ));
+        }
+        if let Some(resources) = &mut self.kv_resources {
+            resources.set_decouple_state_alignment(enabled);
+        }
+        Ok(())
+    }
+
     /// Configure checkpoint opportunities and optional periodic retention.
     /// Must be set before submitting requests; runner block geometry is unchanged.
     pub fn set_prefix_cache_policy(
@@ -1255,6 +1295,7 @@ impl<P: Clone> EngineCore<P> {
                 .map_or(0, PagedKvResources::checkpoint_interval),
             prefill_token_cap: self.prefill_token_cap(),
             prefill_row_cap: self.prefill_row_cap(),
+            interior_prefill_checkpoints: self.runner_config.interior_prefill_checkpoints,
         }
     }
 
@@ -1684,7 +1725,7 @@ impl<P: Clone> EngineCore<P> {
             }
         }
 
-        let checkpoint_alignment = self.prefix_alignment();
+        let checkpoint_alignment = self.decode_checkpoint_alignment();
         layout.groups().iter().enumerate().all(|(index, layout)| {
             plan.cache_groups[index].covers_continuation(
                 layout,
@@ -2599,10 +2640,23 @@ impl<P: Clone> EngineCore<P> {
 }
 
 impl<P: Clone> EngineCore<P> {
-    fn prefix_alignment(&self) -> Option<u32> {
+    pub fn prefix_alignment(&self) -> Option<u32> {
         self.kv_resources
             .as_ref()
             .and_then(PagedKvResources::prefix_alignment)
+    }
+
+    pub fn decode_checkpoint_alignment(&self) -> Option<u32> {
+        self.kv_resources
+            .as_ref()
+            .and_then(PagedKvResources::decode_checkpoint_alignment)
+    }
+
+    pub fn prefix_cache_checkpoint_interval(&self) -> Option<u32> {
+        self.kv_resources
+            .as_ref()
+            .filter(|resources| resources.prefix_alignment().is_some())
+            .map(PagedKvResources::checkpoint_interval)
     }
 
     fn publish_batch_prefixes(
@@ -3386,6 +3440,7 @@ mod tests {
             checkpoint_interval: 0,
             prefill_token_cap: None,
             prefill_row_cap: None,
+            interior_prefill_checkpoints: false,
         }
     }
     #[test]

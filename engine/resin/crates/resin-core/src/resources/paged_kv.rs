@@ -88,6 +88,8 @@ pub struct PrefixCacheMetrics {
     /// Published state checkpoints whose sliding-window groups share only their read window (the rest of the ring is
     /// the group's placeholder).
     pub state_checkpoints_window_only: u64,
+    /// State checkpoint reservations skipped because the cache pool had insufficient capacity.
+    pub state_checkpoints_skipped_capacity: u64,
 }
 
 pub type PrefixStorageGroup = (u32, Vec<(u32, u32)>);
@@ -151,6 +153,9 @@ pub struct PagedKvResources {
     state_demands: Vec<GroupDemand>,
     last_snapshot_id: u64,
     checkpoint_interval: u32,
+    decode_checkpoint_alignment: u32,
+    decouple_state_alignment: bool,
+    interior_prefill_checkpoints: bool,
     latest_prefixes: HashMap<u64, (PrefixHash, u32)>,
     /// Each request's newest snapshot published from inside its prompt (a prefill step that does not sample: a chunk
     /// end or the tail split below the prompt's end). Once the prompt has ended, that snapshot is the prompt boundary:
@@ -166,6 +171,7 @@ pub struct PagedKvResources {
     state_checkpoints_published: u64,
     state_checkpoints_dropped_ring: u64,
     state_checkpoints_dropped_window: u64,
+    state_checkpoints_skipped_capacity: u64,
     /// The snapshot each active request resumed from (`RESIN_STACK_TURN_EVICTION`).
     resumed: HashMap<u64, PrefixHash>,
     /// RESIN_RESTORE_AT_ADMIT (set by the engine): a finished lookup reports the stored length without allocating
@@ -279,6 +285,9 @@ impl PagedKvResources {
             state_demands,
             last_snapshot_id: 0,
             checkpoint_interval: 0,
+            decode_checkpoint_alignment: prefix_alignment.unwrap_or(0),
+            decouple_state_alignment: false,
+            interior_prefill_checkpoints: false,
             latest_prefixes: HashMap::new(),
             prompt_boundaries: HashMap::new(),
             live_block_copies: std::sync::atomic::AtomicU64::new(0),
@@ -287,6 +296,7 @@ impl PagedKvResources {
             state_checkpoints_published: 0,
             state_checkpoints_dropped_ring: 0,
             state_checkpoints_dropped_window: 0,
+            state_checkpoints_skipped_capacity: 0,
             resumed: HashMap::new(),
             defer_loads: false,
             eviction_hints: false,
@@ -295,16 +305,39 @@ impl PagedKvResources {
         })
     }
 
+    pub(crate) fn set_decouple_state_alignment(&mut self, enabled: bool) {
+        self.decouple_state_alignment = enabled;
+    }
+
+    pub(crate) fn set_interior_prefill_checkpoints(&mut self, enabled: bool) {
+        self.interior_prefill_checkpoints = enabled;
+    }
+
     pub(crate) fn set_prefix_cache_policy(
         &mut self,
         state_tracking_interval: u32,
         checkpoint_interval: u32,
     ) -> Result<(), CachePoolError> {
         if self.prefix_cache.is_some() {
-            let mut alignment = prefix_alignment(&self.layout)?;
+            let mut alignment =
+                prefix_alignment_for_layout(&self.layout, self.decouple_state_alignment)?;
             if !self.state_demands.is_empty() {
                 alignment = lcm(alignment, state_tracking_interval)?;
             }
+            self.decode_checkpoint_alignment =
+                if self.decouple_state_alignment && !self.state_demands.is_empty() {
+                    let state_cadence = self
+                        .layout
+                        .groups()
+                        .iter()
+                        .filter(|group| group.is_recurrent())
+                        .try_fold(1u32, |cadence, group| {
+                            lcm(cadence, group.block_tokens().get())
+                        })?;
+                    lcm(alignment, state_cadence)?
+                } else {
+                    alignment
+                };
             self.checkpoint_interval = if checkpoint_interval == 0 {
                 0
             } else {
@@ -317,6 +350,16 @@ impl PagedKvResources {
 
     pub(crate) const fn checkpoint_interval(&self) -> u32 {
         self.checkpoint_interval
+    }
+
+    pub fn decode_checkpoint_alignment(&self) -> Option<u32> {
+        self.prefix_cache.as_ref().map(|cache| {
+            if self.decode_checkpoint_alignment != 0 {
+                self.decode_checkpoint_alignment
+            } else {
+                cache.alignment()
+            }
+        })
     }
 
     pub(crate) fn observe_prompt(&mut self, request: u64, key: &PrefixKey<'_>) -> u32 {
@@ -892,35 +935,56 @@ impl PagedKvResources {
         let maximum = key
             .len()
             .saturating_sub(self.layout.replay_suffix_tokens() as usize);
-        let pool = &mut self.pool;
-        let Some((length, snapshot)) = cache.find(key, maximum) else {
+        let Some((length, hash)) = cache.find_hash(key, maximum) else {
             return Ok(0);
         };
         let mut private = if !self.state_demands.is_empty() {
             // Allocate the private destination before attaching any immutable
-            // source pages. Capacity pressure is a cache miss, leaving the
-            // request empty and eligible for ordinary fresh prefill.
-            match pool.allocate_request(state.sequence(), &self.state_demands) {
-                Ok(pages) => Some(pages),
-                Err(CachePoolError::InsufficientCapacity { .. }) => return Ok(0),
-                Err(error) => return Err(error),
+            // source pages. When decoupled state alignment is active, evict
+            // older LRU prefixes (never the matched snapshot itself) so a full
+            // prefix cache does not turn a hit into a cold miss.
+            loop {
+                match self
+                    .pool
+                    .allocate_request(state.sequence(), &self.state_demands)
+                {
+                    Ok(pages) => break Some(pages),
+                    Err(CachePoolError::InsufficientCapacity { .. })
+                        if self.decouple_state_alignment =>
+                    {
+                        let Some((evicted_hash, evicted_snapshot, offered)) =
+                            cache.evict_lru_except(hash)
+                        else {
+                            return Ok(0);
+                        };
+                        self.retire_evicted_prefix(evicted_hash, evicted_snapshot, offered)?;
+                    }
+                    Err(CachePoolError::InsufficientCapacity { .. }) => return Ok(0),
+                    Err(error) => return Err(error),
+                }
             }
         } else {
             None
         };
-        if let Err(error) = pool.attach_shared_prefix(state, snapshot) {
+        let snapshot = cache
+            .peek(hash)
+            .expect("matched snapshot remains protected during restore");
+        if let Err(error) = self.pool.attach_shared_prefix(state, snapshot) {
             if let Some(private) = private.take() {
-                pool.retire_request(private)
+                self.pool
+                    .retire_request(private)
                     .map_err(|failure| failure.error)?;
             }
             return Err(error);
         }
         if let Some(mut restore) = private {
             if let Err(error) =
-                pool.exchange_state_restore_pages(state, &mut restore, &self.state_groups)
+                self.pool
+                    .exchange_state_restore_pages(state, &mut restore, &self.state_groups)
             {
-                pool.clear_request(state)?;
-                pool.retire_request(restore)
+                self.pool.clear_request(state)?;
+                self.pool
+                    .retire_request(restore)
                     .map_err(|failure| failure.error)?;
                 return Err(error);
             }
@@ -1118,14 +1182,12 @@ impl PagedKvResources {
         Ok(())
     }
 
-    pub fn evict_one_prefix(&mut self) -> Result<bool, CachePoolError> {
-        let Some((hash, snapshot, offered)) = self
-            .prefix_cache
-            .as_mut()
-            .and_then(PrefixCache::evict_lru_hashed)
-        else {
-            return Ok(false);
-        };
+    fn retire_evicted_prefix(
+        &mut self,
+        hash: PrefixHash,
+        snapshot: CachedPages,
+        offered: bool,
+    ) -> Result<(), CachePoolError> {
         let occupied = self.pool.occupied_block_count();
         let free = self.pool.free_parent_count();
         self.pool.retire_cached_prefix(snapshot)?;
@@ -1142,6 +1204,18 @@ impl PagedKvResources {
             // RESIN_HOST_TIER_EVICTION_HINT: the tier's copy is now the only one
             storage.evicted(hash.0 != 0, &hash.1);
         }
+        Ok(())
+    }
+
+    pub fn evict_one_prefix(&mut self) -> Result<bool, CachePoolError> {
+        let Some((hash, snapshot, offered)) = self
+            .prefix_cache
+            .as_mut()
+            .and_then(PrefixCache::evict_lru_hashed)
+        else {
+            return Ok(false);
+        };
+        self.retire_evicted_prefix(hash, snapshot, offered)?;
         Ok(true)
     }
 
@@ -1169,6 +1243,7 @@ impl PagedKvResources {
             live_block_copies: self.live_block_copies(),
             live_block_evictions: self.live_block_evictions,
             state_checkpoints_window_only: self.state_checkpoints_window_only,
+            state_checkpoints_skipped_capacity: self.state_checkpoints_skipped_capacity,
         })
     }
 
@@ -1740,6 +1815,7 @@ impl PagedKvResources {
         if self.state_demands.is_empty() {
             return Ok(());
         }
+        let decode_alignment = self.decode_checkpoint_alignment().unwrap_or(alignment);
         for (request, step) in requests.iter().zip(steps) {
             let end = step
                 .token_end()
@@ -1751,48 +1827,92 @@ impl PagedKvResources {
                     0
                 })
                 .ok_or_else(|| Self::invalid("state checkpoint range overflow"))?;
-            let first = if step.phase == crate::Phase::Prefill {
-                if !end.is_multiple_of(alignment) {
-                    continue;
+            let mut targets: Vec<(u32, bool)> = Vec::with_capacity(2);
+            if step.phase == crate::Phase::Prefill {
+                if self.interior_prefill_checkpoints && step.sample {
+                    let boundary = end.saturating_sub(1) / alignment * alignment;
+                    if boundary > step.token_start() && boundary < end {
+                        targets.push((boundary, true));
+                    }
+                    if end.is_multiple_of(alignment) {
+                        targets.push((end, false));
+                    }
+                } else if end.is_multiple_of(alignment) {
+                    targets.push((end, !step.sample));
                 }
-                u64::from(end)
             } else {
-                (u64::from(step.token_start()) / u64::from(alignment) + 1) * u64::from(alignment)
-            };
-            let snapshots = &mut self
-                .state_resources
-                .get_mut(&request.request_id.get())
-                .unwrap()
-                .snapshots;
-            for prefix_length in (0..2)
-                .map(|index| first + index * u64::from(alignment))
-                .take_while(|&length| length <= u64::from(history_write_end))
-            {
+                let first = (u64::from(step.token_start()) / u64::from(decode_alignment) + 1)
+                    * u64::from(decode_alignment);
+                for prefix_length in (0..2)
+                    .map(|index| first + index * u64::from(decode_alignment))
+                    .take_while(|&length| length <= u64::from(history_write_end))
+                {
+                    targets.push((prefix_length as u32, false));
+                }
+            }
+            let allow_evict =
+                self.decouple_state_alignment && step.phase == crate::Phase::Prefill;
+            for (prefix_length, prompt_interior) in targets {
                 let Some(id) = self.last_snapshot_id.checked_add(1) else {
                     break;
                 };
-                let owner = match self
-                    .pool
-                    .allocate_request(request.state.sequence(), &self.state_demands)
-                {
-                    Ok(owner) => owner,
-                    // Snapshot caching is optional and cannot evict live work.
-                    Err(
-                        CachePoolError::InsufficientCapacity { .. }
-                        | CachePoolError::MetadataAllocation
-                        | CachePoolError::WriterIdExhausted,
-                    ) => break,
-                    Err(error) => return Err(error.into()),
+                let owner = if allow_evict {
+                    loop {
+                        match self
+                            .pool
+                            .allocate_request(request.state.sequence(), &self.state_demands)
+                        {
+                            Ok(owner) => break Some(owner),
+                            Err(CachePoolError::InsufficientCapacity { .. }) => {
+                                if !self.evict_one_prefix()? {
+                                    self.state_checkpoints_skipped_capacity += 1;
+                                    break None;
+                                }
+                            }
+                            Err(
+                                CachePoolError::MetadataAllocation
+                                | CachePoolError::WriterIdExhausted,
+                            ) => {
+                                self.state_checkpoints_skipped_capacity += 1;
+                                break None;
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                } else {
+                    match self
+                        .pool
+                        .allocate_request(request.state.sequence(), &self.state_demands)
+                    {
+                        Ok(owner) => Some(owner),
+                        // Snapshot caching is optional and cannot evict live work.
+                        Err(
+                            CachePoolError::InsufficientCapacity { .. }
+                            | CachePoolError::MetadataAllocation
+                            | CachePoolError::WriterIdExhausted,
+                        ) => {
+                            self.state_checkpoints_skipped_capacity += 1;
+                            None
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                };
+                let Some(owner) = owner else {
+                    break;
                 };
                 self.last_snapshot_id = id;
-                snapshots.push(StateSnapshotReservation {
-                    id,
-                    prefix_length: prefix_length as u32,
-                    history_write_end,
-                    owner,
-                    ready: false,
-                    prompt_interior: step.phase == crate::Phase::Prefill && !step.sample,
-                });
+                self.state_resources
+                    .get_mut(&request.request_id.get())
+                    .unwrap()
+                    .snapshots
+                    .push(StateSnapshotReservation {
+                        id,
+                        prefix_length,
+                        history_write_end,
+                        owner,
+                        ready: false,
+                        prompt_interior,
+                    });
             }
         }
         Ok(())
@@ -1855,9 +1975,27 @@ impl Drop for PagedKvResources {
 }
 
 fn prefix_alignment(layout: &KvLayout) -> Result<u32, CachePoolError> {
-    layout.groups().iter().try_fold(1u32, |alignment, group| {
-        lcm(alignment, group.block_tokens().get())
-    })
+    prefix_alignment_for_layout(layout, false)
+}
+
+fn prefix_alignment_for_layout(
+    layout: &KvLayout,
+    decouple_state_alignment: bool,
+) -> Result<u32, CachePoolError> {
+    let has_history = layout.groups().iter().any(|group| !group.is_recurrent());
+    if decouple_state_alignment && has_history {
+        layout
+            .groups()
+            .iter()
+            .filter(|group| !group.is_recurrent())
+            .try_fold(1u32, |alignment, group| {
+                lcm(alignment, group.block_tokens().get())
+            })
+    } else {
+        layout.groups().iter().try_fold(1u32, |alignment, group| {
+            lcm(alignment, group.block_tokens().get())
+        })
+    }
 }
 
 fn lcm(left: u32, right: u32) -> Result<u32, CachePoolError> {
@@ -3397,5 +3535,291 @@ mod tests {
             resources.clear_prefix_cache().unwrap();
             assert_eq!(resources.pool().free_parent_count(), 6);
         }
+    }
+
+    #[test]
+    fn decoupled_state_alignment_matches_128_while_decode_cadence_stays_4096() {
+        let layout = KvLayout::new(
+            16,
+            vec![
+                KvGroupLayout::new(128, 16, KvRetention::FullContext).unwrap(),
+                KvGroupLayout::new_with_family(
+                    4096,
+                    1,
+                    KvRetention::FullContext,
+                    super::super::kv::KvGroupFamily::State,
+                )
+                .unwrap(),
+                KvGroupLayout::new(128, 16, KvRetention::FullContext).unwrap(),
+            ],
+        )
+        .unwrap();
+        let mut resources = PagedKvResources::with_prefix_cache(layout).unwrap();
+        // Default coupled behavior stays 4096.
+        assert_eq!(resources.prefix_alignment(), Some(4096));
+        assert_eq!(resources.decode_checkpoint_alignment(), Some(4096));
+
+        // Decoupled prefix alignment with state_tracking_interval=128 -> 128 prefix, 4096 decode.
+        resources.set_decouple_state_alignment(true);
+        resources.set_interior_prefill_checkpoints(true);
+        resources.set_prefix_cache_policy(128, 65536).unwrap();
+        assert_eq!(resources.prefix_alignment(), Some(128));
+        assert_eq!(resources.decode_checkpoint_alignment(), Some(4096));
+        assert_eq!(resources.checkpoint_interval(), 65536);
+
+        let id = RequestId::new(NonZeroU64::new(1).unwrap());
+        let mut request = resources.attach(id, 0).unwrap();
+        // Single-step prefill of length 300 reserves interior boundary 256 (not 300).
+        resources.ensure_context(&mut request, 0, 300).unwrap();
+        let access = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id,
+                    state: &request,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(300).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        let slots = &access.groups[1].state.as_ref().unwrap().checkpoint_slots;
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].prefix_length, 256);
+        resources.release(access.lease);
+
+        // Decode at 384 (multiple of 128, not 4096) reserves 0 state checkpoints.
+        resources.ensure_context(&mut request, 383, 384).unwrap();
+        let access = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id,
+                    state: &request,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Decode,
+                    tokens: TokenRange {
+                        start: 383,
+                        count: NonZeroU32::new(1).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        assert!(access.groups[1].state.as_ref().unwrap().checkpoint_slots.is_empty());
+        resources.release(access.lease);
+
+        // Decode crossing 4096 reserves 1 state checkpoint at 4096.
+        resources.ensure_context(&mut request, 4095, 4096).unwrap();
+        let access = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id,
+                    state: &request,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Decode,
+                    tokens: TokenRange {
+                        start: 4095,
+                        count: NonZeroU32::new(1).unwrap(),
+                    },
+                    sample: true,
+                }],
+                0,
+            )
+            .unwrap();
+        let slots = &access.groups[1].state.as_ref().unwrap().checkpoint_slots;
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].prefix_length, 4096);
+        resources.release(access.lease);
+        resources.retire(request).unwrap();
+        resources.clear_prefix_cache().unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 16);
+    }
+
+    #[test]
+    fn prefill_state_checkpoint_evicts_lru_prefix_and_counts_capacity_skip() {
+        let layout = KvLayout::new(
+            4,
+            vec![
+                KvGroupLayout::new(4, 1, KvRetention::FullContext).unwrap(),
+                KvGroupLayout::new_with_family(
+                    16,
+                    1,
+                    KvRetention::FullContext,
+                    super::super::kv::KvGroupFamily::State,
+                )
+                .unwrap(),
+            ],
+        )
+        .unwrap();
+        let mut resources = PagedKvResources::with_prefix_cache(layout).unwrap();
+        resources.set_decouple_state_alignment(true);
+        resources.set_prefix_cache_policy(4, 65536).unwrap();
+
+        // Seed one cached prefix occupying 2 slabs (1 history + 1 state).
+        let id1 = RequestId::new(NonZeroU64::new(1).unwrap());
+        let mut req1 = resources.attach(id1, 0).unwrap();
+        resources.ensure_context(&mut req1, 0, 4).unwrap();
+        let access = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id1,
+                    state: &req1,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(4).unwrap(),
+                    },
+                    sample: false,
+                }],
+                0,
+            )
+            .unwrap();
+        let receipt = access.groups[1].state.as_ref().unwrap().checkpoint_slots[0].reservation_id;
+        resources.accept_state_checkpoints([(id1.get(), 4, 4, false)], &[receipt]).unwrap();
+        resources.finish_state_initialization([id1.get()]);
+        resources.release(access.lease);
+        resources.publish_ready_prefixes(&mut req1, &key(&[1, 2, 3, 4]), 4, true).unwrap();
+        resources.retire(req1).unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 2);
+        assert_eq!(resources.prefix_metrics().unwrap().entries, 1);
+
+        // Request 2 consumes the remaining 2 slabs (1 history + 1 live state), leaving 0 free slabs.
+        // Its prefill state checkpoint must evict the LRU cached prefix instead of skipping.
+        let id2 = RequestId::new(NonZeroU64::new(2).unwrap());
+        let mut req2 = resources.attach(id2, 0).unwrap();
+        resources.ensure_context(&mut req2, 0, 4).unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 0);
+        let access = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id2,
+                    state: &req2,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(4).unwrap(),
+                    },
+                    sample: false,
+                }],
+                0,
+            )
+            .unwrap();
+        assert_eq!(access.groups[1].state.as_ref().unwrap().checkpoint_slots.len(), 1);
+        assert_eq!(resources.prefix_metrics().unwrap().entries, 0);
+        assert_eq!(resources.prefix_metrics().unwrap().state_checkpoints_skipped_capacity, 0);
+        resources.release(access.lease);
+        resources.clear_drained_snapshots().unwrap();
+
+        // Now occupy the remaining 2 free slabs with a live blocker so 0 slabs and 0 cached entries remain.
+        let id3 = RequestId::new(NonZeroU64::new(3).unwrap());
+        let mut req3 = resources.attach(id3, 0).unwrap();
+        resources.ensure_context(&mut req3, 0, 4).unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 0);
+        let access = resources
+            .acquire(
+                &[RequestResourceRef {
+                    request_id: id3,
+                    state: &req3,
+                }],
+                &[SequenceStep {
+                    phase: Phase::Prefill,
+                    tokens: TokenRange {
+                        start: 0,
+                        count: NonZeroU32::new(4).unwrap(),
+                    },
+                    sample: false,
+                }],
+                0,
+            )
+            .unwrap();
+        assert!(access.groups[1].state.as_ref().unwrap().checkpoint_slots.is_empty());
+        assert_eq!(resources.prefix_metrics().unwrap().state_checkpoints_skipped_capacity, 1);
+        resources.release(access.lease);
+        resources.retire(req3).unwrap();
+        resources.retire(req2).unwrap();
+        resources.clear_prefix_cache().unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 4);
+    }
+
+    #[test]
+    fn restore_from_cache_evicts_other_lru_prefix_for_live_state_without_evicting_match() {
+        let layout = KvLayout::new(
+            6,
+            vec![
+                KvGroupLayout::new(4, 1, KvRetention::FullContext).unwrap(),
+                KvGroupLayout::new_with_family(
+                    16,
+                    1,
+                    KvRetention::FullContext,
+                    super::super::kv::KvGroupFamily::State,
+                )
+                .unwrap(),
+            ],
+        )
+        .unwrap();
+        let mut resources = PagedKvResources::with_prefix_cache(layout).unwrap();
+        resources.set_decouple_state_alignment(true);
+        resources.set_prefix_cache_policy(4, 65536).unwrap();
+
+        // Publish two independent 4-token prefixes (2 slabs each = 4 slabs cached, 2 free).
+        for (req_num, tokens) in [(1u64, [1, 2, 3, 4]), (2u64, [10, 20, 30, 40])] {
+            let id = RequestId::new(NonZeroU64::new(req_num).unwrap());
+            let mut req = resources.attach(id, 0).unwrap();
+            resources.ensure_context(&mut req, 0, 4).unwrap();
+            let access = resources
+                .acquire(
+                    &[RequestResourceRef {
+                        request_id: id,
+                        state: &req,
+                    }],
+                    &[SequenceStep {
+                        phase: Phase::Prefill,
+                        tokens: TokenRange {
+                            start: 0,
+                            count: NonZeroU32::new(4).unwrap(),
+                        },
+                        sample: false,
+                    }],
+                    0,
+                )
+                .unwrap();
+            let receipt = access.groups[1].state.as_ref().unwrap().checkpoint_slots[0].reservation_id;
+            resources.accept_state_checkpoints([(id.get(), 4, 4, false)], &[receipt]).unwrap();
+            resources.finish_state_initialization([id.get()]);
+            resources.release(access.lease);
+            resources.publish_ready_prefixes(&mut req, &key(&tokens), 4, false).unwrap();
+            resources.retire(req).unwrap();
+        }
+        // Occupy the remaining 2 slabs with a live request so free_slabs == 0 while 2 prefixes remain cached.
+        let blocker_id = RequestId::new(NonZeroU64::new(99).unwrap());
+        let mut blocker = resources.attach(blocker_id, 0).unwrap();
+        resources.ensure_context(&mut blocker, 0, 4).unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 0);
+        assert_eq!(resources.prefix_metrics().unwrap().entries, 2);
+
+        // Restoring the second prefix must evict the first (older LRU), never the matched second.
+        let id3 = RequestId::new(NonZeroU64::new(3).unwrap());
+        let mut req3 = resources.attach(id3, 0).unwrap();
+        let restored = resources
+            .restore_prefix(&mut req3, &key(&[10, 20, 30, 40, 50]))
+            .unwrap();
+        assert_eq!(restored, 4);
+        assert_eq!(resources.prefix_metrics().unwrap().entries, 1);
+        resources.retire(req3).unwrap();
+        resources.retire(blocker).unwrap();
+        resources.clear_prefix_cache().unwrap();
+        assert_eq!(resources.pool().free_parent_count(), 6);
     }
 }

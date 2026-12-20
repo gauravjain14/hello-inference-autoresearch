@@ -34,6 +34,7 @@ from resin_models_cuda.qwen4.indexing import (
     verify_rows,
 )
 from resin_models_cuda.qwen4.qsa_decode import qsa_decode, unit_rows
+from resin_models_cuda.qwen4.qsa_prefill import qsa_prefill, qsa_select_blocks_fused
 from resin_models_cuda.qwen4.qsa_scores import block_scores, index_page_rows, select_from_scores
 
 
@@ -72,15 +73,21 @@ def block_keys(
     cos: Tensor,
     sin: Tensor,
     block: int,
+    *,
+    group: int = 0,
+    shift: int = 0,
 ) -> Tensor:
     """[R, num_blocks, d] BF16 pooled, normalized, rotated block keys per cache row.
 
     ``cos``/``sin`` are [num_blocks, rotary] at the blocks' first positions. Blocks a
     row has not completed read whatever its page table points at; callers mask them.
     """
-    rows = cache.groups[0].slab_ids.shape[0]
-    positions = torch.arange(num_blocks * block, device=cos.device).expand(rows, -1)
-    raw = cache.index_rows[cache.index_key_rows(layer, positions)]
+    rows = cache.groups[group].slab_ids.shape[0]
+    positions = (torch.arange(num_blocks * block, device=cos.device) + shift).expand(rows, -1)
+    if group == 0:
+        raw = cache.index_rows[cache.index_key_rows(layer, positions)]
+    else:
+        raw = cache.index_rows[cache.index_key_rows(layer, positions, group=group)]
     pooled = raw.view(rows, num_blocks, block, -1).float().mean(2).to(raw.dtype)
     normed = rms_norm_one_centered(pooled, norm_weight, eps)
     return apply_partial_rotary(normed, cos, sin)
@@ -164,29 +171,39 @@ class QsaSparseRun:
         eager_wrapper: Any = None,
         graph: _GraphBuffers | None = None,
         queries_per_row: int | None = None,
+        group: int = 0,
+        shift: int = 0,
     ) -> None:
-        if (eager_wrapper is None) == (graph is None):
-            raise ValueError("QSA attention runs either eagerly or from graph buffers")
-        rows = cache.groups[0].slab_ids.shape[0]
+        if shift < 0:
+            raise ValueError(f"QSA storage shift must be non-negative, got {shift}")
+        if eager_wrapper is not None and graph is not None:
+            raise ValueError("QSA attention cannot take both an eager wrapper and graph buffers")
+        rows = cache.groups[group].slab_ids.shape[0]
         if queries_per_row is not None and positions.shape != (rows * queries_per_row,):
             raise ValueError("verification positions must be [rows * queries_per_row]")
         self.cache = cache
         self.geometry = geometry
         self.positions = positions
         self.num_blocks = num_blocks
+        self.group = group
+        self.shift = shift
         # Speculative verification: each cache row's T queries (row-major) score and
         # attend like decode queries, each against its own row's page table.
         self.queries_per_row = queries_per_row
         self.eager_wrapper = eager_wrapper
         self.graph = graph
-        self.keys4, self.values4 = kv_page_views(cache, geometry.block)
+        self.keys4, self.values4 = (
+            kv_page_views(cache, geometry.block)
+            if (eager_wrapper is not None or graph is not None)
+            else (None, None)
+        )
         self.page_rows: Tensor | None = None  # decode: built on the first layer's call
         self.units: Tensor | None = None  # split decode: KV units per page, built on the first layer's call
 
     @property
     def decode_queries(self) -> int:
         """Queries of a decode/verify run: one per cache row, or T per row when verifying."""
-        rows = self.cache.groups[0].slab_ids.shape[0]
+        rows = self.cache.groups[self.group].slab_ids.shape[0]
         return rows * (self.queries_per_row or 1)
 
     def _per_query(self, table: Tensor) -> Tensor:
@@ -209,36 +226,99 @@ class QsaSparseRun:
         block_cos: Tensor,
         block_sin: Tensor,
         *,
-        sorted: bool = True,
-    ) -> tuple[Tensor, Tensor]:
-        """Top blocks per query: (block ids [N, top] best first, valid counts [N]).
+        fused_select: bool = False,
+        pdl: bool = False,
+        return_counts: bool = True,
+    ) -> tuple[Tensor, Tensor | None]:
+        """Top blocks per query: (block ids [N, top] best first, valid counts [N] or None).
 
         One query per cache row (decode) scores blocks with the fused kernel over
-        each row's complete blocks; a short prompt tail (one row, <= 64 queries)
-        also takes the fused kernel to avoid eager block-key materialization.
+        each row's complete blocks; a prompt chunk (one row, many queries) builds
+        the row's block keys once and scores every query against them.
         """
         geometry = self.geometry
-        rows = self.cache.groups[0].slab_ids.shape[0]
-        queries = index_query.shape[0]
-        if self.queries_per_row is not None or rows == queries or (rows == 1 and queries <= 64):
+        rows = self.cache.groups[self.group].slab_ids.shape[0]
+        if self.queries_per_row is not None or rows == index_query.shape[0]:
             if self.page_rows is None:
-                base_pages = index_page_rows(self.cache, rows, self.num_blocks, geometry.block)
-                if self.queries_per_row is not None:
-                    self.page_rows = self._per_query(base_pages)
-                elif rows == 1 and queries > 1:
-                    self.page_rows = base_pages.expand(queries, -1).contiguous()
-                else:
-                    self.page_rows = base_pages
+                self.page_rows = self._per_query(
+                    index_page_rows(
+                        self.cache,
+                        rows,
+                        self.num_blocks,
+                        geometry.block,
+                        group=self.group,
+                        shift=self.shift,
+                    )
+                )
+            use_radix = (
+                index_query.is_cuda
+                and self.positions.is_cuda
+                and self.positions.dtype == torch.int64
+                and self.positions.is_contiguous()
+            )
             scores = block_scores(
-                self.cache.index_rows, self.page_rows, layer, index_query, self.positions,
-                norm_weight, eps, block_cos, block_sin, geometry.block,
+                self.cache.index_rows,
+                self.page_rows,
+                layer,
+                index_query,
+                self.positions,
+                norm_weight,
+                eps,
+                block_cos,
+                block_sin,
+                geometry.block,
+                shift=self.shift,
+                fill_invalid=not use_radix,
+                pdl=pdl if use_radix else False,
+                align_stride=4 if use_radix else 1,
             )
             return select_from_scores(
-                scores, self.positions, geometry.block, geometry.top_blocks, sorted=sorted
+                scores,
+                self.positions,
+                geometry.block,
+                geometry.top_blocks,
+                pdl=pdl if use_radix else False,
+                return_counts=return_counts,
             )
+        if fused_select and self.shift != 0 and rows == 1 and index_query.is_cuda:
+            if self.page_rows is None:
+                self.page_rows = index_page_rows(
+                    self.cache,
+                    1,
+                    self.num_blocks,
+                    geometry.block,
+                    group=self.group,
+                    shift=self.shift,
+                )[0].contiguous()
+            selected = qsa_select_blocks_fused(
+                index_query,
+                self.cache.index_rows,
+                self.page_rows,
+                self.positions,
+                norm_weight,
+                block_cos,
+                block_sin,
+                layer,
+                block=geometry.block,
+                top_blocks=geometry.top_blocks,
+                eps=eps,
+                shift=self.shift,
+                pdl=False,
+                sorted_output=True,
+            )
+            complete = torch.div(self.positions + 1, geometry.block, rounding_mode="floor")
+            return selected, torch.clamp(complete, max=min(geometry.top_blocks, self.num_blocks))
         keys = block_keys(
-            self.cache, layer, self.num_blocks, norm_weight, eps,
-            block_cos, block_sin, geometry.block,
+            self.cache,
+            layer,
+            self.num_blocks,
+            norm_weight,
+            eps,
+            block_cos,
+            block_sin,
+            geometry.block,
+            group=self.group,
+            shift=self.shift,
         )
         return select_blocks(index_query, keys, self.positions, geometry)
 
@@ -253,6 +333,10 @@ class QsaSparseRun:
         block_sin: Tensor,
     ) -> Tensor:
         """query [N, H, D]; index_query [N, H_idx, d]. Returns [N, H, D]."""
+        if self.shift != 0:
+            raise ValueError("FlashInfer 4-token paged decode does not support shifted storage")
+        if self.eager_wrapper is None and self.graph is None:
+            raise ValueError("FlashInfer QSA attention requires an eager wrapper or graph buffers")
         geometry = self.geometry
         selected, counts = self.select(
             layer, index_query, norm_weight, eps, block_cos, block_sin
@@ -289,34 +373,137 @@ class QsaSparseRun:
         block_sin: Tensor,
         *,
         pdl: bool,
+        query_chunk: int = 1024,
+        force_splits: int | None = None,
+        fused_select: bool = False,
     ) -> Tensor:
-        """Split-KV decode (qsa_decode.py), one query per cache row (T per row when verifying):
-        query and gate [N, H, D] give ``attention(query) * sigmoid(gate)`` [N, H * D]. Reads the
-        selected blocks straight from the 128-token KV units: no per-layer page list and no
-        FlashInfer plan. A verify query reads its own row's units up to its own position."""
+        """Split-KV decode (qsa_decode.py), one query per cache row (T per row when verifying,
+        or many prompt queries against one cache row): query and gate [N, H, D] give
+        ``attention(query) * sigmoid(gate)`` [N, H * D]. Reads the selected blocks straight from
+        the 128-token KV units: no per-layer page list and no FlashInfer plan."""
         geometry = self.geometry
-        rows = self.cache.groups[0].slab_ids.shape[0]
-        if query.shape[0] != self.decode_queries:
+        rows = self.cache.groups[self.group].slab_ids.shape[0]
+        prompt_queries = rows == 1 and self.queries_per_row is None and query.shape[0] > 1
+        if query.shape[0] != self.decode_queries and not prompt_queries:
             raise ValueError("split QSA decode takes one query per cache row (T when verifying)")
         selected, _ = self.select(
-            layer, index_query, norm_weight, eps, block_cos, block_sin, sorted=False
+            layer,
+            index_query,
+            norm_weight,
+            eps,
+            block_cos,
+            block_sin,
+            fused_select=fused_select,
+            pdl=pdl,
+            return_counts=False,
         )
         if self.units is None:
             self.units = self._per_query(
-                unit_rows(self.cache, rows, self.num_blocks, geometry.block)
+                unit_rows(
+                    self.cache,
+                    rows,
+                    self.num_blocks,
+                    geometry.block,
+                    group=self.group,
+                    shift=self.shift,
+                )
             ).contiguous()
-        return qsa_decode(
+        keys, values = (
+            self.cache.kv_tensors(self.group)
+            if self.group != 0
+            else (self.cache.keys, self.cache.values)
+        )
+        count = query.shape[0]
+        if count <= query_chunk:
+            return qsa_decode(
+                query.contiguous(),
+                gate,
+                keys,
+                values,
+                self.units,
+                layer,
+                selected,
+                self.positions,
+                scale=geometry.softmax_scale,
+                block=geometry.block,
+                pdl=pdl,
+                shift=self.shift,
+                force_splits=force_splits,
+            )
+        chunks = []
+        for start in range(0, count, query_chunk):
+            end = min(count, start + query_chunk)
+            chunk_units = self.units if self.units.shape[0] == 1 else self.units[start:end]
+            chunks.append(
+                qsa_decode(
+                    query[start:end].contiguous(),
+                    gate[start:end],
+                    keys,
+                    values,
+                    chunk_units,
+                    layer,
+                    selected[start:end],
+                    self.positions[start:end],
+                    scale=geometry.softmax_scale,
+                    block=geometry.block,
+                    pdl=pdl,
+                    shift=self.shift,
+                    force_splits=force_splits,
+                )
+            )
+        return torch.cat(chunks, dim=0)
+
+    def prefill_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        block_cos: Tensor,
+        block_sin: Tensor,
+        *,
+        pdl: bool,
+        out: Tensor | None = None,
+    ) -> Tensor:
+        """Fused SM90 block-sparse QSA prefill (qsa_prefill.py) over one cache row's
+        sparse prompt queries: query and gate [N, H, D] give ``attention(query) * sigmoid(gate)``
+        [N, H * D]. Caches the row's per-page index bases and KV unit ids across layers."""
+        geometry = self.geometry
+        rows = self.cache.groups[self.group].slab_ids.shape[0]
+        if rows != 1 or self.shift != 0:
+            raise ValueError(f"prefill_gated expects a single unshifted cache row, got rows={rows} shift={self.shift}")
+        if self.page_rows is None:
+            self.page_rows = index_page_rows(
+                self.cache, 1, self.num_blocks, geometry.block, group=self.group
+            )[0].contiguous()
+        if self.units is None:
+            self.units = (
+                unit_rows(self.cache, 1, self.num_blocks, geometry.block, group=self.group)[0]
+                .to(torch.int32)
+                .contiguous()
+            )
+        return qsa_prefill(
             query,
             gate,
+            index_query,
             self.cache.keys,
             self.cache.values,
+            self.cache.index_rows,
             self.units,
-            layer,
-            selected,
+            self.page_rows,
             self.positions,
+            norm_weight,
+            block_cos,
+            block_sin,
+            layer,
             scale=geometry.softmax_scale,
             block=geometry.block,
+            top_blocks=geometry.top_blocks,
+            eps=eps,
             pdl=pdl,
+            out=out,
         )
 
 
@@ -331,34 +518,62 @@ class QsaPromptPart:
 
 
 class QsaPromptRun:
-    """Every QSA query of one packed prompt forward under one FlashInfer plan.
+    """Every QSA query of one packed prompt forward.
 
-    The parts' queries are laid end to end in part order. A query's page-list length
-    depends only on its position, so the CSR is computed on the host
-    (:func:`stack_page_lists`) and planned once per forward. Each layer selects
-    blocks per part and rewrites the page ids in place (as the dense prefill plan
-    does), so no layer copies anything from the device to the host.
+    In reference mode (``fused=False``), every part shares one FlashInfer plan: the CSR
+    is computed on the host (:func:`stack_page_lists`) and planned once per forward, and
+    each layer selects blocks per part and rewrites page ids in place.
+
+    In fused mode (``fused=True``), single-query-per-row parts run ``decode_gated``
+    (split-KV) and multi-query parts run ``prefill_gated`` (SM90 adaptive block-sparse
+    prefill) with fused sigmoid gating, skipping the CSR, ``sparse_pages`` and FlashInfer.
     """
 
-    def __init__(self, parts: list[QsaPromptPart], geometry: QsaGeometry, wrapper: Any) -> None:
+    def __init__(
+        self,
+        parts: list[QsaPromptPart],
+        geometry: QsaGeometry,
+        wrapper: Any,
+        *,
+        fused: bool = False,
+        pdl: bool = False,
+    ) -> None:
         if not parts:
             raise ValueError("a QSA prompt run needs at least one part")
         if any(part.run.positions.numel() != len(part.host_positions) for part in parts):
             raise ValueError("QSA part's host and device positions disagree")
         self.parts, self.geometry, self.wrapper = parts, geometry, wrapper
-        self.lists = stack_page_lists(
-            [(part.host_positions, part.run.top) for part in parts], geometry.block
-        )
-        device = parts[0].run.positions.device
-        self.pages = torch.empty(self.lists.entries, dtype=torch.int32, device=device)
-        _plan(wrapper, self.lists.indptr, self.pages, self.lists.last, geometry)
-        self.keys4, self.values4 = parts[0].run.keys4, parts[0].run.values4
+        self.fused = fused
+        self.pdl = pdl
+        spans: list[tuple[int, int]] = []
+        offset = 0
+        for part in parts:
+            count = len(part.host_positions)
+            spans.append((offset, offset + count))
+            offset += count
+        self.query_spans = tuple(spans)
+        self.total_queries = offset
+        if fused:
+            self.lists = None
+            self.pages = None
+            self.keys4 = self.values4 = None
+        else:
+            self.lists = stack_page_lists(
+                [(part.host_positions, part.run.top) for part in parts], geometry.block
+            )
+            device = parts[0].run.positions.device
+            self.pages = torch.empty(self.lists.entries, dtype=torch.int32, device=device)
+            _plan(wrapper, self.lists.indptr, self.pages, self.lists.last, geometry)
+            self.keys4, self.values4 = parts[0].run.keys4, parts[0].run.values4
 
     def run(
         self, layer: int, query: Tensor, index_query: Tensor, norm_weight: Tensor, eps: float
     ) -> Tensor:
         """query [N, H, D]; index_query [N, H_idx, d] in part order. Returns [N, H, D]."""
+        if self.fused:
+            raise RuntimeError("fused QsaPromptRun requires run_gated")
         lists = self.lists
+        assert lists is not None and self.pages is not None
         if query.shape[0] != lists.queries:
             raise ValueError("QSA prompt queries disagree with the planned parts")
         geometry = self.geometry
@@ -373,6 +588,149 @@ class QsaPromptRun:
             _, base, _ = sparse_pages(run.cache, selected, counts, run.positions, geometry)
             place_part_pages(self.pages, base, span, layer_pages)
         return self.wrapper.run(query, (self.keys4, self.values4))
+
+    def run_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+        *,
+        out: Tensor | None = None,
+    ) -> Tensor:
+        """query and gate [N, H, D]; index_query [N, H_idx, d]. Returns [N, H * D]."""
+        if query.shape[0] != self.total_queries:
+            raise ValueError("QSA prompt queries disagree with the planned parts")
+        if not self.fused:
+            attended = self.run(layer, query, index_query, norm_weight, eps)
+            gated = sigmoid_gate(attended[None], gate[None])[0]
+            if out is not None:
+                out.copy_(gated)
+                return out
+            return gated
+        if len(self.parts) == 1:
+            part = self.parts[0]
+            run = part.run
+            if run.cache.groups[0].slab_ids.shape[0] == self.total_queries and run.num_blocks > 0:
+                gated = run.decode_gated(
+                    layer,
+                    query if query.is_contiguous() else query.contiguous(),
+                    gate,
+                    index_query,
+                    norm_weight,
+                    eps,
+                    *part.rotary,
+                    pdl=self.pdl,
+                )
+                if out is not None:
+                    out.copy_(gated)
+                    return out
+                return gated
+            return run.prefill_gated(
+                layer,
+                query,
+                gate,
+                index_query,
+                norm_weight,
+                eps,
+                *part.rotary,
+                pdl=self.pdl,
+                out=out,
+            )
+        target = (
+            out
+            if out is not None
+            else torch.empty(
+                (self.total_queries, query.shape[1] * query.shape[2]),
+                dtype=query.dtype,
+                device=query.device,
+            )
+        )
+        for part, (first, stop) in zip(self.parts, self.query_spans, strict=True):
+            run = part.run
+            q_part = query[first:stop]
+            g_part = gate[first:stop]
+            iq_part = index_query[first:stop]
+            if run.cache.groups[0].slab_ids.shape[0] == stop - first and run.num_blocks > 0:
+                target[first:stop] = run.decode_gated(
+                    layer,
+                    q_part if q_part.is_contiguous() else q_part.contiguous(),
+                    g_part,
+                    iq_part,
+                    norm_weight,
+                    eps,
+                    *part.rotary,
+                    pdl=self.pdl,
+                )
+            else:
+                run.prefill_gated(
+                    layer,
+                    q_part,
+                    g_part,
+                    iq_part,
+                    norm_weight,
+                    eps,
+                    *part.rotary,
+                    pdl=self.pdl,
+                    out=target[first:stop],
+                )
+        return target
+
+
+class QsaShiftedPromptRun:
+    """Sparse prompt queries against shifted storage (``MTP_GROUP``), run via ``qsa_decode``.
+
+    FlashInfer's 4-token paged decode assumes unshifted 4-token alignment; ``qsa_decode``
+    addresses each token directly and applies ``sigmoid(gate)`` in its merge kernel."""
+
+    def __init__(self, parts: list[QsaPromptPart], *, fused: bool = False) -> None:
+        if not parts:
+            raise ValueError("a shifted QSA prompt run needs at least one part")
+        if any(part.run.positions.numel() != len(part.host_positions) for part in parts):
+            raise ValueError("QSA part's host and device positions disagree")
+        self.parts = parts
+        self.fused = bool(fused)
+        spans, cursor = [], 0
+        for part in parts:
+            count = len(part.host_positions)
+            spans.append((cursor, cursor + count))
+            cursor += count
+        self.query_spans = tuple(spans)
+        self.queries = cursor
+
+    def run_gated(
+        self,
+        layer: int,
+        query: Tensor,
+        gate: Tensor,
+        index_query: Tensor,
+        norm_weight: Tensor,
+        eps: float,
+    ) -> Tensor:
+        """query, gate [N, H, D]; index_query [N, H_idx, d] -> gated [N, H * D]."""
+        if query.shape[0] != self.queries:
+            raise ValueError("shifted QSA prompt queries disagree with the planned parts")
+        out = torch.empty(
+            (self.queries, query.shape[1] * query.shape[2]),
+            dtype=query.dtype,
+            device=query.device,
+        )
+        for part, (first, stop) in zip(self.parts, self.query_spans, strict=True):
+            out[first:stop] = part.run.decode_gated(
+                layer,
+                query[first:stop],
+                gate[first:stop],
+                index_query[first:stop],
+                norm_weight,
+                eps,
+                *part.rotary,
+                pdl=False,
+                force_splits=None if (self.fused and query.is_cuda and (stop - first) <= 64) else 1,
+                fused_select=self.fused,
+            )
+        return out
 
 
 @dataclass(slots=True)
@@ -404,6 +762,7 @@ __all__ = [
     "QsaGeometry",
     "QsaPromptPart",
     "QsaPromptRun",
+    "QsaShiftedPromptRun",
     "QsaSparseRun",
     "apply_partial_rotary",
     "block_keys",

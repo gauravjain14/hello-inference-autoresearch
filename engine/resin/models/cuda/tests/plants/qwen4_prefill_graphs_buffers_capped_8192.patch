@@ -1,0 +1,7 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/prefill_graphs.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/prefill_graphs.py
+@@ -119,3 +119,3 @@
+         self._hyper = (buffer(config.hc_hidden_size), buffer(config.hc_hidden_size))
+-        self._attention_output = buffer(config.hidden_size)
++        self._attention_output = buffer(config.hidden_size)[:8192]
+         self._attention_logits = buffer(config.hc_count)

@@ -1,0 +1,18 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cache.py
+@@ -224,13 +224,9 @@ class Qwen4CacheGeometry:
+                 family=CacheGroupFamily.STATE,
+             ),
+         ]
+-        if self.include_mtp:
+-            groups.append(
+-                CacheGroupLayout(PAGE_TOKENS, blocks_per_slab=self.mtp_blocks_per_slab)
+-            )
+         return CacheLayout(
+             parent_capacity=slab_capacity,
+             groups=groups,
+-            decode_write_extra_tokens=int(self.include_mtp),
++            decode_write_extra_tokens=0,
+         )
+ 
+ 

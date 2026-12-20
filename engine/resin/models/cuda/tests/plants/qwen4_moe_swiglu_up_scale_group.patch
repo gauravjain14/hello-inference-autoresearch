@@ -1,0 +1,7 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/moe.py
+@@ -250,3 +250,3 @@
+     expert_scales = b_scale_ptr + expert * stride_bse
+     gate_scale_ptrs = expert_scales + (offs_bn // 128) * stride_bsn
+-    up_scale_ptrs = expert_scales + (offs_up // 128) * stride_bsn
++    up_scale_ptrs = expert_scales + (offs_bn // 128) * stride_bsn

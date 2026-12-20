@@ -16,6 +16,10 @@ pub struct PlanningConfig {
     /// A cap on the step's prefill row count (`None`: unbounded). Applied
     /// independently of `prefill_token_cap`; decode rows are outside it.
     pub prefill_row_cap: Option<NonZeroU32>,
+    /// The runner can materialize an interior state checkpoint inside a single
+    /// prefill step, so the final chunk runs to `prefill_length` without
+    /// splitting off a separate tail step.
+    pub interior_prefill_checkpoints: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -200,7 +204,9 @@ fn schedule_rows(
             let checkpoint_end = checkpoint_limit / alignment * alignment.get();
             if checkpoint_end > request.logical_context
                 && checkpoint_end < hard_end
-                && (splits_prompt_tail() || hard_end != request.prefill_length)
+                && ((!(config.interior_prefill_checkpoints && request.sample_at_prefill_end)
+                    && splits_prompt_tail())
+                    || hard_end != request.prefill_length)
             {
                 end = checkpoint_end;
             }
@@ -285,6 +291,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -306,6 +313,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -325,6 +333,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -342,6 +351,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -357,6 +367,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -372,6 +383,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -392,6 +404,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -419,6 +432,7 @@ mod tests {
                 checkpoint_interval: 0,
                 prefill_token_cap: None,
                 prefill_row_cap: None,
+                interior_prefill_checkpoints: false,
             },
         )
         .unwrap();
@@ -446,6 +460,7 @@ mod tests {
                     checkpoint_interval: 0,
                     prefill_token_cap: None,
                     prefill_row_cap: None,
+                    interior_prefill_checkpoints: false,
                 },
             ),
             Err(PlanningError::MixedPhases)
@@ -485,6 +500,7 @@ mod tests {
             checkpoint_interval: 0,
             prefill_token_cap: None,
             prefill_row_cap: None,
+            interior_prefill_checkpoints: false,
         }
     }
 
@@ -587,6 +603,7 @@ mod tests {
                     checkpoint_interval: interval,
                     prefill_token_cap: None,
                     prefill_row_cap: None,
+                    interior_prefill_checkpoints: false,
                 };
                 // The prefill rows see the budget left after one token per decoder.
                 let alone_config = PlanningConfig {
@@ -765,5 +782,32 @@ mod tests {
         );
         // Empty input stays empty.
         assert!(schedule_ready_prefix(&[], row_capped_only).unwrap().is_empty());
+    }
+
+    #[test]
+    fn interior_prefill_checkpoints_only_suppresses_tail_split_when_sampling() {
+        let cfg = PlanningConfig {
+            max_batch_tokens: NonZeroU32::new(1024),
+            prefill_chunk_size: NonZeroU32::new(1024).unwrap(),
+            checkpoint_alignment: NonZeroU32::new(128),
+            checkpoint_interval: 0,
+            prefill_token_cap: None,
+            prefill_row_cap: None,
+            interior_prefill_checkpoints: true,
+        };
+        // Normal sampling prompt runs in one step (no tail split).
+        let sampling = prefill(300, 0);
+        assert_eq!(
+            rows(&schedule_ready_prefix(&[sampling], cfg).unwrap()),
+            [(Phase::Prefill, 0, 300, true)]
+        );
+        // Prompt-only (max_output_tokens == 0, sample_at_prefill_end == false) still splits at 256
+        // so its prompt boundary checkpoint is preserved.
+        let mut prompt_only = prefill(300, 0);
+        prompt_only.sample_at_prefill_end = false;
+        assert_eq!(
+            rows(&schedule_ready_prefix(&[prompt_only], cfg).unwrap()),
+            [(Phase::Prefill, 0, 256, false)]
+        );
     }
 }

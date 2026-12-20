@@ -31,6 +31,9 @@ pub(crate) struct RunnerConfig {
     /// The runner executes MIXED plans (decode rows, then prefill rows).
     #[pyo3(get)]
     pub(super) mixed_steps: bool,
+    /// The runner can materialize an interior state checkpoint inside a single prefill step.
+    #[pyo3(get)]
+    pub(super) interior_prefill_checkpoints: bool,
 }
 
 impl Default for RunnerConfig {
@@ -42,6 +45,7 @@ impl Default for RunnerConfig {
             max_accepted_per_step: 1,
             cache_layout: None,
             mixed_steps: false,
+            interior_prefill_checkpoints: false,
         }
     }
 }
@@ -58,6 +62,7 @@ impl RunnerConfig {
                 .as_ref()
                 .map(|layout| layout.clone_ref(py)),
             mixed_steps: self.mixed_steps,
+            interior_prefill_checkpoints: self.interior_prefill_checkpoints,
         }
     }
 }
@@ -72,8 +77,10 @@ impl RunnerConfig {
         continuation_prefill = false,
         max_accepted_per_step = 1,
         cache_layout = None,
-        mixed_steps = false
+        mixed_steps = false,
+        interior_prefill_checkpoints = false
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
         max_batch_tokens: Option<u32>,
@@ -82,6 +89,7 @@ impl RunnerConfig {
         max_accepted_per_step: u32,
         cache_layout: Option<Py<CacheLayout>>,
         mixed_steps: bool,
+        interior_prefill_checkpoints: bool,
     ) -> PyResult<Self> {
         if max_accepted_per_step == 0 {
             return Err(PyValueError::new_err(
@@ -101,6 +109,7 @@ impl RunnerConfig {
             max_accepted_per_step,
             cache_layout,
             mixed_steps,
+            interior_prefill_checkpoints,
         })
     }
 

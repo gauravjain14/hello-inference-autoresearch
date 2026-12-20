@@ -18,7 +18,9 @@ use resin_http::{GenerationJob, MetricsEndpoint, RouteConfig, TokenCounter};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::Engine;
-use crate::http_session::{Session, count_tokens, render_pool, render_worker_count};
+use crate::http_session::{
+    Session, async_output_enabled, count_tokens, render_pool, render_worker_count,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AdmissionConfig {
@@ -44,6 +46,7 @@ pub(crate) struct NativeHttpServer {
     routes: RouteConfig,
     /// On SIGTERM, how long in-flight requests may finish; None leaves SIGTERM's default action.
     sigterm_drain: Option<Duration>,
+    async_output: bool,
     running: AtomicBool,
     shutdown: Mutex<Option<watch::Sender<bool>>>,
 }
@@ -110,6 +113,7 @@ impl NativeHttpServer {
         }
         let request_timeout = positive_seconds("request_timeout_s", request_timeout_s)?;
         let sigterm_drain = positive_seconds("sigterm_drain_s", sigterm_drain_s)?;
+        let async_output = async_output_enabled()?;
         let render_workers = render_worker_count(render_workers);
         let max_active_requests = max_active_requests.map_or_else(
             || {
@@ -177,6 +181,7 @@ impl NativeHttpServer {
                 request_timeout,
             },
             sigterm_drain,
+            async_output,
             running: AtomicBool::new(false),
             shutdown: Mutex::new(None),
         })
@@ -207,6 +212,7 @@ impl NativeHttpServer {
         let request_queue_capacity = self.request_queue_capacity;
         let admission = self.admission;
         let sigterm_drain = self.sigterm_drain;
+        let async_output = self.async_output;
         let result = py.detach(move || {
             run_server(
                 engine,
@@ -220,6 +226,7 @@ impl NativeHttpServer {
                 SocketAddr::new(host, port),
                 shutdown,
                 sigterm_drain,
+                async_output,
             )
         });
         {
@@ -255,6 +262,11 @@ impl NativeHttpServer {
         self.running.load(Ordering::Acquire)
     }
 
+    #[getter]
+    fn async_output(&self) -> bool {
+        self.async_output
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "_HttpServer(model={:?}, stream_interval={}, request_queue_capacity={}, max_active_requests={}, render_workers={}, admissions_per_step={}, enable_openai={}, enable_anthropic={}, enable_demo={}, enable_priority_scheduling={}, request_timeout_s={:?}, sigterm_drain_s={:?}, running={})",
@@ -288,6 +300,7 @@ fn run_server(
     address: SocketAddr,
     shutdown: watch::Sender<bool>,
     sigterm_drain: Option<Duration>,
+    async_output: bool,
 ) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -350,6 +363,7 @@ fn run_server(
                     admission,
                     actor_metrics,
                     &actor_model,
+                    async_output,
                 )
             };
             if let Err(error) = &result {
@@ -406,9 +420,17 @@ fn engine_actor(
     admission: AdmissionConfig,
     metrics: Option<MetricsEndpoint>,
     model: &str,
+    async_output: bool,
 ) -> Result<(), String> {
     let mut session = Python::attach(|py| {
-        Session::new(py, engine.clone_ref(py), recipe, stream_interval, renders)
+        Session::new(
+            py,
+            engine.clone_ref(py),
+            recipe,
+            stream_interval,
+            renders,
+            async_output,
+        )
     })
     .map_err(|error| format_python_error("HTTP session preparation failed", error))?;
     session.metrics = metrics.clone();

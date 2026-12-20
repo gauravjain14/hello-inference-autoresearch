@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/norms.py
+@@ -314,7 +314,7 @@
+     b = tok // tokens_per_row
+     t = tok % tokens_per_row
+     pos = tl.load(positions_ptr + b * pos_b_stride + t * pos_t_stride).to(tl.int64)
+-    physical = pos + SHIFT
++    physical = pos
+     table_row = tl.load(token_rows_ptr + tok).to(tl.int64) if IS_PACKED else b
+     logical = physical // PAGE
+     first = tl.load(first_blocks_ptr + table_row).to(tl.int64)

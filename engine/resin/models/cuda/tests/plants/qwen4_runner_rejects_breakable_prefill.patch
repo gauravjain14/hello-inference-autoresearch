@@ -1,0 +1,9 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -245,5 +245,5 @@
+         if not 0.0 < gpu_memory_utilization < 1.0:
+             raise ValueError("gpu_memory_utilization must be between zero and one")
+-        if cuda_graph_prefill not in ("disabled", "breakable"):
++        if cuda_graph_prefill != "disabled":
+             raise ValueError("Qwen4 cuda_graph_prefill must be 'disabled' or 'breakable'")
+         if type(speculative_draft_tokens) is not int or speculative_draft_tokens < 0:

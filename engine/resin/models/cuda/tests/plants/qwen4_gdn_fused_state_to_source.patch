@@ -1,0 +1,9 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
+@@ -174,5 +174,5 @@
+     b_h *= tl.exp(b_g)
+     b_v = (b_v - tl.sum(b_h * b_k[:, None], 0)) * b_beta
+     b_h += b_k[:, None] * b_v[None, :]
+-    tl.store(states + dst + tile, b_h)
++    tl.store(states + src + tile, b_h)
+     b_o = tl.sum(b_h * b_q[:, None], 0).to(tl.bfloat16).to(tl.float32)

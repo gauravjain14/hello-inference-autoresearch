@@ -1,0 +1,9 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/checkpoint.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/checkpoint.py
+@@ -122,5 +122,5 @@
+     offset = 0
+     for index in range(count):
+-        part = shards.pop(index)
++        part = shards[index]
+         end = offset + int(part.shape[0])
+         table[offset:end].copy_(part)

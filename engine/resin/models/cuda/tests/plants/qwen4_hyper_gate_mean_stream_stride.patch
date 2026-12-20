@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/hyper.py
+@@ -204,7 +204,7 @@ def _gate_mean_kernel(
+     path's cuBLAS up GEMM (``up`` is its BF16 output, as the reference rounds it)."""
+     row = tl.program_id(0).to(tl.int64)
+     columns = tl.program_id(1) * BLOCK_COLUMNS + tl.arange(0, BLOCK_COLUMNS)
+-    features = tl.arange(0, STREAMS)[:, None] * HIDDEN + columns[None, :]
++    features = tl.arange(0, STREAMS)[:, None] * BLOCK_COLUMNS + columns[None, :]
+     if USE_PDL:
+         tl.extra.cuda.gdc_wait()
+     raw = tl.load(up + row * (STREAMS * HIDDEN) + features).to(tl.float32)

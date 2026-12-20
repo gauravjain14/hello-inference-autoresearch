@@ -226,11 +226,11 @@ impl<T> PrefixCache<T> {
         0
     }
 
-    pub(crate) fn find(
+    pub(crate) fn find_hash(
         &mut self,
         key: &PrefixKey<'_>,
         max_prefix_tokens: usize,
-    ) -> Option<(u32, &T)> {
+    ) -> Option<(u32, PrefixHash)> {
         let alignment = self.alignment as usize;
         let usable = key.len().saturating_sub(1).min(max_prefix_tokens) / alignment * alignment;
         // Each snapshot owns all its required pages: an evicted shorter
@@ -241,14 +241,21 @@ impl<T> PrefixCache<T> {
             let hash = (prefix.namespace.len(), *digest);
             if self.entries.contains(&hash) {
                 self.hits = self.hits.saturating_add(1);
-                return Some((
-                    (index as u32 + 1) * self.alignment,
-                    &self.entries.get(&hash).unwrap().value,
-                ));
+                let _ = self.entries.get(&hash);
+                return Some(((index as u32 + 1) * self.alignment, hash));
             }
         }
         self.misses = self.misses.saturating_add(1);
         None
+    }
+
+    pub(crate) fn find(
+        &mut self,
+        key: &PrefixKey<'_>,
+        max_prefix_tokens: usize,
+    ) -> Option<(u32, &T)> {
+        let (length, hash) = self.find_hash(key, max_prefix_tokens)?;
+        Some((length, &self.entries.peek(&hash).unwrap().value))
     }
 
     #[cfg(test)]
@@ -442,6 +449,15 @@ impl<T> PrefixCache<T> {
         self.release_link(hash);
         self.evictions = self.evictions.saturating_add(1);
         Some((hash, snapshot.value, snapshot.retained || snapshot.stored))
+    }
+
+    /// Evict the least-recently-used entry unless it is `protected` (e.g. the snapshot currently being restored).
+    pub(crate) fn evict_lru_except(&mut self, protected: PrefixHash) -> Option<(PrefixHash, T, bool)> {
+        if self.entries.peek_lru().is_some_and(|(&hash, _)| hash != protected) {
+            self.evict_lru_hashed()
+        } else {
+            None
+        }
     }
 
     pub(crate) fn len(&self) -> usize {

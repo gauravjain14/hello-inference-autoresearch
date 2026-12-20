@@ -137,8 +137,6 @@ class PackedRows:
         self.last_tokens = torch.tensor(
             [end - 1 for end in ends], dtype=torch.long, device=device
         )
-        self.row_starts = torch.tensor(starts, dtype=torch.long, device=device)
-        self.row_ends = torch.tensor(ends, dtype=torch.long, device=device)
         self._layouts: dict[int, StateLayout] = {}
 
     def layout(self, state: int) -> StateLayout:
@@ -169,17 +167,21 @@ class PackedRows:
 class DraftPrefillPlan:
     """The MTP drafter's passes after one packed prompt forward (host lists).
 
-    The drafter at position p reads the target's multi stream at p and the token at
-    p + 1. Row r (packed tokens ``starts[r]:ends[r]`` at positions ``contexts[r]``
-    on) gets one pass per position from ``firsts[r]`` (its chunk's first position
-    minus one, or 0 for a fresh prompt) through its last token's position; the last
-    pass reads the token sampled after the chunk (its anchor) and its output seeds
-    the row's next draft. Passes are laid end to end by row (``spans``).
+    The drafter at logical position p reads the target's multi stream at p and the
+    token at p + 1, writing shifted ``MTP_GROUP`` physical slot p + 1. Row r (packed
+    tokens ``starts[r]:ends[r]`` at positions ``contexts[r]`` on) gets one pass per
+    logical position from ``context - 1`` (or 0 when ``context == 0``) through
+    ``context + len - 2``, so every write lands in physical slots
+    ``context .. context + len - 1`` (inside the row's writable prefill lease and
+    never inside shared read-only prefix pages ``< context``). A 1-token fresh row
+    (``context == 0, len == 1``) has no prefill pass and is omitted from ``rows``;
+    the anchor pass at ``end - 1`` runs on the first decode step (``_initialize_drafts``)
+    at physical slot ``end`` inside the decode lease.
 
-    ``ids`` index ``cat(token_ids [T], anchors [N])``; ``streams`` index
-    ``cat(previous [N], multi [T])`` (row r's stream before its chunk is ``r``,
-    packed token i's is ``N + i``); ``positions`` are the passes' positions and
-    ``seeds`` each row's anchor pass.
+    ``ids`` index ``token_ids [T]``; ``streams`` index ``cat(previous [N], multi [T])``
+    (row r's stream before its chunk is ``r``, packed token i's is ``N + i``);
+    ``positions`` are the passes' logical positions, laid end to end over ``rows``
+    (``spans``), starting at ``firsts``.
     """
 
     ids: tuple[int, ...]
@@ -187,60 +189,209 @@ class DraftPrefillPlan:
     positions: tuple[int, ...]
     spans: tuple[tuple[int, int], ...]
     firsts: tuple[int, ...]
-    seeds: tuple[int, ...]
+    rows: tuple[int, ...]
 
 
 def draft_prefill_plan(
-    starts: Sequence[int],
-    ends: Sequence[int],
-    contexts: Sequence[int],
-    *,
-    skip_prev_rows: Sequence[int] | set[int] | frozenset[int] = (),
+    starts: Sequence[int], ends: Sequence[int], contexts: Sequence[int]
 ) -> DraftPrefillPlan:
     """:class:`DraftPrefillPlan` of packed rows ``starts[r]:ends[r]`` whose first
-    tokens sit at positions ``contexts[r]``.
-
-    Rows in ``skip_prev_rows`` (fresh prefix-cache hits whose pages ``< context`` are
-    shared read-only) start at ``start + 1`` so the drafter only writes into the row's
-    own private writable pages at positions ``>= context``.
-    """
+    tokens sit at positions ``contexts[r]``."""
     count = len(starts)
     if not (len(ends) == len(contexts) == count) or not count:
         raise ValueError("draft prefill plan needs one start, end and context per row")
-    skip_prev = set(skip_prev_rows)
-    tokens = ends[-1]
-    ids, streams, positions, spans, firsts, seeds = [], [], [], [], [], []
+    ids, streams, positions, spans, firsts, rows = [], [], [], [], [], []
     for row, (start, end, context) in enumerate(zip(starts, ends, contexts, strict=True)):
-        # Pass at the position before token i reads token i and the stream before it.
-        use_prev = context > 0 and row not in skip_prev
-        first = start if use_prev else start + 1
+        # Pass at the logical position before token i reads token i and the stream before it.
+        first = start if context > 0 else start + 1
+        if first >= end:
+            continue
         span_start = len(ids)
-        if first < end:
-            ids.extend(range(first, end))
-            if use_prev:
-                streams.append(row)
-                if start + 1 < end:
-                    streams.extend(range(count + start, count + end - 1))
-            else:
-                streams.extend(range(count + start, count + end - 1))
-        # The anchor pass: the sampled token after the chunk, the last token's stream.
-        seeds.append(len(ids))
-        ids.append(tokens + row)
-        streams.append(count + end - 1)
+        for token in range(first, end):
+            ids.append(token)
+            streams.append(row if token == start else count + token - 1)
         first_position = context + first - start - 1
-        span_len = len(ids) - span_start
-        positions.extend(range(first_position, first_position + span_len))
+        positions.extend(range(first_position, first_position + len(ids) - span_start))
         spans.append((span_start, len(ids)))
         firsts.append(first_position)
+        rows.append(row)
     return DraftPrefillPlan(
-        tuple(ids), tuple(streams), tuple(positions), tuple(spans), tuple(firsts), tuple(seeds)
+        tuple(ids), tuple(streams), tuple(positions), tuple(spans), tuple(firsts), tuple(rows)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PrefillCheckpoints:
+    """Interior prefill boundary checkpoints materialized inside one packed forward.
+
+    Each entry targets one packed row ``row`` at ``local_offset`` tokens into that
+    row (``0 < local_offset < ends[row] - starts[row]``), i.e. packed token boundary
+    ``packed_end = starts[row] + local_offset`` (the state after token ``packed_end - 1``).
+    """
+
+    rows: tuple[int, ...]
+    local_offsets: tuple[int, ...]
+    packed_ends: tuple[int, ...]
+    last_tokens: Tensor
+    split_row_indices: Tensor
+    single_row_cu_prefix: Tensor | None
+    single_row_cu_tail: Tensor | None
+    phase1_indices: Tensor | None
+    phase1_cu_seqlens: Tensor | None
+    phase2_indices: Tensor | None
+    phase2_cu_seqlens: Tensor | None
+
+    @classmethod
+    def from_rows(
+        cls, packing: PackedRows, entries: Sequence[tuple[int, int]]
+    ) -> PrefillCheckpoints:
+        if not entries:
+            raise ValueError("PrefillCheckpoints requires at least one entry")
+        ordered = sorted(entries, key=lambda item: item[0])
+        rows: list[int] = []
+        offsets: list[int] = []
+        packed_ends: list[int] = []
+        seen: set[int] = set()
+        for row, local_offset in ordered:
+            if not 0 <= row < packing.count:
+                raise ValueError(f"checkpoint row {row} is outside packed batch of {packing.count}")
+            if row in seen:
+                raise ValueError(f"multiple interior checkpoints for packed row {row}")
+            row_len = packing.ends[row] - packing.starts[row]
+            if not 0 < local_offset < row_len:
+                raise ValueError(
+                    f"interior checkpoint offset {local_offset} must lie strictly inside (0, {row_len})"
+                )
+            seen.add(row)
+            rows.append(row)
+            offsets.append(local_offset)
+            packed_ends.append(packing.starts[row] + local_offset)
+
+        device = packing.device
+        last_tokens = torch.tensor([pe - 1 for pe in packed_ends], dtype=torch.long, device=device)
+        split_row_indices = torch.tensor(rows, dtype=torch.long, device=device)
+        if packing.count == 1:
+            p_end = packed_ends[0]
+            return cls(
+                rows=tuple(rows),
+                local_offsets=tuple(offsets),
+                packed_ends=tuple(packed_ends),
+                last_tokens=last_tokens,
+                split_row_indices=split_row_indices,
+                single_row_cu_prefix=torch.tensor([0, p_end], dtype=torch.long, device=device),
+                single_row_cu_tail=torch.tensor(
+                    [0, packing.tokens - p_end], dtype=torch.long, device=device
+                ),
+                phase1_indices=None,
+                phase1_cu_seqlens=None,
+                phase2_indices=None,
+                phase2_cu_seqlens=None,
+            )
+
+        split_map = dict(zip(rows, packed_ends, strict=True))
+        p1_idx: list[int] = []
+        p1_cu = [0]
+        p2_idx: list[int] = []
+        p2_cu = [0]
+        for r in range(packing.count):
+            start, end = packing.starts[r], packing.ends[r]
+            mid = split_map.get(r, end)
+            p1_idx.extend(range(start, mid))
+            p1_cu.append(len(p1_idx))
+            if r in split_map:
+                p2_idx.extend(range(mid, end))
+                p2_cu.append(len(p2_idx))
+        return cls(
+            rows=tuple(rows),
+            local_offsets=tuple(offsets),
+            packed_ends=tuple(packed_ends),
+            last_tokens=last_tokens,
+            split_row_indices=split_row_indices,
+            single_row_cu_prefix=None,
+            single_row_cu_tail=None,
+            phase1_indices=torch.tensor(p1_idx, dtype=torch.long, device=device),
+            phase1_cu_seqlens=torch.tensor(p1_cu, dtype=torch.long, device=device),
+            phase2_indices=torch.tensor(p2_idx, dtype=torch.long, device=device),
+            phase2_cu_seqlens=torch.tensor(p2_cu, dtype=torch.long, device=device),
+        )
+
+
+@dataclass(slots=True)
+class PrefillCheckpointCapture:
+    """Mutable collector filled by ``Qwen4TextModel.forward`` for interior checkpoints."""
+
+    plan: PrefillCheckpoints
+    recurrent_layers: list[Tensor]
+    conv_layers: list[Tensor]
+    ple: tuple[Tensor, Tensor] | None = None
+    multi: Tensor | None = None
+
+    @classmethod
+    def for_plan(cls, plan: PrefillCheckpoints) -> PrefillCheckpointCapture:
+        return cls(plan=plan, recurrent_layers=[], conv_layers=[])
+
+
+def extract_conv_tails(
+    tokens: Tensor,
+    init_states: Tensor,
+    packing: PackedRows,
+    checkpoints: PrefillCheckpoints,
+) -> Tensor:
+    """Extract causal conv1d tail ``[M, C, S]`` at each interior checkpoint boundary.
+
+    ``tokens`` is ``[T, C]``; ``init_states`` is ``[N, C, S]``.
+    """
+    state_len = init_states.shape[-1]
+    parts = []
+    for row, off, p_end in zip(
+        checkpoints.rows, checkpoints.local_offsets, checkpoints.packed_ends, strict=True
+    ):
+        if off >= state_len:
+            parts.append(tokens[p_end - state_len : p_end].transpose(0, 1))
+        else:
+            start = packing.starts[row]
+            parts.append(
+                torch.cat(
+                    (init_states[row, :, off:], tokens[start:p_end].transpose(0, 1)),
+                    dim=-1,
+                )
+            )
+    return torch.stack(parts, dim=0).contiguous()
+
+
+def extract_ngram_tails(
+    token_ids: Tensor,
+    init_context: Tensor,
+    packing: PackedRows,
+    checkpoints: PrefillCheckpoints,
+) -> Tensor:
+    """Extract n-gram token history ``[M, S]`` (int64) at each interior checkpoint boundary.
+
+    ``token_ids`` is ``[1, T]``; ``init_context`` is ``[N, S]``.
+    """
+    state_len = init_context.shape[-1]
+    parts = []
+    for row, off, p_end in zip(
+        checkpoints.rows, checkpoints.local_offsets, checkpoints.packed_ends, strict=True
+    ):
+        if off >= state_len:
+            parts.append(token_ids[0, p_end - state_len : p_end].long())
+        else:
+            start = packing.starts[row]
+            parts.append(
+                torch.cat((init_context[row, off:], token_ids[0, start:p_end].long()), dim=0)
+            )
+    return torch.stack(parts, dim=0).contiguous()
 
 
 __all__ = [
     "DraftPrefillPlan",
     "PackedRows",
+    "PrefillCheckpointCapture",
+    "PrefillCheckpoints",
     "StateLayout",
     "draft_prefill_plan",
+    "extract_conv_tails",
+    "extract_ngram_tails",
     "packed_slab_locations",
 ]

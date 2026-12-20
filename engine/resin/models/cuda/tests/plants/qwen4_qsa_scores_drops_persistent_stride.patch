@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/qsa_scores.py
+@@ -177,7 +177,7 @@
+         elif FILL_INVALID:
+             result = tl.full([TILE], float("-inf"), dtype=tl.float32)
+             tl.store(row_score_base + blocks, result, mask=blocks < num_blocks)
+-        tile += num_tiles_grid
++        tile = total_tiles
+ 
+ 
+ def index_page_rows(

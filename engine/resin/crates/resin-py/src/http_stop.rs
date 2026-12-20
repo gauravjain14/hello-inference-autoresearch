@@ -21,6 +21,10 @@ impl StopFilter {
         })
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.stops.is_empty()
+    }
+
     pub fn stopped(&self) -> bool {
         self.matched.is_some()
     }

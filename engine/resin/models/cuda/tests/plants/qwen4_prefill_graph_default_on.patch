@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/prefill_graphs.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/prefill_graphs.py
+@@ -45,7 +45,7 @@
+     """The Qwen4 prompt graph policy, ``RESIN_QWEN4_PREFILL_GRAPH``: "breakable" captures the layer
+     regions (it needs RESIN_QWEN4_HC_PREFILL=fused); unset or "disabled" runs prompts eagerly. Opt-in
+     until a gate makes it the default; any other value is an error."""
+-    value = os.environ.get(POLICY_ENV, "disabled")
++    value = os.environ.get(POLICY_ENV, "breakable")
+     if value not in POLICIES:
+         raise ValueError(f"{POLICY_ENV}={value!r}; expected one of {POLICIES}")
+     return value

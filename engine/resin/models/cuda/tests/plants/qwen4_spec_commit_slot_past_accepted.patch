@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -790,7 +790,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+         config, geometry = self.config, self.cache_geometry
+-        committed = positions + accepted
++        committed = positions + accepted + 1
+         gdn_commit(
+             pool,
+             config.linear_layer_count,
+             pool.destination,
+             cache.state_offsets(committed),

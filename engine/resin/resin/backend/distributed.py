@@ -126,6 +126,7 @@ def _runner_signature(config: RunnerConfig):
         config.prefill_chunk_size,
         config.continuation_prefill,
         config.max_accepted_per_step,
+        getattr(config, "interior_prefill_checkpoints", False),
         geometry,
     )
 

@@ -1,0 +1,14 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -667,10 +667,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+         sequences = [int(sequence) for sequence in plan.sequence_ids]
+         assert self.speculative_max_batch is not None
+         if plan.phase == BatchPhase.PREFILL:
+-            covered = all(
+-                int(context) == 0 or sequence in self._drafting
+-                for sequence, context in zip(sequences, plan.context_lengths, strict=True)
+-            )
++            covered = True
+         else:
+             covered = self._drafting.issuperset(sequences)
+         if covered and len(sequences) <= self.speculative_max_batch:

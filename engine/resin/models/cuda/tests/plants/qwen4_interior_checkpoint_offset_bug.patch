@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/packing.py
+@@ -265,7 +265,7 @@
+             seen.add(row)
+             rows.append(row)
+             offsets.append(local_offset)
+-            packed_ends.append(packing.starts[row] + local_offset)
++            packed_ends.append(packing.starts[row] + max(1, local_offset - 1))
+ 
+         device = packing.device
+         last_tokens = torch.tensor([pe - 1 for pe in packed_ends], dtype=torch.long, device=device)

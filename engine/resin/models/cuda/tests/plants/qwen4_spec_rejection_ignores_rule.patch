@@ -1,0 +1,13 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -1650,9 +1650,7 @@ class Qwen4CudaRunner(Qwen3_5CudaRunner):
+         from resin.backend.cuda import verification
+ 
+         verify_fn = (
+-            (lambda d, dl, t, tl, p: verification.verify(d, dl, t, tl, p, sampling))
+-            if verification.rule() == verification.REJECTION
+-            else None
++            None
+         )
+ 
+         def launch() -> None:

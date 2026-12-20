@@ -3287,3 +3287,148 @@ fn the_next_turn_resumes_at_the_prompt_boundary_from_prefix_storage() {
     assert_eq!(on.host_cached_tokens, 28, "{on:?}");
     assert_eq!(off.prefill_compute_tokens - on.prefill_compute_tokens, 28, "{off:?}\n{on:?}");
 }
+
+#[test]
+fn decoupled_state_alignment_reuses_128_tok_prompt_boundary_and_shared_junction() {
+    for interior_prefill_checkpoints in [false, true] {
+        let layout = KvLayout::new(
+            32,
+            vec![
+                KvGroupLayout::new(128, 8, KvRetention::FullContext).unwrap(),
+                KvGroupLayout::new_with_family(
+                    4096,
+                    1,
+                    KvRetention::FullContext,
+                    KvGroupFamily::State,
+                )
+                .unwrap(),
+                KvGroupLayout::new(128, 8, KvRetention::FullContext).unwrap(),
+            ],
+        )
+        .unwrap();
+        let mut engine = EngineCore::new(
+            RunnerConfig {
+                cache_layout: Some(layout),
+                continuation_prefill: true,
+                max_accepted_per_step: 3,
+                interior_prefill_checkpoints,
+                ..Default::default()
+            },
+            4,
+            8192,
+            SchedulerConfig {
+                max_batch_tokens: NonZeroU32::new(4096),
+                prefill_chunk_size: NonZeroU32::new(4096).unwrap(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+        engine.set_decouple_state_alignment(true).unwrap();
+        engine.set_prefix_cache_policy(128, 65536).unwrap();
+        engine.enable_metrics().unwrap();
+
+        assert_eq!(engine.prefix_alignment(), Some(128));
+        assert_eq!(engine.decode_checkpoint_alignment(), Some(4096));
+        assert_eq!(engine.prefix_cache_checkpoint_interval(), Some(65536));
+
+        let mut model = Model {
+            report_checkpoints: true,
+            interior_checkpoints: interior_prefill_checkpoints,
+            ..Default::default()
+        };
+        // 1. Prompt of length L=600 resubmitted with a suffix restores floor((600-1)/128)*128 = 512.
+        let prompt1: Vec<u32> = (1..=600).collect();
+        let req1 = engine.submit(input(prompt1.clone(), 4)).unwrap();
+        let mut prefill_counts = Vec::new();
+        while !req1.done() {
+            let plan = engine.prepare_step(&mut model, None).unwrap().unwrap();
+            if plan.phase == resin_core::Phase::Prefill {
+                prefill_counts.push(plan.token_ids.len());
+            }
+            let out = model.forward(plan).unwrap();
+            engine.complete_step_with(&mut model, Ok(out.view()), Ok).unwrap();
+        }
+        req1.take_result().unwrap();
+        if interior_prefill_checkpoints {
+            assert_eq!(prefill_counts, vec![600], "single-step prefill without tail split");
+        } else {
+            assert_eq!(prefill_counts, vec![512, 88], "tail step <= 128 tokens");
+            assert!(prefill_counts[1] <= 128);
+        }
+        // Only 1 retained state snapshot slab for this turn (no periodic snapshots, no decode checkpoints at 600..604).
+        let state_slabs_after_turn1 = engine.cache_metrics().unwrap().groups[1].occupied_slabs;
+        assert_eq!(state_slabs_after_turn1, 1);
+
+        // Resubmit prompt1 + 100 new suffix tokens: must restore 512 tokens.
+        let mut turn2 = prompt1.clone();
+        turn2.extend(10_001..=10_100);
+        let req2 = engine.submit(input(turn2, 2)).unwrap();
+        let mut turn2_prefill_counts = Vec::new();
+        while !req2.done() {
+            let plan = engine.prepare_step(&mut model, None).unwrap().unwrap();
+            if plan.phase == resin_core::Phase::Prefill {
+                turn2_prefill_counts.push(plan.token_ids.len());
+            }
+            let out = model.forward(plan).unwrap();
+            engine.complete_step_with(&mut model, Ok(out.view()), Ok).unwrap();
+        }
+        req2.take_result().unwrap();
+        let total_turn2_prefill: usize = turn2_prefill_counts.iter().sum();
+        assert_eq!(total_turn2_prefill, 700 - 512, "restored floor((600-1)/128)*128 = 512");
+        if interior_prefill_checkpoints {
+            assert_eq!(turn2_prefill_counts, vec![188]);
+        } else {
+            assert_eq!(turn2_prefill_counts, vec![128, 60]);
+        }
+
+        // 2. Two prompts diverging at S=300 record the shared junction floor(300/128)*128 = 256
+        // via observe_prompt, so the second checkpoints 256 and a third diverging prompt restores 256.
+        engine.clear_prefix_cache().unwrap();
+        let shared: Vec<u32> = (50_000..50_300).collect();
+        let mut branch_a = shared.clone();
+        branch_a.extend(60_000..60_200);
+        let mut branch_b = shared.clone();
+        branch_b.extend(70_000..70_200);
+        let mut branch_c = shared;
+        branch_c.extend(80_000..80_200);
+        for prompt in [branch_a, branch_b] {
+            let req = engine.submit(input(prompt, 1)).unwrap();
+            while engine.has_work() {
+                engine.step(&mut model).unwrap();
+            }
+            req.take_result().unwrap();
+        }
+        let before_c = engine.metrics_snapshot().unwrap().prefill_compute_tokens;
+        let req_c = engine.submit(input(branch_c, 1)).unwrap();
+        while engine.has_work() {
+            engine.step(&mut model).unwrap();
+        }
+        req_c.take_result().unwrap();
+        let after_c = engine.metrics_snapshot().unwrap().prefill_compute_tokens;
+        assert_eq!(
+            after_c - before_c,
+            500 - 256,
+            "diverging prompt restored floor(300/128)*128 = 256 shared prefix tokens"
+        );
+
+        // 3. Decode overlap continuation stays enabled across 128-token boundary (cadence is 4096).
+        engine.clear_prefix_cache().unwrap();
+        let decode_req = engine.submit(input((1..=127).collect(), 32)).unwrap();
+        // Run prefill step [0..127), then prepare an overlap decode step at position 127..128.
+        let plan = engine.prepare_step(&mut model, None).unwrap().unwrap();
+        assert_eq!(plan.phase, resin_core::Phase::Prefill);
+        let out = model.forward(plan).unwrap();
+        engine.complete_step_with(&mut model, Ok(out.view()), Ok).unwrap();
+        let decode_plan = engine.prepare_overlap_step(&mut model, None).unwrap().unwrap();
+        assert_eq!(decode_plan.phase, resin_core::Phase::Decode);
+        assert!(
+            engine.has_continuation(),
+            "decode overlap continuation must remain allowed across 128-tok boundaries when decode cadence is 4096"
+        );
+        let out = model.forward(decode_plan).unwrap();
+        engine.complete_step_with(&mut model, Ok(out.view()), Ok).unwrap();
+        engine.cancel(&mut model, &decode_req).unwrap();
+        engine.close(&mut model).unwrap();
+    }
+}

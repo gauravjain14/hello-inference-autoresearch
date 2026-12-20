@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
+@@ -380,7 +380,7 @@ def _conv_verify_kernel(
+     w2 = tl.load(weight + o_c * W + 2, valid, other=0).to(tl.float32)
+     w3 = tl.load(weight + o_c * W + 3, valid, other=0).to(tl.float32)
++    src = states + tl.load(source + i_n) + layer_offset + o_c * (W - 1)
+     if USE_PDL:
+         gdc_wait()
+-    src = states + tl.load(source + i_n) + layer_offset + o_c * (W - 1)
+     s0 = tl.load(src, valid, other=0)
+     s1 = tl.load(src + 1, valid, other=0)

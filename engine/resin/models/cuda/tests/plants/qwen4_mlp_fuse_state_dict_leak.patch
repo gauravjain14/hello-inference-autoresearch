@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/model.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/model.py
+@@ -1030,7 +1030,7 @@
+         for part in parts:
+             part.weight.data = fused[start : start + part.out_features]
+             start += part.out_features
+-        self.gate_up_weight = fused
++        self.register_buffer("gate_up_weight", fused)
+ 
+     def forward(self, x: Tensor) -> Tensor:
+         if self.gate_up_weight is not None:

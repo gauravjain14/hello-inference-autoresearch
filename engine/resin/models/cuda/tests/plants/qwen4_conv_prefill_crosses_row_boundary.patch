@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/conv_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/conv_prefill.py
+@@ -94,7 +94,7 @@
+     t_valid = t_ids < T
+     row_ids = tl.load(token_rows_ptr + t_ids, mask=t_valid, other=0)
+     row_starts = tl.load(cu_seqlens_ptr + row_ids, mask=t_valid, other=0)
+-    local_t = t_ids - row_starts
++    local_t = t_ids
+ 
+     S: tl.constexpr = (W - 1) * DILATION
+     min_local = tl.min(tl.where(t_valid, local_t, S), axis=0)

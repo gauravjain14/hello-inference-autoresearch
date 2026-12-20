@@ -5,6 +5,10 @@ counter it resets) sums the partials in split order and stores BF16. This runs t
 against ``F.linear`` in FP32 on BF16 inputs, at row counts with one and two row blocks and an output count whose last
 block is partly masked (as the model's 256 + 4), twice on one set of counters: the second call only sees a correct
 result if the first left every counter zero. Negative control: plants/qwen4_hyper_down_counter_reset.patch.
+
+The prompt path's ``_gate_mean_kernel`` (sigmoid of the up projection times the normed streams, mean over the
+streams) runs here too, with two column blocks per row so a wrong stream or block offset reads another feature.
+Negative control: plants/qwen4_hyper_gate_mean_stream_stride.patch.
 """
 
 import importlib.util
@@ -42,6 +46,27 @@ def test_down_projection_runs_and_is_finite():
     got = hyper.down_projection(normed, projection, hyper.counters_for("cpu"), interpreted=True)
     assert got.shape == (2, outputs)
     assert bool(torch.isfinite(got).all())
+
+
+@pytest.mark.parametrize("rows", [1, 5])
+def test_gate_mean_kernel_matches_torch(rows):
+    hyper = _load_hyper()
+    streams, hidden, columns = 4, 64, 32  # two column blocks per row
+    generator = torch.Generator().manual_seed(rows)
+    # FP32 holding BF16 values: the interpreter does not read BF16 tensors correctly (test_qwen4_qsa_decode.py).
+    up = (torch.randn(rows, streams * hidden, generator=generator) * 2).bfloat16().float()
+    normed = torch.randn(rows, streams * hidden, generator=generator).bfloat16().float()
+    mixed = torch.full((rows, hidden), float("nan"))
+    hyper._gate_mean_kernel[(rows, hidden // columns)](
+        up, normed, mixed, HIDDEN=hidden, STREAMS=streams, BLOCK_COLUMNS=columns, USE_PDL=False
+    )
+    # mix_up_reference's last steps on BF16 tensors: sigmoid, product with the normed streams, mean over streams.
+    gate = torch.sigmoid(up.bfloat16())
+    shape = (streams, hidden)
+    want = (gate.unflatten(-1, shape) * normed.bfloat16().unflatten(-1, shape)).mean(-2).float()
+    assert bool(torch.isfinite(mixed).all()), "a column block was not written"
+    # The interpreter's FP32 -> BF16 casts truncate where the GPU rounds (a few BF16 ulps of O(1) values).
+    torch.testing.assert_close(mixed, want, atol=0.03, rtol=0.03)
 
 
 @pytest.mark.parametrize("rows", [1, 3, 17])

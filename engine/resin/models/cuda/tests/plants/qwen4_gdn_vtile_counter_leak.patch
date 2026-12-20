@@ -1,0 +1,10 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/gdn_fused.py
+@@ -236,7 +236,6 @@
+                 out + i_nh.to(tl.int64) * V + o_v_all,
+                 (normed * tl.sigmoid(gate)).to(out.dtype.element_ty),
+             )
+-            tl.store(counter, 0)
+         if USE_PDL:
+             gdc_launch_dependents()
+ 

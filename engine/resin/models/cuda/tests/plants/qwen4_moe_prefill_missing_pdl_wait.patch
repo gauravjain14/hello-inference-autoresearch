@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/moe_prefill.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/moe_prefill.py
+@@ -1577,8 +1577,6 @@
+     }
+     __syncthreads();
+ 
+-    pdl_wait(p.pdl);
+-
+     const int total_blocks = reinterpret_cast<const int*>(p.padded_rows)[0] >> 7;
+     const int total_tiles = total_blocks * N_TILES;
+     if (total_tiles == 0) {

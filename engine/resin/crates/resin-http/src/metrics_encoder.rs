@@ -402,6 +402,11 @@ impl MetricsEncoder {
                     p.state_checkpoints_window_only,
                 ),
                 (
+                    "prefix_cache_state_checkpoints_skipped_capacity_total",
+                    "State checkpoint reservations skipped because the cache pool had insufficient capacity.",
+                    p.state_checkpoints_skipped_capacity,
+                ),
+                (
                     "cache_live_block_evictions_total",
                     "Release builds: cached snapshots evicted so a page holding written positions regained writes in \
                      place instead of being copied on write. Expected zero.",

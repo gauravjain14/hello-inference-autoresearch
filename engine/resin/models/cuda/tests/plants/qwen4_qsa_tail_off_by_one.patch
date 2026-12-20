@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/indexing.py
+@@ -94,7 +94,7 @@ def sparse_pages(
+     block = geometry.block
+     per_page = PAGE_TOKENS // block
+     rows = cache.groups[0].slab_ids.shape[0]
+-    tail = torch.remainder(positions + 1, block)
++    tail = torch.remainder(positions, block)
+     tail_block = torch.div(positions + 1, block, rounding_mode="floor")
+     blocks = torch.cat((selected, tail_block[:, None]), dim=1)  # [N, k + 1]
+     units = cache.kv_unit_pages((blocks * block).reshape(rows, -1), 0).view(count, top + 1)

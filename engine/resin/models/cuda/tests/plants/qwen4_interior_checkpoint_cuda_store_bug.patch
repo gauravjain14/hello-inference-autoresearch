@@ -1,0 +1,11 @@
+--- a/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
++++ b/engine/resin/models/cuda/resin_models_cuda/qwen4/cuda.py
+@@ -1136,7 +1136,7 @@
+         if persist_mtp:
+             cache.target_hidden_states[dst] = capture.multi
+         else:
+-            cache.target_hidden_states[dst] = 0
++            cache.target_hidden_states[dst].zero_()
+ 
+     def _copy_state_checkpoints(
+         self,

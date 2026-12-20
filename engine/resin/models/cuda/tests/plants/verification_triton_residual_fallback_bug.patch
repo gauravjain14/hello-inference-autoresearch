@@ -1,0 +1,26 @@
+--- a/engine/resin/resin/backend/cuda/verification_triton.py
++++ b/engine/resin/resin/backend/cuda/verification_triton.py
+@@ -278,14 +278,10 @@ def _residual_sample_kernel(
+     zero_f32 = zero_i32.to(tl.float32)
+     zero_f64 = zero_i32.to(tl.float64)
+     u = tl.load(u_residual + row.to(tl.int64) * u_res_sb + acc).to(tl.float64)
+-    u_pos = tl.where(u > 0.0, u, zero_f64)
+-    draw_raw = u_pos * total
+-    draw = tl.where(draw_raw < total, draw_raw, total)
+-    pos_tile = ts > 0.0
++    draw = u * total
+     zero_tiles = tl.zeros((NUM_TILES,), dtype=tl.int32)
+     zero_tiles_f64 = tl.zeros((NUM_TILES,), dtype=tl.float64)
+-    last_pos_tile = tl.max(tl.where(pos_tile, tiles, zero_tiles), axis=0)
+-    win_tile = tl.min(tl.where(pos_tile & (tile_cdf >= draw), tiles, zero_tiles + last_pos_tile), axis=0)
++    win_tile = tl.min(tl.where(tile_cdf >= draw, tiles, zero_tiles + (NUM_TILES - 1)), axis=0)
+     running = tl.sum(tl.where(tiles == win_tile - 1, tile_cdf, zero_tiles_f64), axis=0)
+ 
+     raw_temp = tl.load(temperatures + row).to(tl.float32)
+@@ -334,5 +330,5 @@ def _residual_sample_kernel(
+         running = running + tl.sum(res, axis=0)
+         pos = pos + BLOCK
+ 
+-    result_idx = tl.where(found != 0, found_idx, tl.where(last_pos_idx >= 0, last_pos_idx, after))
++    result_idx = tl.where(found != 0, found_idx, vocab_i64 - 1)
+     tl.store(bonus_out + row, result_idx)

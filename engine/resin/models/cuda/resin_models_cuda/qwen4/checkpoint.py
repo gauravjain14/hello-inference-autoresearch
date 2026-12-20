@@ -2,8 +2,9 @@
 
 BF16 tensors load as-is. Routed experts (FP8 E4M3, block-128 ``weight_scale_inv``)
 stack into ``w13 [E, 2I, H]`` (gate rows then up rows) and ``w2 [E, H, I]`` without
-any requantization. The PLE n-gram table (FP8 shards + ``weight_scale``) is kept in
-FP8 on the GPU and dequantized per looked-up row. Every checkpoint tensor in the
+any requantization. The PLE n-gram table (FP8 shards + ``weight_scale``) is kept in FP8 (on GPU or,
+with ``RESIN_QWEN4_PLE_CPU_OFFLOAD=1``, in page-locked pinned host RAM for UVA
+zero-copy gather) and dequantized per looked-up row. Every checkpoint tensor in the
 text model's scope must land somewhere; ``mtp.*`` is in scope only with
 ``include_mtp`` (the speculative drafter); vision tensors are out of scope.
 """
@@ -21,6 +22,7 @@ from resin.backend.safetensors import SafetensorReader, indexed_tensor_files
 from resin.backend.torch import use_default_dtype
 from resin_models_cuda.qwen4.config import Qwen4Config
 from resin_models_cuda.qwen4.model import Qwen4ForCausalLM, layer_multipliers, ngram_head_sizes
+from resin_models_cuda.qwen4.ple import ple_cpu_offload, resolve_table_device_ptr
 
 DEFAULT_MODEL = "Qwen/Qwen4-35B-A3B-FP8"
 DEFAULT_REVISION = "4d35041fcd017a5608bd83bb65388757919d029c"
@@ -96,6 +98,45 @@ def _scale_grouping(scale: torch.Tensor, rows: int, shard_rows: list[int]) -> tu
     )
 
 
+def assemble_ngram_table(
+    shards: dict[int, torch.Tensor], *, target: torch.device, cpu_offload: bool
+) -> tuple[torch.Tensor, list[int]]:
+    """Assemble contiguous n-gram shards into one pinned-CPU or GPU table in place.
+
+    Pops each shard as it copies so transient shard buffers are released immediately
+    instead of doubling peak memory or lingering in the CUDA caching allocator.
+    """
+    if not shards or sorted(shards) != list(range(len(shards))):
+        raise ValueError("n-gram shards are not contiguous")
+    count = len(shards)
+    shard_rows = [int(shards[index].shape[0]) for index in range(count)]
+    first = shards[0]
+    if first.ndim != 2:
+        raise ValueError(f"expected 2D n-gram shard, got shape {tuple(first.shape)}")
+    width = int(first.shape[1])
+    dtype = first.dtype
+    for index in range(1, count):
+        part = shards[index]
+        if part.ndim != 2 or int(part.shape[1]) != width or part.dtype != dtype:
+            raise ValueError(
+                f"n-gram shard {index} shape/dtype {tuple(part.shape)}/{part.dtype} "
+                f"disagrees with shard 0 width={width}/{dtype}"
+            )
+    rows = sum(shard_rows)
+    if cpu_offload:
+        table = torch.empty((rows, width), dtype=dtype, pin_memory=(target.type == "cuda"))
+    else:
+        table = torch.empty((rows, width), dtype=dtype, device=target)
+    offset = 0
+    for index in range(count):
+        part = shards.pop(index)
+        end = offset + int(part.shape[0])
+        table[offset:end].copy_(part)
+        offset = end
+        del part
+    return table, shard_rows
+
+
 def load_model(
     model_path: str | Path, *, device: str | torch.device, include_mtp: bool = False
 ) -> tuple[Qwen4ForCausalLM, Qwen4Config, dict[str, Any]]:
@@ -108,6 +149,8 @@ def load_model(
     target = torch.device(device)
     if target.type != "cuda":
         raise ValueError("the Qwen4 CUDA runner loads weights on CUDA only")
+    torch.cuda.set_device(target)
+    cpu_offload = ple_cpu_offload()
     with use_default_dtype(torch.bfloat16), torch.device("meta"):
         model = Qwen4ForCausalLM(config, include_mtp=include_mtp)
     dense = set(model.state_dict())
@@ -179,7 +222,7 @@ def load_model(
                 entry = ngram.setdefault(int(match[1]), {"shards": {}})
                 tensor = reader.read(path, key)
                 if match[3] is not None:
-                    entry["shards"][int(match[3])] = tensor.to(target)
+                    entry["shards"][int(match[3])] = tensor
                 else:
                     entry[match[2].rsplit(".", 1)[-1]] = tensor
                 continue
@@ -209,8 +252,9 @@ def load_model(
         shards = entry["shards"]
         if sorted(shards) != list(range(len(shards))) or not shards:
             raise ValueError(f"layer {layer_id} n-gram shards are not contiguous")
-        parts = [shards[index] for index in range(len(shards))]
-        table = torch.cat(parts) if len(parts) > 1 else parts[0]
+        table, shard_rows = assemble_ngram_table(
+            shards, target=target, cpu_offload=cpu_offload
+        )
         rows = table.shape[0]
         if rows not in {embedding.total_rows, embedding.padded_rows}:
             raise ValueError(f"layer {layer_id} n-gram table has {rows} rows")
@@ -219,7 +263,7 @@ def load_model(
         if table.dtype == torch.float8_e4m3fn:
             if "weight_scale" not in entry:
                 raise ValueError(f"layer {layer_id} FP8 n-gram table has no weight_scale")
-            scales, per = _scale_grouping(entry["weight_scale"], rows, [part.shape[0] for part in parts])
+            scales, per = _scale_grouping(entry["weight_scale"], rows, shard_rows)
             embedding.row_scales = scales.to(target)
             embedding.rows_per_scale = per
         elif table.dtype == torch.bfloat16:
@@ -227,8 +271,9 @@ def load_model(
                 raise ValueError(f"layer {layer_id} BF16 n-gram table has a weight_scale")
         else:
             raise ValueError(f"unsupported n-gram table dtype {table.dtype}")
-        embedding.table = table
-        del parts, shards
+        embedding.set_table(table, device_ptr=resolve_table_device_ptr(table))
+        entry.clear()
+    ngram.clear()
 
     language.materialize_buffers(target)
     if model.mtp is not None:
@@ -246,4 +291,4 @@ def load_model(
     return model, config, raw
 
 
-__all__ = ["DEFAULT_MODEL", "DEFAULT_REVISION", "load_model", "resolve_model_path"]
+__all__ = ["DEFAULT_MODEL", "DEFAULT_REVISION", "assemble_ngram_table", "load_model", "resolve_model_path"]

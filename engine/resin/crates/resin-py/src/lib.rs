@@ -1395,6 +1395,7 @@ impl Engine {
                     .as_ref()
                     .map(|layout| layout.get().inner_native().clone()),
                 mixed_steps: config.mixed_steps,
+                interior_prefill_checkpoints: config.interior_prefill_checkpoints,
             },
             max_running_requests,
             context_length,
@@ -1912,6 +1913,24 @@ impl Engine {
     #[getter]
     fn prefix_cache_stats(&self) -> Option<(usize, u64, u64, u64)> {
         self.core.prefix_cache_stats()
+    }
+
+    /// Effective prefix match alignment in tokens (`None` when prefix caching is off).
+    #[getter]
+    fn prefix_alignment(&self) -> Option<u32> {
+        self.core.prefix_alignment()
+    }
+
+    /// Effective decode-phase state checkpoint cadence in tokens (`None` when prefix caching is off).
+    #[getter]
+    fn decode_checkpoint_alignment(&self) -> Option<u32> {
+        self.core.decode_checkpoint_alignment()
+    }
+
+    /// Effective periodic prefix checkpoint retention interval in tokens (`None` when prefix caching is off).
+    #[getter]
+    fn prefix_cache_checkpoint_interval(&self) -> Option<u32> {
+        self.core.prefix_cache_checkpoint_interval()
     }
 
     /// Drop all reusable cache prefixes.
