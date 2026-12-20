@@ -23,6 +23,7 @@
   },
   "discovery_mode": "autonomous_neon_sol",
   "launcher_setting": "neon-tp4-v15",
+  "git_build_branch": "main",
   "run_id": "deepseek-v41-flash-1214-h200x4-1214",
   "base_template": "engine/resin",
   "specializations": [

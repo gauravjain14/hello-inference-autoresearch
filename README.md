@@ -28,8 +28,8 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 ### Release-Ready Inference Engines
 
 #### 1. DeepSeek-V4.1-Flash · `4× H200` (TP4/EP4) · `1M` Context · AgentX (`Release Ready`)
-- **Target directory:** [`targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/`](targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/)
-- **Inference engine branch:** `builds/deepseek-v4.1-flash-h200x4-1m-agentx` (`v15`)
+- **Target directory:** [`targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/`](targets/deepseek-v4.1-flash/h200x4/fp8_tp4-ep4_1m/) (plus DeepSeek-V4.1-Flash-1214 Round 8 in [`targets/deepseek-v4.1-flash-1214/h200x4/fp8_tp4-ep4_1m/`](targets/deepseek-v4.1-flash-1214/h200x4/fp8_tp4-ep4_1m/))
+- **Inference engine ref:** `main` (`v15` + DeepSeek-1214 Round 8; archived `v15` tag: `archive/deepseek-v4.1-flash-h200x4-1m-agentx`)
 
 | Engine (`c=16`, official 3,600s AgentX soak) | Throughput / GPU | p50 / p90 Interactivity | p50 / p90 TTFT | Decode `b=16` Step | HBM KV Capacity | Cache Hit | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -38,9 +38,9 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 
 #### 2. Qwen4-35B-A3B-FP8 · `1× H200` · `40K` Fixed Short-Prompts (`Release Ready`)
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_32k/)
-- **Release channels (100% autonomous climb — `5.6×` over `v0` baseline `3,071 tok/s`):**
-  - **Stable (Merged):** `builds/qwen4-35b-a3b-h200x1-2k-integration` (`integration-r801`)
-  - **Nightly (Pending review fix):** `builds/qwen4-35b-a3b-h200x1-2k-autonomous` (`g-step-r802-1-8`)
+- **Release tags (100% autonomous climb — `5.6×` over `v0` baseline `3,071 tok/s`):**
+  - **Stable (Merged):** `archive/qwen4-35b-a3b-h200x1-2k-integration` (`integration-r801`)
+  - **Nightly (Pending review fix):** `archive/qwen4-35b-a3b-h200x1-2k-autonomous` (`g-step-r802-1-8`)
 
 | Channel (`1× H200`, `ISL=2048/OSL=256`, 89% decode-bound) | `c=1` Tput / p90i | `c=8` Tput / p90i | `c=16` Tput / p90i | p50 TTFT (`c=16`) | GSM8K (1,319 Q) | Errors |
 |---|---:|---:|---:|---:|---:|---:|
@@ -50,7 +50,7 @@ Every number below is directly measured on NVIDIA H200 (`141 GB HBM3e`, `4.8 TB/
 
 #### 3. Qwen4-35B-A3B-FP8 · `1× H200` · `131K` Multi-Turn Coding AgentX *(Ongoing · Official `3,600 s` Verified)*
 - **Target directory:** [`targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/`](targets/qwen4-35b-a3b/h200x1/fp8_tp1_131k_agentx/)
-- **Inference engine branch:** `builds/qwen4-35b-a3b-h200x1-131k-agentx` (`r4`, commit `c4c4c4c` — 4 autonomous iterations `r1 → r4`)
+- **Inference engine ref:** `main` (includes Round 30 `587f215` with UVA PLE offload, v8 SM90 prefill MoE, interior checkpoints, Triton verification, and async HTTP output; archived `r4` tag: `archive/qwen4-35b-a3b-h200x1-131k-agentx-r4`)
 - **Measurement basis:** Every cell below is a full **official `3,600 s` (1-hour)** cold-container AgentX soak (`max_context=131,072`, `semianalysis_cc_traces_weka_062126`, `0` errors across all 9 runs). In Round 24 (`r4`), Arc's autonomous `runtime` lane solved the 1-hour HBM KV cliff by offloading the `20.5 GB` FP8 PLE N-gram table to pinned host RAM via a CUDA-graph-capturable UVA zero-copy Triton gather and right-sizing the activation reserve (`12 → 6 GiB`), doubling HBM KV capacity from **`43.4 GB → 90.63 GB` (`1,352` slabs, exceeding vLLM's `85.34 GiB`)**.
 
 | Build (`1× H200`, official `3,600 s` AgentX, `max_context=131,072`) | HBM KV Pool | `c=1` Tput / p90i / p90 TTFT | `c=8` Tput / p90i / p90 TTFT | `c=16` Tput / p50i / p90i / p90 TTFT / Hit | GSM8K (1,319 Q) | Errors |
@@ -109,20 +109,17 @@ ARC_PYTHON=/path/to/python ARC_UI_PORT=8460 ARC_APP_API_PORT=8461 ARC_LAUNCHER_P
 
 ## Deploying an Inference Engine & Launching a New Climb
 
-### Check Out Any Per-Regime Compiled Inference Engine
+### Check Out Any Compiled Inference Engine
 
-Each traffic regime has its own self-contained git branch and target manifest:
+Latest verified climbs for **DeepSeek-V4.1-Flash (1017 & 1214)** and **Qwen4-35B-A3B 131K AgentX** are unified directly on **`main`** (per-target runtime env configs live in `targets/<model>/<hw>/<regime>/arc_engine.json`). Earlier per-regime snapshots are preserved as read-only git tags:
 
 ```bash
-# DeepSeek-V4.1-Flash · 4x H200 · 1M AgentX
-git checkout builds/deepseek-v4.1-flash-h200x4-1m-agentx
+# Latest unified DeepSeek-V4.1-Flash (v15 + 1214 R8) & Qwen4-35B-A3B 131K AgentX (R30)
+git checkout main
 
-# Qwen4-35B-A3B · 1x H200 · 40K Short-Prompt (Stable & Nightly)
-git checkout builds/qwen4-35b-a3b-h200x1-2k-integration
-git checkout builds/qwen4-35b-a3b-h200x1-2k-autonomous
-
-# Qwen4-35B-A3B · 1x H200 · 131K Multi-Turn Coding (integration-final)
-git checkout builds/qwen4-35b-a3b-h200x1-131k-agentx
+# Archived 40K Short-Prompt Qwen4 snapshots (Stable & Nightly)
+git checkout archive/qwen4-35b-a3b-h200x1-2k-integration
+git checkout archive/qwen4-35b-a3b-h200x1-2k-autonomous
 ```
 
 ### Launch a New Model & Hardware Climb

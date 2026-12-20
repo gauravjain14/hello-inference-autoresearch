@@ -20,8 +20,8 @@
     "max_context": 40960
   },
   "discovery_mode": "autonomous_neon_sol",
-  "git_build_branch": "builds/qwen4-35b-a3b-h200x1-2k-integration",
-  "git_nightly_branch": "builds/qwen4-35b-a3b-h200x1-2k-autonomous",
+  "git_build_branch": "archive/qwen4-35b-a3b-h200x1-2k-integration",
+  "git_nightly_branch": "archive/qwen4-35b-a3b-h200x1-2k-autonomous",
   "run_id": "qwen4-35b-a3b-fp8-h200x1-1207-125529",
   "base_template": "engine/resin",
   "specializations": [
