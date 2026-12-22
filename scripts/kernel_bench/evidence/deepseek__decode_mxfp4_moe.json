@@ -1,0 +1,439 @@
+{
+ "task": "deepseek/decode_mxfp4_moe",
+ "bottlenecks": [
+  {
+   "id": "idle-experts",
+   "op": "group",
+   "name": "Idle experts and padding still computed",
+   "why": "Every local expert is unpacked and multiplied over a fixed row window, even when few or no rows route to it.",
+   "reference": {
+    "note": "Loops over all 96 or 384 local experts with a worst-case row window",
+    "file": "reference.py",
+    "line": 91,
+    "snippet": "for e in range(local):"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "GEMM blocks pull tasks for active experts only",
+     "detail": "The prologue kernel writes one task per chunk of 8 or 32 routed rows; GEMM blocks take tiles from a shared counter until none remain.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 195,
+       "snippet": "task_expert[ntasks] = e;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 326,
+       "snippet": "if (tid == 0) sm.tile_id = atomicAdd(&meta[1], 1);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 329,
+       "snippet": "if (tile_id >= total_tiles) break;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Appends active expert tiles to a list",
+     "detail": "A Triton kernel records a tile for each chunk of routed rows; GEMM blocks past the recorded count return at once.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 19,
+       "snippet": "base=tl.atomic_add(Counts+E,chunks,sem=\"relaxed\")"
+      },
+      {
+       "file": "kernel.py",
+       "line": 21,
+       "snippet": "tl.store(Counts+E+1+base+j,e+j*E)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 87,
+       "snippet": "if(blockIdx.y>=Count[experts])return;"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Blocks without rows exit before loading weights",
+     "detail": "The launch grid still covers every local expert and worst-case row tile, but blocks with no routed rows return before reading weights.",
+     "evidence": [
+      {
+       "file": "moe_cuda.cu",
+       "line": 104,
+       "snippet": "if (m0 >= cnt) return;"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 715,
+       "snippet": "dim3 grid(inter / 64, max_mtiles, local);"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 761,
+       "snippet": "if (m0 >= cnt) return;"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "weight-expansion",
+   "op": "w13",
+   "name": "FP4 weights expanded to FP32",
+   "why": "Each packed expert grows about 7.5 times when unpacked, and that copy is written to HBM and read back.",
+   "reference": {
+    "note": "Unpacks each expert's FP4 weights to a full FP32 matrix before multiplying",
+    "file": "reference.py",
+    "line": 95,
+    "snippet": "h = (xq[rows] @ dequant_fp4(w13[e], s13[e]).T).bfloat16().float()"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Decodes FP4 to FP8 in registers",
+     "detail": "Both GEMMs copy packed weights into shared memory and decode them to FP8 just before the multiply; scales are applied to each 32-column partial sum.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 363,
+       "snippet": "cp_async_cg_16(&sm.pipe.w[stage][r][c16], src);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 439,
+       "snippet": "a0 = decode_fp4x4_to_fp8x4(*reinterpret_cast<const uint16_t*>(&sm.pipe.w[cur_stage][w_row0][w_off_lo]));"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 777,
+       "snippet": "a0 = decode_fp4x4_to_fp8x4(*reinterpret_cast<const uint16_t*>(&sm.w[cur_stage][w_row0][w_off_lo]));"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Decodes FP4 to FP8 in registers",
+     "detail": "One GEMM kernel, used for W13 and W2, loads packed weights straight into registers, decodes to FP8 and applies scales to each 32-column partial sum.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 107,
+       "snippet": "uint2 p0=gather_pair(w+4*base,pair);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 116,
+       "snippet": "unsigned a0=expand(first),a1=expand(second);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 130,
+       "snippet": "sums[i][0]+=d0*(sw0*sx0);sums[i][1]+=d1*(sw0*sx1);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Decodes FP4 to BF16 in registers",
+     "detail": "Both GEMMs copy packed weights into shared memory, then decode them to BF16 and multiply in the block scale just before the multiply.",
+     "evidence": [
+      {
+       "file": "moe_cuda.cu",
+       "line": 202,
+       "snippet": "*(uint4 *)(wdst[p]) = transpose4(v);"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 229,
+       "snippet": "decode4(pu, u0, u1, u2, u3);"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 899,
+       "snippet": "decode4(p, r0, r1, r2, r3);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "gemm-width",
+   "op": "w13",
+   "name": "GEMMs run wider than FP8",
+   "why": "FP32 matmul runs outside the tensor cores, and BF16 tensor cores peak near half the FP8 rate.",
+   "reference": {
+    "note": "Runs both expert GEMMs as FP32 torch matmuls",
+    "file": "reference.py",
+    "line": 98,
+    "snippet": "y = mxfp8(a).float() @ dequant_fp4(w2[e], s2[e]).T"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "FP8 WGMMA for W13 and W2",
+     "detail": "Both GEMMs use Hopper FP8 WGMMA instructions with 8 or 32 routed rows per tile and accumulate in FP32.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 107,
+       "snippet": "\"wgmma.mma_async.sync.aligned.m64n8k32.f32.e4m3.e4m3 \""
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 456,
+       "snippet": "wgmma_m64nNk32_e4m3_rs<BM>(p, a0, a1, a2, a3, desc_b);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 794,
+       "snippet": "wgmma_m64nNk32_e4m3_rs<BM>(p, a0, a1, a2, a3, desc_b);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "FP8 mma.sync for W13 and W2",
+     "detail": "Both GEMMs use the older synchronous FP8 MMA instruction rather than WGMMA, and accumulate in FP32.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 124,
+       "snippet": "asm volatile(\"mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 \""
+      },
+      {
+       "file": "kernel.py",
+       "line": 179,
+       "snippet": "if(j==1)launch(xq,sx,W13,S13,seq,cnt,h,n,top,5120,2*I,E,tile,stream);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 180,
+       "snippet": "if(j==2)launch(a,sa,W2,S2,seq,cnt,y,n,1,I,5120,E,tile,stream);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "BF16 mma.sync for W13 and W2",
+     "detail": "Activations and decoded weights are BF16 operands, twice the width of FP8, in synchronous MMA instructions with FP32 accumulation.",
+     "evidence": [
+      {
+       "file": "moe_cuda.cu",
+       "line": 44,
+       "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 \""
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 254,
+       "snippet": "mma16(accu[mb][nt], a0, a1, a2, a3, Bup[nt][ks][0], Bup[nt][ks][1]);"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 915,
+       "snippet": "mma16(acc[mb][nt], a0, a1, a2, a3, B[nt][ks][0], B[nt][ks][1]);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "w13-round-trip",
+   "op": "w13",
+   "name": "W13 output round-trips through HBM",
+   "why": "Up and gate columns are written out, then read back by separate SwiGLU and MXFP8 steps.",
+   "reference": {
+    "note": "Separate torch ops write the W13 output, SwiGLU product and MXFP8 values",
+    "file": "reference.py",
+    "line": 97,
+    "snippet": "a = (torch.nn.functional.silu(gate) * up * w[rows, slot].float()[:, None]).bfloat16()"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "SwiGLU and MXFP8 run inside the W13 kernel",
+     "detail": "Up and gate columns meet in shared memory, so only the FP8 activations and their scales are written to HBM.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 501,
+       "snippet": "sm.epi.up_smem[m0][ch0] = acc[4 * nt + 0];"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 519,
+       "snippet": "float a_val = silu_g * u * sm.weights[m];"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 533,
+       "snippet": "aq_fp8[(int64_t)route * inter + n_base + lane] = q8;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "open",
+     "how": "Writes FP32 output; separate Triton kernel applies SwiGLU",
+     "detail": "The W13 kernel stores FP32 up and gate values for every route, and a second kernel reads them back for SwiGLU and MXFP8.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 140,
+       "snippet": "if(off<n){Y[r0*N+col]=sums[i][0];Y[r0*N+col+8]=sums[i][2];}"
+      },
+      {
+       "file": "kernel.py",
+       "line": 194,
+       "snippet": "up = tl.clamp(tl.load(H+slot*(2*I)+d,d<I,0.),-10.,10.)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 196,
+       "snippet": "val = libdevice.div_rn(gate,1.+libdevice.exp(-gate))*up*tl.load(W+slot)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Fused on five shapes, split on three",
+     "detail": "The two 6-token shapes and the 24-token ETP shape split the input columns, add FP32 partials into an HBM buffer, then run a separate SwiGLU kernel.",
+     "evidence": [
+      {
+       "file": "moe_cuda.cu",
+       "line": 310,
+       "snippet": "float a = gv * sig * upv * wv;"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 274,
+       "snippet": "atomicAdd(hbuf + base, accu[mb][nt][0]);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 79,
+       "snippet": "if split_g1 > 1:"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "expert-sum",
+   "op": "w2",
+   "name": "Expert outputs stored before summing",
+   "why": "Every routed row writes 5,120 values to HBM, then another pass reads them back to add.",
+   "reference": {
+    "note": "Materializes each expert output, then adds it with index_add_",
+    "file": "reference.py",
+    "line": 101,
+    "snippet": "out.index_add_(0, rows, torch.where(live[:, None], y, 0.0))"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "W2 kernel adds atomically into the output",
+     "detail": "Each W2 block adds its FP32 results directly into the output rows, which the prologue kernel has zeroed.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 853,
+       "snippet": "atomicAdd(&out[(int64_t)r0 * DIM + col0], acc[4 * nt + 0]);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 240,
+       "snippet": "out4[i] = z4;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "open",
+     "how": "Stores every route, then a Triton sum kernel",
+     "detail": "The W2 kernel writes one FP32 output row per route, and a final kernel loads the six slots of each row and adds them.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 180,
+       "snippet": "if(j==2)launch(a,sa,W2,S2,seq,cnt,y,n,1,I,5120,E,tile,stream);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 211,
+       "snippet": "total += tl.load(Y+s*5120+d,(expert>=0)&(expert<E),0.)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "W2 kernel adds atomically into the output",
+     "detail": "Each W2 block adds its results directly into the output rows, which the quantization kernel has zeroed.",
+     "evidence": [
+      {
+       "file": "moe_cuda.cu",
+       "line": 943,
+       "snippet": "atomicAdd(out + (size_t)orow * DIM + col, val);"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 558,
+       "snippet": "atomicAdd(out + (size_t)orow * DIM + col0, v0);"
+      },
+      {
+       "file": "moe_cuda.cu",
+       "line": 696,
+       "snippet": "for (int i = 0; i < 8; i++) *(float4 *)(op + i * 4) = z;"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "decode_c1_t6": 3,
+    "decode_b1_t24": 3,
+    "decode_b8_t192": 3,
+    "decode_b32_t768": 3,
+    "decode_b64_t1536": 3,
+    "etp_c1_t6": 3,
+    "etp_b1_t24": 3,
+    "etp_b8_t192": 3
+   },
+   "graph_replay": false,
+   "note": "Fused prologue, W13 with SwiGLU, W2 with combine"
+  },
+  "astra": {
+   "per_shape": {
+    "decode_c1_t6": 6,
+    "decode_b1_t24": 6,
+    "decode_b8_t192": 6,
+    "decode_b32_t768": 6,
+    "decode_b64_t1536": 6,
+    "etp_c1_t6": 6,
+    "etp_b1_t24": 6,
+    "etp_b8_t192": 6
+   },
+   "graph_replay": false,
+   "note": "Four Triton and two CUDA kernels through cached handles, plus one 4-byte memset not counted"
+  },
+  "ds41f": {
+   "per_shape": {
+    "decode_c1_t6": 5,
+    "decode_b1_t24": 4,
+    "decode_b8_t192": 4,
+    "decode_b32_t768": 4,
+    "decode_b64_t1536": 4,
+    "etp_c1_t6": 5,
+    "etp_b1_t24": 5,
+    "etp_b8_t192": 4
+   },
+   "graph_replay": false,
+   "note": "Split shapes add a SwiGLU kernel, plus one memset not counted"
+  }
+ }
+}

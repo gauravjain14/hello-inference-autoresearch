@@ -1,0 +1,421 @@
+{
+ "task": "qwen4/decode_fp8_moe",
+ "bottlenecks": [
+  {
+   "id": "many-launches",
+   "op": "route",
+   "name": "Every small op launched separately",
+   "why": "With 1 to 64 rows each op has little work, so launch overhead is paid many times over.",
+   "reference": {
+    "note": "Runs the whole block as individual PyTorch ops, each with its own GPU launch.",
+    "file": "reference.py",
+    "line": 54,
+    "snippet": "probs = torch.softmax(F.linear(hidden, gate_w), dim=-1, dtype=torch.float32)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Whole block runs in one kernel",
+     "detail": "A single kernel runs routing, the shared expert, both GEMMs and the final sum, with blocks waiting on counters in GPU memory between stages.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 1796,
+       "snippet": "qwen4_moe_persistent_v7<TB_VAL><<<grid, 256, 0, stream>>>( \\"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1415,
+       "snippet": "wait_ge(&counters[3], 1);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Six or seven kernels, launched individually",
+     "detail": "Up to 8 rows takes six kernels; 16 rows and above takes seven, because grouping routes by expert is an extra kernel.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 495,
+       "snippet": "project<<<dim3(197,n),128,0,st>>>(H,G,SG,A,B,logits,sh,q,sq);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 499,
+       "snippet": "group_ids<<<256,32,0,st>>>(ids,map,n);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 507,
+       "snippet": "else shared_finish<<<dim3(32,(n+7)/8),128,0,st>>>(y,sh,D,logits,Y,n);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Four kernels, replayed as one CUDA graph",
+     "detail": "The block is four kernels; the first call for a set of tensor addresses records a CUDA graph, and later calls replay it.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 1057,
+       "snippet": "k1_kernel<<<97 * nm + T, 256, K1_SHMEM, s>>>(g_P);"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 1060,
+       "snippet": "k4_kernel<<<T * 32, 64, 0, s>>>(g_P);"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 1088,
+       "snippet": "if (cudaGraphLaunch(g_cache[i].exec, stream) == cudaSuccess) return 0;"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "shared-serial",
+   "op": "shared",
+   "name": "Shared expert runs on its own",
+   "why": "Its small matmuls run one after another before any routed expert starts, so each has to fill the GPU alone.",
+   "reference": {
+    "note": "Finishes the shared gate, up and down matmuls before starting the routed experts.",
+    "file": "reference.py",
+    "line": 52,
+    "snippet": "F.silu(F.linear(hidden, sh_gate_w)) * F.linear(hidden, sh_up_w), sh_down_w"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Shared work overlaps router and expert work",
+     "detail": "Gate and up tiles run alongside the router; down tiles sit in a queue that blocks pick up while others are still on routed experts.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 1252,
+       "snippet": "run_sh_gu_gemv_small<TB>(hidden, sh_gate_w, sh_up_w, sh_act, st_idx, smem_red);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1522,
+       "snippet": "if (threadIdx.x == 0) smem_tile = atomicAdd(&counters[6], 1);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1662,
+       "snippet": "run_sh_down_mma_pass<NC>("
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Gate and up overlap; down waits",
+     "detail": "Gate and up run in the same kernel as the router, but the down projection is computed in the last kernel, after W2 finishes.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 264,
+       "snippet": "float gate=rb(dot<2048>(x,SG+i*2048));"
+      },
+      {
+       "file": "kernel.py",
+       "line": 324,
+       "snippet": "float shared=rb(dot<512>(A+t*512,D+i*512));"
+      },
+      {
+       "file": "kernel.py",
+       "line": 467,
+       "snippet": "shared_mma<512>(A,D,min(row+l/4,n-1),col,v);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Shared work overlaps router and W13",
+     "detail": "Gate and up run in the router kernel; the down projection's 256 tasks share one work queue with the W13 tiles.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 316,
+       "snippet": "mma_bf16(accu, A[s], Bu[s]);"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 640,
+       "snippet": "int total_tasks = total_w13 + 256;"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 658,
+       "snippet": "k2_shared_down_task(P, shraw, task - total_w13, T, tid);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "weights-to-fp32",
+   "op": "w13",
+   "name": "Expert weights expanded to FP32",
+   "why": "Copying each expert's weights and converting them to FP32 moves four times the bytes before the multiply reads them again.",
+   "reference": {
+    "note": "Gathers each route's FP8 weights, converts them to FP32, scales them, then calls bmm.",
+    "file": "reference.py",
+    "line": 72,
+    "snippet": "w13_c = _dequant_weight(w13[e_ids], w13_scale[e_ids], dt)  # [C, 2I, H]"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Reads FP8 weights directly",
+     "detail": "Experts with one or two tokens convert FP8 weights in registers as they are read; busier experts use FP8 Tensor Core instructions.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 632,
+       "snippet": "ag0 = fmaf(dot_fp8x16_with_f32(cg0, xf), sg, ag0);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 789,
+       "snippet": "mma_fp8_m16n8k32(d0, d1, d2, d3, ug0.x, uu0.x, ug0.y, uu0.y, x0.x, x0.y);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "FP8 Tensor Core multiply on stored weights",
+     "detail": "Weights are copied as FP8 into shared memory and multiplied with FP8 Tensor Core instructions; scales are applied to each 128-column result.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 361,
+       "snippet": "asm volatile(\"mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 \""
+      },
+      {
+       "file": "kernel.py",
+       "line": 418,
+       "snippet": "fetch_panel(smem,W,panel,producer,K);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "FP8 Tensor Core multiply on stored weights",
+     "detail": "Weights are copied as FP8 into shared memory and multiplied with FP8 Tensor Core instructions; scales are applied to each 128-column result.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 753,
+       "snippet": "for (int nn = 0; nn < 2; nn++) mma_fp8(D[nn], A[s], B[nn][s]);"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 921,
+       "snippet": "for (int s = 0; s < 4; s++) mma_fp8(D, A[s], B[s]);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "weights-per-route",
+   "op": "w13",
+   "name": "Weights loaded once per route",
+   "why": "When several rows pick the same expert, its 3 MB of weights are fetched again for each row.",
+   "reference": {
+    "note": "Indexes the weights by route, so an expert chosen twice is copied and multiplied twice.",
+    "file": "reference.py",
+    "line": 70,
+    "snippet": "e_ids = flat_ids[start:end]"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Groups rows by expert at every size",
+     "detail": "Routes are bucketed by expert, and each weight tile is read once and applied to all the rows that chose that expert.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 1384,
+       "snippet": "live_experts[excl_live] = threadIdx.x;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1441,
+       "snippet": "int M_e = expert_offsets[li + 1] - r_start;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1594,
+       "snippet": "int M_e = expert_offsets[li + 1] - r_start;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Groups by expert only above 8 rows",
+     "detail": "From 16 rows up, routes are grouped and weights are read once per eight rows; at 1, 3 and 8 rows each route loads its own.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 500,
+       "snippet": "grouped<false><<<dim3(16,256),128,0,st>>>(q,sq,W,SW,map,pr,gu);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 376,
+       "snippet": "for(int start=0;start<live;start+=8){"
+      },
+      {
+       "file": "kernel.py",
+       "line": 411,
+       "snippet": "int slot=blockIdx.y, e=E[slot];"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Groups rows by expert at every size",
+     "detail": "Routes are bucketed by expert, and each weight tile is multiplied against up to 16 rows of that expert at once.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 491,
+       "snippet": "P.live_ids[l] = e;"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 672,
+       "snippet": "for (int mt = 0; mt < (r + 15) / 16; mt++) {"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 863,
+       "snippet": "int r = P.live_count[l];"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "per-route-output",
+   "op": "w2",
+   "name": "Eight outputs per token stored first",
+   "why": "Every row's eight expert outputs are written to GPU memory and read back only to be summed into one row.",
+   "reference": {
+    "note": "Writes a BF16 row per route into down_all, then sums the eight rows per token.",
+    "file": "reference.py",
+    "line": 79,
+    "snippet": "down_all[start:end] = (d_c * flat_w[start:end, None]).to(torch.bfloat16)"
+   },
+   "agents": {
+    "neon": {
+     "status": "open",
+     "how": "Stores every route, then sums",
+     "detail": "W2 writes one 2,048-wide row per route to a workspace; the end of the same kernel reads all eight back and adds them.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 944,
+       "snippet": "*reinterpret_cast<uint4*>(down_all + out_r * HIDDEN + rb) = *reinterpret_cast<const uint4*>(b);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1558,
+       "snippet": "uint2 v = *reinterpret_cast<const uint2*>(down_all + (tok * TOPK + s) * HIDDEN + h4);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1745,
+       "snippet": "uint2 v = *reinterpret_cast<const uint2*>(down_all + (tok * TOPK + s) * HIDDEN + h4);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "open",
+     "how": "Stores every route, then sums",
+     "detail": "W2 writes one 2,048-wide row per route, and the last kernel reads all eight back while adding the shared expert.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 445,
+       "snippet": "Y[slot*N+blockIdx.x*16+lane]=bf(DOWN?y*P[slot]:y);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 329,
+       "snippet": "for(int j=0;j<8;j++)net+=float(Z[(8*t+j)*2048+i]);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 477,
+       "snippet": "a+=float(Z[ix]);b+=float(Z[ix+8]);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "open",
+     "how": "Stores every route, then sums",
+     "detail": "W2 writes one 2,048-wide row per route, and a fourth kernel reads all eight back and adds the shared expert.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 935,
+       "snippet": "*(uint32_t*)(P.route_out + (size_t)(tok0 * 8 + slot0) * H_DIM + c) = packed;"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 960,
+       "snippet": "s += __bfloat162float(__ushort_as_bfloat16(rp[(size_t)k * H_DIM]));"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "decode_b1": 1,
+    "verify_b1_k2": 1,
+    "decode_b8": 1,
+    "decode_b16": 1,
+    "verify_b8_k2": 1,
+    "verify_b16_k2": 1,
+    "verify_b16_k3": 1
+   },
+   "graph_replay": false,
+   "note": "One persistent kernel on two blocks per SM, at every size."
+  },
+  "astra": {
+   "per_shape": {
+    "decode_b1": 6,
+    "verify_b1_k2": 6,
+    "decode_b8": 6,
+    "decode_b16": 7,
+    "verify_b8_k2": 7,
+    "verify_b16_k2": 7,
+    "verify_b16_k3": 7
+   },
+   "graph_replay": false,
+   "note": "Six kernels up to 8 rows; seven from 16 rows, where grouping by expert is added."
+  },
+  "ds41f": {
+   "per_shape": {
+    "decode_b1": 4,
+    "verify_b1_k2": 4,
+    "decode_b8": 4,
+    "decode_b16": 4,
+    "verify_b8_k2": 4,
+    "verify_b16_k2": 4,
+    "verify_b16_k3": 4
+   },
+   "graph_replay": true,
+   "note": "Four kernels replayed through one graph launch when tensor addresses repeat; otherwise a new graph is recorded."
+  }
+ }
+}

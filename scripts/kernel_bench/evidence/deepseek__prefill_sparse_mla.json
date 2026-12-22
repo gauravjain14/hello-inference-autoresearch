@@ -1,0 +1,370 @@
+{
+ "task": "deepseek/prefill_sparse_mla",
+ "bottlenecks": [
+  {
+   "id": "rope-passes",
+   "op": "rope",
+   "name": "RoPE as separate full-tensor passes",
+   "why": "Query and output are the largest tensors in this task, so every extra read and write of them adds HBM traffic.",
+   "reference": {
+    "note": "Rotates the query in its own ops before attention and rotates the output again afterwards.",
+    "file": "reference.py",
+    "line": 46,
+    "snippet": "qr = rope(q, positions, cos_sin)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Both rotations run inside the attention kernel",
+     "detail": "The query is rotated while it is copied into shared memory, and the inverse rotation is applied to registers just before the output store.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 584,
+       "snippet": "words[k] = pack_bf16x2(f.x * c - f.y * s, f.x * s + f.y * c);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 881,
+       "snippet": "pack_bf16x2(f0.x * c + f0.y * s, -f0.x * s + f0.y * c);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Both rotations run inside the attention kernel",
+     "detail": "The query is rotated while it is copied into shared memory, and the inverse rotation is applied to registers just before the output store.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 161,
+       "snippet": "__fmul_rn(z.x,co)-__fmul_rn(z.y,si),__fmul_rn(z.x,si)+__fmul_rn(z.y,co));"
+      },
+      {
+       "file": "kernel.py",
+       "line": 274,
+       "snippet": "result=__floats2bfloat162_rn(__fmul_rn(z.x,co)+__fmul_rn(z.y,si),"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Both rotations run inside the attention kernel",
+     "detail": "The query is rotated while it is copied into shared memory, and the inverse rotation is applied before the output is staged and stored.",
+     "evidence": [
+      {
+       "file": "mla_attn.cu",
+       "line": 214,
+       "snippet": "float re2 = re * co - im * si;"
+      },
+      {
+       "file": "mla_attn.cu",
+       "line": 422,
+       "snippet": "float re0 = v[0] * co0 + v[1] * si0;"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "kv-redecode",
+   "op": "gather",
+   "name": "Same KV row decoded repeatedly",
+   "why": "2,048 queries pick 1.3 million rows from about 31 thousand distinct ones at most, so nearly all decoding is repeated.",
+   "reference": {
+    "note": "Gathers and dequantizes 640 rows separately for every query row.",
+    "file": "reference.py",
+    "line": 28,
+    "snippet": "kv = dequant_rows(gather_rows(win_cache, idx_w)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Each selected cache row decoded once per call",
+     "detail": "A marking kernel flags the rows any query selected, and a second kernel decodes only the flagged rows, once each.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 310,
+       "snippet": "if (idx >= 0) win_touched[idx] = 1;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 352,
+       "snippet": "if (!touched) return;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Every cache row decoded once per call",
+     "detail": "One Triton kernel walks both page pools in physical order and decodes each row once, including rows no query selected.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 299,
+       "snippet": "_pool[(na+nb,)](a,b,w,e,na,a.stride(0),b.stride(0),"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Every cache row decoded once per call",
+     "detail": "Two kernels, one for FP8 pages and one for FP4 pages, decode every row in the pools once, including rows no query selected.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 295,
+       "snippet": "lib.mla_dequant_launch("
+      },
+      {
+       "file": "mla_attn.cu",
+       "line": 603,
+       "snippet": "dequant_fp4_kernel<<<blocks, 512, 0, stream>>>("
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "kv-hbm-copy",
+   "op": "gather",
+   "name": "Decoded KV copied through HBM",
+   "why": "A decoded BF16 row is 1,024 bytes against 288 (FP4) or 528 (FP8) native, so writing and re-reading it moves more data.",
+   "reference": {
+    "note": "Writes decoded FP32 rows for every query to memory, then concatenates them into another copy.",
+    "file": "reference.py",
+    "line": 34,
+    "snippet": "kv = torch.cat((kv, kv_e), 1)"
+   },
+   "agents": {
+    "neon": {
+     "status": "partly",
+     "how": "One shared BF16 copy, selected rows only",
+     "detail": "Selected rows are written once to a BF16 pool in global memory, and attention copies 640 of them into shared memory for each query.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 391,
+       "snippet": "*reinterpret_cast<uint4*>(dst_row + (lane_id << 4))     = u_lo;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 549,
+       "snippet": "cp_async_cg_16B(dst_blk0 + sw_off, src_row + src_off0);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "One shared BF16 copy of the whole pool",
+     "detail": "All pool rows are written once as BF16 to global memory, and attention copies 640 of them into shared memory for each query.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 41,
+       "snippet": "tl.store(dst+r[:,None]*512+d[None,:],data)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 116,
+       "snippet": "cp.async.cg.shared.global [%0],[%1],16;"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "One shared BF16 copy of the whole pool",
+     "detail": "All pool rows are written once as BF16 to global memory, and attention copies 640 of them into shared memory for each query.",
+     "evidence": [
+      {
+       "file": "mla_attn.cu",
+       "line": 586,
+       "snippet": "*(uint4*)(dst + (long long)row * 512 + c * 8) = outv;"
+      },
+      {
+       "file": "mla_attn.cu",
+       "line": 285,
+       "snippet": "cp_async16(sro + j * 8192, gro + j * 128);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "fp32-scores",
+   "op": "attend",
+   "name": "FP32 matmul with stored scores",
+   "why": "FP32 matmul does not use the BF16 tensor cores, and each softmax step re-reads the score tensor from memory.",
+   "reference": {
+    "note": "FP32 einsum writes a full score tensor; mask, max, exp and sum then re-read it.",
+    "file": "reference.py",
+    "line": 36,
+    "snippet": "scores = torch.einsum(\"rhd,rtd->rht\", qr[lo:hi].to(work), kv) * scale"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "BF16 WGMMA, softmax kept in registers",
+     "detail": "Tensor-core multiplies take BF16 inputs with FP32 sums; a running max and sum are rescaled per 64-key tile, so scores never reach global memory.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 666,
+       "snippet": "wgmma_m64n64k16_ss<1>(acc_s, desc_q + (ks << 1), desc_k + (ks << 1));"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 749,
+       "snippet": "l0 = l0 * rescale0 + rsum0;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "BF16 WGMMA, softmax kept in registers",
+     "detail": "Tensor-core multiplies take BF16 inputs with FP32 sums; a running max and sum are rescaled per 64-key tile, so scores never reach global memory.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 191,
+       "snippet": "mma(score,tile(q+d),tile(cur+d),j);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 222,
+       "snippet": "den[b]=den[b]*rescale+sum4("
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "BF16 WGMMA, softmax state in shared memory",
+     "detail": "Tensor-core multiplies take BF16 inputs with FP32 sums; the running max and sum per head sit in shared memory, so scores never reach global memory.",
+     "evidence": [
+      {
+       "file": "mla_attn.cu",
+       "line": 282,
+       "snippet": "wgmma_qk_step(S, dAq_base + offd, dBq_base + offd, ks == 0 ? 0 : 1);"
+      },
+      {
+       "file": "mla_attn.cu",
+       "line": 375,
+       "snippet": "M->l_sm[row0g] = M->l_sm[row0g] * alpha0 + s0;"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "serial-stages",
+   "op": "attend",
+   "name": "Load, score and sum take turns",
+   "why": "When the stages run one after another, tensor cores wait while keys load and while softmax runs between the two multiplies.",
+   "reference": {
+    "note": "Per chunk: gathers everything, then scores, then softmax, then the weighted sum, as separate ops.",
+    "file": "reference.py",
+    "line": 25,
+    "snippet": "for lo in range(0, rows, ROW_CHUNK):"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Separate thread groups load, score and sum",
+     "detail": "One warpgroup only loads tiles, one scores and sums half the output, one sums the other half; per-buffer barriers let them overlap.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 556,
+       "snippet": "mbarrier_arrive(&smem.mbar_kv_full[stage]);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 756,
+       "snippet": "mbarrier_arrive(&smem.mbar_p_full[stage]);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 826,
+       "snippet": "mbarrier_wait(&smem.mbar_p_full[stage], p_full_phase[stage]);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Next tile preloaded; scoring and summing still alternate",
+     "detail": "The next 64-key tile is copied in during compute, but block-wide barriers hold both warpgroups until scoring and softmax finish, then both sum.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 177,
+       "snippet": "stage(k+((t+1)&1)*65536,j<128?W:E,"
+      },
+      {
+       "file": "kernel.py",
+       "line": 240,
+       "snippet": "__syncthreads();"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Next tile preloaded; scoring and summing still alternate",
+     "detail": "The next 64-key tile is copied in during scoring, but all four warpgroups meet at block-wide barriers between scoring, softmax and summing.",
+     "evidence": [
+      {
+       "file": "mla_attn.cu",
+       "line": 285,
+       "snippet": "cp_async16(sro + j * 8192, gro + j * 128);"
+      },
+      {
+       "file": "mla_attn.cu",
+       "line": 320,
+       "snippet": "__syncthreads();"
+      },
+      {
+       "file": "mla_attn.cu",
+       "line": 368,
+       "snippet": "__syncthreads();"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "prefill_512_c1_64k": 3,
+    "prefill_2048_c1_8k": 3,
+    "prefill_2048_c2_32k": 3,
+    "prefill_2048_c1_64k": 3,
+    "prefill_2048_c1_114k": 3
+   },
+   "graph_replay": false,
+   "note": "Mark rows, decode rows, attention. Three small cudaMemsetAsync calls per call are not counted."
+  },
+  "astra": {
+   "per_shape": {
+    "prefill_512_c1_64k": 2,
+    "prefill_2048_c1_8k": 2,
+    "prefill_2048_c2_32k": 2,
+    "prefill_2048_c1_64k": 2,
+    "prefill_2048_c1_114k": 2
+   },
+   "graph_replay": false,
+   "note": "One Triton kernel decodes both pools, one CUDA kernel does attention."
+  },
+  "ds41f": {
+   "per_shape": {
+    "prefill_512_c1_64k": 3,
+    "prefill_2048_c1_8k": 3,
+    "prefill_2048_c2_32k": 3,
+    "prefill_2048_c1_64k": 3,
+    "prefill_2048_c1_114k": 3
+   },
+   "graph_replay": false,
+   "note": "FP8 decode, FP4 decode, attention. The Triton kernels in kernel.py are not called."
+  }
+ }
+}

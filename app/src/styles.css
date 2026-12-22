@@ -579,7 +579,7 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
 }
 @media (max-width: 900px) {
   .topbar { padding: 0 16px; gap: 12px; }
-  .topbar .live { display: none; }
+  .topbar .live, .topbar a.pill { display: none; }
   .page { padding: 24px 16px 88px; }
   .subnav { margin: 20px -16px 0; padding: 10px 16px; gap: 10px; }
   .select { max-width: 100%; }
@@ -587,8 +587,11 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
 }
 @media (max-width: 719px) {
   .topbar { padding: 0 12px; gap: 8px; height: 54px; }
-  .topbar .btn.primary { display: none; }
-  .topbar .nav a { padding: 6px 9px; font-size: 13px; }
+  .topbar .btn.primary, .topbar .hide-sm { display: none; }
+  .topbar .brand { font-size: 0; gap: 0; }
+  .topbar .spacer { display: none; }
+  .topbar .nav { gap: 0; flex: 1; justify-content: space-between; }
+  .topbar .nav a { padding: 6px 7px; font-size: 13px; }
   .subnav { top: 54px; padding: 8px 12px; margin: 16px -12px 0; }
   .subnav .links a { padding: 5px 9px; font-size: 12.5px; }
   .page { padding: 18px 12px 72px; }
@@ -627,4 +630,7 @@ h4 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink-2); 
   .tree-node { padding: 12px 13px; }
   .tree-node-root, .tree-node-integ { width: 100%; }
   .tree-inspector { padding: 13px; }
+}
+@media (max-width: 380px) {
+  .topbar .nav a { padding: 6px 4px; font-size: 12.5px; }
 }

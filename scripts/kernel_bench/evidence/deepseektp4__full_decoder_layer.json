@@ -1,0 +1,144 @@
+{
+ "task": "deepseektp4/full_decoder_layer",
+ "bottlenecks": [
+  {
+   "id": "replicated-index-scoring",
+   "op": "index",
+   "name": "Same index scoring on every GPU",
+   "why": "Each row is scored against up to 16,384 keys with 32 heads, and all four GPUs repeat identical work.",
+   "reference": {"note": "Every rank scores all rows, then runs its own top-512.", "file": "reference.py", "line": 341, "snippet": "ext_idx = _select_ext_indices("},
+   "agents": {
+    "neon": {"status": "open", "how": "Every GPU scores every row",
+     "detail": "The scoring grid covers all rows on each GPU, and the top-512 kernel that follows also runs for all rows.",
+     "evidence": [
+      {"file": "cuda_ops.cu", "line": 1262, "snippet": "dim3 g_sc((T_idx + keys_per_cta - 1) / keys_per_cta, rows);"},
+      {"file": "cuda_ops.cu", "line": 1324, "snippet": "dim3 g_sc((T_idx + keys_per_cta - 1) / keys_per_cta, n_seqs * tiles_per_seq);"},
+      {"file": "cuda_ops.cu", "line": 1346, "snippet": "ds::radix_top512_ext_idx_kernel<true><<<rows, 512, 0, stream>>>("}]},
+    "astra": {"status": "partly", "how": "Each GPU scores a quarter of the rows",
+     "detail": "From 8 rows up, each GPU scores and selects for its own quarter, then an all-gather shares the indices; the one-row shape is not split.",
+     "evidence": [
+      {"file": "kernel.py", "line": 436, "snippet": "split = rows >= 8 and rows % 4 == 0 and m.group is not None"},
+      {"file": "kernel.py", "line": 473, "snippet": "return _broadcast_indices(part, m.group)"},
+      {"file": "kernel.py", "line": 1168, "snippet": "torch.ops.symm_mem.multimem_all_gather_out(part.view(torch.float32), group.group_name, dst)"}]},
+    "ds41f": {"status": "open", "how": "Every GPU scores every row",
+     "detail": "The scoring grid and the top-512 launch both take the full row count on each GPU.",
+     "evidence": [
+      {"file": "ops.py", "line": 667, "snippet": "grid = (R // (BR * RLOOP), NCOL // BN)"},
+      {"file": "kernel.py", "line": 236, "snippet": "lib.launch_topk_cols(logits.data_ptr(), cols.data_ptr(), R, ncol, 512, stream)"}]}
+   }
+  },
+  {
+   "id": "per-query-kv-expansion",
+   "op": "mla",
+   "name": "KV rows expanded for every query",
+   "why": "Each query reads 640 packed KV rows; writing them out unpacked and reading them back adds memory traffic per query.",
+   "reference": {"note": "Gathers 640 rows per query and expands them to FP32 tensors before attention.", "file": "reference.py", "line": 247, "snippet": "kv_e = dequant_rows(gather_rows(ext_cache, ie)"},
+   "agents": {
+    "neon": {"status": "fixed", "how": "Unpacks in-kernel, or once for shared prefill rows",
+     "detail": "Up to 64 rows, the attention kernel unpacks packed KV straight into shared memory; prefill unpacks each distinct row once into a BF16 pool that all queries read.",
+     "evidence": [
+      {"file": "sparse_mla.cuh", "line": 283, "snippet": "load_kv_tile_direct_bf16(tile, r, idx_cur, win_cache, ext_cache, sKV, sValid, sLut, tid);"},
+      {"file": "cuda_ops.cu", "line": 1313, "snippet": "ds::unpack_ext_cache_bf16_kernel<<<(T_idx + 3) / 4, 256, 0, g_aux_stream>>>("},
+      {"file": "cuda_ops.cu", "line": 1366, "snippet": "ds::sparse_mla_wgmma_64_kernel<true><<<rows, 256, MLA_WGMMA_PRE_SMEM64, stream>>>("}]},
+    "astra": {"status": "fixed", "how": "Unpacks in-kernel, or once for shared prefill rows",
+     "detail": "Up to 64 rows, the attention kernel decodes packed KV as it loads; prefill unpacks both caches once into FP16 pools that all queries read.",
+     "evidence": [
+      {"file": "kernel.py", "line": 514, "snippet": "kv, ids = _read_kv(WIN, EXT, WI, EI, r, s, N)"},
+      {"file": "kernel.py", "line": 616, "snippet": "kv, ids = _read_kv(WIN, EXT, WI, EI, r, step * NS + z, N)"},
+      {"file": "kernel.py", "line": 646, "snippet": "win, ext = _kv_cache(c) if pre else (c.win_cache, c.ext_cache)"}]},
+    "ds41f": {"status": "partly", "how": "Shared pool on prefill, per-query copy on decode",
+     "detail": "Up to 64 rows, a separate kernel writes 640 unpacked FP16 rows per query before attention reads them; prefill unpacks once into a shared pool.",
+     "evidence": [
+      {"file": "kernel.py", "line": 261, "snippet": "kv_c = _b(\"kv_c\", (R, 640, 512), torch.float16, dev)"},
+      {"file": "kernel.py", "line": 262, "snippet": "ops.dequant_decode_kv(win_cache, ext_cache, state.win_idx, ext_idx, kv_c)"},
+      {"file": "kernel.py", "line": 281, "snippet": "ops.dequant_win_ext_kv(win_cache, ext_cache, kv_all, win_rows)"}]}
+   }
+  },
+  {
+   "id": "nccl-attention-reduce",
+   "op": "ar1",
+   "name": "NCCL all-reduce after attention",
+   "why": "Attention output crosses NVLink before the layer can continue, and a separate NCCL call sits between the compute kernels.",
+   "reference": {"note": "Calls NCCL all-reduce on the FP32 attention output, then rounds to BF16.", "file": "reference.py", "line": 382, "snippet": "dist.all_reduce(attn_partial, group=group)"},
+   "agents": {
+    "neon": {"status": "fixed", "how": "Own CUDA kernels over peer-mapped buffers",
+     "detail": "GPUs exchange data through peer-mapped buffers and flags; one row reduces inside the hyper-connection kernel, and prefill uses a scatter step then a broadcast step.",
+     "evidence": [
+      {"file": "cuda_ops.cu", "line": 342, "snippet": "p2p_allreduce_oneshot_fp32_kernel<<<blocks, 256, 0, stream>>>("},
+      {"file": "cuda_ops.cu", "line": 350, "snippet": "p2p_allreduce_twoshot_kernel<true><<<132, 512, 0, stream>>>("},
+      {"file": "cuda_ops.cu", "line": 651, "snippet": "p2p_ar_hc_expand_m1_kernel<<<grid, 128, 0, stream>>>("}]},
+    "astra": {"status": "fixed", "how": "NVSwitch multicast all-reduce, captured in the graph",
+     "detail": "Uses PyTorch's symmetric-memory multicast all-reduce, in FP32 up to 64 rows and BF16 on prefill; NCCL is only the fallback when multicast is unavailable.",
+     "evidence": [
+      {"file": "kernel.py", "line": 1270, "snippet": "torch.ops.symm_mem.multimem_all_reduce_(partial, \"sum\", m.group.group_name)"},
+      {"file": "kernel.py", "line": 1177, "snippet": "torch.ops.symm_mem.multimem_all_reduce_(dst, \"sum\", group.group_name)"},
+      {"file": "kernel.py", "line": 1323, "snippet": "_can_multicast(state.residual.device)"}]},
+    "ds41f": {"status": "open", "how": "NCCL call between two graph replays",
+     "detail": "Replays one graph, calls NCCL, then replays the next; the payload is FP32 up to 64 rows and BF16 on prefill.",
+     "evidence": [
+      {"file": "kernel.py", "line": 501, "snippet": "dist.all_reduce(ap, group=grp)"},
+      {"file": "kernel.py", "line": 302, "snippet": "use_bf16 = R >= 256"}]}
+   }
+  },
+  {
+   "id": "expert-weight-expansion",
+   "op": "moe",
+   "name": "Packed FP4 expert weights expanded",
+   "why": "One expert holds about 35 million weights; expanding FP4 to FP32 turns half a byte per weight into four.",
+   "reference": {"note": "Loops over 96 experts, expanding each used expert's weights to FP32 before its matmul.", "file": "reference.py", "line": 280, "snippet": "h = (xq[rows_e] @ dequant_fp4_b32(w13[e], s13[e]).T)"},
+   "agents": {
+    "neon": {"status": "fixed", "how": "Reads packed FP4, unpacks inside the matmul",
+     "detail": "Grouped matmul kernels copy packed FP4 tiles into shared memory and unpack them in registers; no expanded weight copy is written.",
+     "evidence": [
+      {"file": "cuda_ops.cu", "line": 1647, "snippet": "ds::moe_grouped_w4fp8_wgmma_kernel<false, 8><<<g1, 256, MOE_FP8_SMEM8_W13, stream>>>("},
+      {"file": "moe_fp4.cuh", "line": 1951, "snippet": "uint32_t a0 = unpack_4_e2m1_to_e4m3_fast(p0[tidg]);"},
+      {"file": "cuda_ops.cu", "line": 1608, "snippet": "ds::moe_m1_w4fp8_splitk_wgmma_kernel<false, 4><<<g1_m1, 256, MOE_FP8_SMEM8, stream>>>("}]},
+    "astra": {"status": "fixed", "how": "Reads packed FP4, unpacks inside the matmul",
+     "detail": "Three size-specific kernels load packed FP4 and unpack in registers: a matrix-vector product up to 8 rows, warp-level MMA up to 64, and Triton on prefill.",
+     "evidence": [
+      {"file": "layer_ops.cu", "line": 155, "snippet": "uint4 w = p[row+i];"},
+      {"file": "layer_ops.cu", "line": 307, "snippet": "uint4 p=unpack8(a0,b0), q=unpack8(a8,b8);"},
+      {"file": "kernel.py", "line": 878, "snippet": "p = tl.load(w + i * (BK // 2) + tl.arange(0, BK // 2)[None, :])"}]},
+    "ds41f": {"status": "partly", "how": "Keeps an FP8 copy, twice the packed size",
+     "detail": "Converts all 96 local experts to FP8 once and caches them during warmup; every timed call then reads one byte per weight instead of half.",
+     "evidence": [
+      {"file": "ops.py", "line": 248, "snippet": "wp = torch.empty((E, N, K), device=w.device, dtype=torch.float8_e4m3fn)"},
+      {"file": "kernel.py", "line": 56, "snippet": "_WCACHE[key] = (w, s, wp, ws)"},
+      {"file": "ops.py", "line": 1761, "snippet": "w = tl.load(wbase + kt.to(tl.int64) * (BN * BK)"}]}
+   }
+  },
+  {
+   "id": "double-ffn-reduce",
+   "op": "ar2",
+   "name": "Two all-reduces for one output",
+   "why": "Routed and shared expert outputs have the same shape; reducing them separately sends twice the data over NVLink.",
+   "reference": {"note": "Reduces the routed output, then runs the shared expert and reduces its output separately.", "file": "reference.py", "line": 426, "snippet": "dist.all_reduce(shared, group=group)"},
+   "agents": {
+    "neon": {"status": "fixed", "how": "Sums locally, then one peer-to-peer reduce",
+     "detail": "The shared expert writes the local buffer and the routed experts add into it; one all-reduce follows, using the same kernels as after attention.",
+     "evidence": [
+      {"file": "moe_fp4.cuh", "line": 2078, "snippet": "atomicAdd(&reinterpret_cast<float*>(Y)[(int64_t)orig_r * N + bn + col], val);"},
+      {"file": "cuda_ops.cu", "line": 1707, "snippet": "void* ffn_out_ptr = do_p2p_allreduce_fp32_to_bf16(P(o_ffn_local), P(o_ffn_out), (int64_t)rows * 5120, stream);"},
+      {"file": "cuda_ops.cu", "line": 1700, "snippet": "do_p2p_ar_hc_expand_m1("}]},
+    "astra": {"status": "fixed", "how": "Sums locally, then one multicast reduce",
+     "detail": "One kernel adds the shared output to the routed outputs and writes the sum into the symmetric-memory buffer that the multicast all-reduce uses.",
+     "evidence": [
+      {"file": "kernel.py", "line": 1299, "snippet": "_combine[(rows, 10)](contributions, ids, m.start, extra, local, 512)"},
+      {"file": "kernel.py", "line": 1304, "snippet": "torch.ops.symm_mem.multimem_all_reduce_(local, \"sum\", m.group.group_name)"}]},
+    "ds41f": {"status": "fixed", "how": "Sums locally, then one NCCL reduce",
+     "detail": "One kernel adds the shared output to the routed outputs, then a single NCCL all-reduce runs between the second and third graphs.",
+     "evidence": [
+      {"file": "kernel.py", "line": 401, "snippet": "ops.moe_combine(Y, slot_route, shared_out, ffn_total)"},
+      {"file": "kernel.py", "line": 504, "snippet": "dist.all_reduce(ft, group=grp)"}]}
+   }
+  }
+ ],
+ "launches": {
+  "neon": {"per_shape": {"decode_b1_32k": 24, "decode_b8_64k": 37, "verify_b8_k4_64k": 38, "decode_b64_100k": 37, "prefill_512_dense_16k": 44, "prefill_2048_ced_100k": 44},
+   "graph_replay": false, "note": "Launched one by one from a single C++ call on two streams; each cuBLAS matmul counted as one."},
+  "astra": {"per_shape": {"decode_b1_32k": 40, "decode_b8_64k": 41, "verify_b8_k4_64k": 50, "decode_b64_100k": 53, "prefill_512_dense_16k": 58, "prefill_2048_ced_100k": 61},
+   "graph_replay": true, "note": "One graph segment on the multicast path, plus two output copies outside it; each torch op counted as one."},
+  "ds41f": {"per_shape": {"decode_b1_32k": 40, "decode_b8_64k": 40, "verify_b8_k4_64k": 41, "decode_b64_100k": 41, "prefill_512_dense_16k": 38, "prefill_2048_ced_100k": 39},
+   "graph_replay": true, "note": "Three graph segments with two NCCL all-reduces between them; each NCCL call counted as one."}
+ }
+}

@@ -1,0 +1,392 @@
+{
+ "task": "qwen4/prefill_fp8_moe",
+ "bottlenecks": [
+  {
+   "id": "separate-projections",
+   "op": "route",
+   "name": "Router and shared projections run separately",
+   "why": "Four matmuls each re-read the same hidden states, and softmax, top-8 and activation add further launches and intermediate tensors.",
+   "reference": {
+    "note": "Runs four separate linears on hidden, then softmax, top-k and renormalise as separate ops.",
+    "file": "reference.py",
+    "line": 231,
+    "snippet": "probs = torch.softmax(F.linear(hidden, router_w), dim=-1, dtype=torch.float32)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "One merged matmul, then one fused kernel",
+     "detail": "One matmul produces all 1,296 outputs; a single kernel then does softmax, top-8, shared SwiGLU, the shared gate and expert counts.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 2326,
+       "snippet": "torch.mm(hidden, proj_w.t(), out=ws[\"proj_out\"])"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 275,
+       "snippet": "__global__ void fused_router_shared_swiglu_hist_kernel("
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "One merged matmul, then one fused kernel",
+     "detail": "One matmul produces all 1,296 outputs; a single kernel then does softmax, top-8, shared SwiGLU and the FP8 quantisation of hidden.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 269,
+       "snippet": "projection = torch.nn.functional.linear(hidden,proj_w)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 85,
+       "snippet": "__global__ void prepare(const bf* P,const bf* X,bf* SH,e4* Q,float* S,int* ids,float* weights){"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "One merged matmul, then one fused kernel",
+     "detail": "One matmul produces all 1,296 outputs; a single kernel then does softmax, top-8, shared SwiGLU, the shared gate and expert counts.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 64,
+       "snippet": "proj = torch.matmul(hidden, proj_w.t())"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 94,
+       "snippet": "extern \"C\" __global__ void __launch_bounds__(256) proj_epilogue_kernel("
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "argsort-grouping",
+   "op": "scatter",
+   "name": "Full sort to group tokens",
+   "why": "A stable sort over eight routes per token makes several passes over memory, though only 256 expert buckets are needed.",
+   "reference": {
+    "note": "Argsorts all routes, then uses cumsum, indexing and searchsorted to build padded expert blocks.",
+    "file": "reference.py",
+    "line": 208,
+    "snippet": "order = torch.argsort(flat, stable=True)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Counts, prefix scan, then direct scatter",
+     "detail": "Expert counts come from the router kernel, one block computes start offsets, and routes are written straight to their slot using grouped atomic adds.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 413,
+       "snippet": "__global__ void prefix_scan_tile_map_kernel("
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 495,
+       "snippet": "base = atomicAdd(&expert_write_cursor[e], count);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 538,
+       "snippet": "s_base[tid] = atomicAdd(&expert_write_cursor[tid], c);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Per-block histograms, prefix sums, then scatter",
+     "detail": "Four kernels build per-block histograms, offsets, the tile layout and the final order, without a sort or global atomic counters.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 118,
+       "snippet": "unsigned peers=__match_any_sync(0xffffffff,id);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 180,
+       "snippet": "seq[starts[e]+hist[e*gridDim.x+blockIdx.x]+ranks[j]]=j;"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Atomic counts, serial scan, then atomic scatter",
+     "detail": "The router kernel counts experts, one thread loops over 256 experts to set offsets, and every route takes its slot with its own atomic add.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 185,
+       "snippet": "atomicAdd(&counts[id], 1);"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 240,
+       "snippet": "for (int e = 0; e < 256; e++) {"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 265,
+       "snippet": "int pos = atomicAdd(&cursors[e], 1);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "weight-reload",
+   "op": "w13",
+   "name": "Expert weights reloaded every 64 rows",
+   "why": "Each row tile loads its expert's weight slice again, so busy experts pull the same weights many times on long prompts.",
+   "reference": {
+    "note": "Splits every expert's tokens into 64-row tiles, and each tile loads the weights itself.",
+    "file": "reference.py",
+    "line": 242,
+    "snippet": "else dict(BLOCK_SIZE_M=64, BLOCK_SIZE_N=128, BLOCK_SIZE_K=128, GROUP_SIZE_M=8)"
+   },
+   "agents": {
+    "neon": {
+     "status": "partly",
+     "how": "128-row tiles at 4k and 36k tokens",
+     "detail": "Prompts above 2,048 tokens use 128-row tiles in both GEMMs, halving weight loads for busy experts; shorter prompts keep 64-row tiles.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 2312,
+       "snippet": "bm = 64 if t <= 2048 else 128"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1239,
+       "snippet": "tma_load_2d(s_ptr + A_BYTES, &tmap_w13, &full_bar[stage], k_blk * 128, n_gate);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "128-row tiles only for W13 at 36k",
+     "detail": "W13 uses 128-row tiles at 36,864 tokens and 64-row tiles below that; W2 stays at 64-row tiles for every size.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 268,
+       "snippet": "m = 64 if n<=4096 else 128"
+      },
+      {
+       "file": "kernel.py",
+       "line": 301,
+       "snippet": "launch(_down,cap*16*(m//64),act,sa,wdown,w2_scale,seq,tiles,end,weights,branches,64,128,m//64)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "128-row tiles at every size",
+     "detail": "Both GEMMs use 128-row tiles at every prompt length; experts with more than 128 tokens still reload their weights for each further tile.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 230,
+       "snippet": "#define BM 128"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 310,
+       "snippet": "int row_start = starts[e] + m_idx * BM;"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 491,
+       "snippet": "int row_start = starts[e] + local_m * BM;"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "tensor-core-gaps",
+   "op": "w13",
+   "name": "Loading, multiplying and scaling share threads",
+   "why": "After each 128-column block the same threads apply FP32 scales, so the Tensor Cores can sit idle between multiplies.",
+   "reference": {
+    "note": "The same four warps issue loads, multiply and scale each 128-column block inside one loop.",
+    "file": "reference.py",
+    "line": 166,
+    "snippet": "acc_gate += tl.dot(a, b_gate) * a_scale[:, None] * gate_scale[None, :]"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Separate loader threads, two compute groups",
+     "detail": "One warpgroup only loads data while two others multiply; at 4k and 36k tokens those two take turns, one scaling while the other multiplies.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 1238,
+       "snippet": "tma_load_2d(s_ptr, &tmap_a, &full_bar[stage], k_blk * 128, row_base);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1305,
+       "snippet": "named_bar_arrive(peer_bar, 256);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 814,
+       "snippet": "const int is_up = (wg_id == 2);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "unclear",
+     "how": "Same Triton loop; compiler decides overlap",
+     "detail": "The Triton source keeps load, multiply and scale in one loop, with weights read through tensor descriptors; how much overlaps is decided by the compiler.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 218,
+       "snippet": "gx += tl.dot(x,tl.trans(wg))*sx[:,None]*sg"
+      },
+      {
+       "file": "kernel.py",
+       "line": 216,
+       "snippet": "wg = W.load([e*1024+chunk*128,i*128])"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Two compute groups, but they also load",
+     "detail": "Two warpgroups each multiply 64 rows and prefetch later blocks, but the same threads issue the loads and wait for every multiply before scaling.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 369,
+       "snippet": "if (future < 16) load_stage(future, future & 3);"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 382,
+       "snippet": "wgmma_wait<0>();"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 383,
+       "snippet": "if (w == 0) scale_acc(gacc, tmp, s0, s1);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "per-route-output",
+   "op": "w2",
+   "name": "Eight outputs per token stored first",
+   "why": "Every token's eight expert outputs are written to GPU memory and read back only to be summed into one row.",
+   "reference": {
+    "note": "W2 writes a BF16 row per route, then a separate kernel sums each token's eight rows.",
+    "file": "reference.py",
+    "line": 258,
+    "snippet": "down = torch.empty((routes, n2), dtype=torch.bfloat16, device=hidden.device)"
+   },
+   "agents": {
+    "neon": {
+     "status": "partly",
+     "how": "Sums in place at 256 and 1,024 tokens",
+     "detail": "Up to 2,048 tokens, W2 adds each route straight into one row per token with atomics; at 4k and 36k it still stores every route.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 1536,
+       "snippet": "routed_acc_f32 + (int64_t)tok * H_DIM + n_col_base + col4,"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1732,
+       "snippet": "tma_store_2d(&tmap_down, s_epi0, n_col_base, row_base + cwg * 64);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 2416,
+       "snippet": "1 if bm == 64 else 0,"
+      }
+     ]
+    },
+    "astra": {
+     "status": "open",
+     "how": "Stores every route, then sums",
+     "detail": "W2 writes a 2,048-wide BF16 row for every route, and a final kernel reads all eight rows per token to add them.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 247,
+       "snippet": "tl.store(Y+slot[:,None]*2048+col[None,:],(val*weight[:,None]).to(tl.bfloat16),slot[:,None]>=0)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 256,
+       "snippet": "net += tl.load(Branches+(row*8+i)*2048+d).to(tl.float32)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "open",
+     "how": "Stores every route, then sums",
+     "detail": "W2 writes a 2,048-wide BF16 row for every route, and a final kernel reads all eight rows per token to add them.",
+     "evidence": [
+      {
+       "file": "moe_kernels.cu",
+       "line": 598,
+       "snippet": "*reinterpret_cast<uint4*>(down + (size_t)rid * 2048 + nt * 128 + chh * 8) = v;"
+      },
+      {
+       "file": "moe_kernels.cu",
+       "line": 622,
+       "snippet": "uint4 raw = *reinterpret_cast<const uint4*>(base + (size_t)s * 2048);"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "cont_256_skew": 9,
+    "cont_1024": 9,
+    "prefill_4k_skew": 9,
+    "prefill_36k": 10
+   },
+   "graph_replay": false,
+   "note": "Includes two torch matmuls; one or two memsets not counted. 36k adds a padding-zero kernel."
+  },
+  "astra": {
+   "per_shape": {
+    "cont_256_skew": 10,
+    "cont_1024": 10,
+    "prefill_4k_skew": 10,
+    "prefill_36k": 10
+   },
+   "graph_replay": false,
+   "note": "Two torch linears, five CUDA kernels, three Triton kernels; one memset not counted."
+  },
+  "ds41f": {
+   "per_shape": {
+    "cont_256_skew": 9,
+    "cont_1024": 9,
+    "prefill_4k_skew": 9,
+    "prefill_36k": 9
+   },
+   "graph_replay": false,
+   "note": "Two torch matmuls plus seven CUDA kernels at every size."
+  }
+ }
+}

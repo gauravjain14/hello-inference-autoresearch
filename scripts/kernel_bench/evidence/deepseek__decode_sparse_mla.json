@@ -1,0 +1,390 @@
+{
+ "task": "deepseek/decode_sparse_mla",
+ "bottlenecks": [
+  {
+   "id": "kv-redecode",
+   "op": "gather",
+   "name": "Same KV row decoded repeatedly",
+   "why": "In verify, a request's six queries share most of their 640 keys, so the same rows are read and decoded several times.",
+   "reference": {
+    "note": "Gathers and dequantizes 640 rows separately for every query row.",
+    "file": "reference.py",
+    "line": 28,
+    "snippet": "kv = dequant_rows(gather_rows(win_cache, idx_w)"
+   },
+   "agents": {
+    "neon": {
+     "status": "open",
+     "how": "Every query decodes its own 640 rows",
+     "detail": "Decoding happens inside attention, tile by tile, so a row selected by several queries is read and decoded once for each of them.",
+     "evidence": [
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 344,
+       "snippet": "idx = w_idx_row[g_kv];"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 410,
+       "snippet": "kv_dst[swizzled_u4_idx(kv_row, lane16 * 4 + kr)] = fp4_u32_to_bf16_u4(w, sc);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Each cache row decoded once per call",
+     "detail": "A separate unpack kernel decodes each cache row at most once, and all queries then read that shared result.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 410,
+       "snippet": "unpack<<<(na+nb)/4,128,0,stream>>>(A,B,W,E,na,sa,sb,page,bytes,flags);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "open",
+     "how": "Every query decodes its own 640 rows",
+     "detail": "Decoding happens inside attention, tile by tile, so a row selected by several queries is read and decoded once for each of them.",
+     "evidence": [
+      {
+       "file": "triton_impl.py",
+       "line": 448,
+       "snippet": "k = _load_fp4_tile(ext_u8, ext_f8, idx, ext_shift, ext_stride0, BN, 512, USE_TBL, tbl_ptr)"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 126,
+       "snippet": "k = _load_fp4_tile(ext_u8, ext_f8, idx, ext_shift, ext_stride0, BN, 512, USE_TBL, tbl_ptr)"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "kv-hbm-copy",
+   "op": "gather",
+   "name": "Decoded KV copied through HBM",
+   "why": "A decoded BF16 row is 1,024 bytes against 288 (FP4) or 528 (FP8) native, so writing and re-reading it moves more data.",
+   "reference": {
+    "note": "Writes decoded FP32 rows for every query to memory, then concatenates them into another copy.",
+    "file": "reference.py",
+    "line": 34,
+    "snippet": "kv = torch.cat((kv, kv_e), 1)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Native rows decoded straight into shared memory",
+     "detail": "A dedicated warpgroup reads FP8 and FP4 rows from the cache pages and writes BF16 only to shared memory.",
+     "evidence": [
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 381,
+       "snippet": "raw_v[r] = *reinterpret_cast<const uint4*>(ptr + lane16 * 16);"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 410,
+       "snippet": "kv_dst[swizzled_u4_idx(kv_row, lane16 * 4 + kr)] = fp4_u32_to_bf16_u4(w, sc);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "One shared BF16 copy in global memory",
+     "detail": "Unpacked BF16 rows go to global memory and attention reads them back. At 6 and 16 query rows the whole pool is unpacked, otherwise only selected rows.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 397,
+       "snippet": "dst[0]=out[0];dst[1]=out[1];"
+      },
+      {
+       "file": "kernel.py",
+       "line": 371,
+       "snippet": "if(flags && r && r!=na && flags[r]==0)return;"
+      },
+      {
+       "file": "kernel.py",
+       "line": 119,
+       "snippet": "cp.async.cg.shared.global [%0],[%1],16;"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Native rows decoded inside the attention kernel",
+     "detail": "FP8 and FP4 rows are decoded to FP16 in registers; each FP4 byte is expanded through a 256-entry lookup table in global memory.",
+     "evidence": [
+      {
+       "file": "triton_impl.py",
+       "line": 441,
+       "snippet": "k = _load_fp8_tile(win_u8, win_f8, idx, win_shift, win_stride0, BN, 512)"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 47,
+       "snippet": "packed = tl.load(tbl_ptr + raw.to(tl.int32))"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "fp32-scores",
+   "op": "attend",
+   "name": "FP32 matmul with stored scores",
+   "why": "FP32 matmul does not use the 16-bit tensor cores, and each softmax step re-reads the score tensor from memory.",
+   "reference": {
+    "note": "FP32 einsum writes a full score tensor; mask, max, exp and sum then re-read it.",
+    "file": "reference.py",
+    "line": 36,
+    "snippet": "scores = torch.einsum(\"rhd,rtd->rht\", qr[lo:hi].to(work), kv) * scale"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "BF16 WGMMA, softmax kept in registers",
+     "detail": "Tensor-core multiplies take BF16 inputs with FP32 sums; a running max and sum are rescaled per 64-key tile, so scores never reach global memory.",
+     "evidence": [
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 664,
+       "snippet": "wgmma_m64n64k16_ss<1>(s, da + ks * 2ULL, db + ks * 2ULL);"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 746,
+       "snippet": "l0 = l0 * alpha0 + lt0;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "BF16 WGMMA, softmax kept in registers",
+     "detail": "Tensor-core multiplies take BF16 inputs with FP32 sums; a running max and sum are rescaled per 64-key tile, so scores never reach global memory.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 201,
+       "snippet": "mma(score,tile(q+d),tile(cur+d),j);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 232,
+       "snippet": "den[b]=den[b]*rescale+sum4("
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "FP16 Triton dot, softmax kept in registers",
+     "detail": "Triton dot takes FP16 inputs, not BF16, with FP32 sums; a running max and sum are rescaled per 64-key tile, so scores never reach global memory.",
+     "evidence": [
+      {
+       "file": "triton_impl.py",
+       "line": 71,
+       "snippet": "s = tl.dot(q, tl.trans(k)) * scale"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 77,
+       "snippet": "l = l * alpha + tl.sum(p, axis=1)"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 17,
+       "snippet": "(BM, 512)).to(tl.float16)"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "serial-stages",
+   "op": "attend",
+   "name": "Load, score and sum take turns",
+   "why": "When the stages run one after another, tensor cores wait while keys load and while softmax runs between the two multiplies.",
+   "reference": {
+    "note": "Per chunk: gathers everything, then scores, then softmax, then the weighted sum, as separate ops.",
+    "file": "reference.py",
+    "line": 25,
+    "snippet": "for lo in range(0, rows, ROW_CHUNK):"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Separate thread groups decode, score and sum",
+     "detail": "One warpgroup only loads and decodes, one scores and sums half the output, one sums the other half; per-buffer barriers let them overlap.",
+     "evidence": [
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 551,
+       "snippet": "mbar_arrive(&smem.full_mbar[stage]);"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 740,
+       "snippet": "mbar_arrive(&smem.p_ready_mbar[stage]);"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 785,
+       "snippet": "mbar_wait(&smem.p_ready_mbar[stage], parity);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Next tile preloaded; scoring and summing still alternate",
+     "detail": "When a block has several tiles the next is copied in during compute, but block-wide barriers make scoring finish before summing starts.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 186,
+       "snippet": "stage(k+((t+1)&1)*65536,j<128?W:E,"
+      },
+      {
+       "file": "kernel.py",
+       "line": 250,
+       "snippet": "__syncthreads();"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "open",
+     "how": "Each tile loaded, scored, then summed in order",
+     "detail": "Both attention kernels are built with num_stages=1, so no tile is fetched ahead while the previous one is being multiplied.",
+     "evidence": [
+      {
+       "file": "triton_impl.py",
+       "line": 567,
+       "snippet": "BM=BM, BN=BN, SPLIT=split, num_warps=NW, num_stages=1,"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 225,
+       "snippet": "BM=BM, BN=BN, num_warps=NW, num_stages=NS,"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "fp32-output-staged",
+   "op": "out",
+   "name": "FP32 output staged in HBM",
+   "why": "One query row's 64 x 512 FP32 sums take 128 KB, written and read back before the BF16 result exists.",
+   "reference": {
+    "note": "Writes an FP32 output tensor, then casts it and applies inverse RoPE in later passes.",
+    "file": "reference.py",
+    "line": 41,
+    "snippet": "out[lo:hi] = torch.einsum(\"rht,rtd->rhd\", weights, kv) / total[..., None]"
+   },
+   "agents": {
+    "neon": {
+     "status": "partly",
+     "how": "FP32 partials only for rows split across blocks",
+     "detail": "At 6, 16 and 96 query rows every row is split across blocks and stores FP32 partials; at 192, 84 rows do. The last block merges them.",
+     "evidence": [
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 840,
+       "snippet": "if (t_start != row_base_t || t_end != row_base_t + num_tiles) {"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 851,
+       "snippet": "st_global_cg_f4(dst_o + i * 128 + tid_in_wg, o0_v[i]);"
+      },
+      {
+       "file": "sparse_mla_sm90.cu",
+       "line": 861,
+       "snippet": "int prev = atomicAdd(&counters[first_cta], 1);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "FP32 partials at 6 and 16 rows only",
+     "detail": "At 6 and 16 query rows, FP32 partials go to global memory and a second kernel merges them; at 96 and 192 attention writes BF16 directly.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 435,
+       "snippet": "chunk = 1 if n<=8 else 2 if n<=24 else 5 if n<=48 else tiles"
+      },
+      {
+       "file": "kernel.py",
+       "line": 285,
+       "snippet": "*reinterpret_cast<float2*>(dst+at)=make_float2(acc[j*4+b*2],acc[j*4+b*2+1]);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 421,
+       "snippet": "merge<<<n*64,128,0,stream>>>(Temp,S,O,Pos,CS,parts);"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "FP32 partials at every size except 96 rows",
+     "detail": "At 6, 16 and 192 query rows, FP32 partials go to global memory and a second kernel merges them; at 96 attention writes BF16 directly.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 22,
+       "snippet": "if 128 <= rows <= 256 and ext_w >= 512:"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 454,
+       "snippet": "tl.store(par_ptr + p_off, acc)"
+      },
+      {
+       "file": "triton_impl.py",
+       "line": 497,
+       "snippet": "acc += tl.load(par_ptr + p_off) * w[:, None]"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "verify_b1_c1_32k": 1,
+    "decode_b16_q1_c1_100k": 1,
+    "verify_b16_c1_100k": 1,
+    "verify_b32_c1_100k": 1,
+    "verify_b32_c2_100k": 1
+   },
+   "graph_replay": false,
+   "note": "One kernel decodes, attends, merges split rows and writes the output."
+  },
+  "astra": {
+   "per_shape": {
+    "verify_b1_c1_32k": 3,
+    "decode_b16_q1_c1_100k": 3,
+    "verify_b16_c1_100k": 3,
+    "verify_b32_c1_100k": 3,
+    "verify_b32_c2_100k": 3
+   },
+   "graph_replay": false,
+   "note": "6 and 16 rows: unpack, attention, merge. 96 and 192 rows: mark, unpack, attention, plus one uncounted memset."
+  },
+  "ds41f": {
+   "per_shape": {
+    "verify_b1_c1_32k": 2,
+    "decode_b16_q1_c1_100k": 2,
+    "verify_b16_c1_100k": 1,
+    "verify_b32_c1_100k": 2,
+    "verify_b32_c2_100k": 2
+   },
+   "graph_replay": false,
+   "note": "Attention plus a combine kernel when keys are split; 96 query rows run unsplit in one kernel."
+  }
+ }
+}

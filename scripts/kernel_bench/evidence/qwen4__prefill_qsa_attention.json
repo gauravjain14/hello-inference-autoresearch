@@ -1,0 +1,430 @@
+{
+ "task": "qwen4/prefill_qsa_attention",
+ "bottlenecks": [
+  {
+   "id": "fp32-score-matmul",
+   "op": "score",
+   "name": "FP32 matmul for block scores",
+   "why": "FP32 matrix products cannot use the BF16 tensor cores, which peak at 778 TFLOP/s on this H200.",
+   "reference": {
+    "note": "Upcasts BF16 index queries and block keys, then multiplies them in FP32.",
+    "file": "reference.py",
+    "line": 59,
+    "snippet": "scores = torch.matmul(index_query[start:end].float(), kf_t)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "BF16 tensor cores (WGMMA) on every shape",
+     "detail": "Every scored shape uses one WGMMA kernel that multiplies BF16 inputs and accumulates in FP32.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 2223,
+       "snippet": "indexer_score_wgmma_v2_kernel<<<grid_idx, 256, IDX_SMEM, stream>>>("
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 458,
+       "snippet": "wgmma_m64n128k16_ss<0>(acc, desc_a0 + 0, desc_b0 + 0);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "BF16 tensor cores, except FP32 at 64 queries",
+     "detail": "Shapes with 256 or more queries use a BF16 dot, then rescore blocks near the cutoff in FP32. The 64-query shape scores everything with an IEEE FP32 dot.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 591,
+       "snippet": "(index_query, pooled, positions, scores, b, n, 16, cols, not share), 4, 3)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 59,
+       "snippet": "sums = tl.dot(left.to(tl.float32), tl.trans(right.to(tl.float32)), sums,"
+      },
+      {
+       "file": "kernel.py",
+       "line": 62,
+       "snippet": "sums = tl.dot(left, tl.trans(right), sums)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "BF16 dot on every shape",
+     "detail": "Three Triton scoring kernels cover the shapes by query count, and all of them take BF16 operands with FP32 accumulation.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 158,
+       "snippet": "s = tl.dot(q, tl.trans(k), out_dtype=tl.float32)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 219,
+       "snippet": "sc = tl.dot(q, tl.trans(k), out_dtype=tl.float32)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 189,
+       "snippet": "acc = tl.maximum(tl.dot(q0t, kt, out_dtype=tl.float32), 0.0)"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "score-buffer-size",
+   "op": "score",
+   "name": "Score buffer larger than L2",
+   "why": "At 9,216 blocks the per-head FP32 scores take 151 MB per 1,024-query chunk; the L2 cache is 50 MB.",
+   "reference": {
+    "note": "Holds [1024, 4, blocks] FP32 scores per chunk, plus further copies for ReLU, sum and mask.",
+    "file": "reference.py",
+    "line": 60,
+    "snippet": "scores = torch.relu(scores).sum(1) * inv_sqrt"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Query slabs cap the buffer at 16 MiB",
+     "detail": "Heads are summed before the write. Queries are scored and ranked slab by slab, and each slab reuses the same buffer of at most 4M floats.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 2447,
+       "snippet": "max_q_chunk = max(32, (4 * 1024 * 1024) // num_blocks)"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 2216,
+       "snippet": "for (int q_start = 0; q_start < N; q_start += q_chunk) {"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 493,
+       "snippet": "sOut[q_a * 128 + col0]     = v0 * IDX_INV_SQRT;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Buffer capped at 46 MiB",
+     "detail": "Heads are summed before the write. prefill_36k reuses one buffer across 28 slabs of up to 1,280 queries; the other shapes fit in a single buffer below the cap.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 301,
+       "snippet": "step = min(n, max(32, ((46 << 20) // (b * 4 * 32)) * 32))"
+      },
+      {
+       "file": "kernel.py",
+       "line": 614,
+       "snippet": "if n < 8192 and 512 < blocks <= 16384 and n * blocks * 4 <= (46 << 20):"
+      },
+      {
+       "file": "kernel.py",
+       "line": 68,
+       "snippet": "value = (h0 + h1 + h2 + h3) * 0.08838834764831845"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Heads summed, but one buffer for all queries",
+     "detail": "Heads are summed before the write, but the buffer spans every query. Four shapes stay under 34 MB; prefill_36k allocates 1.28 GB.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 364,
+       "snippet": "sc_t = torch.empty((N, nb), dtype=torch.float32, device=device)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 193,
+       "snippet": "tl.store(S + qids[:, None] * B + cids[None, :], acc * INV, mask=qmask[:, None] & cmask[None, :])"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "topk-hidden-blocks",
+   "op": "select",
+   "name": "Top-k over blocks not yet visible",
+   "why": "On prefill_36k nearly half of all query-block pairs lie in the future, yet every pair is scored and ranked.",
+   "reference": {
+    "note": "Sets future blocks to -inf, then runs torch.topk across the full row.",
+    "file": "reference.py",
+    "line": 63,
+    "snippet": "chunks.append(torch.topk(scores, top, dim=-1).indices)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Radix histogram over visible blocks only",
+     "detail": "Scoring stops at the last block its 32-query tile can see. Selection reads each query's visible scores and finds the 512 cutoff with radix histograms, without sorting.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 390,
+       "snippet": "int max_b_tiles = (min(max_comp, num_blocks) + 127) >> 7;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 651,
+       "snippet": "for (int i = tid; i < comp4; i += 256) {"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 686,
+       "snippet": "find_threshold_bin_256<RADIX_BINS_11>(s_hist, s_warp_sums, TOP_BLOCKS, b1, gt1, eq1);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Threshold search over visible blocks only",
+     "detail": "Score tiles past the last visible block are skipped. Selection loads only visible scores and narrows a score threshold until 512 blocks pass, without sorting.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 52,
+       "snippet": "if tl.max(visible, 0) > col:"
+      },
+      {
+       "file": "kernel.py",
+       "line": 157,
+       "snippet": "x = tl.load(scores + r * b + idx, idx < valid, -float(\"inf\"))"
+      },
+      {
+       "file": "kernel.py",
+       "line": 118,
+       "snippet": "while (lo < a) & (z < hi) & (a < z) & (~found):"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "512-bin histogram over visible blocks only",
+     "detail": "Scoring stops at the last block its query tile can see. Selection histograms each query's visible scores, then ranks the candidates around the cutoff.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 176,
+       "snippet": "niter = (mx + BN - 1) // BN"
+      },
+      {
+       "file": "qsa_kernels.cu",
+       "line": 92,
+       "snippet": "for (int i = tid; i < complete; i += nthreads) {"
+      },
+      {
+       "file": "qsa_kernels.cu",
+       "line": 97,
+       "snippet": "atomicAdd(&hist[b], 1);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "kv-per-query",
+   "op": "attend",
+   "name": "K/V blocks fetched separately per query",
+   "why": "Each query copies up to 2,052 K and V rows, although neighbouring queries often select the same blocks.",
+   "reference": {
+    "note": "Gathers a private K and V copy for every query, 256 queries at a time.",
+    "file": "reference.py",
+    "line": 83,
+    "snippet": "k_g = keys[unit_idx, tok_in_page]"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Queries grouped by 8 or 16",
+     "detail": "Each group builds the union of its selected blocks and loads every block in it once per KV head. Masks hide blocks a query did not select.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 2453,
+       "snippet": "use_gq16 = 1 if N >= 512 else 0"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1108,
+       "snippet": "atomicOr(&s_bitmap[rel >> 1], bit);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1688,
+       "snippet": "cp_async_cg_16(dstK + dst_off, keys + kv_off, 16);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Grouped by 8, except at 64 queries",
+     "detail": "Shapes with 256 or more queries load the union of blocks once per group of 8. The 64-query shape reads K and V in place, separately for each query.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 582,
+       "snippet": "share = n >= 192"
+      },
+      {
+       "file": "kernel.py",
+       "line": 343,
+       "snippet": "mask |= ((word >> (j % 32)) & 1) << i"
+      },
+      {
+       "file": "kernel.py",
+       "line": 603,
+       "snippet": "submit(_stripes, (2 * n * parts,), (query, keys, values, units, positions, ids,"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Queries grouped by 8 or 16",
+     "detail": "Each group builds the union of its selected blocks and loads every block in it once per KV head. Masks hide blocks a query did not select.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 338,
+       "snippet": "BM = 8 if N <= 64 else 16"
+      },
+      {
+       "file": "qsa_kernels.cu",
+       "line": 339,
+       "snippet": "uint32_t old = atomicOr(&mt[b], nib);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 299,
+       "snippet": "kt = tl.load(kptr)"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "separate-gate-pass",
+   "op": "gate",
+   "name": "Output gate as a separate pass",
+   "why": "Attended output, sigmoid values and their product are separate tensors, each written to memory and read again.",
+   "reference": {
+    "note": "Writes the attended output, then a sigmoid tensor, then their product.",
+    "file": "reference.py",
+    "line": 98,
+    "snippet": "return attended * torch.sigmoid(g_chunk.reshape(c, HEADS * HEAD_DIM))"
+   },
+   "agents": {
+    "neon": {
+     "status": "partly",
+     "how": "Fused from 1,024 queries; separate kernel below",
+     "detail": "The 64- and 256-query shapes split each group's blocks 8 and 2 ways, write FP32 partial sums, and merge and gate them in a second kernel.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 2031,
+       "snippet": "__nv_bfloat162 ov = __floats2bfloat162_rn(a0 * s0, a1 * s1);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 2466,
+       "snippet": "if base_ctas < 96 and num_blocks >= 128:"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 2359,
+       "snippet": "split_kv_reduce_gate_kernel<<<grid_red, 128, 0, stream>>>("
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Fused from 1,024 queries; separate kernel below",
+     "detail": "The 64- and 256-query shapes split the K/V work 4 ways, write FP32 partial sums, and merge and gate them in a second kernel.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 456,
+       "snippet": "tl.store(Y + ix, y * gate, row[:, None] < n)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 548,
+       "snippet": "parts = 1 if n >= 512 else (4 if group or n <= 128 else 2)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 606,
+       "snippet": "submit(_fold, (n * 16,), (acc, stats, gate, out, parts), 1)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Fused from 1,024 queries; separate kernel below",
+     "detail": "The 64- and 256-query shapes split each group's blocks 8 and 4 ways, write FP32 partial sums, and merge and gate them in a second kernel.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 326,
+       "snippet": "res = (o16.to(tl.float32) * sg).to(tl.bfloat16)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 345,
+       "snippet": "splits = min(16, max(1, (132 + base_ctas // 2) // max(1, base_ctas)))"
+      },
+      {
+       "file": "kernel.py",
+       "line": 476,
+       "snippet": "lib.launch_reduce_gate(p_po, p_pm, p_pl,"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "cont_64_ctx16k": 6,
+    "cont_256_ctx36k": 6,
+    "cont_1024_ctx16k": 7,
+    "prefill_4k_ctx4k": 7,
+    "prefill_36k_ctx0": 159
+   },
+   "graph_replay": false,
+   "note": "Scoring and selection run once per query slab: 78 slabs on prefill_36k, one or two elsewhere."
+  },
+  "astra": {
+   "per_shape": {
+    "cont_64_ctx16k": 5,
+    "cont_256_ctx36k": 8,
+    "cont_1024_ctx16k": 7,
+    "prefill_4k_ctx4k": 6,
+    "prefill_36k_ctx0": 65
+   },
+   "graph_replay": false,
+   "note": "Includes torch zero fills: three on prefill_36k, one on cont_256 and cont_1024. prefill_36k runs 28 slabs."
+  },
+  "ds41f": {
+   "per_shape": {
+    "cont_64_ctx16k": 6,
+    "cont_256_ctx36k": 6,
+    "cont_1024_ctx16k": 5,
+    "prefill_4k_ctx4k": 5,
+    "prefill_36k_ctx0": 5
+   },
+   "graph_replay": false,
+   "note": "Pool, score, select, union, attention. The two shortest shapes add a merge-and-gate kernel."
+  }
+ }
+}

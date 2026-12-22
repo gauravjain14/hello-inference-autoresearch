@@ -91,7 +91,7 @@ export function App() {
           <a href="#/" className={navSection === 'models' ? 'on' : ''}>Models</a>
           <a href="#/benchmarks" className={navSection === 'benchmarks' ? 'on' : ''}>Benchmarks</a>
           {PUBLIC
-            ? <a href="#/request" className={navSection === 'optimize' ? 'on' : ''}>Request a model</a>
+            ? <a href="#/request" className={navSection === 'optimize' ? 'on' : ''}>Request<span className="hide-sm"> a model</span></a>
             : <a href="#/optimize" className={navSection === 'optimize' ? 'on' : ''}>Optimize</a>}
           <a href="#/deploy" className={navSection === 'deploy' ? 'on' : ''}>Deploy</a>
         </nav>

@@ -1,0 +1,420 @@
+{
+ "task": "deepseek/prefill_fp4_indexer",
+ "bottlenecks": [
+  {
+   "id": "query-prep",
+   "op": "query",
+   "name": "Query prep spans many tensor passes",
+   "why": "Each torch op reads and writes the whole 32-head query again, adding launches and HBM round trips.",
+   "reference": {
+    "note": "RoPE, BF16 rounding and FP4 quantization each create new full-size tensors",
+    "file": "reference.py",
+    "line": 88,
+    "snippet": "qi = index_query(q, positions, cos_sin)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "One CUDA kernel writes FP8 codes plus scales",
+     "detail": "RoPE, BF16 rounding and FP4 quantization happen in registers; the output is one byte per element and one scale per 32 values.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 155,
+       "snippet": "float re = __fmaf_rn(x0, c, -__fmul_rn(x1, s_sin));"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 129,
+       "snippet": "out_ptr[lane] = quant_e2m1_to_e4m3(x, inv_s);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "One Triton kernel writes BF16 and FP8 copies",
+     "detail": "RoPE, BF16 rounding and FP4 quantization happen in registers; the query is stored twice, as BF16 and as FP8 with scales folded in.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 26,
+       "snippet": "re = _bf(tl.fma(x,c,-(y*s)))"
+      },
+      {
+       "file": "kernel.py",
+       "line": 39,
+       "snippet": "tl.store(Y+h*128+tl.arange(0,128),values)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 40,
+       "snippet": "tl.store(F+h*128+tl.arange(0,128),folded)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "One CUDA kernel writes BF16 values",
+     "detail": "RoPE, BF16 rounding and FP4 quantization happen in registers; the output is one BF16 copy of the quantized query.",
+     "evidence": [
+      {
+       "file": "k2kernels.cu",
+       "line": 82,
+       "snippet": "float re = __fmaf_rn(x0, c, -t1);"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 117,
+       "snippet": "for (int i = 0; i < 16; ++i) reinterpret_cast<uint32_t*>(out)[i] = outw[i];"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "key-expansion",
+   "op": "score",
+   "name": "Keys dequantized to FP32 in HBM",
+   "why": "A 68-byte key becomes 512 bytes, written to HBM and read back; CED mode repeats this for every row.",
+   "reference": {
+    "note": "Expands dense keys once per request, and candidate keys again for every row",
+    "file": "reference.py",
+    "line": 80,
+    "snippet": "keys = dequant_keys(index_cache, torch.where(valid.flatten(), pages, 0), (tc % tokens).flatten(),"
+   },
+   "agents": {
+    "neon": {
+     "status": "partly",
+     "how": "Unpacks once to FP8, skipping unmarked candidate blocks",
+     "detail": "A separate kernel writes 128-byte FP8 keys to HBM once per request; in CED mode it unpacks only blocks that some row lists as candidates.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 245,
+       "snippet": "uint4* dst = reinterpret_cast<uint4*>(k_e4m3 + out_key_idx * 128) + half * 4;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 240,
+       "snippet": "if (((m_byte >> (k_local >> 3)) & 1u) == 0u) return;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "Unpacks whole page pool to BF16 and FP8",
+     "detail": "One Triton kernel writes a BF16 and an FP8 copy of every key in the page pool, 384 bytes per key, including pages no row uses.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 65,
+       "snippet": "tl.store(Y+dest,val)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 68,
+       "snippet": "tl.store(F+dst,packed)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 533,
+       "snippet": "_keys[(len(keys)//16,)](index_cache,keys,fk,slow,index_cache.stride(0),t,num_warps=4)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "Unpacks the whole context once to BF16",
+     "detail": "One kernel writes every key in the request's block table as 256 bytes of BF16, including keys outside the candidate lists in CED mode.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 57,
+       "snippet": "keys_unpacked = torch.empty((batch * cap, 128), dtype=torch.uint16, device=dev)"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 277,
+       "snippet": "uint32_t* dst = reinterpret_cast<uint32_t*>(keys_unpacked + ((size_t)req * cap + t) * 128) + quarter * 16;"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 279,
+       "snippet": "dst4[0] = make_uint4(out[0], out[1], out[2], out[3]);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "gemm-width",
+   "op": "score",
+   "name": "Scoring GEMM runs wider than FP8",
+   "why": "The values are FP4. FP32 matmul runs outside the tensor cores, and BF16 tensor cores peak near half the FP8 rate.",
+   "reference": {
+    "note": "Multiplies FP32 queries by FP32 keys with einsum",
+    "file": "reference.py",
+    "line": 67,
+    "snippet": "s = torch.einsum(\"rhd,td->rht\", q[a:b], keys).relu_()"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "FP8 WGMMA; four dense rows share key tiles",
+     "detail": "Dense shapes load each 128-key tile once for four query rows; CED shapes use one row per block because candidates differ by row.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 517,
+       "snippet": "\"wgmma.mma_async.sync.aligned.m64n64k32.f32.e4m3.e4m3 \""
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 818,
+       "snippet": "wgmma_m64n64k32_e4m3_zero(d, make_wgmma_desc_128b(cur_sK + b * 32), make_wgmma_desc_128b(cur_sQ + b * 32));"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1249,
+       "snippet": "wgmma_m64n32k32_e4m3_zero(dA, make_wgmma_desc_128b(cur_sK + 0),  make_wgmma_desc_128b(sQ_addr + 0));"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "FP8 WGMMA; two dense rows share key tiles",
+     "detail": "Dense shapes score two query rows per 128-key tile and CED shapes one; a BF16 fallback kernel also launches but returns when scales fit FP8.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 388,
+       "snippet": "\"wgmma.mma_async.sync.aligned.m64n64k32.f32.e4m3.e4m3 {%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31},%32,%33,p,1,1; }\""
+      },
+      {
+       "file": "kernel.py",
+       "line": 439,
+       "snippet": "for(int d=0;d<4;d++)mmwide(z,descriptor(now+d*32),descriptor(q+d*32),d);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 183,
+       "snippet": "if(bool(slow[0]||slow[1+blockIdx.y])==FP8)return;"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "partly",
+     "how": "BF16 mma.sync tensor-core GEMM",
+     "detail": "Key and query operands are BF16, twice the width of FP8; dense shapes share each 128-key tile across four rows, CED shapes use one row.",
+     "evidence": [
+      {
+       "file": "k2kernels.cu",
+       "line": 18,
+       "snippet": "\"mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 \""
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 385,
+       "snippet": "mma_m16n8k16_bf16(S[nt], a, Bf[kb][nt]);"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 594,
+       "snippet": "mma_m16n8k16_bf16(S[nt], a, Bf[kb][nt]);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "logits-buffer",
+   "op": "select",
+   "name": "Full logits stored before top-k",
+   "why": "Per-head scores and logits go out to HBM, then top-k reads every logit back.",
+   "reference": {
+    "note": "Builds per-head scores and full logits, then runs torch.topk over them",
+    "file": "reference.py",
+    "line": 38,
+    "snippet": "top = _topk_sorted(logits, TOPK)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Filters top-512 in shared memory while scoring",
+     "detail": "Scores above the running 512th value enter shared-memory buffers; only winners reach HBM, and the 512-row shape merges two partial lists per row.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 867,
+       "snippet": "bool pass = valid && (my_val > s_thresh[g]);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1015,
+       "snippet": "for (int i = tid; i < TOPK; i += 256) row_out[i] = s_buf[g * TOPK + i];"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1300,
+       "snippet": "bool pass = (t4 < 2) && (my_kt >= 0) && (my_val > thresh);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Keeps 512 per key stripe, then calls torch.topk",
+     "detail": "Each stripe of 4,096 or 8,192 keys selects its top 512 in shared memory; torch.topk then ranks the stripe winners from HBM on every shape.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 478,
+       "snippet": "select512<STRIPE>(scores,dest);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 384,
+       "snippet": "select512<STRIPE>(scores,dest);"
+      },
+      {
+       "file": "kernel.py",
+       "line": 542,
+       "snippet": "result = torch.topk(partial,512,dim=1).values"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Merges top-512 in registers while scoring",
+     "detail": "Scores above the running 512th value are batched in shared memory and merged into a register-held list; the 512-row shape merges four partial lists per row.",
+     "evidence": [
+      {
+       "file": "k2kernels.cu",
+       "line": 441,
+       "snippet": "bool p = newv[r] > thr;"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 450,
+       "snippet": "compact512_top(topA, myovf, nc, lane);"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 465,
+       "snippet": "for (int i = 0; i < 16; ++i) op[i] = topA[i];"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "block-maxima",
+   "op": "select",
+   "name": "Block maxima stored before top-2048",
+   "why": "The source shape needs a second ranking; storing one maximum per eight keys adds another HBM write and read pass.",
+   "reference": {
+    "note": "Reduces the stored logits to block maxima, then runs a second torch.topk",
+    "file": "reference.py",
+    "line": 41,
+    "snippet": "blocks = F.pad(logits, (0, -logits.shape[1] % CAND_BLOCK), value=SENTINEL).unflatten(1, (-1, CAND_BLOCK)).amax(-1)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Streams top-2048 blocks inside the scoring kernel",
+     "detail": "The scoring kernel takes each eight-key maximum with warp shuffles and keeps the best 2,048 per row in shared memory.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 898,
+       "snippet": "v_blk = fmaxf(v_blk, __shfl_xor_sync(0xffffffffu, v_blk, 4));"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 908,
+       "snippet": "bool blk_pass = blk_owner && (v_blk > s_thresh_blk[g]);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 1027,
+       "snippet": "for (int i = tid; i < TOPK_BLK; i += 256) row_out[TOPK + i] = s_buf_blk[g * TOPK_BLK + i];"
+      }
+     ]
+    },
+    "astra": {
+     "status": "open",
+     "how": "Writes every block maximum, then calls torch.topk",
+     "detail": "The scoring kernel computes the maxima from its own scores, but stores all 8,208 per row in HBM for a separate torch.topk pass.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 473,
+       "snippet": "if(lane==0 && block<nb)blocks[(row+qt)*nb+block]=block==(lens[row+qt]+7)/8-1?FLT_MAX:value;"
+      },
+      {
+       "file": "kernel.py",
+       "line": 544,
+       "snippet": "result = torch.cat((result,torch.topk(blocks,2048,dim=1).values),1)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "open",
+     "how": "Writes every block maximum, then a select kernel",
+     "detail": "The scoring kernel stores all 8,208 maxima per row in HBM; a separate CUDA kernel reads them back, finds the cutoff and sorts.",
+     "evidence": [
+      {
+       "file": "k2kernels.cu",
+       "line": 433,
+       "snippet": "if (b < nb) blockscratch[(size_t)row * nb + b] = m;"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 693,
+       "snippet": "float v = src[i];"
+      },
+      {
+       "file": "k2kernels.cu",
+       "line": 876,
+       "snippet": "k2_block_select_kernel<<<rows, threads, smem, (cudaStream_t)stream>>>("
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "prefill_512_c2_64k": 6,
+    "prefill_2048_c2_64k": 5,
+    "prefill_2048_source_64k": 5,
+    "prefill_2048_ced_64k": 7,
+    "prefill_2048_ced_128k": 7
+   },
+   "graph_replay": false,
+   "note": "CUDA kernels plus two torch.zeros fills (three in CED mode); 512-row shape adds a merge kernel"
+  },
+  "astra": {
+   "per_shape": {
+    "prefill_512_c2_64k": 7,
+    "prefill_2048_c2_64k": 7,
+    "prefill_2048_source_64k": 10,
+    "prefill_2048_ced_64k": 7,
+    "prefill_2048_ced_128k": 7
+   },
+   "graph_replay": false,
+   "note": "Includes torch fill, topk and cat ops, and a BF16 fallback kernel that returns immediately"
+  },
+  "ds41f": {
+   "per_shape": {
+    "prefill_512_c2_64k": 4,
+    "prefill_2048_c2_64k": 3,
+    "prefill_2048_source_64k": 4,
+    "prefill_2048_ced_64k": 3,
+    "prefill_2048_ced_128k": 3
+   },
+   "graph_replay": false,
+   "note": "512-row shape adds a merge kernel; source shape adds a block-select kernel"
+  }
+ }
+}

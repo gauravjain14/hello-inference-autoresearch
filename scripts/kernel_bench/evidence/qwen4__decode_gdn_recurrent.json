@@ -1,0 +1,424 @@
+{
+ "task": "qwen4/decode_gdn_recurrent",
+ "bottlenecks": [
+  {
+   "id": "weights-upcast",
+   "op": "proj",
+   "name": "Projection weights upcast to FP32",
+   "why": "Every token rewrites 50.6 MB of BF16 input weights as a 101 MB FP32 copy, then reads that copy back.",
+   "reference": {
+    "note": "Converts the whole weight matrix to FP32, then multiplies; the output projection does the same.",
+    "file": "reference.py",
+    "line": 38,
+    "snippet": "proj = rnd(x.to(dt) @ w_in.to(dt).T)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Reads BF16 weights directly",
+     "detail": "Both projections stream BF16 weights with no FP32 copy. decode_b8 and decode_b16 use BF16 tensor cores; decode_b1 converts in registers and uses FP32 multiply-adds.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 981,
+       "snippet": "k1_in_proj_smallb<1><<<N_IN / 8, 256, 0, stream>>>(x_p, wi_p, cw_p, cs_p, o_p, qk_p, z_p, ab_p, 1);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 163,
+       "snippet": "w0[s] = ldg_cs_u4(w_row + s * 32 + lane_id);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 309,
+       "snippet": "mma_m16n8k16_bf16("
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Reads BF16 weights directly",
+     "detail": "Both projections use BF16 dots with no FP32 copy. A follow-up kernel after each rereads full weight rows for outputs that land near a BF16 rounding boundary.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 168,
+       "snippet": "partial = tl.dot(x,tl.trans(w),out_dtype=tl.float32)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 209,
+       "snippet": "p = tl.dot(a,tl.trans(w),out_dtype=tl.float32)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 328,
+       "snippet": "add(_correct,(min(2048,256*b),),x,w_in,proj,q,2048,12352,12352,nw=4)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Reads BF16 weights directly",
+     "detail": "Both projections use BF16 tensor cores with no FP32 copy. Outputs near a BF16 rounding boundary are recomputed in the same kernel by rereading the weight row.",
+     "evidence": [
+      {
+       "file": "kernels.cu",
+       "line": 196,
+       "snippet": "wmma::mma_sync(tmp, a, b, tmp);"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 521,
+       "snippet": "wmma::mma_sync(tmp, a, b, tmp);"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 245,
+       "snippet": "__nv_bfloat16 ex = exact_dot_bf16<2048>(&x[(size_t)nb * K],"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "conv-passes",
+   "op": "conv",
+   "name": "Conv and SiLU as separate passes",
+   "why": "Concatenate, multiply, sum, round and SiLU are separate operations over 8,192 channels, each writing a temporary to memory.",
+   "reference": {
+    "note": "Builds a four-tap window tensor, then multiplies, sums, rounds and applies SiLU.",
+    "file": "reference.py",
+    "line": 41,
+    "snippet": "conv = rnd((window * conv_w.to(dt)[:, 0][None]).sum(-1))"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Fused into the input projection kernel",
+     "detail": "Each projected value goes straight from the projection sum into the four-tap conv and SiLU, inside the same kernel.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 237,
+       "snippet": "phase1_epilogue_elem(lane_id, c, my_sum, conv_state, conv_w, out, qkv_ws, z_ws, ab_ws);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 366,
+       "snippet": "phase1_epilogue_elem(b, c, __fadd_rn(sum, cmp), conv_state, conv_w, out, qkv_ws, z_ws, ab_ws);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 127,
+       "snippet": "float conv_sum = f0 * cw0 + f1 * cw1 + f2 * cw2 + f3 * cw3;"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "One conv kernel, separate from the projection",
+     "detail": "The conv steps are fused into one kernel with no temporaries between them. The projection is still written to memory by one kernel and read back by this one.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 329,
+       "snippet": "add(_prepare,(b*64,),proj,conv_w,conv_state,A_log,dt_bias,out,mixed,ab,nw=1)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 76,
+       "snippet": "tap3 = tl.load(P+row*12352+i).to(tl.float32)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 89,
+       "snippet": "v = _bf(libdevice.div_rn(c,1.+libdevice.exp(-c)))"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Fused into the input projection kernel",
+     "detail": "Each projected value goes straight from the projection sum into the four-tap conv and SiLU, inside the same kernel.",
+     "evidence": [
+      {
+       "file": "kernels.cu",
+       "line": 264,
+       "snippet": "float cv = fmaf(s0, w0, fmaf(s1, w1, fmaf(s2, w2, proj_f * w3)));"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 267,
+       "snippet": "float silu = cvf / (1.0f + expf(-cvf));"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "state-round-trips",
+   "op": "state",
+   "name": "State crosses memory several times",
+   "why": "Each row carries 2 MiB of FP32 state, and decay, two products and the update each pass over all of it.",
+   "reference": {
+    "note": "Decay, two einsums and a rank-1 update run as separate full-state operations.",
+    "file": "reference.py",
+    "line": 54,
+    "snippet": "S = S + k[..., :, None] * vn[..., None, :]"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "One read, one write, registers between",
+     "detail": "Each program loads its part of the state into registers, applies decay, both products and the update there, and stores it once.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 411,
+       "snippet": "s_reg[i] = ldg_cs_f4(S_in_ptr + (k_start + i) * V_DIM + v_col);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 500,
+       "snippet": "stg_cs_f4(S_out_ptr + (k_start + i) * V_DIM + v_col, s_reg[i]);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 598,
+       "snippet": "s_reg[i] = ldg_cs_f4(S_in_ptr + k * V_DIM + v_col);"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "One read, one write, registers between",
+     "detail": "Each program loads a 128 by 32 slice of the state, computes both products and the updated slice from it, and stores it once.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 122,
+       "snippet": "src = tl.load(State+unit*16384+offset)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 129,
+       "snippet": "updated = src*ratio+(k*ik)[:,None]*delta[None,:]"
+      },
+      {
+       "file": "kernel.py",
+       "line": 141,
+       "snippet": "tl.store(Out+row*550912+26624+head*16384+offset,updated)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "One read, one write, registers between",
+     "detail": "One program per head loads the state into registers, applies decay, both products and the update there, and stores it once.",
+     "evidence": [
+      {
+       "file": "kernels.cu",
+       "line": 328,
+       "snippet": "for (int it = 0; it < 32; ++it) Sreg[it] = st_in[it * 512 + t];"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 386,
+       "snippet": "Sreg[it] = __fadd_rn(Sreg[it], __fmul_rn(k_s[s + 4 * it], vn));"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 402,
+       "snippet": "for (int it = 0; it < 32; ++it) st_out[it * 512 + t] = Sreg[it];"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "norm-passes",
+   "op": "out",
+   "name": "Gated RMSNorm as separate passes",
+   "why": "More than ten small GPU operations run one after another, each with its own launch and trip through memory.",
+   "reference": {
+    "note": "Squares, averages, scales, rounds, weights and gates in separate torch operations.",
+    "file": "reference.py",
+    "line": 56,
+    "snippet": "normed = rnd(o * torch.rsqrt((o * o).mean(-1, keepdim=True) + EPS))"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Fused into the recurrence kernel",
+     "detail": "The recurrence kernel normalises and gates its own result. On decode_b1 four programs share a head through memory, and the last to finish does this step.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 527,
+       "snippet": "float inv_rms = rsqrtf(sq * (1.0f / 128.0f) + 1e-6f);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 540,
+       "snippet": "cp[0] = __float2bfloat16_rn(n0 * s0);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 719,
+       "snippet": "if (is_last && warp_id == 0) {"
+      }
+     ]
+    },
+    "astra": {
+     "status": "partly",
+     "how": "One norm kernel, separate from the recurrence",
+     "detail": "The norm and gate steps are fused into one kernel. The recurrence result is still written to memory by one kernel and read back by this one.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 331,
+       "snippet": "add(_norm,(b*32,),core,proj,norm_w,nw=1)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 142,
+       "snippet": "tl.store(Core+unit*128+v,result)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 149,
+       "snippet": "y = tl.load(Core+pid*128+i).to(tl.float32)"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Fused into the recurrence kernel",
+     "detail": "The recurrence kernel normalises and gates its own result from shared memory before writing it out.",
+     "evidence": [
+      {
+       "file": "kernels.cu",
+       "line": 417,
+       "snippet": "float inv = rsqrtf(sum * (1.0f / 128.0f) + 1e-6f);"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 424,
+       "snippet": "__nv_bfloat16 cb = __float2bfloat16_rn(wn * sigz);"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "packed-copy",
+   "op": "out",
+   "name": "Packed output built by copying",
+   "why": "The final torch.cat copies 2.2 MB per row, mostly state, that has already been written to memory once.",
+   "reference": {
+    "note": "Concatenates y, the conv window and the state into one FP32 tensor.",
+    "file": "reference.py",
+    "line": 32,
+    "snippet": "return torch.cat((y.float().reshape(B, -1), conv.float().reshape(B, -1), state.float().reshape(B, -1)), dim=1)"
+   },
+   "agents": {
+    "neon": {
+     "status": "fixed",
+     "how": "Kernels write into the packed output",
+     "detail": "The state, conv window and y are each stored at their final offsets by the kernel that computes them.",
+     "evidence": [
+      {
+       "file": "cuda_ops.py",
+       "line": 403,
+       "snippet": "float* S_out_ptr = out + (size_t)b * PACKED + S0 + (size_t)hv * (K_DIM * V_DIM);"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 117,
+       "snippet": "float* out_conv = out + (size_t)b * PACKED + C0 + (size_t)c * 3;"
+      },
+      {
+       "file": "cuda_ops.py",
+       "line": 948,
+       "snippet": "out[(size_t)b * PACKED + Y0 + n_base + n_local] = rnd_bf16(__fadd_rn(sum, cmp));"
+      }
+     ]
+    },
+    "astra": {
+     "status": "fixed",
+     "how": "Kernels write into the packed output",
+     "detail": "The state, conv window and y are each stored at their final offsets, with no concatenation step at the end.",
+     "evidence": [
+      {
+       "file": "kernel.py",
+       "line": 141,
+       "snippet": "tl.store(Out+row*550912+26624+head*16384+offset,updated)"
+      },
+      {
+       "file": "kernel.py",
+       "line": 77,
+       "snippet": "ptr = Out+row*550912+2048+i*3"
+      },
+      {
+       "file": "kernel.py",
+       "line": 225,
+       "snippet": "tl.store(Y+r*550912+c,_bf(y))"
+      }
+     ]
+    },
+    "ds41f": {
+     "status": "fixed",
+     "how": "Kernels write into the packed output",
+     "detail": "The state, conv window and y are each stored at their final offsets by the kernel that computes them.",
+     "evidence": [
+      {
+       "file": "kernels.cu",
+       "line": 400,
+       "snippet": "float* st_out = out + (size_t)b * PACKED + S_OFF + (size_t)vh * 16384;"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 270,
+       "snippet": "float* dst = out + (size_t)b * PACKED + C_OFF + (size_t)n * 3;"
+      },
+      {
+       "file": "kernels.cu",
+       "line": 576,
+       "snippet": "out[(size_t)b * PACKED + Y_OFF + n_tile * 16 + c] = __bfloat162float(yb);"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "launches": {
+  "neon": {
+   "per_shape": {
+    "decode_b1": 3,
+    "decode_b8": 3,
+    "decode_b16": 3
+   },
+   "graph_replay": false,
+   "note": "Input projection with conv, recurrence with norm, output projection. Kernel variants change with batch size."
+  },
+  "astra": {
+   "per_shape": {
+    "decode_b1": 8,
+    "decode_b8": 8,
+    "decode_b16": 8
+   },
+   "graph_replay": false,
+   "note": "Counts eight kernels per call after warm-up. Two extra 4-byte cuMemset calls reset a counter and are not counted."
+  },
+  "ds41f": {
+   "per_shape": {
+    "decode_b1": 3,
+    "decode_b8": 3,
+    "decode_b16": 3
+   },
+   "graph_replay": false,
+   "note": "Input projection with conv, recurrence with norm, output projection. The same three kernels run on every shape."
+  }
+ }
+}
