@@ -127,7 +127,7 @@ function Verdict({ ids, by }: { ids: AgentId[]; by: number }) {
   if (ids.length > 1) {
     return <div className="kb-verdict"><b>Tie</b><span>{ids.length === IDS.length ? 'All three' : list(ids.map((g) => SHORT[g]))}</span></div>
   }
-  return <div className="kb-verdict"><b>{SHORT[ids[0]]}</b><span>{lead(by)} ahead</span></div>
+  return <div className="kb-verdict"><b>{SHORT[ids[0]]}</b><span>{lead(by)} faster</span></div>
 }
 
 /** Stacked count of resolved / partly / remaining bottlenecks. */
@@ -142,20 +142,19 @@ function Tally({ of, g }: { of: Bench[]; g: AgentId }) {
   )
 }
 
-/* ── Speedup over the baseline ─────────────────────────────────────── */
+/* ── Direct latency bars (0 → slowest agent; shorter is faster) ────── */
 
-/** The baseline is the vertical line every bar starts from, labelled with its measured time. */
-const Baseline = ({ b, ms, tip }: { b: Bench; ms: number; tip: ReactNode }) => (
-  <Hover tip={tip} className="kb-base">{b.reference} baseline <b>{time(ms)}</b></Hover>
-)
-
-/** One agent's bar: the time it reached and its speedup. It starts at 1× (the line); `top` is the row's best speedup. */
-function Bar({ g, ms, x, top, best, tip }: { g: AgentId; ms: number; x: number; top: number; best: boolean; tip: ReactNode }) {
-  const w = `${(100 * (x - 1)) / (top - 1)}%`
+/** One agent's bar: measured latency from zero. Shorter bar = faster. */
+function Bar({ g, ms, minMs, maxMs, best, tip }: { g: AgentId; ms: number; minMs: number; maxMs: number; best: boolean; tip: ReactNode }) {
+  const w = `${Math.max(1.5, (100 * ms) / maxMs)}%`
+  const slowerPct = Math.round(100 * (ms / minMs - 1))
   return (
     <Hover tip={tip} className={`kb-bar ${g}${best ? ' best' : ''}`}>
       <i style={{ width: w }} />
-      <span style={{ left: w }}><em>{time(ms)}</em><b>{times(x)}</b></span>
+      <span style={{ left: w }}>
+        <b>{time(ms)}</b>
+        {!best && slowerPct > 0 && <em>+{slowerPct}%</em>}
+      </span>
     </Hover>
   )
 }
@@ -163,7 +162,9 @@ function Bar({ g, ms, x, top, best, tip }: { g: AgentId; ms: number; x: number; 
 /* ── Overview ──────────────────────────────────────────────────────── */
 
 function KernelRow({ b }: { b: Bench }) {
-  const top = Math.max(...IDS.map((g) => b.agents[g].speedup))
+  const timesMs = IDS.map((g) => b.agents[g].ms)
+  const minMs = Math.min(...timesMs)
+  const maxMs = Math.max(...timesMs)
   return (
     <a className="kb-row" href={href(b)}>
       <div className="what">
@@ -172,27 +173,30 @@ function KernelRow({ b }: { b: Bench }) {
         <p className="ops">{b.ops.map((o) => <span key={o.id}>{o.name}</span>)}</p>
       </div>
       <div className="lanes">
-        <Baseline b={b} ms={b.base_ms} tip={<><b>{b.reference} baseline</b><p>The original code each agent had to beat. Average over this kernel’s {b.shapes.length} input sizes.</p></>} />
-        {IDS.map((g) => (
-          <div className="lane" key={g}>
-            <Agent g={g} />
-            <Bar g={g} ms={b.agents[g].ms} x={b.agents[g].speedup} top={top} best={b.lead.includes(g)} tip={
-              <><Agent g={g} full /><Rows of={[
-                ['Average latency', time(b.agents[g].ms)],
-                [`${b.reference} baseline`, time(b.base_ms)],
-                ['Speedup', times(b.agents[g].speedup)],
-                ['Bottlenecks resolved', `${count([b], g, 'fixed')} of ${b.bottlenecks.length}`],
-              ]} /></>
-            } />
-            <div className="marks" role="img" aria-label={b.bottlenecks.map((r) => `${r.name}: ${STATUS[r.agents[g].status]}`).join('; ')}>
-              {b.bottlenecks.map((r) => (
-                <Hover key={r.id} tip={<><b>{r.name}</b><p><Mark s={r.agents[g].status} size={12} /> {STATUS[r.agents[g].status]}: {r.agents[g].how}</p></>}>
-                  <Mark s={r.agents[g].status} />
-                </Hover>
-              ))}
+        {IDS.map((g) => {
+          const ag = b.agents[g]
+          const delta = Math.round(100 * (ag.ms / minMs - 1))
+          return (
+            <div className="lane" key={g}>
+              <Agent g={g} />
+              <Bar g={g} ms={ag.ms} minMs={minMs} maxMs={maxMs} best={b.lead.includes(g)} tip={
+                <><Agent g={g} full /><Rows of={[
+                  ['Average latency', time(ag.ms)],
+                  ['vs fastest', delta === 0 ? 'Fastest' : `+${delta}% slower`],
+                  ['Bottlenecks resolved', `${count([b], g, 'fixed')} of ${b.bottlenecks.length}`],
+                  [`${b.reference} reference`, `${time(b.base_ms)} (${times(ag.speedup)})`],
+                ]} /></>
+              } />
+              <div className="marks" role="img" aria-label={b.bottlenecks.map((r) => `${r.name}: ${STATUS[r.agents[g].status]}`).join('; ')}>
+                {b.bottlenecks.map((r) => (
+                  <Hover key={r.id} tip={<><b>{r.name}</b><p><Mark s={r.agents[g].status} size={12} /> {STATUS[r.agents[g].status]}: {r.agents[g].how}</p></>}>
+                    <Mark s={r.agents[g].status} />
+                  </Hover>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
       <Verdict ids={b.lead} by={b.by} />
     </a>
@@ -208,7 +212,7 @@ function Overview({ model }: { model: string | null }) {
     <>
       <header className="kb-head">
         <h1>Kernel benchmarks</h1>
-        <p className="lede">Three coding agents rewrote the same nine GPU kernels for the NVIDIA H200. See how much faster than the baseline each one got, and which bottlenecks it left behind.</p>
+        <p className="lede">Three coding agents rewrote the same nine GPU kernels for the NVIDIA H200. Compare measured latency directly — shorter bars are faster — and inspect which bottlenecks each agent resolved.</p>
       </header>
 
       <section className="kb-score" aria-label="Summary by agent">
@@ -228,11 +232,11 @@ function Overview({ model }: { model: string | null }) {
 
       <section className="card kb-ladder">
         <div className="kb-row kb-cols">
-          <div className="what"><h2>All kernels</h2><p>Bars start at the baseline and are scaled within each kernel.</p></div>
+          <div className="what"><h2>All kernels</h2><p>Measured latency from zero, scaled within each kernel.</p></div>
           <div className="lanes">
             <div className="lane">
               <span />
-              <b>Average latency, and speedup over the baseline</b>
+              <b>Average latency (shorter is faster)</b>
               <div className="marks"><b>Bottlenecks</b></div>
             </div>
           </div>
@@ -261,15 +265,14 @@ const Key = () => (
 )
 
 function Reading() {
-  const triton = D.benchmarks.filter((b) => b.reference !== 'PyTorch')
   return (
     <section className="kb-reading">
       <h2>Reading the numbers</h2>
       <dl>
-        <div><dt>Baseline</dt><dd>The original code each agent had to beat, in PyTorch except for {list(triton.map((b) => `${b.phase.toLowerCase()} ${b.title}`))}, which uses {triton[0].reference}. Each agent’s run timed it again, up to {D.base_spread_pct}% apart, so all three are compared with the middle time. Some baselines are far slower than others, so compare agents within a kernel, not kernels with each other.</dd></div>
-        <div><dt>Ties</dt><dd>The same code timed twice differs by up to {D.noise_pct}%, so leads under {D.tie_pct}% count as ties. Each score is one run.</dd></div>
-        <div><dt>Bottlenecks</dt><dd>Read from each agent’s code, with a link to the line. They show what the code does, not how much time it saved.</dd></div>
-        <div><dt>Latency</dt><dd>Averages are weighted geometric means over a kernel’s input sizes. Open a kernel for each size. GPT-6.3 Astra’s eight single-GPU kernels were timed with a different evaluator. Each kernel’s page says how much that changes, where it was measured.</dd></div>
+        <div><dt>Latency</dt><dd>Direct wall-clock GPU time on NVIDIA H200 (weighted geometric mean over each kernel’s input sizes). Shorter bars are faster, with zero baseline scaling distortion. Open any kernel for per-shape latency.</dd></div>
+        <div><dt>Head-to-head margin</dt><dd>Each kernel compares the three agents directly by measured latency ratio (runner-up ÷ fastest). The starting PyTorch/Triton reference is kept only in tooltips, CSV, and correctness checks.</dd></div>
+        <div><dt>Ties</dt><dd>The same code timed twice differs by up to {D.noise_pct}%, so leads under {D.tie_pct}% count as ties. Each score is one full-mode run; Astra’s eight single-GPU kernels used an earlier evaluator (details on each kernel page).</dd></div>
+        <div><dt>Bottlenecks</dt><dd>Read from each agent’s code, with a link to the exact file and line. They show what each implementation fixed or left behind.</dd></div>
       </dl>
       <p className="kb-links">
         <button className="btn" onClick={() => downloadCsv(D.benchmarks, 'h200-kernel-benchmarks.csv')}>Download all results (CSV)</button>
@@ -387,39 +390,36 @@ function Sizes({ b }: { b: Bench }) {
   return (
     <section className="card kb-ladder kb-sizes">
       <div className="kb-sec">
-        <div><h2>Speed by input size</h2><p>Bars start at the {b.reference} baseline and are scaled within each input size.</p></div>
+        <div><h2>Latency by input size</h2><p>Measured wall-clock time from zero — shorter bars are faster.</p></div>
         <button className="btn" onClick={() => downloadCsv([b], `${b.id.replace('/', '-')}.csv`)}>CSV</button>
       </div>
       <div className="kb-row kb-cols">
         <div className="what" />
-        <div className="lanes"><div className="lane"><span /><b>Latency, and speedup over the baseline</b></div></div>
+        <div className="lanes"><div className="lane"><span /><b>Latency (shorter is faster)</b></div></div>
         <div className="kb-verdict"><b>Fastest</b></div>
       </div>
       {b.shapes.map((x) => {
-        const top = Math.max(...IDS.map((g) => x.results[g].speedup))
+        const vals = IDS.map((g) => x.results[g].ms)
+        const minMs = Math.min(...vals)
+        const maxMs = Math.max(...vals)
         return (
         <div key={x.name} className="kb-row">
           <div className="what">
             <h3>{x.label}</h3>
           </div>
           <div className="lanes">
-            <Baseline b={b} ms={x.base_ms} tip={
-              <><b>{b.reference} baseline</b><Rows of={[
-                ['Used here', time(x.base_ms)],
-                ...IDS.map((g): [string, ReactNode] => [`Timed in ${SHORT[g]}’s run`, time(x.results[g].own_base_ms)]),
-              ]} /></>
-            } />
             {IDS.map((g) => {
               const r = x.results[g]
+              const delta = Math.round(100 * (r.ms / minMs - 1))
               return (
                 <div className="lane" key={g}>
                   <Agent g={g} />
-                  <Bar g={g} ms={r.ms} x={r.speedup} top={top} best={x.lead.includes(g)} tip={
+                  <Bar g={g} ms={r.ms} minMs={minMs} maxMs={maxMs} best={x.lead.includes(g)} tip={
                     <><Agent g={g} full /><Rows of={[
                       ['Latency', time(r.ms)],
-                      [`${b.reference} baseline`, time(x.base_ms)],
-                      ['Speedup', times(r.speedup)],
+                      ['vs fastest', delta === 0 ? 'Fastest' : `+${delta}% slower`],
                       ...(r.graph_ms ? [['Replayed as a CUDA graph', time(r.graph_ms)] as [string, ReactNode]] : []),
+                      [`${b.reference} reference`, `${time(x.base_ms)} (${times(r.speedup)})`],
                     ]} /></>
                   } />
                 </div>
@@ -444,7 +444,7 @@ function Built({ b }: { b: Bench }) {
   const saved = b.shapes.map((s) => s.results.astra).filter((r) => r.graph_ms).map((r) => 100 * (1 - r.graph_ms! / r.ms))
   const none = <span className="faint">Not recorded</span>
   const rows: [string, (g: AgentId) => ReactNode][] = [
-    ['Speedup over the baseline its own run timed', (g) => times(b.agents[g].own_speedup)],
+    ['Weighted average latency', (g) => time(b.agents[g].ms)],
     ['Accuracy checks passed', (g) => `${b.agents[g].checks} of ${b.agents[g].checks}`],
     ['GPU launches per call', (g) => <span title={b.agents[g].launch_note}>{launches(g)}</span>],
     ...(saved.length ? [['Time saved by replaying it as a CUDA graph', (g: AgentId) =>
@@ -452,6 +452,7 @@ function Built({ b }: { b: Bench }) {
     ['Lines of code', (g) => b.agents[g].loc.toLocaleString('en-US')],
     ['Time used', (g) => { const r = b.agents[g].run; return r.minutes === null ? none : r.minutes >= r.limit! ? `All ${r.limit} min` : `${Math.round(r.minutes)} of ${r.limit} min` }],
     ['Evaluations run', (g) => b.agents[g].run.evals ?? none],
+    [`Speedup vs ${b.reference} reference`, (g) => times(b.agents[g].own_speedup)],
     ['Source', (g) => {
       const k = b.agents[g]
       return k.code_url
@@ -506,8 +507,8 @@ function KernelPage({ b }: { b: Bench }) {
             <div className={`card${win ? ' win' : ''}`} key={g}>
               <Agent g={g} full />
               <p className="big">
-                <b>{times(k.speedup)}</b> over {b.reference}
-                <span className={`pill${win ? ' arc' : ''}`}>{win ? (b.lead.length > 1 ? 'Tied fastest' : 'Fastest') : `${Math.round(100 * (k.ms / best - 1))}% slower`}</span>
+                <b>{time(k.ms)}</b> avg
+                <span className={`pill${win ? ' arc' : ''}`}>{win ? (b.lead.length > 1 ? 'Tied fastest' : 'Fastest') : `+${Math.round(100 * (k.ms / best - 1))}% slower`}</span>
               </p>
               <Tally of={[b]} g={g} />
             </div>

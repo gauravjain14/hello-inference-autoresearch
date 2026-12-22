@@ -75,15 +75,12 @@ a.kb-row:hover h3 { text-decoration: underline; text-underline-offset: 3px; }
 .lanes { position: relative; min-width: 0; }
 .lane { display: grid; grid-template-columns: 76px minmax(0, 1fr) 108px; gap: 14px; align-items: center; height: 24px; font-size: 12.5px; color: var(--ink-2); }
 .kb-cols .lane { height: auto; align-items: end; }
-.kb-row:not(.kb-cols) .lanes::before { content: ''; position: absolute; left: 89px; top: 0; bottom: 0; width: 2px; background: var(--ink-3); }
-.kb-base { width: max-content; margin-left: 90px; padding-left: 9px; height: 24px; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
-.kb-base b { margin-left: 3px; font-weight: 620; color: var(--ink); font-variant-numeric: tabular-nums; }
-.kb-bar { position: relative; height: 24px; margin-right: 124px; }
+.kb-row:not(.kb-cols) .lanes::before { content: ''; position: absolute; left: 90px; top: 3px; bottom: 3px; width: 1px; background: var(--line-2); }
+.kb-bar { position: relative; height: 24px; margin-right: 118px; }
 .kb-bar i { position: absolute; left: 1px; top: 6px; height: 12px; border-radius: 0 4px 4px 0; }
-.kb-bar span { position: absolute; top: 3px; display: flex; gap: 8px; margin-left: 9px; font-size: 12.5px; line-height: 18px; white-space: nowrap; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.kb-bar em { font-style: normal; }
-.kb-bar b { font-weight: 540; color: var(--ink-2); }
-.kb-bar.best em { color: var(--ink-2); }
+.kb-bar span { position: absolute; top: 3px; display: flex; gap: 7px; margin-left: 9px; font-size: 12.5px; line-height: 18px; white-space: nowrap; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.kb-bar b { font-weight: 560; color: var(--ink-2); }
+.kb-bar em { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
 .kb-bar.best b { font-weight: 660; color: var(--ink); }
 .marks { display: flex; gap: 6px; }
 .kb-sizes .lane { grid-template-columns: 76px minmax(0, 1fr); }
@@ -210,8 +207,8 @@ a.kb-src:hover, .kb-docs a:hover, .kb-srcs a:hover { text-decoration: underline;
   .kb-row:not(.kb-cols) .lane { height: auto; }
   .lane .marks { grid-column: 2; padding: 0 0 7px 9px; }
   .kb-cols .lane .marks { display: none; }
-  .kb-row:not(.kb-cols) .lanes::before { left: 85px; }
-  .kb-base { margin-left: 86px; }
+  .kb-row:not(.kb-cols) .lanes::before { left: 86px; }
+  .kb-bar { margin-right: 108px; }
   .marks { gap: 4px; }
   .kb-reading dl { grid-template-columns: 1fr; gap: 14px; }
   .kb-eqs li { grid-template-columns: 20px minmax(0, 1fr); }
