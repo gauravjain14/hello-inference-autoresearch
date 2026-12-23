@@ -34,6 +34,7 @@ import uuid
 from pathlib import Path
 
 from arc import env as arc_env
+from arc import roster as arc_roster
 from arc import sandbox
 from arc.anchor import anchor_home
 from arc.gpu_lease import ROOT
@@ -42,6 +43,7 @@ PY = arc_env.python_bin()
 CLAUDE = arc_env.cli_bin("claude", "ARC_CLAUDE")
 AGY = arc_env.cli_bin("agy", "ARC_AGY")
 CODEX = arc_env.cli_bin("codex", "ARC_CODEX")
+DSH = arc_env.cli_bin("dsh", "ARC_DSH")
 AGENT_BACKEND = os.environ.get("ARC_AGENT_BACKEND", "agy").strip().lower() or "agy"
 WT_ROOT = Path(os.environ.get("ARC_WT_ROOT", str(ROOT.parent / f"{ROOT.name}-runs")))
 LANE_TOOLS = f"{PY} {ROOT}/arc/lane_tools.py"
@@ -95,12 +97,26 @@ if os.environ.get("ARC_AGENT_MODEL", "").strip():  # the default model of every 
     AGENT_ENV["ANTHROPIC_MODEL"] = os.environ["ARC_AGENT_MODEL"].strip()
 
 
-def orchestrator_claude_flags() -> list[str]:
-    """Model and effort for the orchestrator's own Claude calls (Chief Architect, researcher): ARC_ORCHESTRATOR_MODEL,
-    ARC_ORCHESTRATOR_EFFORT. Empty when unset, so the Claude CLI's defaults apply."""
-    model = os.environ.get("ARC_ORCHESTRATOR_MODEL", "").strip()
-    effort = os.environ.get("ARC_ORCHESTRATOR_EFFORT", "").strip()
+def orchestrator_claude_flags(rid: str | None = None) -> list[str]:
+    """Model and effort for the orchestrator's own Claude calls (Chief Architect, researcher).
+    Checks active agent_roster.json first, then ARC_ORCHESTRATOR_MODEL / ARC_ORCHESTRATOR_EFFORT."""
+    r = arc_roster.load_roster(rid)
+    if r and r.orchestrator.backend == "claude":
+        model = (r.orchestrator.model or "").strip()
+        effort = (r.orchestrator.effort or "").strip()
+    else:
+        model = os.environ.get("ARC_ORCHESTRATOR_MODEL", "").strip()
+        effort = os.environ.get("ARC_ORCHESTRATOR_EFFORT", "").strip()
     return [*(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+
+
+def reviewer_config(rid: str | None = None) -> tuple[str, str | None, str | None]:
+    """(backend, model, effort) for independent code review agents."""
+    r = arc_roster.load_roster(rid)
+    if r is not None:
+        rev = r.effective_reviewer()
+        return rev.backend, rev.model, rev.effort
+    return active_backend(), None, None
 
 
 DRY_RUN_KNOBS = ("ARC_REPLAY", "ARC_MOCK_TAP", "ARC_MOCK_API_LIMIT")  # the mocks' own switches, passed to mock agents only
@@ -149,6 +165,161 @@ def codex_binary() -> str:
         if p and Path(p).exists():
             return str(Path(p).resolve())
     return str(Path(CODEX or "codex"))
+
+
+def dsh_binary() -> str:
+    """The DeepSeek Harness CLI executable (`dsh` from `@deepseek-ai/dsh`)."""
+    cand = os.environ.get("ARC_DSH") or DSH
+    if cand and Path(cand).exists():
+        return str(Path(cand).resolve())
+    local_bin = ROOT / "tools" / "dsh" / "node_modules" / ".bin" / "dsh"
+    if local_bin.exists():
+        return str(local_bin.resolve())
+    for p in (
+        shutil.which("dsh"),
+        str(Path.home() / ".local/bin/dsh"),
+        str(Path.home() / ".nvm/versions/node/v22.14.0/bin/dsh"),
+        "/usr/local/bin/dsh",
+    ):
+        if p and Path(p).exists():
+            return str(Path(p).resolve())
+    return str(local_bin)
+
+
+def _read_key_from_dotenv(key_name: str) -> str | None:
+    """Read a named API key from env, ~/.config/arc/env, or ~/.env without ever logging it."""
+    val = (os.environ.get(key_name) or "").strip()
+    if val:
+        return val
+    pat = re.compile(rf'^\s*(?:export\s+)?{re.escape(key_name)}\s*=\s*["\']?([^"\'#\s]+)["\']?')
+    for env_p in (arc_env.USER_CONFIG_PATH, Path.home() / ".env"):
+        if not env_p.is_file():
+            continue
+        try:
+            for ln in env_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = pat.match(ln)
+                if m and m.group(1).strip():
+                    return m.group(1).strip()
+        except OSError:
+            pass
+    return None
+
+
+def openrouter_api_key() -> str | None:
+    return _read_key_from_dotenv("OPENROUTER_API_KEY")
+
+
+def deepseek_api_key() -> str | None:
+    return _read_key_from_dotenv("DEEPSEEK_API_KEY")
+
+
+def build_dsh_patch(
+    patch_path: Path,
+    *,
+    model: str,
+    reasoning: str = "high",
+    provider: str | None = None,
+    base_url: str | None = None,
+    api_key_env: str | None = None,
+) -> tuple[str, str]:
+    """Write a read-only dsh YAML patch file and return (api_key_env_name, provider_id)."""
+    prov = (provider or ("openrouter" if "/" in model else "deepseek")).strip().lower()
+    if prov == "openrouter":
+        key_env = api_key_env or "OPENROUTER_API_KEY"
+        url = base_url or "https://openrouter.ai/api/v1"
+        compat_block = "        compat:\n          thinkingFormat: openrouter\n"
+        disp = "OpenRouter DeepSeek"
+        pid = "openrouter-ds"
+    elif prov in ("vercel", "ai-gateway", "vercel-ai-gateway"):
+        key_env = api_key_env or "AI_GATEWAY_API_KEY"
+        url = base_url or "https://ai-gateway.vercel.sh/v1"
+        compat_block = ""
+        disp = "Vercel AI Gateway"
+        pid = "vercel-ds"
+    else:
+        key_env = api_key_env or "DEEPSEEK_API_KEY"
+        url = base_url or "https://api.deepseek.com/v1"
+        compat_block = ""
+        disp = "DeepSeek API"
+        pid = "deepseek-direct"
+
+    patch_text = (
+        "- id: llm-pi-ai\n"
+        "  config:\n"
+        "    providers:\n"
+        f"      {pid}:\n"
+        f"        displayName: {disp}\n"
+        f"        apiKeyEnv: {key_env}\n"
+        "        api: openai-completions\n"
+        f"        baseURL: {url}\n"
+        f"        reasoning: {reasoning}\n"
+        f"{compat_block}"
+        "        retryPolicy:\n"
+        "          mode: normal\n"
+        "          maxRetries: 6\n"
+        "        models:\n"
+        f"          - id: {model}\n"
+        f"            name: {model}\n"
+        "            contextWindow: 1048576\n"
+        "            maxTokens: 32768\n"
+        "            reasoningEfforts:\n"
+        "              high: high\n"
+        "              max: max\n"
+        "- id: agent-default-model\n"
+        "  config:\n"
+        f"    provider: {pid}\n"
+        f"    model: {model}\n"
+    )
+    patch_path.parent.mkdir(parents=True, exist_ok=True)
+    if patch_path.exists():
+        patch_path.chmod(0o644)
+    patch_path.write_text(patch_text, encoding="utf-8")
+    patch_path.chmod(0o444)
+    return key_env, pid
+
+
+def dsh_node_binary() -> str | None:
+    """Resolve a Node.js >= 24 binary required by `@deepseek-ai/dsh` (`import.meta.main`)."""
+    env_node = os.environ.get("ARC_DSH_NODE", "").strip()
+    if env_node and Path(env_node).is_file():
+        return str(Path(env_node).resolve())
+    nvm_root = Path.home() / ".nvm" / "versions" / "node"
+    if nvm_root.is_dir():
+        cands = []
+        for p in nvm_root.glob("v*/bin/node"):
+            m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", p.parent.parent.name)
+            if m and int(m.group(1)) >= 24:
+                cands.append(((int(m.group(1)), int(m.group(2)), int(m.group(3))), p))
+        if cands:
+            cands.sort(reverse=True)
+            return str(cands[0][1].resolve())
+    found = shutil.which("node")
+    return str(Path(found).resolve()) if found else None
+
+
+def dsh_argv(
+    prompt: str,
+    *,
+    patch_path: Path,
+    resume_session: str | None = None,
+    brief_file: Path | None = None,
+) -> list[str]:
+    """Headless DeepSeek Harness (`dsh`) CLI invocation."""
+    node_bin = dsh_node_binary()
+    argv = ([node_bin, dsh_binary()] if node_bin else [dsh_binary()]) + [
+        "--profile", "headless",
+        "--patch", str(patch_path),
+        "--json",
+        "--permission-mode", "danger-full-access",
+        "--approval-policy", "never",
+    ]
+    if resume_session:
+        argv += ["--session-id", str(resume_session)]
+    if brief_file and len(prompt.encode("utf-8", errors="ignore")) > 90_000:
+        argv.append(f"Read and execute the complete task brief at {brief_file} immediately.")
+    else:
+        argv.append(prompt)
+    return argv
 
 
 def codex_model(rid: str | None = None) -> str:
@@ -217,11 +388,18 @@ def agent_mix() -> list[str]:
     return out
 
 
-def active_backend() -> str:
-    """Which autonomous worker CLI backend to use for coding lanes: defaults to 'agy' (Neon)."""
+def active_backend(rid: str | None = None) -> str:
+    """Which autonomous worker CLI backend to use for coding lanes."""
+    r = arc_roster.load_roster(rid)
+    if r is not None and r.subagents:
+        return r.subagents[0].backend
     want = os.environ.get("ARC_AGENT_BACKEND", AGENT_BACKEND).strip().lower() or "agy"
     if want in ("neon", "antigravity"):
         want = "agy"
+    if want in ("deepseek", "ds", "ds41f"):
+        want = "dsh"
+    if want == "dsh" and Path(dsh_binary()).is_file():
+        return "dsh"
     if want == "agy" and Path(agy_binary()).is_file():
         return "agy"
     if want == "claude" and Path(CLAUDE).exists():
@@ -231,21 +409,26 @@ def active_backend() -> str:
     return "claude"
 
 
-def orchestrator_backend() -> str:
+def orchestrator_backend(rid: str | None = None) -> str:
     """Which CLI backend powers the Chief Architect / Researcher orchestrator brain.
 
-    Supports mixed mode ('Neon as orchestrator + Claude Code as coding agents') via:
-      ARC_ORCHESTRATOR_BACKEND=agy
-      ARC_AGENT_BACKEND=claude
+    Checks active agent_roster.json first, then ARC_ORCHESTRATOR_BACKEND, then active_backend().
     """
+    r = arc_roster.load_roster(rid)
+    if r is not None:
+        return r.orchestrator.backend
     want = os.environ.get("ARC_ORCHESTRATOR_BACKEND", "").strip().lower()
     if want in ("neon", "antigravity"):
         want = "agy"
+    if want in ("deepseek", "ds", "ds41f"):
+        want = "dsh"
     if want == "agy" and Path(agy_binary()).is_file():
         return "agy"
     if want == "claude" and Path(CLAUDE).exists():
         return "claude"
-    return active_backend()
+    if want == "dsh" and Path(dsh_binary()).is_file():
+        return "dsh"
+    return active_backend(rid)
 
 
 def gemini_api_key() -> str | None:
@@ -300,12 +483,13 @@ def agy_settings_file(path: Path, *, read_only: bool, clone: Path | None = None,
 
 def agy_argv(brief: str, *, read_only: bool = False, add_dir: Path | None = None,
              settings_path: Path | None = None, model: str | None = None,
+             effort: str | None = None,
              resume_session: str | None = None, brief_file: Path | None = None) -> list[str]:
     """Headless Antigravity / Neon (`agy`) CLI invocation for lane workers and reviewers."""
     argv = [
         agy_binary(),
         "--dangerously-skip-permissions",
-        "--effort", os.environ.get("ARC_AGY_EFFORT", "high"),
+        "--effort", (effort or os.environ.get("ARC_AGY_EFFORT", "high")),
         "--disable-slash-commands",
         "--output-format", "stream-json",
     ]
@@ -564,7 +748,8 @@ REVIEW_DENIED = ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch
 
 
 def claude_argv(brief: str, budget_usd: float, session: str, model: str | None = None, read_only: bool = False,
-                add_dir: Path | None = None, clone: Path | None = None, resume: bool = False) -> list[str]:
+                add_dir: Path | None = None, clone: Path | None = None, resume: bool = False,
+                effort: str | None = None) -> list[str]:
     """The headless Claude Code command for an agent. read_only (the reviewer): REVIEW_TOOLS, user settings only (no
     project CLAUDE.md or .claude/ settings load), and the checkout reached through --add-dir. resume: continue the
     session `session` (its context kept) with `brief` as the next message."""
@@ -574,6 +759,8 @@ def claude_argv(brief: str, budget_usd: float, session: str, model: str | None =
             "--disallowedTools", *(REVIEW_DENIED + denied_tools() if read_only else denied_tools(clone))]
     if read_only:
         argv += ["--setting-sources", "user"] + (["--add-dir", str(add_dir)] if add_dir else [])
+    if effort:
+        argv[3:3] = ["--effort", effort]
     if model:
         argv[3:3] = ["--model", model]
     return argv
@@ -587,7 +774,8 @@ def spool_dir(rid: str, agent: str) -> Path:
 def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool, budget_usd: float,
           extra: dict | None = None, model: str | None = None, read_only: bool = False,
           add_dir: Path | None = None, model_socket: Path | None = None, resume_session: str | None = None,
-          backend: str | None = None) -> dict:
+          backend: str | None = None, effort: str | None = None, provider: str | None = None,
+          base_url: str | None = None, api_key_env: str | None = None, roster_id: str | None = None) -> dict:
     """Start one agent detached (its own process group) inside the sandbox (arc/sandbox.py). Returns its record.
     A lane agent works in `cwd`, its own clone: it reads arc/, its run's ledger and spec and the object stores its
     clone borrows, and writes only the clone, its spool and its isolated HOME. read_only: the reviewer (REVIEW_TOOLS,
@@ -621,11 +809,13 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
             ro.append(KAR_REPO)  # kar's driver runs inside the sandbox and sends GPU work as job requests
         rw.append(spool)
     env = {"HOME": str(home), "ARC_HOME": str(ROOT), "ARC_RUN": rid, "ARC_AGENT": agent, **AGENT_ENV}
-    chosen_backend = (backend or active_backend()).strip().lower()
+    chosen_backend = (backend or active_backend(rid)).strip().lower()
     if chosen_backend in ("neon", "antigravity"):
         chosen_backend = "agy"
     if chosen_backend in ("astra", "gpt"):
         chosen_backend = "codex"
+    if chosen_backend in ("deepseek", "ds", "ds41f", "deepseek-harness"):
+        chosen_backend = "dsh"
     if mock:
         cmd = [PY, str(ROOT / "arc" / "mock_agent.py"), "--run", rid, "--agent", agent, "--lane", lane,
                "--extra", json.dumps(extra or {})]
@@ -633,10 +823,78 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
         mode_name = "mock"
         allow_net = False
         use_socket = model_socket
+    elif chosen_backend == "dsh" and not read_only and Path(dsh_binary()).is_file():
+        mode_name = "dsh"
+        ds_model = (model or os.environ.get("ARC_DSH_MODEL") or "deepseek/deepseek-v4.1-flash-1214").strip()
+        ds_effort = (effort or os.environ.get("ARC_DSH_REASONING") or "high").strip()
+        patch_path = d / "dsh.patch.yml"
+        key_env_name, _ = build_dsh_patch(
+            patch_path,
+            model=ds_model,
+            reasoning=ds_effort,
+            provider=provider,
+            base_url=base_url,
+            api_key_env=api_key_env,
+        )
+        api_key_val = _read_key_from_dotenv(key_env_name)
+        if not api_key_val:
+            raise SandboxUnavailable(f"dsh backend requires {key_env_name} in environment, ~/.config/arc/env, or ~/.env")
+        dsh_home = d / "dsh_home"
+        dsh_home.mkdir(parents=True, exist_ok=True)
+        dsh_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET",
+                         "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+        }
+        dsh_bin_dir = str(Path(dsh_binary()).parent)
+        node_bin = dsh_node_binary() or shutil.which("node")
+        extra_paths = ([str(Path(node_bin).parent)] if node_bin else []) + [dsh_bin_dir]
+        cur_parts = dsh_env.get("PATH", "/usr/bin:/bin").split(":")
+        for ep in reversed(extra_paths):
+            if ep and ep not in cur_parts:
+                cur_parts.insert(0, ep)
+        dsh_env["PATH"] = ":".join(cur_parts)
+        dsh_env.update({
+            "HOME": str(home),
+            "DSH_HOME": str(dsh_home),
+            "DSH_TELEMETRY_DISABLED": "1",
+            key_env_name: api_key_val,
+            "ARC_HOME": str(ROOT),
+            "ARC_RUN": rid,
+            "ARC_AGENT": agent,
+            **AGENT_ENV,
+        })
+        preamble = (
+            f"WORKSPACE & EXECUTION RULES (STRICT):\n"
+            f"- Your isolated editable git clone is `{cwd}`. NEVER modify files under `{ROOT}` or `{ROOT}/state`, and NEVER run `modal` or `git push`.\n"
+            f"- Use `{LANE_TOOLS}` for all GPU tests/microbenchmarks (`job`), negative controls (`negctl`), git commits/status (`git`), and submitting your verified candidate to the gate (`gate`).\n"
+            f"- IMPORTANT: Do NOT stop early after writing code or running a local unit test. You MUST commit your changes, pass negative controls, submit a `gate` request via `{LANE_TOOLS}`, and wait/iterate if any check fails or regresses any metric.\n\n"
+        )
+        full_prompt = preamble + brief
+        dsh_brief_file = d / (f"dsh-resume-{len(list(d.glob('resume-*.md')))}.md" if resume_session else "dsh-brief.md")
+        dsh_brief_file.write_text(full_prompt, encoding="utf-8")
+        cmd = dsh_argv(
+            full_prompt,
+            patch_path=patch_path,
+            resume_session=resume_session,
+            brief_file=dsh_brief_file,
+        )
+        with open(stream, "ab") as out, open(d / "stderr.log", "ab") as err:
+            p = subprocess.Popen(cmd, cwd=str(cwd), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                                 env=dsh_env, start_new_session=True)
+        (d / "pid").write_text(str(p.pid))
+        return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
+                "mode": mode_name, "backend_model": ds_model, "backend_effort": ds_effort,
+                "roster_id": roster_id,
+                "stream_file": str(stream.relative_to(ROOT)),
+                "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "dsh-isolated-clone",
+                "spool": None if read_only else str(spool.relative_to(ROOT)),
+                "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
+                "allowed_tools": None if mock else (REVIEW_TOOLS if read_only else allowed_tools())}
     elif chosen_backend == "codex" and not read_only and Path(codex_binary()).is_file():
         mode_name = "codex"
-        c_model = codex_model(rid)
-        c_effort = codex_effort(rid)
+        c_model = model or codex_model(rid)
+        c_effort = effort or codex_effort(rid)
         cmd = codex_argv(cwd=cwd, model=c_model, effort=c_effort, resume_session=resume_session)
         codex_env = {
             k: v for k, v in os.environ.items()
@@ -672,6 +930,7 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
         (d / "pid").write_text(str(p.pid))
         return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
                 "mode": mode_name, "backend_model": c_model, "backend_effort": c_effort,
+                "roster_id": roster_id,
                 "stream_file": str(stream.relative_to(ROOT)),
                 "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "codex-isolated-clone",
                 "spool": None if read_only else str(spool.relative_to(ROOT)),
@@ -688,6 +947,7 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
             add_dir=add_dir if read_only else None,
             settings_path=settings_path,
             model=model,
+            effort=effort,
             resume_session=resume_session,
             brief_file=brief_file,
         )
@@ -709,7 +969,9 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
                                  env=agy_env, start_new_session=True)
         (d / "pid").write_text(str(p.pid))
         return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
-                "mode": mode_name, "stream_file": str(stream.relative_to(ROOT)),
+                "mode": mode_name, "backend_model": model, "backend_effort": effort,
+                "roster_id": roster_id,
+                "stream_file": str(stream.relative_to(ROOT)),
                 "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "agy-settings",
                 "spool": None if read_only else str(spool.relative_to(ROOT)),
                 "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
@@ -722,7 +984,8 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
             raise SandboxUnavailable("no model-API proxy socket: a real agent has no other way to the model")
         ro.append(claude_binary())
         cmd = sandbox.through_proxy(claude_argv(brief, budget_usd, session, model, read_only, add_dir,
-                                                None if read_only else cwd, resume=bool(resume_session)))
+                                                None if read_only else cwd, resume=bool(resume_session),
+                                                effort=effort))
     (home / ".claude" / "settings.json").chmod(0o444)
     git = cwd / ".git"
     ro_inside = [git / "config", git / "hooks", git / "info", git / "objects" / "info"] if git.is_dir() else []
@@ -736,7 +999,9 @@ def start(rid: str, agent: str, lane: str, brief: str, cwd: Path, *, mock: bool,
                              env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
     (d / "pid").write_text(str(p.pid))
     return {"agent": agent, "lane": lane, "pid": p.pid, "session": session, "worktree": str(cwd),
-            "mode": mode_name, "stream_file": str(stream.relative_to(ROOT)),
+            "mode": mode_name, "backend_model": model, "backend_effort": effort,
+            "roster_id": roster_id,
+            "stream_file": str(stream.relative_to(ROOT)),
             "brief": str((d / "brief.md").relative_to(ROOT)), "budget_usd": budget_usd, "sandbox": "bubblewrap",
             "spool": None if read_only else str(spool.relative_to(ROOT)),
             "git_config_sha": None if read_only or not (cwd / ".git" / "config").is_file() else git_config_sha(cwd),
@@ -806,6 +1071,8 @@ def session_id(rid: str, agent: str) -> str | None:
                 cid = str(e["result"]["conversation_id"])
             elif e.get("thread_id"):
                 cid = str(e["thread_id"])
+            elif e.get("sessionId"):
+                cid = str(e["sessionId"])
             elif e.get("session_id"):
                 cid = str(e["session_id"])
     return cid
@@ -880,6 +1147,46 @@ def outcome(rid: str, agent: str) -> dict:
             msg = err.get("message") if isinstance(err, dict) else str(err or "")
             res["subtype"] = "error"
             res["result"] = str(msg)[:2000]
+        # DeepSeek Harness (dsh --json) schema
+        elif e.get("type") == "status" and e.get("phase") == "step_end":
+            res["turns"] += 1
+            usage = e.get("usage") if isinstance(e.get("usage"), dict) else None
+            if usage:
+                u = res.setdefault("usage", {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0})
+                u["input_tokens"] += int(usage.get("inputTokens") or usage.get("input_tokens") or 0)
+                u["output_tokens"] += int(usage.get("outputTokens") or usage.get("output_tokens") or 0)
+                u["thinking_tokens"] += int(usage.get("reasoningTokens") or usage.get("thinking_tokens") or 0)
+                u["cache_read_tokens"] += int(usage.get("cacheReadTokens") or usage.get("cache_read_tokens") or 0)
+        elif e.get("type") == "tool_call":
+            res["tool_calls"] += 1
+        elif e.get("type") == "text" and e.get("text"):
+            res["result"] = str(e["text"])[:2000]
+        elif e.get("type") == "message" and e.get("role") == "assistant":
+            res["turns"] += 1
+            c = e.get("content")
+            if isinstance(c, str) and c.strip():
+                res["result"] = c[:2000]
+        elif e.get("type") == "final":
+            reason = e.get("reason") if isinstance(e.get("reason"), dict) else {}
+            rkind = str(reason.get("kind") or "completed").lower()
+            if rkind == "error":
+                err = reason.get("error")
+                emsg = err.get("message") if isinstance(err, dict) else str(err or "")
+                res["subtype"] = "error"
+                res["result"] = str(emsg)[:2000]
+            else:
+                res["subtype"] = "success"
+                if e.get("text"):
+                    res["result"] = str(e["text"])[:2000]
+            res["turns"] = max(res["turns"], 1)
+            usage = e.get("usage") if isinstance(e.get("usage"), dict) else None
+            if usage and not res.get("usage"):
+                res["usage"] = {
+                    "input_tokens": int(usage.get("inputTokens") or usage.get("input_tokens") or 0),
+                    "output_tokens": int(usage.get("outputTokens") or usage.get("output_tokens") or 0),
+                    "thinking_tokens": int(usage.get("reasoningTokens") or usage.get("thinking_tokens") or 0),
+                    "cache_read_tokens": int(usage.get("cacheReadTokens") or usage.get("cache_read_tokens") or 0),
+                }
         # Legacy Claude stream-json schema
         elif e.get("type") == "assistant":
             res["turns"] += 1
@@ -892,10 +1199,16 @@ def outcome(rid: str, agent: str) -> dict:
 
 
 # An agent the model API cut off (rate limit, overload, expired OAuth token) is resumed, not judged: arc/orchestrator.py _wait.
+API_FATAL = re.compile(
+    r"(User not found|requires more credits|Free tier users do not have access|"
+    r"INVALID_CONFIG|MISSING_CREDENTIAL|\b402\b)",
+    re.I,
+)
 API_LIMIT = re.compile(
     r"(API Error[^\n]*?(\b401\b|\b404\b|\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|\b529\b|"
     r"rate limit|overloaded|token has expired|RESOURCE_EXHAUSTED|UNAVAILABLE)|"
     r"AGY_ERROR[^\n]*?(NOT_FOUND|UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL|RESOURCE_EXHAUSTED|\b404\b|\b429\b|\b50\d\b)|"
+    r"PI_AI_ERROR[^\n]*?(\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|overloaded|rate limit|Provider returned error)|"
     r"rate_limit_exceeded|too many requests|server_error)",
     re.I,
 )
@@ -904,8 +1217,11 @@ API_BACKOFF_S = (120.0, 300.0, 600.0)
 
 
 def api_limited(out: dict) -> bool:
-    """Whether the agent's last part ended because the model API refused it, not by its own choice."""
-    return bool(API_LIMIT.search(str(out.get("result") or "")))
+    """Whether the agent's last part ended because of a transient model API limit, not a fatal auth/billing error."""
+    txt = str(out.get("result") or "")
+    if API_FATAL.search(txt):
+        return False
+    return bool(API_LIMIT.search(txt))
 
 
 def extract_agy_response(raw_out: str) -> str:
@@ -953,6 +1269,12 @@ def result_text(rid: str, agent: str) -> str | None:
                 text = str(e["result"].get("response") or "")
             elif e.get("type") == "item.completed" and isinstance(e.get("item"), dict) and e["item"].get("type") == "agent_message":
                 text = str(e["item"].get("text") or "")
+            elif e.get("type") == "text" and e.get("text"):
+                text = str(e["text"])
+            elif e.get("type") == "message" and e.get("role") == "assistant" and isinstance(e.get("content"), str):
+                text = str(e["content"])
+            elif e.get("type") == "final" and e.get("text"):
+                text = str(e["text"])
             elif e.get("type") == "result":
                 text = str(e.get("result") or "")
     return text

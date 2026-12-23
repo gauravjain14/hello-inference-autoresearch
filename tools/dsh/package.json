@@ -1,0 +1,8 @@
+{
+  "name": "arc-dsh-runtime",
+  "private": true,
+  "description": "Local DeepSeek Harness (@deepseek-ai/dsh) runtime for Arc subagents",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.3"
+  }
+}

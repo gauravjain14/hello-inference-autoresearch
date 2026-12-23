@@ -841,7 +841,8 @@ def _agents(rid: str) -> list[dict]:
         k = r.get("kind")
         if k == "agent_start":
             e.update(started=_ts(r.get("t")), lever=r.get("lever"), mode=r.get("mode"), round=r.get("round"),
-                     pid=r.get("pid"), worktree=r.get("worktree"), branch=r.get("branch"))
+                     pid=r.get("pid"), worktree=r.get("worktree"), branch=r.get("branch"),
+                     backend_model=r.get("backend_model"), roster_id=r.get("roster_id"))
         elif k == "agent_report":
             e["summary"] = r.get("summary")
         elif k == "agent_done":
@@ -961,6 +962,10 @@ def detail(rid: str) -> dict:
     out = summary(rid)
     d = RUNS / rid
     out["spec"] = json.loads((d / "spec.json").read_text())
+    from arc import roster as arc_roster
+    _r = arc_roster.load_roster(rid)
+    if _r is not None:
+        out["roster"] = _r.summary_dict()
     ev = []
     for f in sorted((d / "ledger").glob("*.jsonl")):
         for r in ledger.read(rid, f.stem):

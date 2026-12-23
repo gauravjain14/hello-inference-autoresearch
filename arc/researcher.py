@@ -228,7 +228,7 @@ def research_bottleneck(
     if mock:
         parsed = _mock_research_brief(topic, bottleneck_summary, feats, hw_name)
     else:
-        backend = agents.orchestrator_backend()
+        backend = agents.orchestrator_backend(rid)
         bin_path = Path(agents.agy_binary()) if backend == "agy" else Path(CLAUDE_BIN)
         if not bin_path.exists():
             raw_error = f"{backend} binary not found at {bin_path}"
@@ -273,7 +273,7 @@ def research_bottleneck(
                         "Edit,Write,Bash,NotebookEdit,Read,Glob,Grep",
                         "--max-budget-usd",
                         f"{max_budget_usd:.2f}",
-                        *agents.orchestrator_claude_flags(),
+                        *agents.orchestrator_claude_flags(rid),
                     ]
                 drop_keys = {"ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}
                 if backend == "agy":

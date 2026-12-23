@@ -458,8 +458,9 @@ class Lanes(BaseModel):
     lane_timeout_s: int | None = Field(None, ge=300, le=21600)
     fast_step_decode: list[list[int]] = Field(default_factory=list)
     fast_step_prefill_depths: list[int] = Field(default_factory=list)
-    agents: Literal["auto", "mock", "agy", "claude"] = "auto"  # auto: mock in dry runs, headless Neon (agy) otherwise
-    agent_model: str | None = None  # claude --model for lane agents (None: Claude Code's default)
+    agents: Literal["auto", "mock", "agy", "claude", "dsh", "codex"] = "auto"  # auto: mock in dry runs, roster or headless backend otherwise
+    agent_model: str | None = None  # default --model for lane agents (overridden by roster_config)
+    roster_config: str | None = None  # path to agent_roster.json specifying orchestrator + allowed subagents & caps
 
     def enabled(self, lane: str) -> bool:
         return bool(getattr(self, lane, True)) if lane in ("kernels", "step", "sched", "runtime", "specdec",

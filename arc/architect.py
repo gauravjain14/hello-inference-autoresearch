@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from arc import agents, ledger, researcher, rule_engine
+from arc import agents, ledger, researcher, roster as arc_roster, rule_engine
 from arc.live import sol_watch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,6 +188,7 @@ def _build_architect_prompt(
     research_md: str,
     existing_levers: list[str],
     rejected_summary: list[str],
+    roster_md: str = "",
 ) -> str:
     sig = diagnosis.get("signals") or {}
     sol = diagnosis.get("sol_evaluation") or {}
@@ -236,7 +237,7 @@ to **absolute hardware Speed-of-Light** (crushing the reference engine is ONLY a
 - Open/closed levers (sample): {', '.join(existing_levers[-15:]) if existing_levers else 'none'}
 - Recent rejections & lane reports: {'; '.join(rejected_summary[-10:]) if rejected_summary else 'none'}
 
-## Rules of Engagement (Production-Grade Speed-of-Light Standards)
+{f"## Subagent Roster & Allocation Caps{chr(10)}{roster_md}{chr(10)}" if roster_md else ""}## Rules of Engagement (Production-Grade Speed-of-Light Standards)
 0. **Hardware Speed-of-Light is the ONLY finish line — NOT the reference engine!** Even when Resin already beats vLLM/SGLang, compute the exact milliseconds above the GPU silicon floor (`sol_decode_ms`, `sol_prefill_ms`, `top_accounting_gaps`) and target `>=80%` HBM3e bandwidth on decode, `>=72%` tensor-core compute on prefill, full-concurrency speculative acceptance, and near-zero launch/host/padding overhead.
 1. **Inspect actual source files** (Rust core + Python runner + cache + scheduler + Triton/CUDA kernels) before proposing anything — cite exact file paths, line numbers, and constants.
 2. **NEVER assume a 0% metric means "nothing to optimize" when the reference achieves >0% on the exact same workload!** If ref `cache_hit_rate` is e.g. 46% and ours is 0%, the workload DOES share prefixes — find out WHY our engine misses (block/checkpoint granularity larger than prompt length, alignment mismatch, hash/key mismatch, missing state snapshot, or disabled switch). **Never treat hardcoded constants (like block sizes, alignment intervals, or batch caps) as immutable!**
@@ -253,6 +254,7 @@ to **absolute hardware Speed-of-Light** (crushing the reference engine is ONLY a
     {{
       "lever": "Concise, concrete lever title (<=120 chars)",
       "lane": "sched|step|runtime|specdec|kernels|arith",
+      "subagent": "optional allowed subagent id from the roster above (or null)",
       "phase": "prefill|attention|weights (GEMM + MoE)|elementwise + norms|decode|specdec",
       "est_gain_pct": 25.0,
       "playbook_id": "optional matching playbook id or null",
@@ -449,8 +451,15 @@ def plan_round(
     architect_error: str | None = None
 
     if use_llm_architect and not mock and diagnosis.get("needs_architect_intervention"):
-        backend = agents.orchestrator_backend()
-        bin_path = Path(agents.agy_binary()) if backend == "agy" else Path(CLAUDE_BIN)
+        active_roster = arc_roster.load_roster(rid)
+        roster_md = arc_roster.format_roster_for_prompt(active_roster) if active_roster else ""
+        max_proposals = active_roster.effective_max_agents() if active_roster else 3
+        backend = agents.orchestrator_backend(rid)
+        bin_path = (
+            Path(agents.agy_binary()) if backend == "agy"
+            else Path(agents.dsh_binary()) if backend == "dsh"
+            else Path(CLAUDE_BIN)
+        )
         if bin_path.exists() and Path(checkout).is_dir():
             prompt = _build_architect_prompt(
                 diagnosis=diagnosis,
@@ -458,9 +467,10 @@ def plan_round(
                 research_md=research_md,
                 existing_levers=list(existing_set),
                 rejected_summary=rejected_summary or [],
+                roster_md=roster_md,
             )
             drop_keys = {"ARC_OPERATOR_SECRET", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}
-            if backend == "agy":
+            if backend in ("agy", "dsh"):
                 drop_keys.add("ANTHROPIC_API_KEY")
             env = {k: v for k, v in os.environ.items() if k not in drop_keys}
             env["DISABLE_AUTOUPDATER"] = "1"
@@ -478,16 +488,43 @@ def plan_round(
                         if gkey:
                             arch_cfg["modelProvider"] = "gemini"
                         settings_p.write_text(json.dumps(arch_cfg))
+                        orch_effort = (
+                            (active_roster.orchestrator.effort if active_roster else None)
+                            or os.environ.get("ARC_AGY_EFFORT", "high")
+                        )
                         cmd = [
                             str(bin_path.resolve()),
                             "--dangerously-skip-permissions",
-                            "--effort", os.environ.get("ARC_AGY_EFFORT", "high"),
+                            "--effort", orch_effort,
                             "--disable-slash-commands",
                             "--output-format", "stream-json",
                             "--settings", str(settings_p),
                             "--add-dir", str(checkout),
                             f"--print={prompt}",
                         ]
+                        run_cwd = str(checkout)
+                    elif backend == "dsh":
+                        orch_cfg = active_roster.orchestrator if active_roster else None
+                        ds_model = (orch_cfg.model if orch_cfg and orch_cfg.model else "deepseek/deepseek-v4.1-flash-1214")
+                        ds_effort = (orch_cfg.effort if orch_cfg and orch_cfg.effort else "high")
+                        patch_p = Path(tmpdir) / "arch_dsh.patch.yml"
+                        key_env_name, _ = agents.build_dsh_patch(
+                            patch_p,
+                            model=ds_model,
+                            reasoning=ds_effort,
+                            provider=orch_cfg.provider if orch_cfg else None,
+                            base_url=orch_cfg.base_url if orch_cfg else None,
+                            api_key_env=orch_cfg.api_key_env if orch_cfg else None,
+                        )
+                        key_val = agents._read_key_from_dotenv(key_env_name)
+                        if key_val:
+                            env[key_env_name] = key_val
+                        env["DSH_HOME"] = str(Path(tmpdir) / "dsh_home")
+                        env["DSH_TELEMETRY_DISABLED"] = "1"
+                        cmd = agents.dsh_argv(
+                            "READ-ONLY ARCHITECT MODE: Do NOT edit files or run mutating commands.\n\n" + prompt,
+                            patch_path=patch_p,
+                        )
                         run_cwd = str(checkout)
                     else:
                         cmd = [
@@ -503,8 +540,8 @@ def plan_round(
                             "--disallowedTools",
                             "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch",
                             "--max-budget-usd",
-                            os.environ.get("ARC_ARCHITECT_MAX_USD", "1.25"),
-                            *agents.orchestrator_claude_flags(),
+                            os.environ.get("ARC_ARCHITECT_MAX_USD", "2.50"),
+                            *agents.orchestrator_claude_flags(rid),
                         ]
                         run_cwd = str(checkout)
                     proc = subprocess.run(
@@ -515,7 +552,7 @@ def plan_round(
                         text=True,
                         timeout=max(timeout_s, 900),
                     )
-                    if backend == "agy" and proc.stdout:
+                    if backend in ("agy", "dsh") and proc.stdout:
                         try:
                             art = ledger.ROOT / "runs" / rid / "artifacts"
                             art.mkdir(parents=True, exist_ok=True)
@@ -523,21 +560,38 @@ def plan_round(
                         except OSError:
                             pass
                 if proc.returncode == 0:
-                    raw_out = agents.extract_agy_response(proc.stdout) if backend == "agy" else proc.stdout
+                    if backend == "agy":
+                        raw_out = agents.extract_agy_response(proc.stdout)
+                    elif backend == "dsh":
+                        raw_out = ""
+                        for ln in proc.stdout.splitlines():
+                            try:
+                                ev = json.loads(ln)
+                            except ValueError:
+                                continue
+                            if isinstance(ev, dict) and ev.get("type") in ("text", "final") and ev.get("text"):
+                                raw_out = str(ev["text"])
+                        raw_out = raw_out or proc.stdout
+                    else:
+                        raw_out = proc.stdout
                     parsed = _extract_json_block(raw_out)
                     if parsed and isinstance(parsed.get("proposals"), list):
-                        architect_mode = "llm_architect"
+                        architect_mode = f"llm_architect:{backend}"
                         macro_diagnosis = str(parsed.get("macro_diagnosis") or "")[:1000]
                         valid_lanes = {"sched", "step", "runtime", "specdec", "kernels", "arith"}
-                        for p in parsed["proposals"][:3]:
+                        for p in parsed["proposals"][:max_proposals]:
                             if not isinstance(p, dict) or not str(p.get("lever") or "").strip():
                                 continue
                             lane = str(p.get("lane") or "step").strip()
                             if lane not in valid_lanes:
                                 lane = "step"
+                            req_sub = str(p.get("subagent") or "").strip() or None
+                            if req_sub and active_roster and active_roster.match_subagent(req_sub) is None:
+                                req_sub = None
                             llm_proposals.append({
                                 "lever": str(p["lever"]).strip()[:140],
                                 "lane": lane,
+                                "subagent": req_sub,
                                 "phase": str(p.get("phase") or "prefill").strip(),
                                 "est_gain_pct": float(p.get("est_gain_pct") or 20.0),
                                 "playbook_id": p.get("playbook_id"),

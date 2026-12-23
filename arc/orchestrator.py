@@ -3580,7 +3580,8 @@ class Orchestrator:
                     "kb_prior": prior, "kb": [{k: w.get(k) for k in ("id", "verdict", "condition", "date",
                                                                       "older", "skipped")} for w in why]}
             for opt_k in ("base_commit", "brief_note", "resume_agent", "review_fix", "playbook_id",
-                          "allow_valley_dip", "valley_counter", "followup_lever", "followup_lane", "valley_followup"):
+                          "allow_valley_dip", "valley_counter", "followup_lever", "followup_lane",
+                          "valley_followup", "subagent"):
                 if st.get(opt_k):
                     item[opt_k] = st[opt_k]
             out.append(item)
@@ -3597,7 +3598,8 @@ class Orchestrator:
         return "Lossy numerics are not allowed by the owner: a change that narrows weights or the KV cache is rejected."
 
     def start_agent(self, name: str, lane: str, wt: Path, branch: str, lever: dict, extra: dict | None = None,
-                    port_reason: str | None = None, backend: str | None = None) -> dict:
+                    port_reason: str | None = None, backend: str | None = None,
+                    subagent: object | None = None) -> dict:
         rows = self.latest_rows()
         feas = self.result("feasibility") or {}
         ref = self.result("reference") or {}
@@ -3629,13 +3631,24 @@ class Orchestrator:
             {"agent": name, "lane": lane, "lever": lever.get("lever"),  # more arrives while it works
              "round": getattr(self, "round_no", 0), "brief_note": "\n\n".join(note_parts) or None}, agents.LANE_TOOLS)
         try:
-            use_backend = backend or agents.active_backend()
+            use_backend = getattr(subagent, "backend", None) or backend or agents.active_backend(self.rid)
+            use_model = getattr(subagent, "model", None) or self.spec.lanes.agent_model
+            use_effort = getattr(subagent, "effective_effort", None)
+            use_provider = getattr(subagent, "provider", None)
+            use_base_url = getattr(subagent, "base_url", None)
+            use_api_key_env = getattr(subagent, "api_key_env", None)
+            use_roster_id = getattr(subagent, "id", None)
             rec = agents.start(self.rid, name, lane, brief, wt, mock=self.mock_agents,
                                budget_usd=lever.get("budget_usd") or self.meter.cap_for(name),
                                extra={**(extra or {}), **lever},
-                               model=self.spec.lanes.agent_model,
+                               model=use_model,
                                backend=use_backend,
-                               model_socket=None if use_backend in ("agy", "codex") else self.proxy_socket(name))
+                               effort=use_effort,
+                               provider=use_provider,
+                               base_url=use_base_url,
+                               api_key_env=use_api_key_env,
+                               roster_id=use_roster_id,
+                               model_socket=None if use_backend in ("agy", "codex", "dsh") else self.proxy_socket(name))
         except agents.SandboxUnavailable as e:  # fail closed: no lane runs unsandboxed
             raise Halt("sandbox", f"lanes refused: no working sandbox ({e})") from e
         self.rec("agents", "agent_start", **rec, branch=branch, base_commit=lever.get("review_base") or agents.head(wt),
@@ -3689,22 +3702,38 @@ class Orchestrator:
                 cand = f"{pk['lane']}-r{self.round_no}-{idx}"
             named.append((cand, pk))
         proposed = self.steer.propose_lanes(self.round_no, named)  # `lane-<agent>`: the owner may veto or edit
-        mix = agents.agent_mix()
+        from arc import roster as arc_roster
+        active_roster = arc_roster.load_roster(self.rid)
         slot_backends: list[str | None] = [None] * len(proposed)
-        if mix and not self.mock_agents:
-            codex_slots = [m for m in mix if m == "codex"]
-            other_slots = [m for m in mix if m != "codex"] or [agents.active_backend()]
-            # Prefer assigning Codex (Astra) to kernels/step lanes where it excels, else last slot(s).
-            preferred = [idx for idx, (_, pk) in enumerate(proposed) if pk.get("lane") in ("kernels", "step")]
-            fallback = [idx for idx in reversed(range(len(proposed))) if idx not in preferred]
-            codex_idxs = set((preferred + fallback)[:len(codex_slots)])
-            o_i = 0
-            for idx in range(len(proposed)):
-                if idx in codex_idxs:
-                    slot_backends[idx] = "codex"
-                else:
-                    slot_backends[idx] = other_slots[o_i % len(other_slots)]
-                    o_i += 1
+        slot_subagents: list[arc_roster.SubagentConfig | None] = [None] * len(proposed)
+        if active_roster is not None and not self.mock_agents:
+            assigned, audit_notes = arc_roster.assign_subagents(active_roster, proposed)
+            proposed = [(name, pk) for name, pk, _ in assigned]
+            slot_subagents = [sub for _, _, sub in assigned]
+            slot_backends = [sub.backend for sub in slot_subagents]
+            mix_desc = ", ".join(f"{name}->{sub.id}({sub.backend}:{sub.model or 'default'})" for name, _, sub in assigned)
+            self.log(
+                f"round {self.round_no}: roster active (orch={active_roster.orchestrator.backend}:"
+                f"{active_roster.orchestrator.model or 'default'}, max={active_roster.effective_max_agents()}): {mix_desc}"
+            )
+            for anote in audit_notes:
+                self.log(f"round {self.round_no}: roster policy: {anote}")
+        else:
+            mix = agents.agent_mix()
+            if mix and not self.mock_agents:
+                codex_slots = [m for m in mix if m == "codex"]
+                other_slots = [m for m in mix if m != "codex"] or [agents.active_backend(self.rid)]
+                # Prefer assigning Codex (Astra) to kernels/step lanes where it excels, else last slot(s).
+                preferred = [idx for idx, (_, pk) in enumerate(proposed) if pk.get("lane") in ("kernels", "step")]
+                fallback = [idx for idx in reversed(range(len(proposed))) if idx not in preferred]
+                codex_idxs = set((preferred + fallback)[:len(codex_slots)])
+                o_i = 0
+                for idx in range(len(proposed)):
+                    if idx in codex_idxs:
+                        slot_backends[idx] = "codex"
+                    else:
+                        slot_backends[idx] = other_slots[o_i % len(other_slots)]
+                        o_i += 1
         for slot_i, (name, pk) in enumerate(proposed):
             if pk.get("base_commit") and not pk.get("review_base"):
                 pk = {**pk, "review_base": base}
@@ -3725,7 +3754,8 @@ class Orchestrator:
                                    evidence=f"round {self.round_no}: agent {name} resumed", resume_agent=None)
                 started.append(name)
                 continue
-            rec = self.start_agent(name, pk["lane"], wt, branch, pk, port_reason=port_reason, backend=slot_backends[slot_i])
+            rec = self.start_agent(name, pk["lane"], wt, branch, pk, port_reason=port_reason,
+                                   backend=slot_backends[slot_i], subagent=slot_subagents[slot_i])
             self.steer.acted(f"lane-{name}", f"{name} started")
             if pk["lane"] != "port":
                 self.set_lever(pk["lever"], "staffed", owner=name, evidence=f"round {self.round_no}: agent {name}")
@@ -3760,11 +3790,20 @@ class Orchestrator:
                 if verdicts else "")
         note = (f"The model API cut your session off ({str(out.get('result'))[:200]}). Nothing else changed: continue the "
                 f"same task in the same clone, from where you stopped. {last}You have ${left:.2f} left of your budget.")
-        prev_mode = str(r.get("mode") or agents.active_backend())
+        prev_mode = str(r.get("mode") or agents.active_backend(self.rid))
+        from arc import roster as arc_roster
+        active_roster = arc_roster.load_roster(self.rid)
+        sub = active_roster.match_subagent(r.get("roster_id")) if (active_roster and r.get("roster_id")) else None
         rec = agents.start(self.rid, n, r["lane"], note, Path(r["worktree"]), mock=self.mock_agents, budget_usd=left,
-                           extra={"lever": r.get("lever"), "resumed": tries + 1}, model=self.spec.lanes.agent_model,
+                           extra={"lever": r.get("lever"), "resumed": tries + 1},
+                           model=r.get("backend_model") or (sub.model if sub else self.spec.lanes.agent_model),
                            backend=prev_mode,
-                           model_socket=None if prev_mode in ("agy", "codex") else self.proxy_socket(n),
+                           effort=r.get("backend_effort") or (sub.effective_effort if sub else None),
+                           provider=sub.provider if sub else None,
+                           base_url=sub.base_url if sub else None,
+                           api_key_env=sub.api_key_env if sub else None,
+                           roster_id=r.get("roster_id") or (sub.id if sub else None),
+                           model_socket=None if prev_mode in ("agy", "codex", "dsh") else self.proxy_socket(n),
                            resume_session=agents.session_id(self.rid, n) or r.get("session"))
         self.rec("agents", "agent_resumed", agent=n, lane=r["lane"], attempt=tries + 1, pid=rec["pid"],
                  session=rec["session"], budget_usd=left, summary=f"{n} resumed (attempt {tries + 1}), ${left:.2f} left")
@@ -4761,14 +4800,18 @@ class Orchestrator:
             "RID": self.rid, "WT": str(wt), "BASE": base[:12], "COMMIT": req["commit"][:12], "NFILES": len(files),
             "TRUNCATED": "; truncated here, read the rest in the checkout" if cut else "",
             "DIFF": text[:review.DIFF_LIMIT], "RUBRIC": review.RUBRIC.read_text()}, common=False)
+        rev_backend, rev_model, rev_effort = agents.reviewer_config(self.rid)
         for attempt in range(2):
             rname = name if attempt == 0 else f"{name}-retry{attempt}"
             rcwd = cwd if attempt == 0 else (self.dir / "agents" / rname / "cwd")
             rcwd.mkdir(parents=True, exist_ok=True)
             rec = agents.start(self.rid, rname, "review", brief, rcwd, mock=self.mock_agents,
                                budget_usd=self.spec.lanes.max_agent_usd, extra={"diff": text[:20_000]},
-                               model=self.spec.lanes.agent_model, read_only=True, add_dir=wt,
-                               model_socket=None if agents.active_backend() == "agy" else self.proxy_socket(rname))
+                               model=rev_model or self.spec.lanes.agent_model,
+                               effort=rev_effort,
+                               backend=rev_backend,
+                               read_only=True, add_dir=wt,
+                               model_socket=None if rev_backend in ("agy", "codex", "dsh") else self.proxy_socket(rname))
             self.rec("agents", "agent_start", **rec, branch=None, base_commit=base, lever=None, reviews=req["request"],
                      round=getattr(self, "round_no", 0))
             t0, limit = time.time(), (5 * 60 if self.mock_agents else 45 * 60)
@@ -5256,19 +5299,20 @@ class Orchestrator:
         self._sign_kar_task(req, task)
         # --data-only: kar's driver is served the task's data from a sandboxed job and imports none of its code
         # (lane K's arc/kar_spool/data_only.py); kar_guard refuses it anyway if anything tries
+        kar_backend = agents.active_backend(self.rid)
         agent_args = (
             ["--agent-cmd", (f"{agents.agy_binary()} --dangerously-skip-permissions "
                              f"--effort {os.environ.get('ARC_AGY_EFFORT', 'high')} "
                              f"--disable-slash-commands --output-format stream-json "
                              "--print='Read and execute the complete task instructions at {prompt_file} immediately.'")]
-            if agents.active_backend() == "agy" else ["--agent", "claude"]
+            if kar_backend == "agy" else ["--agent", "claude"]
         )
         cmd = [PY, "-I", str(ROOT / "arc" / "kar_guard.py"), "--forbid", str(run_dir), "--forbid", str(clone), "--",
                str(launch), "orchestrate", "--task", str(task), "--run", str(run_dir / "run"),
                "--cmd", req["cmd"], "--minutes", str(req["minutes"]), *agent_args, "--lanes", str(req.get("lanes") or 1),
                "--data-only"]
         argv = agents.kar_driver_argv(self.rid, req["agent"], run_dir, cmd,
-                                      None if agents.active_backend() == "agy" else self.proxy_socket(req["agent"]))
+                                      None if kar_backend == "agy" else self.proxy_socket(req["agent"]))
         with open(run_dir / "driver.log", "ab") as log:
             p = subprocess.Popen(argv, cwd=str(run_dir), stdout=log, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
@@ -5685,6 +5729,10 @@ class Orchestrator:
             )
             self._last_diagnosis = diag
             self._architect_lane_weights = dict(diag.get("lane_weights") or {})
+            from arc import roster as arc_roster
+            active_roster = arc_roster.load_roster(self.rid)
+            if active_roster is not None and not self.dry and not self.mock_agents:
+                diag["needs_architect_intervention"] = True
             if not diag.get("needs_architect_intervention"):
                 return diag
 
@@ -5718,8 +5766,9 @@ class Orchestrator:
             if (os.environ.get("ARC_SKIP_ARCHITECT_IF_OPEN", "").strip().lower() in ("1", "true", "yes")
                     and not uncovered_triggers and len(open_states) >= 6):
                 return diag
-            # Only skip when every structural trigger already has an open lever AND >=2 architect levers are queued
-            if not uncovered_triggers and len(open_arch) >= 2 and diag.get("plateau_rounds", 0) < 2:
+            # Only skip when every structural trigger already has an open lever AND enough architect levers are queued
+            min_arch = active_roster.effective_max_agents() if active_roster is not None else 2
+            if not uncovered_triggers and len(open_arch) >= min_arch and diag.get("plateau_rounds", 0) < 2:
                 return diag
 
             rejected = [
@@ -5752,6 +5801,7 @@ class Orchestrator:
                     "lever_proposed",
                     lever=lv,
                     lane=prop.get("lane") or "step",
+                    subagent=prop.get("subagent"),
                     phase=prop.get("phase") or "prefill",
                     regime=None,
                     est_gain_pct=float(prop.get("est_gain_pct") or 25.0),
@@ -5769,7 +5819,10 @@ class Orchestrator:
             self.rec(
                 "decisions",
                 "decision",
+                round=getattr(self, "round_no", 0),
                 architect_mode=plan.get("mode"),
+                orchestrator=(active_roster.orchestrator.model_dump() if active_roster else None),
+                roster=(active_roster.summary_dict() if active_roster else None),
                 triggers=diag.get("trigger_codes"),
                 research_ids=plan.get("research_ids"),
                 lane_weights=self._architect_lane_weights,
@@ -5895,8 +5948,15 @@ class Orchestrator:
                 if h.kind == "stopped":
                     raise  # a user stop leaves the loop open: resume continues it
                 return self.finish(self.stop_verdict(gaps, ranked, inflight, halt=h))
+            from arc import roster as arc_roster
+            active_roster = arc_roster.load_roster(self.rid)
             mc_env = os.environ.get("ARC_MAX_CONCURRENT", "").strip()
-            k = max(1, int(mc_env)) if mc_env.isdigit() else max(1, self.spec.lanes.max_concurrent)
+            if mc_env.isdigit():
+                k = max(1, int(mc_env))
+            elif active_roster is not None:
+                k = active_roster.effective_max_agents()
+            else:
+                k = max(1, self.spec.lanes.max_concurrent)
             if not self.dry:  # never staff more gates than the budget can pay for
                 k = max(1, min(k, int((self.spec.budget_usd - self.spent()) / max(0.01, self.job_cost("resin")))))
             # `levers-r<n>`: the owner may reorder or veto; with every pick vetoed the round only integrates what

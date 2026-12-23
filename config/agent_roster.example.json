@@ -1,0 +1,25 @@
+{
+  "orchestrator": {
+    "backend": "claude",
+    "model": "claude-opus-5-6",
+    "effort": "high"
+  },
+  "reviewer": {
+    "backend": "claude",
+    "model": "claude-opus-5-6",
+    "effort": "high"
+  },
+  "max_total_agents": 4,
+  "subagents": [
+    {
+      "id": "deepseek-v4.1-flash-1214",
+      "backend": "dsh",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
+      "provider": "openrouter",
+      "reasoning": "high",
+      "max_count": 4,
+      "preferred_lanes": [],
+      "notes": "DeepSeek-V4.1-Flash-1214 via DeepSeek Harness (dsh)"
+    }
+  ]
+}
