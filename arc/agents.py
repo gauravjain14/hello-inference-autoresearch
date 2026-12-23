@@ -213,6 +213,10 @@ def deepseek_api_key() -> str | None:
     return _read_key_from_dotenv("DEEPSEEK_API_KEY")
 
 
+def anthropic_api_key() -> str | None:
+    return _read_key_from_dotenv("ANTHROPIC_API_KEY")
+
+
 def build_dsh_patch(
     patch_path: Path,
     *,

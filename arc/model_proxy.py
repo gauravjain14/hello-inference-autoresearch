@@ -81,9 +81,26 @@ class Refused(ValueError):
     pass
 
 
+def _dotenv_anthropic_key() -> str | None:
+    """Read ANTHROPIC_API_KEY from ~/.config/arc/env or ~/.env (respects Path.home() in tests)."""
+    pat = re.compile(r'^\s*(?:export\s+)?ANTHROPIC_API_KEY\s*=\s*["\']?([^"\'#\s]+)["\']?')
+    for env_p in (Path.home() / ".config" / "arc" / "env", Path.home() / ".env"):
+        if not env_p.is_file():
+            continue
+        try:
+            for ln in env_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = pat.match(ln)
+                if m and m.group(1).strip():
+                    return m.group(1).strip()
+        except OSError:
+            pass
+    return None
+
+
 def credentials() -> dict | None:
-    """The auth headers to add upstream, or None when the operator has none."""
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    """The auth headers to add upstream, or None when the operator has none.
+    Prefers ANTHROPIC_API_KEY (env, ~/.config/arc/env, ~/.env) over OAuth."""
+    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip() or _dotenv_anthropic_key()
     if key:
         return {"x-api-key": key}
     try:

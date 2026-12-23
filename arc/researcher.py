@@ -283,6 +283,12 @@ def research_bottleneck(
                 env["DISABLE_TELEMETRY"] = "1"
                 if gkey:
                     env["GEMINI_API_KEY"] = gkey
+                if backend == "claude":
+                    akey = agents.anthropic_api_key()
+                    if akey:
+                        env["ANTHROPIC_API_KEY"] = akey
+                        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+                        env["HOME"] = str(agents.isolated_home(Path(tmpdir) / "claude_home"))
                 try:
                     proc = subprocess.run(
                         cmd,

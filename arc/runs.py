@@ -266,6 +266,14 @@ def start(rid: str, env: dict | None = None) -> int:
         gkey = agents.gemini_api_key()
         if gkey:
             child_env["GEMINI_API_KEY"] = gkey
+    if not child_env.get("ANTHROPIC_API_KEY"):
+        akey = agents.anthropic_api_key()
+        if akey:
+            child_env["ANTHROPIC_API_KEY"] = akey
+    if not child_env.get("OPENROUTER_API_KEY"):
+        orkey = agents.openrouter_api_key()
+        if orkey:
+            child_env["OPENROUTER_API_KEY"] = orkey
     child_env.update(env or {})
     p = subprocess.Popen(cmd, cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, start_new_session=True,

@@ -265,3 +265,19 @@ def test_dsh_stream_parsing_and_api_limited(tmp_path: Path, monkeypatch):
     # Transient 429 / 503 SHOULD trigger api_limited retry
     assert agents.api_limited({"result": "PI_AI_ERROR: 429 rate limit exceeded"})
     assert agents.api_limited({"result": "PI_AI_ERROR: 503 Provider returned error"})
+
+
+def test_model_proxy_prefers_dotenv_anthropic_api_key_over_oauth(tmp_path: Path, monkeypatch):
+    from arc import model_proxy
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text(
+        json.dumps({"claudeAiOauth": {"accessToken": "oauth-tok"}})
+    )
+    # Without .env key -> OAuth
+    assert model_proxy.credentials() == {"authorization": "Bearer oauth-tok"}
+    # With .env ANTHROPIC_API_KEY -> API x-api-key wins over OAuth
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=sk-ant-test-123\n")
+    assert model_proxy.credentials() == {"x-api-key": "sk-ant-test-123"}

@@ -527,6 +527,11 @@ def plan_round(
                         )
                         run_cwd = str(checkout)
                     else:
+                        akey = agents.anthropic_api_key()
+                        if akey:
+                            env["ANTHROPIC_API_KEY"] = akey
+                            env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+                            env["HOME"] = str(agents.isolated_home(Path(tmpdir) / "claude_home"))
                         cmd = [
                             str(bin_path.resolve()),
                             "-p",
@@ -540,7 +545,7 @@ def plan_round(
                             "--disallowedTools",
                             "Edit,Write,Bash,NotebookEdit,WebFetch,WebSearch",
                             "--max-budget-usd",
-                            os.environ.get("ARC_ARCHITECT_MAX_USD", "2.50"),
+                            os.environ.get("ARC_ARCHITECT_MAX_USD", "4.00"),
                             *agents.orchestrator_claude_flags(rid),
                         ]
                         run_cwd = str(checkout)
