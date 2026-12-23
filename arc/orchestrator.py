@@ -2478,10 +2478,20 @@ class Orchestrator:
             out["step_prefill_depths"] = [int(x) for x in fsp]
         return out
 
+    @staticmethod
+    def _micro_bench_sig() -> str:
+        """Short content hash of infra/launcher/micro_bench.py so harness/cohort upgrades invalidate stale baselines."""
+        p = CODE / "infra" / "launcher" / "micro_bench.py"
+        try:
+            return hashlib.sha256(p.read_bytes()).hexdigest()[:8]
+        except OSError:
+            return "unknown"
+
     def _fast_base_tag(self, head: str, fg: dict) -> str:
         mode = str(fg.get("mode") or "fast")
-        prefix = "micro-base" if mode == "micro" else "fast-base"
-        return f"{prefix}-{head[:8]}"
+        if mode == "micro":
+            return f"micro-base-{head[:8]}-{self._micro_bench_sig()}"
+        return f"fast-base-{head[:8]}"
 
     def fast_gate_baseline(self, head: str | None = None) -> dict | None:
         """Measure (once per integration HEAD commit) an apples-to-apples fast-gate baseline on integration HEAD

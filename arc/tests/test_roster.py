@@ -281,3 +281,20 @@ def test_model_proxy_prefers_dotenv_anthropic_api_key_over_oauth(tmp_path: Path,
     # With .env ANTHROPIC_API_KEY -> API x-api-key wins over OAuth
     (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=sk-ant-test-123\n")
     assert model_proxy.credentials() == {"x-api-key": "sk-ant-test-123"}
+
+
+def test_fast_base_tag_includes_micro_bench_hash(tmp_path: Path, monkeypatch):
+    from arc import orchestrator
+
+    monkeypatch.setattr(orchestrator, "CODE", tmp_path)
+    mb = tmp_path / "infra" / "launcher" / "micro_bench.py"
+    mb.parent.mkdir(parents=True)
+    mb.write_text("# v2\n")
+    orch = object.__new__(orchestrator.Orchestrator)
+    t1 = orch._fast_base_tag("d28558f3053c2313", {"mode": "micro"})
+    mb.write_text("# v3 isolated sweeps\n")
+    t2 = orch._fast_base_tag("d28558f3053c2313", {"mode": "micro"})
+    assert t1.startswith("micro-base-d28558f3-")
+    assert t2.startswith("micro-base-d28558f3-")
+    assert t1 != t2
+    assert orch._fast_base_tag("d28558f3053c2313", {"mode": "fast"}) == "fast-base-d28558f3"
